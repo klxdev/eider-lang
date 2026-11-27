@@ -7,8 +7,8 @@ the cause is the checker, the backend, the C core or the standard library: the c
 
 ## Reporting and triage
 
-- Open an issue with the label **`soundness`** (private security reports: say so in the issue and give the
-  reproduction by other means). Give the smallest program, the compiler version, and what you saw (a sanitizer
+- A report that could be exploited in a deployed program goes through GitHub's private vulnerability reporting
+  (`SECURITY.md`). Anything else: open an issue with the label **`soundness`**. Give the smallest program, the compiler version, and what you saw (a sanitizer
   report is ideal; `EIDER_CFLAGS="-fsanitize=address,undefined" eiderc run prog.ei`).
 - Severity: **S0** memory corruption reachable from safe code without a trap; **S1** a data race, or a use after free
   that needs unusual input; **S2** a rule that is too weak but not (yet) exploitable; **S3** a program that is
@@ -27,3 +27,32 @@ the cause is the checker, the backend, the C core or the standard library: the c
 
 Every release states the sanitizer legs that ran and, when the fuzzing budget exists (#246), how much fuzzing the
 accepted-program corpus received and with what result. A release that skipped a sanitizer leg says which.
+
+## Advisories
+
+An S0 or S1 gets a GitHub security advisory on the repository when its fix is released: the affected versions
+(the first one that had the bug, when it could be determined, up to the fixed one), the severity, the fix, and
+the workaround if there is one. The advisory is drafted before the release and published with it. An S2 or S3 is
+listed in the table below and in `CHANGELOG.md` only.
+
+## Past soundness bugs
+
+Every soundness bug found since the policy exists, and the ones found before it that the audit of #246 traced.
+`Since` is the first version that had it, when known.
+
+| Sev | Bug | Since | Fixed | Test |
+|---|---|---|---|---|
+| S0 | A task that waited (sleep, descriptor or parker wait, channel receive, join) while holding a `Mutex` was registered in the reactor, a channel queue or a joiner list before it trapped; a contained trap left a pointer into the abandoned stack frame (audit finding F1) | lightweight tasks | 0.7.9 | `tests/safety/run/s11_wait_holding_mutex.ei` |
+| S0 | A use after free of task stacks in programs that start and end many tasks | 0.7.7 | 0.7.9 | `tests/run/threads.ei`, the sanitizer legs |
+| S2 | The poller hand-over could be lost, stalling timers and descriptors (F2) | lightweight tasks | 0.7.9 | `tests/core/os_test.c` |
+| S2 | `task_wait` grew its descriptor table to `fd + 64` entries for any `i32` (a 34 GB `realloc`) (F3) | lightweight tasks | 0.7.9 | `tests/core/os_test.c` |
+| S3 | A thread-path deadline near `INT64_MAX` overflowed (F4); a forged atomic-cell handle freed a slot twice (F5); `argc + envc` overflowed a signed `int` in `ec_spawn_ex` and `ec_run_ex` | not determined | 0.7.9 | `tests/core/os_test.c` |
+| S2 | A `let` of a scalar aliased the variable, so a later write showed through a live reference: the rule was too weak (#183; whether it was exploitable was not established) | not determined | 0.7.7 | `tests/safety/fail/s9_*` |
+
+The table is kept by the person who fixes a soundness bug (point 3 of "What a fix must contain").
+
+## External review
+
+The soundness argument (`soundness-argument.md`), the language specification (`language-semantics.md`) and the audit
+brief (`audit-brief.md`) are written for a reviewer who did not write the checker. No strong safety claim is made
+beyond `memory-safety.md` until that review has happened and its findings are in the table above.
