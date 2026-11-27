@@ -5,6 +5,18 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## 0.8.1
+
+The rest of the memory-safety plan for 0.8 (#246): **two soundness bugs fixed** (a program the checker accepted used memory after it was freed), the claim written down, and the FFI boundary specified. A patch release; no source change is needed.
+
+- **Fixed (soundness): `List.swap` was not a write (#250, CB1).** A pointer reference into a shared List was not refreshed after `swap`, so a later read could use freed memory. `swap` is now a write (`W_SWAP`) that refreshes the references it invalidates. Test: `tests/safety/run/s9_swap_shared_list.ei`.
+- **Fixed (soundness): an earlier read in a call was not protected from a later `inout` argument (#251, CB2).** In `f(a[0], inout a)` the first argument could be read after the second freed or moved its buffer. A read of a heap-owning place that a later argument may write is now a snapshot. Test: `tests/safety/run/s9_earlier_read_later_inout.ei`.
+- **The reference and aliasing rules are written down (#187, #188).** `docs/design/language-semantics.md` (what ownership, references, `inout`, closures and drops mean) and `docs/design/soundness-argument.md` (five invariants and the argument they suffice; it found the two bugs above). Neither has been reviewed by anyone outside the project.
+- **The list of thread crossing points is checked by machine (#189).** `tests/safety/crossing.sh` fails when a builtin is not classified as crossing or not, when a crossing point does not apply the uniqueness glue, or when a new thread start appears.
+- **Policy (#195).** `SECURITY.md`, the soundness policy with a table of past soundness bugs, and `docs/design/audit-brief.md` for an external reviewer.
+- **The trusted base (#190, #194).** `docs/design/trusted-base.md`: the third-party code, the interpreter-as-checker evaluation, and a measured comparison of a helper process and WebAssembly for isolating C.
+- **FFI (#192, #193).** `docs/site/reference/unsafe-contract.md` states what `unsafe` and `ffi` code promise. An `[ffi]` table in `eider.toml` (`symbols`, `libs`) limits what a package binds: E0814, and the `undeclared_ffi` lint (a warning) for a package with externs and no table. `std/fd.Owned` is a file descriptor that closes on drop; `fs.read_range` uses it.
+
 ## 0.8.0
 
 The first step of the memory-safety plan for 0.8 (#246): more of the C core and the compile-time interpreter checked by machine, and std functions that only read text taking a `String` too. **A minor release: every library and tool moves to the 0.8 series, and a package that says `eider = "0.7"` is refused (E0811).**
