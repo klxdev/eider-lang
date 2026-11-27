@@ -1,0 +1,73 @@
+// std/fd Owned: a descriptor that closes itself, exactly once, on every way out of its scope (#193).
+// "Open" is tested by asking the kernel: fstat on the number works while the descriptor is open and fails once it is closed.
+
+import core.sys
+import std.fd
+import std.fs
+
+fn is_open(n: i32) -> bool uses fs { fd.stat(n).is_ok() }
+
+fn scratch() -> List[u8] { sys.lit("target/tmp/std_fd_owned") }
+
+/// The descriptor number of a handle that went out of scope: closed.
+fn leaves_scope(path: List[u8]) -> i32 uses fs {
+    let f = fd.open_owned(path, fd.READ_WRITE | fd.CREATE | fd.TRUNCATE, 384).unwrap()
+    let n = f.raw()
+    n
+}
+
+/// Leaves by an early return: closed.
+fn early(path: List[u8], leave: bool) -> i32 uses fs {
+    let f = fd.open_owned(path, fd.READ, 0).unwrap()
+    let n = f.raw()
+    if leave { return n }
+    n + 1000
+}
+
+/// Leaves by `?`: closed.
+fn with_question(path: List[u8], seen: Ref[i32]) -> Result[bool, String] uses fs {
+    let f = fd.open_owned(path, fd.READ, 0)?
+    seen.set(f.raw())
+    let e: Result[bool, String] = Err(String.from("boom"))
+    e?
+    Ok(true)
+}
+
+/// A copy is the same descriptor: handing it to a function and back closes nothing.
+fn pass(f: fd.Owned) -> i32 uses fs { f.raw() }
+
+fn main() uses io, fs, ffi {
+    let dir = scratch()
+    fs.remove_all(dir).unwrap()
+    fs.mkdir_all(dir).unwrap()
+    let path = sys.lit("target/tmp/std_fd_owned/data")
+
+    let a = leaves_scope(path)
+    print(is_open(a))
+
+    let b = early(path, true)
+    print(is_open(b))
+
+    let seen: Ref[i32] = Ref.new(-1)
+    let r = with_question(path, seen)
+    print(r.is_err())
+    print(is_open(seen.get()))
+
+    // a copy shares the descriptor: it stays open until the last holder goes
+    let f = fd.open_owned(path, fd.READ, 0).unwrap()
+    let n = f.raw()
+    let g = f
+    print(pass(g) == n)
+    print(is_open(n))
+    {
+        let h = f
+        print(is_open(h.raw()))
+    }
+    print(is_open(n))
+
+    // adopting a raw descriptor
+    let raw = fd.open(path, fd.READ, 0).unwrap()
+    let mine = fd.own(raw)
+    print(is_open(mine.raw()))
+    fs.remove_all(dir).unwrap()
+}

@@ -80,6 +80,35 @@ pub fn close(fd: i32) -> Result[bool, String] uses io {
     Ok(true)
 }
 
+/// A descriptor that closes itself: the typed handle for a C resource (docs/site/reference/unsafe-contract.md,
+/// "Owning a C resource"). It is closed exactly once, when its last holder goes: at the end of its scope, on an early
+/// `return` or `?`, when it is overwritten, or when the last copy goes (a copy made by binding or passing is the same
+/// descriptor, not a second one, so it cannot be closed twice or used after it was closed). Keep it in a variable
+/// (an unnamed value is dropped at once). Its `Drop` ignores the result of the close; call `sync` first for a file
+/// whose data must be safely on disk. A trap does not run drops (`Task.catch` leaks it); the kernel closes it when the
+/// process ends. Take the raw number with `raw` for the calls above; do not close that number yourself.
+pub type Owned = { fd: i32 }
+
+impl Drop for Owned {
+    fn drop(inout self) {
+        if self.fd >= 0 { os.fd_release(self.fd) }
+    }
+}
+
+/// Take ownership of descriptor `n` (a number just made by `open`, `pipe`, `dup`, ...): it closes when the `Owned` goes.
+pub fn own(n: i32) -> Owned { Owned(n) }
+
+/// `open`, as a descriptor that closes itself.
+pub fn open_owned(path: List[u8], flags: i32, mode: i32) -> Result[Owned, String] uses fs {
+    let n = open(path, flags, mode)?
+    Ok(Owned(n))
+}
+
+impl Owned {
+    /// The descriptor number, for the functions of this module. It is valid as long as the `Owned` lives.
+    fn raw(self) -> i32 { self.fd }
+}
+
 /// Up to `max` bytes (one read, at most 1 MiB); empty at end of file.
 pub fn read(fd: i32, max: i64) -> Result[List[u8], String] uses io {
     let n = sys.read_fd(fd, max)
