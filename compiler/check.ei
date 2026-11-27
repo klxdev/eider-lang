@@ -6843,13 +6843,23 @@ fn allow_value_args(inout c: C, n: ast.Node) {
     }
 }
 
-/// Whether any of the `len` arguments (an Arg list at `start`) after the i-th may write what an
-/// earlier argument read: an `if`, `match` or block (it may assign), or a call, method call, operator,
-/// cast or `?` (a call may take `inout` of the variable). An earlier argument that is a place is read
-/// before them, so it is a snapshot: a later write must not free what it points into.
+/// Whether any of the `len` arguments (an Arg list at `start`) after the i-th is an `if`,
+/// `match` or block.
 fn value_arg_after(c: C, start: u32, len: u32, i: u32) -> bool {
     for j in i + 1..len {
-        if may_write_args(c, arg_expr(c, at(c, start, j))) { return true }
+        if is_value_form(c, arg_expr(c, at(c, start, j))) { return true }
+    }
+    false
+}
+
+/// Whether any argument after the i-th may write what an earlier argument read: a call, method call,
+/// operator, cast or `?` (a call may take `inout` of the variable and grow it). An earlier argument that
+/// is a place holding heap data is read before them, without a count, so it is a snapshot: a later write
+/// must not free what it points into.
+fn call_arg_after(c: C, start: u32, len: u32, i: u32) -> bool {
+    for j in i + 1..len {
+        let x = arg_expr(c, at(c, start, j))
+        if may_write_args(c, x) { return true }
     }
     false
 }
@@ -7745,7 +7755,7 @@ fn construct(inout c: C, line: u32, col: u32, di: u32, vkey: u64, start: u32, le
         let mut hint = NONE
         if !has_unbound(c, d.md, fa, sb, gs) { hint = resolve_with(inout c, d.md, fa, sb)? }
         let mut v = expr(inout c, a.a, hint)?
-        if value_arg_after(c, start, len, i) { v = snap_read(inout c, v, x.line) }
+        if value_arg_after(c, start, len, i) || (owns(c, v.ty) && call_arg_after(c, start, len, i)) { v = snap_read(inout c, v, x.line) }
         if poisoned(c, v.ty) { tainted = true }
         if hint != NONE {
             if !same(c, v.ty, hint) { return Err(mismatch(c, x.line, x.col, hint, v.ty)) }
@@ -8148,7 +8158,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
         } else {
             let ro = read(inout c, recv.pv.place, recv.pv.ty, 0)
             // read before the arguments: a later argument that writes the receiver must not free what it points into
-            if args_may_write(c, n.c, n.d) {
+            if owns(c, recv.pv.ty) && args_may_write(c, n.c, n.d) {
                 args.push(snap_read(inout c, v_of(recv.pv.ty, ro), n.line).op)
             } else {
                 args.push(ro)
@@ -8224,7 +8234,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
                 }
                 None => {}
             }
-            if value_arg_after(c, n.c, n.d, arr.widx[i as usize]) { v = snap_read(inout c, v, x.line) }
+            if value_arg_after(c, n.c, n.d, arr.widx[i as usize]) || (owns(c, v.ty) && call_arg_after(c, n.c, n.d, arr.widx[i as usize])) { v = snap_read(inout c, v, x.line) }
             ty = v.ty
             args.push(v.op)
         }

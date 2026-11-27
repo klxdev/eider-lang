@@ -33,4 +33,14 @@ fn main() uses io {
     b.items.push(String.from("ddd"))
     print(b.size(grow_bag(inout b)))
     print(b.items.len())
+    print(wrapped())
+}
+
+type Wrap = { items: List[String], n: usize }
+
+fn wrapped() -> usize {
+    let mut xs: List[String] = List.new()
+    xs.push(String.from("eeee"))
+    let w = Wrap(xs, grow(inout xs))
+    w.items.len() + w.n
 }
