@@ -8,10 +8,12 @@ that the reference and aliasing rules are sufficient, with what a reviewer shoul
 `formal-model.md` (the Lean proofs), `c-core-audit.md` (the C core) and `soundness-policy.md` (how a violation is
 handled).
 
-**Open soundness bugs.** Writing `soundness-argument.md` found two programs the checker accepts that use memory after
-it was freed (CB1: `List.swap` is not noted as a write, so a pointer reference into a shared List is not refreshed;
-CB2: an earlier read of a place in a call is not protected from a later argument that takes `inout` of it). Until they
-are fixed the claim below does not hold for those programs; the reproductions are in `soundness-argument.md` section 5.
+**Soundness bugs found by the written argument, fixed in 0.8.1.** Writing `soundness-argument.md` found two programs
+the checker accepted at 0.8.0 and earlier that used memory after it was freed (#250, CB1: `List.swap` was not noted as a
+write, so a pointer reference into a shared List was not refreshed; #251, CB2: an earlier read of a place in a call was
+not protected from a later argument that takes `inout` of it). Both are fixed (`W_SWAP`; a snapshot of the earlier read) with
+run tests `tests/safety/run/s9_swap_shared_list.ei` and `s9_earlier_read_later_inout.ei`; the reproductions and the
+reasoning are in `soundness-argument.md` section 5.
 
 ## The claim
 

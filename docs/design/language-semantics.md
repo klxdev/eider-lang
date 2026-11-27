@@ -278,10 +278,10 @@ Two programs that the checker accepts contain a use after free (found while writ
 in `soundness-argument.md` section 5, to be filed under the `soundness` label per `soundness-policy.md`). Neither is a
 rule of this document being wrong; each is a place where the code is looser than the rule it implements.
 
-- **CB1.** A write that moves a buffer (`List.swap` on a shared List) is not noted as a write, so a live pointer
+- **CB1** (fixed in 0.8.1, #250: swap refreshes pointer references). A write that moves a buffer (`List.swap` on a shared List) is not noted as a write, so a live pointer
   reference into that buffer is not refreshed (C8.49 argued "a reference is its place", true for re-derived places and
   false for the pointers C8.54 introduced later).
-- **CB2.** A read-only place read earlier in a call (a receiver or an earlier argument) can be reallocated by a later
+- **CB2** (fixed in 0.8.1, #251: the earlier read is a snapshot). A read-only place read earlier in a call (a receiver or an earlier argument) can be reallocated by a later
   argument that is a call taking `inout` of the same variable, because calls are exempt from E0301 (`evaluated_first`)
   and the earlier read is a loaded value (a buffer pointer with no count).
 

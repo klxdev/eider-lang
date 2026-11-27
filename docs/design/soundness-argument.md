@@ -4,9 +4,10 @@ Status: **written argument, first version, not yet reviewed by anyone who did no
 It argues that a program the checker accepts cannot reach undefined behaviour through references, aliasing, closures,
 `inout` calls or copy-on-write, in the safe subset (no `unsafe`, no package granted `ffi`). It is written to be attacked:
 section 6 lists what a reviewer should try first, and section 5 records two places where the argument *failed* while it
-was being written. Those are real defects in the checker (candidate soundness bugs, to be handled under
-`soundness-policy.md`), so the claim of `memory-safety.md` does **not** hold at 0.8.0 for the accepted programs of
-section 5, whatever the rest of this file says.
+was being written. Those were real defects in the checker (soundness bugs, #250 and #251, handled under
+`soundness-policy.md`): the claim of `memory-safety.md` did **not** hold at 0.8.0 for the accepted programs of
+section 5. Both are fixed in 0.8.1; the argument below describes the rules as they were found, and each section 5 entry
+says what was changed.
 
 It depends on `language-semantics.md` for what the rules are, and on `formal-model.md` and `proofs/` for what is
 machine-checked. Rule IDs S1..S13 are those of `memory-safety.md`.
@@ -235,6 +236,8 @@ code without a trap). No compiler change was made; the minimal programs are give
 
 ### CB1: `List.swap` is not a write for the protection rule
 
+**Fixed in 0.8.1 (#250):** `swap` is noted as a write that refreshes the pointer references into its receiver (`W_SWAP` in `check.ei`) without invalidating them; run test `tests/safety/run/s9_swap_shared_list.ei`. What follows is the finding as made at 0.8.0.
+
 ```eider
 type P = { a: i64, s: String }
 
@@ -259,6 +262,8 @@ direction (not applied): note `swap` as a `W_INOUT` write of its receiver. Test 
 `tests/safety/fail/` expecting E0308.
 
 ### CB2: a later call argument that takes `inout` of a place read earlier in the same call
+
+**Fixed in 0.8.1 (#251):** a place argument, and a non-`inout` receiver, read before a later argument that is a call, operator, cast, `?` or value form is a snapshot (`snap_read`, the mechanism already used for value forms); run test `tests/safety/run/s9_earlier_read_later_inout.ei`. What follows is the finding as made at 0.8.0.
 
 ```eider
 fn grow(inout xs: List[String]) -> usize {

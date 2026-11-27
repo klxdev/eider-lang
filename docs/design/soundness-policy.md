@@ -47,6 +47,8 @@ Every soundness bug found since the policy exists, and the ones found before it 
 | S2 | The poller hand-over could be lost, stalling timers and descriptors (F2) | lightweight tasks | 0.7.9 | `tests/core/os_test.c` |
 | S2 | `task_wait` grew its descriptor table to `fd + 64` entries for any `i32` (a 34 GB `realloc`) (F3) | lightweight tasks | 0.7.9 | `tests/core/os_test.c` |
 | S3 | A thread-path deadline near `INT64_MAX` overflowed (F4); a forged atomic-cell handle freed a slot twice (F5); `argc + envc` overflowed a signed `int` in `ec_spawn_ex` and `ec_run_ex` | not determined | 0.7.9 | `tests/core/os_test.c` |
+| S0 | A pointer reference into a shared List was not set again when `List.swap` un-shared the List, so it read freed memory (#250, found by the written soundness argument) | not determined | 0.8.1 | `tests/safety/run/s9_swap_shared_list.ei` |
+| S0 | A place read earlier in a call (an argument or the receiver) was read through a pointer without a count, so a later argument that took `inout` of the same variable and grew it left it dangling (#251, found by the written soundness argument) | not determined | 0.8.1 | `tests/safety/run/s9_earlier_read_later_inout.ei` |
 | S2 | A `let` of a scalar aliased the variable, so a later write showed through a live reference: the rule was too weak (#183; whether it was exploitable was not established) | not determined | 0.7.7 | `tests/safety/fail/s9_*` |
 
 The table is kept by the person who fixes a soundness bug (point 3 of "What a fix must contain").
