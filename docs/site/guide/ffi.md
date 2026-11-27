@@ -1,9 +1,11 @@
 # Calling C, and calling Eider from C
 
 Eider compiles to C, so it can call C functions directly and be called from C and C++.
-Both directions are deliberately narrow: only integers, `bool` and strings cross, no
-pointers reach Eider code, and every call into C is marked so that unmanaged code is
-always visible, in the source and in the package graph.
+Both directions are deliberately narrow: integers, floats, `bool` and strings cross (and
+byte lists, to C, as a pointer and a length), no pointers reach Eider code, and every call
+into C is marked so that unmanaged code is always visible, in the source and in the package
+graph. [The unsafe contract](../reference/unsafe-contract.md) says what an `unsafe` block
+promises and what the compiler and the runtime check around it.
 
 ## Calling C: `extern "c"`
 
@@ -36,8 +38,10 @@ Three things make a call to C:
    integer type (`i32` is `int32_t`, `u64` is `uint64_t`, `usize` is `size_t`, ...),
    `f32` (`float`), `f64` (`double`), `bool`, or `str` (a `const char *` to NUL-terminated text);
    the result may also be `()`. Records of floats cross by value as C structs do (SSE registers
-   on x86-64, FP registers for up to four floats or doubles on AArch64).
-   Anything else (a `String`, a List, a record, an `inout` parameter) is E0803.
+   on x86-64, FP registers for up to four floats or doubles on AArch64). A parameter may
+   also be a `List[u8]` (plain or `inout`): C gets a pointer to the bytes and the length, as two
+   parameters (see [Limits](#limits)).
+   Anything else (a `String`, another List, a record, an `inout` scalar) is E0803.
 2. **`uses ffi`** on the function that makes the call (E0201 without it).
 3. **An `unsafe` block** (or an `unsafe fn`) around the call (E0802 without it):
 
@@ -93,16 +97,32 @@ path = "../zlib_binding"
 uses = ["ffi"]
 ```
 
-That is how the toolchain itself is built: `core/sys.ei` and `core/os.ei` are the only Eider
-files in the repository with `extern` declarations, and they bind only the small C core
-(`core/eider_core.c`, one OS call per function). Everything above, std included, is
-checked Eider.
+That is how the toolchain itself is built: the files of `core/` (`sys.ei`, `os.ei`, `libm.ei`,
+`crypto.ei`, `prof.ei`) are the only Eider files in the repository with `extern`
+declarations, and they bind only the small C core (`core/eider_core.c`, one OS call per
+function), libm and the crypto provider. Everything above, std included, is checked Eider.
+
+### Declaring what a package binds: the `[ffi]` table
+
+A package that binds C lists the symbols and libraries in its `eider.toml`:
+
+```toml
+[ffi]
+symbols = ["deflate", "deflateInit_", "deflateEnd"]
+libs = ["z"]
+```
+
+`symbols` are the C symbols its `extern "c"` functions may bind: an extern that names another is E0814, so
+the C surface of a package changes only where a reviewer sees it. `libs` are linked as `-l<name>` whenever the
+package is part of a build, so a user of the package does not repeat them on the command line. Without the
+table the package builds as before and `eiderc lint` suggests it (`undeclared_ffi`). See [the unsafe
+contract](../reference/unsafe-contract.md#the-ffi-table).
 
 ### Linking a C library
 
-C functions outside the C library need their library linked: `-l <name>` (repeatable)
-passes `-l<name>` to the C compiler for `build`, `run`, `test` and `build --lib`. Extra
-flags (include or library directories) go in `EIDER_CFLAGS`:
+C functions outside the C library need their library linked: a package's `[ffi] libs` (above), or
+`-l <name>` (repeatable), which passes `-l<name>` to the C compiler for `build`, `run`, `test` and
+`build --lib`. Extra flags (include or library directories) go in `EIDER_CFLAGS`:
 
 ```sh
 EIDER_CFLAGS="-L/opt/foo/lib" scripts/ei run app.ei -l foo
@@ -110,11 +130,14 @@ EIDER_CFLAGS="-L/opt/foo/lib" scripts/ei run app.ei -l foo
 
 ### Limits
 
-- No pointers, buffers, structs or callbacks cross into C from Eider. A C API that needs
-  them is wrapped in a small C function first, or bound by passing data a byte at a time
-  as `core/sys.ei` does.
+- Pointers, structs and callbacks do not cross into C from Eider. The one buffer that does is a
+  `List[u8]` parameter, plain or `inout`, which C receives as a pointer and a length (`const uint8_t *p,
+  uint64_t n`; `uint8_t *p, uint64_t n` for `inout`); an `inout` list is made the caller's own first, and a
+  linear overrun of up to 64 bytes past its end is caught when the call returns. A C API that needs a
+  struct or a callback is wrapped in a small C function first.
 - An extern can't be used as a function value (it would escape `unsafe`).
-- Extern functions are global names, not namespaced by module.
+- Extern functions are global names, not namespaced by module: two declarations of one
+  symbol in a program are E0107, even in different modules.
 - Extern declarations use an ELF assembler label for the symbol; Mach-O (macOS) would need
   a prefix and isn't supported yet.
 

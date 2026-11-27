@@ -37,8 +37,21 @@ The parameter and result types must be *C-safe* (E0803 otherwise):
   spare bytes; those are the C code's bugs (docs/design/memory-safety.md, S12).
 
 The program is linked with the C library; other libraries are added with `-l <lib>` on
-`eiderc build`, `run` and `test` (repeatable). A declared function that nothing defines is a
+`eiderc build`, `run` and `test` (repeatable), or by the `libs` of a package's `[ffi]` table (below). A declared function that nothing defines is a
 link error, reported by the C toolchain.
+
+### The `[ffi]` table
+
+```toml
+[ffi]
+symbols = ["deflate", "deflateEnd"]   # C symbols the package's externs may bind
+libs = ["z"]                          # linked as -lz whenever the package is in a build
+```
+
+A package whose `eider.toml` has this table may bind only the listed symbols: another extern is E0814 at the
+declaration. `libs` are added to the link line like `-l`. A package with externs and no table builds as before and
+gets the `undeclared_ffi` lint (`eiderc lint`, group `caps`, warn); `core` and `std` are not held to the table.
+What an `unsafe` call promises, and what is checked around it: [the unsafe contract](unsafe-contract.md).
 
 ## Calling C: `uses ffi` and `unsafe`
 
@@ -116,6 +129,12 @@ needs only their real capabilities (`fs`, `io`, ...). A package with unmanaged c
 `extern`, an `unsafe fn` or an `unsafe` block) must instead be granted `ffi` by the packages
 that depend on it, in their `eider.toml` (E0204). See
 [Capabilities](capabilities.md#ffi-stays-inside-its-package).
+
+### Owning a C resource
+
+A handle a C library gives out is released once, on every way out of its scope, by a record with its own `Drop`
+(`std/fd`'s `fd.Owned` for descriptors; [the unsafe contract](unsafe-contract.md#owning-a-c-resource)). A record with its
+own `Drop` is not C-safe (E0803) and has no `Default` (E0601).
 
 > **Note:** An extern function or an `unsafe fn` can't be used as a function value yet
 > (`let f: fn(i32) -> i32 = abs` is reported as not supported): checking only declared

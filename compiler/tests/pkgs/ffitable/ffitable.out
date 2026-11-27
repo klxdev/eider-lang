@@ -1,0 +1,9 @@
+--- stderr
+error[E0814]: extern function `labs` binds a C symbol that package `ffitable` does not declare in the `[ffi]` table of its eider.toml
+  --> compiler/tests/pkgs/ffitable/ffitable.ei:4:15
+  |
+4 | extern "c" fn labs(n: i64) -> i64
+  |               ^
+  help: add it: `symbols = [..., "labs"]` under `[ffi]` in <root>/compiler/tests/pkgs/ffitable/eider.toml (the table lists every C symbol the package's externs may bind)
+error: 1 error
+--- exit 1

@@ -166,6 +166,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0811_toolchain_series.ei    E0811 at 3:1
   ok   e0812_ambiguous_package.ei   E0812 at 2:1
   ok   e0813_alias_clash.ei         E0813 at 4:1
+  ok   e0814_extern_outside_ffi_table.ei E0814 at 3:15
   ok   e0820_unknown_attribute.ei   E0820 at 4:3 (fix compiles)
   ok   e0821_allow_unknown_lint.ei  E0821 at 3:9
   ok   e0821_unknown_attribute_key.ei E0821 at 3:8 (fix compiles)
@@ -187,6 +188,7 @@ compile-pass tests (tests/checks/pass)
   ok   pass_comptime_str.ei
   ok   pass_dotted_imports.ei
   ok   pass_dyn_trait.ei
+  ok   pass_ffi_declared.ei
   ok   pass_import_and_ffi.ei
   ok   pass_inout_and_var.ei
   ok   pass_let_else.ei
@@ -204,5 +206,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-202 passed, 0 failed; error-code coverage 76/76
+204 passed, 0 failed; error-code coverage 77/77
 --- exit 0

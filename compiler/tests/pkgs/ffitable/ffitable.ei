@@ -1,0 +1,8 @@
+// pkgtest: check
+// the [ffi] table lists `abs` but not `labs`: E0814 at `labs`
+extern "c" fn abs(n: i32) -> i32
+extern "c" fn labs(n: i64) -> i64
+
+fn main() uses io, ffi {
+    print(unsafe { abs(-3) })
+}

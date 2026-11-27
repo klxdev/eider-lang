@@ -807,6 +807,25 @@ manifest "$T/bad" bad 0.1.0 'verison = "1.0.0"
 '
 check "unknown key" "eider-pkg: <T>/bad/eider.toml:4:1: unknown key \`package.verison\`
 exit 1" "$(pkg bad fetch)"
+manifest "$T/bad" bad 0.1.0 '
+[ffi]
+symbols = ["ok", "1bad"]
+'
+check "[ffi] symbols are C identifiers" "eider-pkg: <T>/bad/eider.toml:6:1: \`1bad\` is not a C identifier (\`symbols\` lists the C symbols the package's externs may bind)
+exit 1" "$(pkg bad fetch)"
+manifest "$T/bad" bad 0.1.0 '
+[ffi]
+libs = "m"
+'
+check "[ffi] libs is an array" "eider-pkg: <T>/bad/eider.toml:6:1: \`ffi.libs\` must be an array of strings
+exit 1" "$(pkg bad fetch)"
+manifest "$T/bad" bad 0.1.0 '
+[ffi]
+libs = ["m", "z"]
+symbols = ["sqrt", "crc32"]
+'
+check "[ffi] with libs and symbols is accepted" "locked 0 package(s)
+exit 0" "$(pkg bad fetch)"
 manifest "$T/bad" std 0.1.0
 check "std is the toolchain's" "eider-pkg: <T>/bad/eider.toml:2:1: \`core\` and \`std\` are the toolchain's packages; pick another name
 exit 1" "$(pkg bad fetch)"

@@ -101,6 +101,7 @@ meant, or more than it needs. A lint has a name, a group and a default level.
 | Lint | Group | Default | Finds |
 |---|---|---|---|
 | `unused_uses` | `caps` | warn | a capability in a function's `uses` that its body never needs (a closure counts for the function that makes it; methods of trait impls are not checked, since the trait fixes their signatures). The fix rewrites the `uses` clause without it: least privilege, in the editor |
+| `undeclared_ffi` | `caps` | warn | an `extern "c"` function in a package whose `eider.toml` has no `[ffi]` table: add one listing the C symbols the package binds (the compiler then rejects any other, E0814). `core` and `std` are not held to it |
 | `unused_result` | `correctness` | warn | a `Result` computed in a statement and dropped; write `let _ = f()` to drop it on purpose |
 | `needless_copy` | `perf` | warn | `.copy()` of a value that is already fresh (a call's result or a literal) |
 

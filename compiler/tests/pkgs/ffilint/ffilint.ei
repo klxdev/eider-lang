@@ -1,0 +1,7 @@
+// pkgtest: lint
+// an extern in a package with no [ffi] table: the lint says to add one (the build is unchanged)
+extern "c" fn abs(n: i32) -> i32
+
+fn main() uses io, ffi {
+    print(unsafe { abs(-3) })
+}

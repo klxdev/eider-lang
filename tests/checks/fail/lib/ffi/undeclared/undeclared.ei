@@ -1,0 +1,6 @@
+// helper package for e0814_extern_outside_ffi_table.ei
+extern "c" fn labs(x: i64) -> i64
+extern "c" fn abs(x: i32) -> i32
+
+pub fn magnitude(x: i64) -> i64 uses ffi { unsafe { labs(x) } }
+pub fn magnitude32(x: i32) -> i32 uses ffi { unsafe { abs(x) } }

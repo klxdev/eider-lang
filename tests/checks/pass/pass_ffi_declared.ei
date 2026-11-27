@@ -1,0 +1,6 @@
+// a package whose [ffi] table lists its externs
+import lib.ffi.declared.declared
+
+fn main() uses io {
+    print(declared.magnitude(-5))
+}

@@ -2150,6 +2150,38 @@ fn main() uses io, fs { out.outln(fs.join("a".bytes(), "b".bytes())) }
 a/b
 ```
 
+## E0814
+
+**A C symbol the package does not declare**: a package whose `eider.toml` has an `[ffi]` table declares an
+`extern "c"` function that binds a symbol the table's `symbols` does not list. Reported at the declaration,
+in the package's own file. A package with externs and no `[ffi]` table is not an error (the `undeclared_ffi`
+lint says to add one); the toolchain's `core` and `std` are not held to it. The table is how a package states
+the unmanaged code it contains, so a new extern cannot appear in a change that only touches `.ei` files
+([the unsafe contract](unsafe-contract.md#the-ffi-table)). See
+[`tests/checks/fail/e0814_extern_outside_ffi_table.ei`](../../../tests/checks/fail/e0814_extern_outside_ffi_table.ei),
+which imports [`tests/checks/fail/lib/ffi/undeclared/`](../../../tests/checks/fail/lib/ffi/undeclared/), a package
+that lists `labs` and declares `abs` too.
+
+```toml
+[package]
+name = "undeclared"
+version = "0.1.0"
+
+[ffi]
+symbols = ["labs"]
+```
+
+```text
+error[E0814]: extern function `abs` binds a C symbol that package `undeclared` does not declare in the `[ffi]` table of its eider.toml
+  --> lib/ffi/undeclared/undeclared.ei:3:15
+  |
+3 | extern "c" fn abs(x: i32) -> i32
+  |               ^
+  help: add it: `symbols = [..., "abs"]` under `[ffi]` in <dir>/lib/ffi/undeclared/eider.toml (the table lists every C symbol the package's externs may bind)
+```
+
+Fix: add the symbol to `symbols` (after checking that the package should bind it), or remove the extern.
+
 ## E0820
 
 **An unknown attribute**: `@[name]` where no attribute `name` is declared in the module, by

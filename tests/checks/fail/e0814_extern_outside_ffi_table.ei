@@ -1,0 +1,5 @@
+// expect: E0814 3:15
+// the package says in its [ffi] table which C symbols its externs may bind; `abs` is not listed
+import lib.ffi.undeclared.undeclared
+
+fn main() {}

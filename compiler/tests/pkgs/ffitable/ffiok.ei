@@ -1,0 +1,7 @@
+// pkgtest: lint
+// with the table, the lint stays quiet
+extern "c" fn abs(n: i32) -> i32
+
+fn main() uses io, ffi {
+    print(unsafe { abs(-3) })
+}
