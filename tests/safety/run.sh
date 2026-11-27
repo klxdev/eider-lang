@@ -35,6 +35,9 @@ else
   echo "skip safety: the thread crossing points under ThreadSanitizer: ${CC:-cc} cannot run a TSan program that uses longjmp"
 fi
 
+# the list of thread crossing points is complete (#189): every builtin classified, every crossing one owns its values
+sh tests/safety/crossing.sh || fail=1
+
 # a C overrun of an inout List[u8] is caught (workstream F)
 sh tests/safety/ffi/run.sh "$E" || fail=1
 
