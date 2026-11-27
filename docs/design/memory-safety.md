@@ -2,7 +2,16 @@
 
 Status: **specification, first version** (#246). Nothing here is a proof. It says what Eider claims, which rule
 enforces each part, what is checked today, and what is not yet. `memory-model.md` explains the design; this file is
-what a reviewer or an auditor checks it against.
+what a reviewer or an auditor checks it against. The neighbouring documents: `language-semantics.md` (what the rules
+mean, precisely: ownership, references, `inout`, closures, drops, #187), `soundness-argument.md` (the written argument
+that the reference and aliasing rules are sufficient, with what a reviewer should attack first, #188),
+`formal-model.md` (the Lean proofs), `c-core-audit.md` (the C core) and `soundness-policy.md` (how a violation is
+handled).
+
+**Open soundness bugs.** Writing `soundness-argument.md` found two programs the checker accepts that use memory after
+it was freed (CB1: `List.swap` is not noted as a write, so a pointer reference into a shared List is not refreshed;
+CB2: an earlier read of a place in a call is not protected from a later argument that takes `inout` of it). Until they
+are fixed the claim below does not hold for those programs; the reproductions are in `soundness-argument.md` section 5.
 
 ## The claim
 
@@ -72,7 +81,13 @@ lists, strings, maps, records, closures (snapshot captures, nesting, function va
 difference); an overrun by C of an `inout List[u8]` is caught (S12); the process code of the C core was audited
 (`c-core-audit.md`, two bugs fixed).
 
-**Not yet** (open parts of #246): a proof that the compiler's list of thread crossing points is complete (today: handle counts
+Written down now (#187, #188): the prose specification of ownership, references, `inout`, closures and drops
+(`language-semantics.md`) and the argument that the reference and aliasing rules are sufficient
+(`soundness-argument.md`: five invariants, the three questions the issue named settled, and two defects found). The
+argument has **not** been reviewed by anyone who did not write the rules (#195), and the models in `proofs/` do not
+cover pointer references, evaluation order inside a call, or closures.
+
+**Not yet** (open parts of #246): the two defects above fixed and their programs in the corpus; a proof that the compiler's list of thread crossing points is complete (today: handle counts
 (`Task`, `Mutex`, `Chan`) are atomic; buffer counts are not, every crossing point applies a generated `own_` glue that makes the
 value deeply unique, and `proofs/Eider/Stage5.lean` proves that this is sound *if the list is complete*; the crossing points are
 tested under TSan, but a point nobody thought of would not be); a proof that `eiderc`'s checker and runtime implement the
