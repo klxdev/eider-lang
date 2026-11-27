@@ -1,0 +1,5 @@
+// expect: E0803 4:21
+// an owning handle (a record with its own Drop) cannot be handed to C: C could keep or close the descriptor behind its owner
+import std.fd
+extern "c" fn takes(h: fd.Owned) -> i32
+fn main() uses io, ffi { }

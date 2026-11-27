@@ -37,6 +37,7 @@
   - [Capabilities](reference/capabilities.md)
   - [Concurrency](reference/concurrency.md)
   - [C interop (FFI)](reference/ffi.md)
+  - [The unsafe contract](reference/unsafe-contract.md)
   - [Compile-time evaluation](reference/comptime.md)
   - [Attributes](reference/attributes.md)
   - [Comptime reflection](reference/reflection.md)

@@ -79,8 +79,10 @@ pub type Module = {
 /// dependencies with the capabilities each is granted (`grants`, parallel to `deps`); `err`
 /// says why that file can't be used (then the package has no name and its files are
 /// identified as files in no package). `eider` is the toolchain MAJOR.MINOR it needs (""
-/// when it doesn't say), `vchecked` whether that was checked yet (E0811, `series_diag`).
-pub type Pkg = { dir: List[u8], name: List[u8], entry: List[u8], deps: List[List[u8]], err: List[u8], grants: List[List[List[u8]]], eider: List[u8], vchecked: bool, lints: List[List[u8]], lint_levels: List[List[u8]] }
+/// when it doesn't say), `vchecked` whether that was checked yet (E0811, `series_diag`). `ffi` is whether
+/// eider.toml has an `[ffi]` table: the C symbols (`ffi_syms`) its externs may bind and the C libraries
+/// (`ffi_libs`) it links (E0814, `ffi_diags`).
+pub type Pkg = { dir: List[u8], name: List[u8], entry: List[u8], deps: List[List[u8]], err: List[u8], grants: List[List[List[u8]]], eider: List[u8], vchecked: bool, lints: List[List[u8]], lint_levels: List[List[u8]], ffi: bool, ffi_syms: List[List[u8]], ffi_libs: List[List[u8]] }
 
 /// eider.lock in `dir` (`missing`: there is none; `err`: it doesn't parse).
 pub type Lock = { dir: List[u8], missing: bool, err: List[u8], pkgs: List[lock.Locked] }
@@ -404,6 +406,7 @@ pub fn load_from(file: List[u8], src: List[u8], q: parse.P, fp: Files) -> Loaded
     for i in 0..p.mods.len() { compute_own(inout p, i as u32) }
     for i in 0..p.mods.len() { p.shown.push(shown_path(p, i as u32)) }
     for d in grant_diags(p) { diags.push(d) }
+    for d in ffi_diags(p) { diags.push(d) }
     Loaded(p, diags, fatal)
 }
 
@@ -981,7 +984,7 @@ fn dir_lookup(p: Program, dir: List[u8]) -> u32 {
 /// Read the eider.toml `mf` of the package in `dir`.
 fn add_pkg(inout p: Program, dir: List[u8], mf: List[u8]) -> u32 uses fs {
     let none: List[u8] = List.new()
-    let mut pk = Pkg(dir, none, none, List.new(), none, List.new(), none, false, List.new(), List.new())
+    let mut pk = Pkg(dir, none, none, List.new(), none, List.new(), none, false, List.new(), List.new(), false, List.new(), List.new())
     match fs.read(mf) {
         Ok(t) => {
             match lock.manifest(t) {
@@ -993,6 +996,9 @@ fn add_pkg(inout p: Program, dir: List[u8], mf: List[u8]) -> u32 uses fs {
                     pk.eider = x.eider
                     pk.lints = x.lints
                     pk.lint_levels = x.lint_levels
+                    pk.ffi = x.ffi
+                    pk.ffi_syms = x.ffi_syms
+                    pk.ffi_libs = x.ffi_libs
                 }
                 Err(e) => { pk.err = cannot(mf, e) }
             }
@@ -1705,4 +1711,66 @@ fn kind_text(k: u32) -> List[u8] {
     if k == USE_EXTERN { return sys.lit("extern") }
     if k == USE_UNSAFE { return sys.lit("unsafe") }
     sys.lit("uses")
+}
+
+// ---- the C symbols a package may bind (docs/site/reference/unsafe-contract.md, "The [ffi] table")
+//
+// A package whose eider.toml has an `[ffi]` table says which C symbols its `extern "c"` functions may bind
+// (`symbols = [...]`) and which libraries it links (`libs = [...]`, added to the link line). An extern naming a symbol
+// outside the list is E0814 at the declaration. A package with externs and no table is not an error (existing packages
+// keep building): the `undeclared_ffi` lint says to add one. core and std, the toolchain's, are not held to it.
+
+/// An `extern "c"` function of a package: its symbol, and where.
+pub type ExternDecl = { m: u32, node: u32, sym: List[u8], line: u32, col: u32 }
+
+/// The top-level `extern "c"` functions of module m.
+pub fn externs_of(p: Program, m: u32) -> List[ExternDecl] {
+    let a = p.mods[m as usize].ast
+    let mut out: List[ExternDecl] = List.new()
+    for k in 0..a.items_len {
+        let id = ast.at(a, a.items_start, k)
+        let n = a.nodes[id as usize]
+        if n.kind == ast.IFn && ast.has(n.b, ast.FN_EXTERN) {
+            out.push(ExternDecl(m, id, intern.name(p.names, n.a), n.line, n.col))
+        }
+    }
+    out
+}
+
+/// E0814 for every extern of a package with an `[ffi]` table that binds a symbol the table doesn't list.
+pub fn ffi_diags(p: Program) -> List[diag.Diag] uses fs {
+    let mut out: List[diag.Diag] = List.new()
+    for mi in 0..p.mods.len() {
+        let m = mi as u32
+        if m == p.prelude { continue }
+        let pk = p.mods[mi].pkg
+        if pk == NOPKG || toolchain_pkg(p, pk) { continue }
+        let pkg = p.pkgs[pk as usize]
+        if !pkg.ffi || pkg.err.len() > 0 { continue }
+        for x in externs_of(p, m) {
+            if contains(pkg.ffi_syms, x.sym) { continue }
+            let mut msg = quoted("extern function `", x.sym, "` binds a C symbol that package `")
+            bytes.append(inout msg, pkg.name)
+            bytes.append(inout msg, sys.lit("` does not declare in the `[ffi]` table of its eider.toml"))
+            let mut h = quoted("add it: `symbols = [..., \"", x.sym, "\"]` under `[ffi]` in ")
+            bytes.append(inout h, pkg.dir)
+            bytes.append(inout h, sys.lit("/eider.toml (the table lists every C symbol the package's externs may bind)"))
+            let mut dg = diag.new("E0814", x.line, x.col, msg)
+            dg.help = h
+            out.push(in_file(dg, p.mods[mi].path))
+        }
+    }
+    out
+}
+
+/// The C libraries the loaded packages declare in `[ffi] libs`, in package order, each once: they are linked as `-l`.
+pub fn ffi_libs(p: Program) -> List[List[u8]] {
+    let mut out: List[List[u8]] = List.new()
+    for pkg in p.pkgs {
+        if pkg.err.len() > 0 { continue }
+        for l in pkg.ffi_libs {
+            if !contains(out, l) { out.push(l) }
+        }
+    }
+    out
 }

@@ -1,0 +1,7 @@
+[package]
+name = "ffitable"
+version = "0.1.0"
+
+[ffi]
+symbols = ["abs"]
+libs = ["m"]

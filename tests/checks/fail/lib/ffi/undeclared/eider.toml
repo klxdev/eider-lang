@@ -1,0 +1,7 @@
+[package]
+name = "undeclared"
+version = "0.1.0"
+
+# helper for e0814_extern_outside_ffi_table.ei: `abs` is not in the list
+[ffi]
+symbols = ["labs"]

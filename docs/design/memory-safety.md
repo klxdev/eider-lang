@@ -27,7 +27,7 @@ bug*, whatever its cause, and is handled by `soundness-policy.md`.
 
 ### Outside the claim
 
-- Code inside `unsafe` blocks or in a package granted `ffi`, and the C it calls.
+- Code inside `unsafe` blocks or in a package granted `ffi`, and the C it calls (what such code promises: [the unsafe contract](../site/reference/unsafe-contract.md)).
 - Memory leaks, stack and heap exhaustion (a defined crash: "Stack overflow" in `core/RUNTIME.md`), deadlock,
   starvation, logic errors, timing and other side channels.
 - A trap that is *contained* (`Task.catch`, a pool job): the frames it abandons are not dropped (a leak, and a lock
@@ -53,7 +53,7 @@ Each rule has an ID, the mechanism that enforces it, and its tests (files in `te
 | S9 | The **protection rule**: while a read-only reference is used later, no write may change what it names | E0308 | 35 |
 | S10 | A closure captures a snapshot; one that runs before its call returns captures by reference; a closure that would capture a reference and outlive it is rejected | E0308 (closure capture), the checker | `e0308_closure_captures_reference.ei` and others |
 | S11 | Threads share mutable state only through `Mutex[T]` and `Chan[T]`; a value sent to a thread is moved or made unique first, so no reference count is shared by two threads; a `Ref` cannot cross (E0411) | the checker (E0411) + the runtime (uniqueness before crossing, `core/RUNTIME.md` "Threads") | 6 (E0411); `tests/safety/fail/s11_*`; `tests/safety/run/s11_crossing_points.ei` (every crossing point, under TSan where it works: 6 runs clean in the Fedora 44 container); `tests/run/threads.ei` |
-| S12 | C is called only from a package granted `ffi`, inside `unsafe`, with C-safe types; a `List[u8]` goes to C as pointer and length | E0201, E0204, E0802, E0803 | 36 + 4 + 9 + 18 |
+| S12 | C is called only from a package granted `ffi`, inside `unsafe`, with C-safe types; a `List[u8]` goes to C as pointer and length; a package with an `[ffi]` table binds only the symbols it lists (the contract: `docs/site/reference/unsafe-contract.md`) | E0201, E0204, E0802, E0803, E0814 | 36 + 4 + 9 + 18 + 1 (E0814), `tests/safety/fail/s12_*` |
 | S13 | A trap, a stack overflow and an out-of-memory failure end the process or the contained task in a defined way; none is undefined behaviour | `ei_trap`, the guard page, `"probe-stack"="inline-asm"` ("Stack overflow") | `compiler/tests/run/stack_overflow*.ei`; #196 |
 
 ## The trusted base

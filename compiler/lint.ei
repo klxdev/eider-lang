@@ -27,6 +27,7 @@ pub type Def = { name: str, group: str, level: u32, doc: str }
 pub fn defs() -> List[Def] {
     let mut out: List[Def] = List.new()
     out.push(Def("unused_uses", "caps", WARN, "a capability in a function's `uses` that its body never needs"))
+    out.push(Def("undeclared_ffi", "caps", WARN, "an `extern \"c\"` function in a package whose eider.toml has no `[ffi]` table"))
     out.push(Def("unused_result", "correctness", WARN, "a `Result` computed in a statement and dropped"))
     out.push(Def("needless_copy", "perf", WARN, "`.copy()` of a value that is already a fresh copy"))
     out
@@ -324,6 +325,29 @@ fn unused_uses(p: resolve.Program, col: Collected) -> List[Hit] {
     out
 }
 
+/// The externs of packages that have no `[ffi]` table (the table makes them an error when they bind a symbol it doesn't
+/// list, resolve.ei `ffi_diags`; without it they build as before, and this says to add one).
+fn undeclared_ffi(p: resolve.Program) -> List[Hit] {
+    let mut out: List[Hit] = List.new()
+    for mi in 0..p.mods.len() {
+        let m = mi as u32
+        if m == p.prelude { continue }
+        let pk = p.mods[mi].pkg
+        if pk == resolve.NOPKG || resolve.toolchain_pkg(p, pk) { continue }
+        let pkg = p.pkgs[pk as usize]
+        if pkg.ffi || pkg.err.len() > 0 { continue }
+        for x in resolve.externs_of(p, m) {
+            let mut msg = sys.lit("extern function `")
+            bytes.append(inout msg, x.sym)
+            bytes.append(inout msg, sys.lit("` is not declared in an `[ffi]` table of eider.toml"))
+            let mut d = diag.new("undeclared_ffi", x.line, x.col, msg)
+            d.help = sys.lit("add `[ffi]` with `symbols = [...]` listing the C symbols this package binds (and `libs = [...]` for the libraries it links); the compiler then rejects any other symbol (E0814). Silence this with `@[allow(undeclared_ffi)]`")
+            out.push(Hit("undeclared_ffi", m, x.node, d))
+        }
+    }
+    out
+}
+
 fn contained(xs: List[str], w: List[u8]) -> bool {
     for x in xs {
         if bytes.eq(sys.lit(x), w) { return true }
@@ -346,6 +370,7 @@ pub fn findings(p: resolve.Program, col: Collected, pkg: u32, cli: List[Setting]
     for s in cli { settings.push(s) }
     let mut all: List[Hit] = col.hits.copy()
     for h in unused_uses(p, col) { all.push(h) }
+    for h in undeclared_ffi(p) { all.push(h) }
     // module order of the program, then position
     let mut ordered: List[Hit] = List.new()
     for h in all {

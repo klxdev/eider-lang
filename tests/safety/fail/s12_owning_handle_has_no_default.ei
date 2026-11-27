@@ -1,0 +1,7 @@
+// expect: E0601 6:22
+// a resource is not made from nothing: an owning handle has no Default
+import std.fd
+
+fn main() uses io {
+    let h = fd.Owned.default()
+}

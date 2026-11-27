@@ -61,23 +61,17 @@ pub fn lstat(path: List[u8]) -> Result[fd.Stat, String] uses fs { fd.stat_path(p
 /// or `max` is an error.
 pub fn read_range(path: List[u8], offset: i64, max: i64) -> Result[List[u8], String] uses io, fs {
     if offset < 0 || max < 0 { return Err(fail("cannot read", path, -22)) }
-    let f = fd.open(path, fd.READ, 0)?
+    let f = fd.open_owned(path, fd.READ, 0)?
     let mut out: List[u8] = List.new()
     let mut at = offset
     while (out.len() as i64) < max {
         let want = max - (out.len() as i64)
-        let chunk = match fd.read_at(f, want, at) {
-            Ok(c) => c
-            Err(e) => {
-                os.fd_release(f)
-                return Err(e)
-            }
-        }
+        // `f` closes on every way out (an error here, or the end)
+        let chunk = fd.read_at(f.raw(), want, at)?
         if chunk.len() == 0 { break }
         at += chunk.len() as i64
         bytes.append(inout out, chunk)
     }
-    os.fd_release(f)
     Ok(out)
 }
 

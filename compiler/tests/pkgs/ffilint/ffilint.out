@@ -1,0 +1,9 @@
+--- stderr
+warning[undeclared_ffi]: extern function `abs` is not declared in an `[ffi]` table of eider.toml
+  --> compiler/tests/pkgs/ffilint/ffilint.ei:3:15
+  |
+3 | extern "c" fn abs(n: i32) -> i32
+  |               ^
+  help: add `[ffi]` with `symbols = [...]` listing the C symbols this package binds (and `libs = [...]` for the libraries it links); the compiler then rejects any other symbol (E0814). Silence this with `@[allow(undeclared_ffi)]`
+0 denied, 1 warnings
+--- exit 0

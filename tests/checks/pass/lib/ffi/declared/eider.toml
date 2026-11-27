@@ -1,0 +1,7 @@
+[package]
+name = "declared"
+version = "0.1.0"
+
+[ffi]
+symbols = ["labs", "abs"]
+libs = ["m"]

@@ -160,9 +160,15 @@ net = ["json"]
 
 [lints]                     # optional: lint levels for `eiderc lint` ("allow", "warn" or "deny")
 unused_uses = "deny"
+
+[ffi]                       # optional: the unmanaged code the package contains (E0814)
+symbols = ["deflate"]       # the C symbols its `extern "c"` functions may bind
+libs = ["z"]                # the C libraries it links (-lz)
 ```
 
-Unknown keys are errors (a typo like `verison` is caught). A dependency needs exactly one of
+Unknown keys are errors (a typo like `verison` is caught). `[ffi]` takes `symbols` (C identifiers) and `libs`
+(library names), both arrays of strings; the compiler holds the package's externs to `symbols` (E0814) and links
+`libs` whenever the package is in a build ([the unsafe contract](../reference/unsafe-contract.md#the-ffi-table)). A dependency needs exactly one of
 `path`, `git` and `toolchain = true`; a git dependency exactly one of `version` and `rev`; a
 path or toolchain dependency neither.
 

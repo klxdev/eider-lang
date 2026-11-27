@@ -15,7 +15,10 @@ import std.bytes
 /// each, the capabilities it is granted (`uses = [...]`; none when absent;
 /// docs/compiler.md, "C8.5: capabilities per package"), and the toolchain MAJOR.MINOR it
 /// needs (`eider = "0.1"` under [package]; "" when absent; resolve.ei checks it, E0811).
-pub type Manifest = { name: List[u8], entry: List[u8], deps: List[List[u8]], grants: List[List[List[u8]]], eider: List[u8], lints: List[List[u8]], lint_levels: List[List[u8]] }
+///
+/// `[ffi]` (docs/site/reference/unsafe-contract.md): `ffi` says the table is there, `ffi_syms` the C symbols the
+/// package's `extern "c"` functions may bind (`symbols = [...]`), `ffi_libs` the C libraries it links (`libs = [...]`).
+pub type Manifest = { name: List[u8], entry: List[u8], deps: List[List[u8]], grants: List[List[List[u8]]], eider: List[u8], lints: List[List[u8]], lint_levels: List[List[u8]], ffi: bool, ffi_syms: List[List[u8]], ffi_libs: List[List[u8]] }
 
 /// One `[[package]]` of eider.lock: `path` is the directory of a `path+<dir>` source
 /// (relative to the lock's directory unless absolute) or of a `toolchain+<dir>` one (`tool`:
@@ -53,7 +56,8 @@ pub fn manifest(src: List[u8]) -> Result[Manifest, List[u8]] {
     let lints = children(doc, sys.lit("lints"))
     let mut levels: List[List[u8]] = List.new()
     for l in lints { levels.push(text_at(doc, bytes.concat(sys.lit("lints."), l))) }
-    Ok(Manifest(name, entry, deps, grants, text_at(doc, sys.lit("package.eider")), lints, levels))
+    let has_ffi = children(doc, sys.lit("ffi")).len() > 0
+    Ok(Manifest(name, entry, deps, grants, text_at(doc, sys.lit("package.eider")), lints, levels, has_ffi, items_at(doc, sys.lit("ffi.symbols")), items_at(doc, sys.lit("ffi.libs"))))
 }
 
 /// eider.lock text: its packages in file order.
