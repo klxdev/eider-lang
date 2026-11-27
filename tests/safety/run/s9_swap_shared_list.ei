@@ -1,0 +1,17 @@
+// S9: List.swap un-shares a shared List, which moves the buffer a read-only reference into it points into. The
+// reference must follow (it names the element now at that index), not keep pointing into the other holder's buffer,
+// which is freed when that holder goes. Found by the written soundness argument (CB1, docs/design/soundness-argument.md).
+type P = { a: i64, s: String }
+
+fn main() uses io {
+    let mut xs: List[P] = List.new()
+    xs.push(P(1, String.from("zero")))
+    xs.push(P(2, String.from("one")))
+    let mut ys = xs.copy()
+    let o = xs[0]
+    xs.swap(0, 1)
+    ys = List.new()
+    print(o.a)
+    print(o.s)
+    print(ys.len())
+}

@@ -1122,6 +1122,8 @@ const N_WRITE: u32 = 2
 const W_ASSIGN: u32 = 0
 const W_RESIZE: u32 = 1
 const W_INOUT: u32 = 2
+// List.swap: it frees nothing, so a reference stays valid, but un-sharing the List moves its buffer: the pointer is set again
+const W_SWAP: u32 = 3
 
 /// A reference: the place it names, its binding (key, line, col, module m), whether it is
 /// a mutable alias, and the fix that makes it own a copy instead (`.copy()` after its
@@ -1359,8 +1361,13 @@ fn place_root(c: C, p: u32) -> u32 {
 fn note_writes(inout c: C, kind: u32, a: u32, b: u32, x: u32) {
     if !refs_in_scope(c) { return }
     // swap moves elements without freeing or resizing anything: a reference is its place, so it
-    // reads the element now there (docs/compiler.md "C8.49")
-    if kind == ir.S_BUILTIN && a == ir.B_LIST_SWAP { return }
+    // reads the element now there (docs/compiler.md "C8.49"); but it un-shares a shared List, which moves
+    // the buffer a reference points into, so the references are refreshed (W_SWAP)
+    if kind == ir.S_BUILTIN && a == ir.B_LIST_SWAP {
+        let arg = c.ir.extra[b as usize].copy()
+        if arg >= ir.ARG_PLACE { write_note(inout c, arg - ir.ARG_PLACE, W_SWAP, List.new()) }
+        return
+    }
     if kind == ir.S_STORE {
         write_note(inout c, a, W_ASSIGN, List.new())
         return
@@ -1572,6 +1579,14 @@ fn pushed(st: List[List[u32]], top: List[u32]) -> List[List[u32]] {
 fn check_write(inout c: C, f: u32, w: u32, live: List[u32], inout seen: List[u64], inout found: List[Found]) {
     let wi = c.rf.writes[w as usize].copy()
     let mut moved: List[u32] = List.new()
+    if wi.kind == W_SWAP {
+        for r in live {
+            let ri = c.rf.refs[r as usize].copy()
+            if ri.rl != NONE && invalidates(c, ri.place, wi.place) { moved.push(r) }
+        }
+        if moved.len() > 0 { c.rf.refresh.insert(w, moved) }
+        return
+    }
     for r in live {
         let ri = c.rf.refs[r as usize].copy()
         if ri.rl != NONE && refresh_needed(c, ri.place, wi.place) { moved.push(r) }
@@ -6828,13 +6843,28 @@ fn allow_value_args(inout c: C, n: ast.Node) {
     }
 }
 
-/// Whether any of the `len` arguments (an Arg list at `start`) after the i-th is an `if`,
-/// `match` or block.
+/// Whether any of the `len` arguments (an Arg list at `start`) after the i-th may write what an
+/// earlier argument read: an `if`, `match` or block (it may assign), or a call, method call, operator,
+/// cast or `?` (a call may take `inout` of the variable). An earlier argument that is a place is read
+/// before them, so it is a snapshot: a later write must not free what it points into.
 fn value_arg_after(c: C, start: u32, len: u32, i: u32) -> bool {
     for j in i + 1..len {
-        if is_value_form(c, arg_expr(c, at(c, start, j))) { return true }
+        if may_write_args(c, arg_expr(c, at(c, start, j))) { return true }
     }
     false
+}
+
+fn args_may_write(c: C, start: u32, len: u32) -> bool {
+    for j in 0..len {
+        if may_write_args(c, arg_expr(c, at(c, start, j))) { return true }
+    }
+    false
+}
+
+fn may_write_args(c: C, e: u32) -> bool {
+    if is_value_form(c, e) { return true }
+    let k = nd(c, e).kind
+    k == ast.ECall || k == ast.EMethod || k == ast.EBinary || k == ast.EUnary || k == ast.ECast || k == ast.ETry
 }
 
 /// An argument that reads a variable or a place, when a later argument is a value form: its value
@@ -8116,7 +8146,13 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
         } else if recv.pv.op != NONE {
             args.push(recv.pv.op)
         } else {
-            args.push(read(inout c, recv.pv.place, recv.pv.ty, 0))
+            let ro = read(inout c, recv.pv.place, recv.pv.ty, 0)
+            // read before the arguments: a later argument that writes the receiver must not free what it points into
+            if args_may_write(c, n.c, n.d) {
+                args.push(snap_read(inout c, v_of(recv.pv.ty, ro), n.line).op)
+            } else {
+                args.push(ro)
+            }
         }
     }
     for i in 0..np {

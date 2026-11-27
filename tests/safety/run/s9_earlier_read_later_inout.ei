@@ -1,0 +1,36 @@
+// S9: an argument that reads a place is read before a later argument runs; when that later argument is a call that
+// takes `inout` of the same variable and grows it (moving its buffer), the earlier read must be the value from the
+// time it was evaluated, not a dangling pointer into the old buffer. The receiver is read first too.
+// Found by the written soundness argument (CB2, docs/design/soundness-argument.md).
+fn grow(inout xs: List[String]) -> usize {
+    let mut i: i64 = 0
+    while i < 2000 { xs.push(String.from("grown-and-longer")); i += 1 }
+    0
+}
+
+fn total(xs: List[String], k: usize) -> usize {
+    let mut n: usize = k
+    for s in xs { n += s.len() }
+    n
+}
+
+type Bag = { items: List[String] }
+
+fn grow_bag(inout b: Bag) -> usize { grow(inout b.items) }
+
+impl Bag {
+    fn size(self, k: usize) -> usize { total(self.items, k) }
+}
+
+fn main() uses io {
+    let mut xs: List[String] = List.new()
+    xs.push(String.from("aaaa"))
+    xs.push(String.from("bbbbbb"))
+    print(total(xs, grow(inout xs)))
+    print(xs.len())
+    let mut b = Bag(List.new())
+    b.items.push(String.from("cc"))
+    b.items.push(String.from("ddd"))
+    print(b.size(grow_bag(inout b)))
+    print(b.items.len())
+}
