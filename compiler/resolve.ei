@@ -1738,7 +1738,7 @@ pub fn externs_of(p: Program, m: u32) -> List[ExternDecl] {
 }
 
 /// E0814 for every extern of a package with an `[ffi]` table that binds a symbol the table doesn't list.
-pub fn ffi_diags(p: Program) -> List[diag.Diag] uses fs {
+pub fn ffi_diags(p: Program) -> List[diag.Diag] {
     let mut out: List[diag.Diag] = List.new()
     for mi in 0..p.mods.len() {
         let m = mi as u32

@@ -144,7 +144,7 @@ printf '%s\n' "$out" | grep -q "$W/eider-http\$" && ok || no "prints the re-lock
 chk=$(cd "$L" && sh scripts/version.sh check 2>&1); crc=$?
 check "check fails on vendor.lock's old series" 1 $crc
 printf '%s\n' "$chk" | grep -q 'vendor.lock' && ok || no "check names vendor.lock" "$chk"
-sed "s/^version = \"$LIB\"/version = \"$NEW\"/" "$L/vendor.lock" > "$L/vendor.lock.new" && mv "$L/vendor.lock.new" "$L/vendor.lock"
+sed "s/^version = \"$OLDS\.[0-9]*\"/version = \"$NEW\"/" "$L/vendor.lock" > "$L/vendor.lock.new" && mv "$L/vendor.lock.new" "$L/vendor.lock"
 chk=$(cd "$L" && sh scripts/version.sh check 2>&1); crc=$?
 check "check passes once vendor.lock is re-pinned" 0 $crc
 [ $crc = 0 ] || printf '%s\n' "$chk" | head
