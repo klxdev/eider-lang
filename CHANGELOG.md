@@ -7,7 +7,9 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 ## 0.8.1
 
-The rest of the memory-safety plan for 0.8 (#246): **two soundness bugs fixed** (a program the checker accepted used memory after it was freed), the claim written down, and the FFI boundary specified. A patch release; no source change is needed.
+The rest of the memory-safety plan for 0.8 (#246): **two soundness bugs fixed** (a program the checker accepted used memory after it was freed), the claim written down, and the FFI boundary specified. A patch release, except for the rename below.
+
+**Breaking, by decision (#207): `std/serial` is `std/serialization` and the attribute `@[serial(...)]` is `@[serialization(...)]`.** The old names are removed outright, with no alias: change `import std.serial` to `import std.serialization`, `serial.Serialize` and the rest to `serialization.*`, and `@[serial(...)]` to `@[serialization(...)]`. `@[derive(Serialize, Deserialize)]`, `@[json(...)]` and `@[toml(...)]` keep their names. Every library and tool that used the old names (eider-json, toml, openapi, postgres, sql, rpc, proto, http, analyzer, the example service) is migrated and has a new patch version.
 
 - **Fixed (soundness): `List.swap` was not a write (#250, CB1).** A pointer reference into a shared List was not refreshed after `swap`, so a later read could use freed memory. `swap` is now a write (`W_SWAP`) that refreshes the references it invalidates. Test: `tests/safety/run/s9_swap_shared_list.ei`.
 - **Fixed (soundness): an earlier read in a call was not protected from a later `inout` argument (#251, CB2).** In `f(a[0], inout a)` the first argument could be read after the second freed or moved its buffer. A read of a heap-owning place that a later argument may write is now a snapshot. Test: `tests/safety/run/s9_earlier_read_later_inout.ei`.
