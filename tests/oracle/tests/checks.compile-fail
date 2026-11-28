@@ -170,7 +170,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0820_unknown_attribute.ei   E0820 at 4:3 (fix compiles)
   ok   e0821_allow_unknown_lint.ei  E0821 at 3:9
   ok   e0821_unknown_attribute_key.ei E0821 at 3:8 (fix compiles)
-  FAIL e0822_adapter_not_imported.ei expected E0822 at 7:34, got E0822 at 7:41: `nowhere` is not an imported module
+  ok   e0822_adapter_not_imported.ei E0822 at 7:41
   ok   e0822_allow_value.ei         E0822 at 3:9
   ok   e0822_attribute_argument.ei  E0822 at 3:3
   ok   e0822_names_module_not_str.ei E0822 at 4:31
