@@ -1,6 +1,6 @@
 [package]
 name = "pkg"
-version = "0.8.0"
+version = "0.8.1"
 eider = "0.8"
 main = "main.ei"
 description = "eider-pkg: the Eider package manager"
