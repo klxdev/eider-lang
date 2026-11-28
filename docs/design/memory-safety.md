@@ -77,8 +77,7 @@ difference); an overrun by C of an `inout List[u8]` is caught (S12); the process
 value deeply unique, and `proofs/Eider/Stage5.lean` proves that this is sound *if the list is complete*; the crossing points are
 tested under TSan, but a point nobody thought of would not be); a proof that `eiderc`'s checker and runtime implement the
 calculus (the proofs are about the rules as stated); a differential check wider than integers, lists, strings, maps, records, closures and traits
-(threads); CBMC for the rest of the C core (the buffer and string functions and the reactor's timer heap are done; the rest of the reactor, the parkers
-and the process code are not); a detector for an FFI overrun beyond the canary, for reads, or for buffers C keeps.
+(threads); CBMC for the rest of the C core (done within stated bounds: the buffer and string functions, the reactor's timer heap, the channel queue, `ei_str_push_u64/i64/quoted`, the wait queue of a channel, `task_unpark`, and the core's `arg`, `out_*` and `spawn_env`; not done: the f-string integer and padding code (`fmt_int`, `fmt_pad`, `ei_str_pad`), the descriptor lists, the run queues and the parker's context switching, which exhaust 8 GB at the smallest useful bounds or are not sequential code (`c-core-audit.md` has each reason); every bound is the one that finished, not a proof for all sizes); a detector for an FFI overrun beyond the canary, for reads, or for buffers C keeps.
 
 Required of every release (`docs/site/tooling/releases.md`): the rule corpus, sanitizer fuzzing of accepted programs, the Lean
 proofs (no `sorry`) and the CBMC harnesses all run and pass.

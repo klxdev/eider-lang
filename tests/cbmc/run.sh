@@ -27,6 +27,44 @@ check_alone() { # name file [extra flags]
   fi
 }
 check_alone timer_heap timer_heap -DN=4 --unwind 5
+# The harnesses below include the file they check; each has its own bounds (--unwind, --object-bits) and is run alone. Memory is the
+# limit (the whole runtime is one formula): the bounds are the largest that finished in 8 GB, see docs/design/c-core-audit.md.
+COMMON="-DEI_RT_PORTABLE --bounds-check --pointer-check --signed-overflow-check --unwinding-assertions --slice-formula"
+U=--unsigned-overflow-check
+chk() { # name expect(ok|fail) harness extra-flags... : expect fail = a mutant, which must be caught (VERIFICATION FAILED)
+  name=$1; want=$2; f=$3; shift 3
+  out=$(timeout 600 cbmc "tests/cbmc/$f.c" -Icore --function harness $COMMON "$@" 2>&1)
+  if echo "$out" | grep -q "^VERIFICATION SUCCESSFUL"; then got=ok; elif echo "$out" | grep -q "^VERIFICATION FAILED"; then got=fail; else got=error; fi
+  why=; [ "$want" = fail ] && why=" [$(echo "$out" | grep -m1 'FAILURE' | cut -c1-90)]" # what caught the mutant (an unwinding assertion would not be a catch)
+  if [ "$got" = "$want" ]; then echo "ok   cbmc $name: $got ($(echo "$out" | grep -o '[0-9]* of [0-9]* failed'))$why"
+  else echo "FAIL cbmc $name: expected $want, got $got"; echo "$out" | grep -E "FAILURE|failed|ERROR|too many|rror" | head -6; fail=1; fi
+}
+mutant() { # name harness source-file sed-expression extra-flags... : the harness run on a broken copy of the source must fail
+  name=$1; f=$2; src=$3; ex=$4; shift 4
+  mut=tests/cbmc/mut_tmp.c
+  sed "$ex" "$src" > "$mut"
+  if cmp -s "$src" "$mut"; then echo "FAIL cbmc mutant $name: the edit did not change $src"; fail=1; rm -f "$mut"; return; fi
+  case $src in *core.c) def='-DCORE_C="mut_tmp.c"' ;; *) def='-DRT_C="mut_tmp.c"' ;; esac
+  chk "mutant $name" fail "$f" "$def" "$@"
+  rm -f "$mut"
+}
+chk core_arg ok core_proc -DMODE=0 -DL=4 --unwind 8 --object-bits 14 $U
+chk core_out ok core_proc -DMODE=1 --unwind 9 --object-bits 8 $U
+chk core_env ok core_proc -DMODE=2 --unwind 8 --object-bits 14 $U
+chk chan_queue ok chan_queue -DES=1 -DM=5 --unwind 10 --object-bits 12 $U
+chk push_digits ok fmt -DMODE=0 --unwind 22 --object-bits 9
+chk push_quoted ok fmt -DMODE=1 -DQ=2 --unwind 5 --object-bits 9 $U
+chk wait_queue ok wait_queue -DMODE=0 -DNT=2 -DM=2 --unwind 5 --object-bits 9 $U
+chk wait_queue_fixed ok wait_queue -DMODE=3 -DNT=2 --unwind 5 --object-bits 9 $U
+chk task_unpark ok wait_queue -DMODE=1 --unwind 8 --object-bits 14 $U
+# mutants: each breaks one line of the code under check, and the harness must catch it
+mutant chan_growth_head chan_queue core/eider_rt.c 's/^    c->head = 0;$//' -DES=1 -DM=5 --unwind 10 --object-bits 12 $U
+mutant push_u64_buffer fmt core/eider_rt.c 's/char b\[24\];/char b[20];/' -DMODE=0 --unwind 22 --object-bits 9
+mutant quoted_escape fmt core/eider_rt.c 's/ch == 9) {/ch == 8) {/' -DMODE=1 -DQ=2 --unwind 5 --object-bits 9 $U
+mutant wq_remove_tail wait_queue core/eider_rt.c 's/if ((ei_task \*)c->wq_tail == x) c->wq_tail = (struct ei_task \*)prev;//' -DMODE=0 -DNT=2 -DM=2 --unwind 5 --object-bits 9 $U
+mutant unpark_permit wait_queue core/eider_rt.c 's/atomic_compare_exchange_weak(&t->state, &s, T_NOTIFIED)/atomic_compare_exchange_weak(\&t->state, \&s, T_READY)/' -DMODE=1 --unwind 8 --object-bits 14 $U
+mutant spawn_env_size core_proc core/eider_core.c 's/calloc(base + (size_t)n + 1, sizeof \*envp)/calloc(base + (size_t)n, sizeof *envp)/' -DMODE=2 --unwind 8 --object-bits 14 $U
+mutant out_u64_loop core_proc core/eider_core.c '/static void out_u64/,/^}/s/i < 8/i < 7/' -DMODE=1 --unwind 9 --object-bits 8 $U
 for h in grow_cap buf_alloc list_open_close str_slice; do check $h $h; done
 for n in 0 1 2; do for k in 0 1 2; do check "str_cat n=$n k=$k" str_cat -DN=$n -DK=$k; done; done
 exit $fail
