@@ -1,5 +1,5 @@
 // expect: E0833 11:5
-import std.serial
+import std.serialization
 
 type Session = { token: String }
 

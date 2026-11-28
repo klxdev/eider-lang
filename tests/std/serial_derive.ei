@@ -1,8 +1,8 @@
-// std/serial: @[derive(Serialize, Deserialize)] (docs/compiler.md, "C8.62"): records and enums
-// with no impl, the neutral attribute `serial`, per-format `json` and `toml`, defaults and skips,
+// std/serialization: @[derive(Serialize, Deserialize)] (docs/compiler.md, "C8.62"): records and enums
+// with no impl, the neutral attribute `serialization`, per-format `json` and `toml`, defaults and skips,
 // renames, an enum's tag, and errors with paths, through the `Value` format.
 import std.bytes
-import std.serial
+import std.serialization
 
 
 // types with no impl: the derivation does it
@@ -15,17 +15,17 @@ type Shape =
     | Circle(r: i64)
     | Rect(w: i64, h: i64)
 
-@[derive(Serialize, Deserialize), serial(tag = "kind", rename_all = "snake_case")]
+@[derive(Serialize, Deserialize), serialization(tag = "kind", rename_all = "snake_case")]
 type Event =
     | Started
     | LoggedIn(user_id: i64)
 
-@[derive(Serialize, Deserialize), serial(rename_all = "camelCase")]
+@[derive(Serialize, Deserialize), serialization(rename_all = "camelCase")]
 type Doc = {
-    @[serial(name = "id")] doc_id: i64,
+    @[serialization(name = "id")] doc_id: i64,
     display_name: String,
-    @[serial(skip)] cache: List[u8],
-    @[serial(default)] retries: i64,
+    @[serialization(skip)] cache: List[u8],
+    @[serialization(default)] retries: i64,
     @[json(name = "jsonOnly"), toml(name = "tomlOnly")] other: i64,
     note: Option[String],
     origin: Point,
@@ -34,21 +34,21 @@ type Doc = {
     @[json(flatten)] pos: Point,
 }
 
-fn show_value(v: serial.Value) -> List[u8] {
+fn show_value(v: serialization.Value) -> List[u8] {
     match v {
-        serial.VNull => "null".bytes()
-        serial.VBool(b) => if b { "true".bytes() } else { "false".bytes() }
-        serial.VInt(n) => bytes.from_i64(n)
-        serial.VUint(n) => bytes.from_u64(n)
-        serial.VFloat(_) => "float".bytes()
-        serial.VStr(s) => {
+        serialization.VNull => "null".bytes()
+        serialization.VBool(b) => if b { "true".bytes() } else { "false".bytes() }
+        serialization.VInt(n) => bytes.from_i64(n)
+        serialization.VUint(n) => bytes.from_u64(n)
+        serialization.VFloat(_) => "float".bytes()
+        serialization.VStr(s) => {
             let mut o = "\"".bytes()
             bytes.append(inout o, s)
             o.push(34)
             o
         }
-        serial.VBytes(_) => "bytes".bytes()
-        serial.VList(xs) => {
+        serialization.VBytes(_) => "bytes".bytes()
+        serialization.VList(xs) => {
             let mut o = "[".bytes()
             for i in 0..xs.len() {
                 if i > 0 { bytes.append(inout o, ", ".bytes()) }
@@ -57,7 +57,7 @@ fn show_value(v: serial.Value) -> List[u8] {
             o.push(93)
             o
         }
-        serial.VMap(es) => {
+        serialization.VMap(es) => {
             let mut o = r"{".bytes()
             for i in 0..es.len() {
                 if i > 0 { bytes.append(inout o, ", ".bytes()) }
@@ -68,13 +68,13 @@ fn show_value(v: serial.Value) -> List[u8] {
             bytes.append(inout o, r"}".bytes())
             o
         }
-        serial.VTime(_) => "time".bytes()
+        serialization.VTime(_) => "time".bytes()
     }
 }
 
 fn text(b: List[u8]) -> String { String.from_bytes(b).unwrap_or(String.from("?")) }
 
-fn doc_of(v: serial.Value) -> Result[Doc, serial.Error] { serial.from_value(v) }
+fn doc_of(v: serialization.Value) -> Result[Doc, serialization.Error] { serialization.from_value(v) }
 
 fn main() uses io {
     let mut shapes: List[Shape] = List.new()
@@ -82,10 +82,10 @@ fn main() uses io {
     shapes.push(Circle(2))
     shapes.push(Rect(3, 4))
     let d = Doc(7, String.from("Ada"), List.new(), 3, 9, None, Point(1, 2), shapes, LoggedIn(5), Point(8, 9))
-    let v = match serial.to_value(d) {
+    let v = match serialization.to_value(d) {
         Ok(x) => x
         Err(e) => {
-            print(text(serial.error_text(e)))
+            print(text(serialization.error_text(e)))
             return
         }
     }
@@ -97,26 +97,26 @@ fn main() uses io {
             print(back.retries)
             print(back.shapes.len())
         }
-        Err(e) => print(text(serial.error_text(e)))
+        Err(e) => print(text(serialization.error_text(e)))
     }
     // a missing field, an unknown one, a wrong kind: the path names the place
-    match serial.member(v.copy(), "shapes") {
+    match serialization.member(v.copy(), "shapes") {
         Some(t) => match shapes_of(t) {
             Ok(xs) => print(xs.len())
-            Err(e) => print(text(serial.error_text(e)))
+            Err(e) => print(text(serialization.error_text(e)))
         }
         None => {}
     }
-    match shapes_of(serial.VList(one(serial.VStr("Hex".bytes())))) {
+    match shapes_of(serialization.VList(one(serialization.VStr("Hex".bytes())))) {
         Ok(_) => print("unexpected")
-        Err(e) => print(text(serial.error_text(e)))
+        Err(e) => print(text(serialization.error_text(e)))
     }
 }
 
-fn one(v: serial.Value) -> List[serial.Value] {
-    let mut xs: List[serial.Value] = List.new()
+fn one(v: serialization.Value) -> List[serialization.Value] {
+    let mut xs: List[serialization.Value] = List.new()
     xs.push(v)
     xs
 }
 
-fn shapes_of(v: serial.Value) -> Result[List[Shape], serial.Error] { serial.from_value(v) }
+fn shapes_of(v: serialization.Value) -> Result[List[Shape], serialization.Error] { serialization.from_value(v) }

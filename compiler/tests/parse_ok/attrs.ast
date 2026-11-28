@@ -57,7 +57,7 @@
     arg (AttrArg 22:5 key=name
       value (EStr 22:12 value="f"))
     arg (AttrArg 23:5 key=skip)))
-(IType 27:10 name=serial pub attr
+(IType 27:10 name=serialization pub attr
   member (Field 28:5 name=name
     type (TName 28:11 name=str)
     default (EStr 28:17 value=""))

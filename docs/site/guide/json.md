@@ -1,6 +1,6 @@
 # Serialization and JSON
 
-A type goes to a data format and back through two traits in `std/serial`, `Serialize` and
+A type goes to a data format and back through two traits in `std/serialization`, `Serialize` and
 `Deserialize`, over a small data model (booleans, integers, floats, strings, bytes, times,
 lists, maps, records and variants). A format is a package that implements the model's two
 halves, `Serializer` and `Deserializer`; [eider-json](https://github.com/klxdev/eider-json)
@@ -19,25 +19,25 @@ dependency), so they are shown, not run here. eider-json's own tests
 ## A record
 
 ```eider,ignore
-import std.serial
+import std.serialization
 import json
 
-@[derive(Serialize, Deserialize), serial(rename_all = "camelCase")]
+@[derive(Serialize, Deserialize), serialization(rename_all = "camelCase")]
 type User = {
-    @[serial(name = "id")] user_id: u64,
+    @[serialization(name = "id")] user_id: u64,
     display_name: String,
     email: Option[String],
-    @[serial(default)] score: i32,
-    @[serial(skip)] cache: List[u8],
+    @[serialization(default)] score: i32,
+    @[serialization(skip)] cache: List[u8],
 }
 
 fn main() uses io {
     let u = User(7, String.from("Ada"), None, 3, List.new())
     io.outln(json.to_bytes(u).unwrap())
-    let back: Result[User, serial.Error] = json.from_string(String.from("{{\"id\": 9, \"displayName\": \"Bob\"}}"))
+    let back: Result[User, serialization.Error] = json.from_string(String.from("{{\"id\": 9, \"displayName\": \"Bob\"}}"))
     match back {
         Ok(b) => print(b.display_name)
-        Err(e) => io.outln(serial.error_text(e))
+        Err(e) => io.outln(serialization.error_text(e))
     }
 }
 ```
@@ -62,14 +62,14 @@ The type to read is the expected one, as in the `let` above. What the attributes
 | a field | `with = module` | the field is written and read by `module.serialize` and `module.deserialize` (below) |
 | a field | `check(...)` | rules the value must meet when read (below) |
 
-`serial(...)` applies to every format. `json(...)` takes the same keys and wins for JSON, so a
-type can be `@[serial(name = "email")]` everywhere and `@[json(name = "mail")]` in JSON
+`serialization(...)` applies to every format. `json(...)` takes the same keys and wins for JSON, so a
+type can be `@[serialization(name = "email")]` everywhere and `@[json(name = "mail")]` in JSON
 only (`toml(...)` is the same for TOML). An `Option` field may be missing (it reads as
 `None`) and is written as `null` when it is `None`. Every other field is required unless it
 says `default`.
 
 A misspelled key is a compile error with a fix, because the attribute is declared by
-`std/serial`: `@[serial(nmae = "id")]` is E0821, "attribute `serial` has no key `nmae`", fixed
+`std/serialization`: `@[serialization(nmae = "id")]` is E0821, "attribute `serialization` has no key `nmae`", fixed
 to `name`.
 
 ## The whole tree must be serializable
@@ -80,19 +80,19 @@ type has no `Serialize` is an error that names the path:
 ```text
 error[E0833]: Checkout.session: type Session is not Serialize
   help: mark Session with `@[derive(Serialize)]`, implement Serialize for it, or leave the
-        field out (`@[serial(skip)]` for Serialize and Deserialize)
+        field out (`@[serialization(skip)]` for Serialize and Deserialize)
 ```
 
-So a secret or a handle is never written by accident: it is left out with `@[serial(skip)]`
+So a secret or a handle is never written by accident: it is left out with `@[serialization(skip)]`
 or its type is not given the trait.
 
 ## An enum
 
 ```eider,ignore
-@[derive(Serialize, Deserialize), serial(tag = "kind", rename_all = "snake_case")]
+@[derive(Serialize, Deserialize), serialization(tag = "kind", rename_all = "snake_case")]
 type Shape =
     | Circle(radius: i64)
-    | @[serial(name = "box")] Rect(w: i64, h: i64)
+    | @[serialization(name = "box")] Rect(w: i64, h: i64)
     | Empty
 ```
 
@@ -149,8 +149,8 @@ string`), and `@[check]` applies to what the box holds.
 
 The depth of a recursive value is the depth of its data, so the readers limit it. A document
 read from outside is bounded by its parser: `from_json` stops at depth 64 and `parse` at
-`MAX_DEPTH` (512). `serial.from_value` refuses a `serial.Value` with lists or maps nested more than
-`serial.MAX_DEPTH` (512) levels deep, before it reads anything, and `serial.from_value_with(v,
+`MAX_DEPTH` (512). `serialization.from_value` refuses a `serialization.Value` with lists or maps nested more than
+`serialization.MAX_DEPTH` (512) levels deep, before it reads anything, and `serialization.from_value_with(v,
 max_depth)` takes a limit of your own (a reader keeps the path of every level it is inside, so
 its memory grows with the square of the depth: a chain of 20,000 nodes would take about 1 GB).
 A value you build in memory is as deep as you made it, and writing it recurses once per level.
@@ -179,8 +179,8 @@ type Product = {
 | `one_of` | the allowed strings, comma separated |
 | `by = module` | `pub fn validate(v: T) -> Result[(), String]` in a module of yours, for a rule of your own |
 
-Every violation of a record is reported at once, each with the path of its field (`serial.Error`
-keeps the others in `more`; `serial.messages(e)` lists them):
+Every violation of a record is reported at once, each with the path of its field (`serialization.Error`
+keeps the others in `more`; `serialization.messages(e)` lists them):
 
 ```text
 sku: must have at least 3 characters
@@ -196,20 +196,20 @@ attributes: write them in a `by` module or after reading.
 
 ## Another representation for one field
 
-`@[serial(with = unix_millis)]` (or `json(with = ...)`, `toml(with = ...)` for one format) names an
+`@[serialization(with = unix_millis)]` (or `json(with = ...)`, `toml(with = ...)` for one format) names an
 imported module that writes and reads the field instead of the type's own implementation:
 
 ```eider,ignore
 import app.unix_millis
 
 @[derive(Serialize, Deserialize)]
-type Event = { name: String, @[serial(with = unix_millis)] at: time.DateTime }
+type Event = { name: String, @[serialization(with = unix_millis)] at: time.DateTime }
 ```
 
 ```eider,ignore
 // app/unix_millis.ei
-pub fn serialize[S: serial.Serializer](v: time.DateTime, inout s: S) -> Result[(), serial.Error] { ... }
-pub fn deserialize[D: serial.Deserializer](d: D) -> Result[time.DateTime, serial.Error] { ... }
+pub fn serialize[S: serialization.Serializer](v: time.DateTime, inout s: S) -> Result[(), serialization.Error] { ... }
+pub fn deserialize[D: serialization.Deserializer](d: D) -> Result[time.DateTime, serialization.Error] { ... }
 ```
 
 The field's type needs no `Serialize` or `Deserialize` of its own. A missing member is an error
@@ -222,16 +222,16 @@ as a string, an amount as a bare number) implements `Serialize` and `Deserialize
 derived code of every type that contains it then uses that impl:
 
 ```eider,ignore
-impl serial.Serialize for Money {
-    fn serialize[S: serial.Serializer](self, inout s: S) -> Result[(), serial.Error] { s.int(self.cents) }
+impl serialization.Serialize for Money {
+    fn serialize[S: serialization.Serializer](self, inout s: S) -> Result[(), serialization.Error] { s.int(self.cents) }
 }
 
-impl serial.Deserialize for Money {
-    fn deserialize[D: serial.Deserializer](d: D) -> Result[Money, serial.Error] {
+impl serialization.Deserialize for Money {
+    fn deserialize[D: serialization.Deserializer](d: D) -> Result[Money, serialization.Error] {
         let c = d.read_i64()?
         match of(c) {
             Ok(m) => Ok(m)
-            Err(_) => Err(serial.fail(d, "not an amount"))
+            Err(_) => Err(serialization.fail(d, "not an amount"))
         }
     }
 }

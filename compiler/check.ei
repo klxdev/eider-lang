@@ -10492,11 +10492,11 @@ fn attr_named(c: C, m: u32, an: ast.Node) -> u32 {
         let k2 = resolve.name_key(c.p, m, an.a, an.a + 1, an.line, an.col)
         let d2 = mget(c.tmpl, k2)
         if d2 != NONE && is_attr_def(c, d2) && resolve.key_pre(k2) != 0 { return d2 }
-        // `serial`, `json` and `toml` are std.serial's, whoever's `import json` that is (C8.62)
+        // `serialization`, `json` and `toml` are std.serialization's, whoever's `import json` that is (C8.62)
         for di in 0..c.t.defs.len() {
             if !is_attr_def(c, di as u32) { continue }
             let d = c.t.defs[di]
-            if d.public && resolve.key_sym(d.key) == an.a && bytes.eq(mod_shown(c, d.md), s("std.serial")) { return di as u32 }
+            if d.public && resolve.key_sym(d.key) == an.a && bytes.eq(mod_shown(c, d.md), s("std.serialization")) { return di as u32 }
         }
     }
     NONE
@@ -10721,7 +10721,7 @@ fn check_attrs(inout c: C) {
 // this pass names the field instead (E0833): `Checkout.session: type Session is not
 // Serialize`. A part has the trait when its type has an impl of it, or derives it; the
 // built-in containers and any generic type with an impl are looked into for their type
-// arguments. A field with a `skip` key set (`serial`, `json`, `toml`) is not a part.
+// arguments. A field with a `skip` key set (`serialization`, `json`, `toml`) is not a part.
 
 /// Whether a type has an impl of trait tk written for it (not a derivation).
 fn has_impl(c: C, tk: u64, ty: u32) -> bool {
@@ -10762,7 +10762,7 @@ fn tree_lacks(c: C, ti: u32, tk: u64, ty: u32, depth: u32) -> u32 {
     ty
 }
 
-/// Whether node `fnode` of module m has an attribute with the bool key `skip` set or `serial(with = ...)` (`serial`,
+/// Whether node `fnode` of module m has an attribute with the bool key `skip` set or `serialization(with = ...)` (`serialization`,
 /// `json`, `toml`, or the attribute of a trait of yours).
 fn field_skipped(c: C, m: u32, fnode: u32) -> bool {
     for u in c.rx.found {
@@ -10771,8 +10771,8 @@ fn field_skipped(c: C, m: u32, fnode: u32) -> bool {
         for i in 0..d.len {
             let kn = nm(c, types.field(c.t, d.start, i).name)
             if bytes.eq(kn, s("skip")) && u.vals[i as usize].n == 1 { return true }
-            // a neutral adapter (`serial(with = m)`) stands for the field's own implementation
-            if bytes.eq(kn, s("with")) && u.vals[i as usize].n != 0 && bytes.eq(nm(c, resolve.key_sym(d.key)), s("serial")) { return true }
+            // a neutral adapter (`serialization(with = m)`) stands for the field's own implementation
+            if bytes.eq(kn, s("with")) && u.vals[i as usize].n != 0 && bytes.eq(nm(c, resolve.key_sym(d.key)), s("serialization")) { return true }
         }
     }
     false
@@ -10845,7 +10845,7 @@ fn derive_part_error(inout c: C, m: u32, line: u32, col: u32, owner: List[u8], f
     bytes.append(inout h, trait_name)
     bytes.append(inout h, s(")]`, implement "))
     bytes.append(inout h, trait_name)
-    bytes.append(inout h, s(" for it, or leave the field out (`@[serial(skip)]` for Serialize and Deserialize)"))
+    bytes.append(inout h, s(" for it, or leave the field out (`@[serialization(skip)]` for Serialize and Deserialize)"))
     e.help = h
     let ef = in_file(c, e, m)
     record(inout c, ef)
@@ -11214,7 +11214,7 @@ fn ct_field(inout c: C, n: ast.Node) -> Result[Option[V], diag.Diag] {
 }
 
 /// `attr[A](x).key.f(args)` where `key` is a `@[names_module]` key of A: a call of `f` in the module
-/// the attribute names (`@[serial(with = unix_millis)]`: `attr[serial](f).with.serialize(...)`
+/// the attribute names (`@[serialization(with = unix_millis)]`: `attr[serialization](f).with.serialize(...)`
 /// calls `unix_millis.serialize(...)`). None for any other call.
 fn ct_module_call(inout c: C, n: ast.Node, exp: u32) -> Result[Option[V], diag.Diag] {
     let r = nd(c, n.a)

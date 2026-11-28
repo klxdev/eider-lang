@@ -1,8 +1,8 @@
-// std/serial skip_none: an Option field that is None is left out (not written as null), per format;
+// std/serialization skip_none: an Option field that is None is left out (not written as null), per format;
 // reading an absent field into an Option gives None, so the two directions match (#242)
 import std.bytes
 import std.io
-import std.serial
+import std.serialization
 
 @[derive(Serialize, Deserialize)]
 type Plain = { name: String, initrd: Option[String] }
@@ -10,8 +10,8 @@ type Plain = { name: String, initrd: Option[String] }
 @[derive(Serialize, Deserialize)]
 type Boot = {
     kernel: String,
-    @[serial(skip_none)] initrd: Option[String],
-    @[serial(skip_none)] mac: Option[String],
+    @[serialization(skip_none)] initrd: Option[String],
+    @[serialization(skip_none)] mac: Option[String],
     cmdline: Option[String],
 }
 
@@ -21,10 +21,10 @@ type OnlyJson = {
     @[json(skip_none)] b: Option[i64],
 }
 
-fn show_keys(v: serial.Value) -> List[u8] {
+fn show_keys(v: serialization.Value) -> List[u8] {
     let mut o: List[u8] = List.new()
     match v {
-        serial.VMap(es) => {
+        serialization.VMap(es) => {
             for i in 0..es.len() {
                 if i > 0 { o.push(44) }
                 bytes.append(inout o, es[i].key.copy())
@@ -35,8 +35,8 @@ fn show_keys(v: serial.Value) -> List[u8] {
     o
 }
 
-fn keys_of[T: serial.Serialize](x: T) -> List[u8] {
-    match serial.to_value(x) {
+fn keys_of[T: serialization.Serialize](x: T) -> List[u8] {
+    match serialization.to_value(x) {
         Ok(v) => show_keys(v)
         Err(e) => "error".bytes()
     }
@@ -52,8 +52,8 @@ fn main() uses io {
     // the attribute is per format: `json(skip_none)` leaves a None out of json, not out of the neutral value
     io.outln(keys_of(OnlyJson(1, None)))
     // reading back: the absent fields are None
-    let v = serial.to_value(Boot(String.from("k"), Some(String.from("i")), None, None)).unwrap()
-    let back: Boot = serial.from_value[Boot](v).unwrap()
+    let v = serialization.to_value(Boot(String.from("k"), Some(String.from("i")), None, None)).unwrap()
+    let back: Boot = serialization.from_value[Boot](v).unwrap()
     print(back.initrd.is_some())
     print(back.mac.is_none())
     print(back.cmdline.is_none())

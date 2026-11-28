@@ -4480,9 +4480,9 @@ compiler/, core/ or std/ used an attribute, so the seed needed no staging (seed/
 "Bootstrapping a change in what source means"). `eiderc fmt` works on tokens and needed no change: a
 group is an open bracket like any other. Attributes on enum variant payload fields stay unsupported.
 
-## C8.61: std/serial, the data model and its traits (#100)
+## C8.61: std/serialization, the data model and its traits (#100)
 
-Decision C814. Code: std/serial.ei; tests: tests/std/serial.ei.
+Decision C814. Code: std/serialization.ei; tests: tests/std/serialization.ei.
 
 Serialization is split in two halves that meet in a data model of ten kinds: bool, signed and unsigned
 integer, float, string, bytes, option, list, map with string keys, record, variant, and time (a
@@ -4501,24 +4501,24 @@ freely copied; `at`, `get` and `value_at` return a cursor of the same type, with
 is what makes a record readable in any order of members, a missing member an error naming the path, and
 an unknown member detectable, without a mutable decoding state; the price is that a format parses the
 whole document first (what eider-json and eider-toml do anyway). A genuinely streaming reader is a
-different trait that can sit beside this one. Errors are one type, `serial.Error { path, msg }`, for
+different trait that can sit beside this one. Errors are one type, `serialization.Error { path, msg }`, for
 every format, with `error_text`, `expected` and `fail` to build them.
 
 Choices made on Claude's recommendation, and why: the traits are separate for the two directions (a type
 can be one only, as in the issue); a map's keys are strings (`Map[String, T]` has the implementations; a
 key that is not text has no meaning in JSON or TOML); a `Kind` and a `Value` have `K`/`V`-prefixed
 variants, because variant names are unique in a module and a variant called `List` hides the type; bytes
-are their own type, `serial.Bytes`, since a `List[u8]` is a list of numbers; there is no `f32` yet
+are their own type, `serialization.Bytes`, since a `List[u8]` is a list of numbers; there is no `f32` yet
 because the language has no use for it here (`f64` is the float of the data model). `Value` and
 `ValueSerializer`/`ValueDeserializer` are the format called "value", complete enough to test a type
 without a text format and to move data between formats. The explicit-type-argument form
 `from_string[T](s)` is not syntax in Eider (a call takes no type arguments), so a reader's result type
-comes from the expected type: `let r: Result[T, serial.Error] = serial.from_value(v)`.
+comes from the expected type: `let r: Result[T, serialization.Error] = serialization.from_value(v)`.
 
 ## C8.62: opt-in derivation, `@[derive(Serialize, Deserialize)]` and the tree check (#156)
 
 Decisions C815 and C816. Code: compiler/check.ei (`opted_in`, `derivable_named`, `check_derive_trees`,
-`tree_lacks`, `attr_named`'s fallback); std/serial.ei (the attributes and the derived bodies); tests:
+`tree_lacks`, `attr_named`'s fallback); std/serialization.ei (the attributes and the derived bodies); tests:
 tests/std/serial_derive.ei, tests/run/derive.ei, tests/checks/fail/e0833_*.ei.
 
 **Opt-in.** C8.42 gave every record and enum the default methods of a `@[derive]` trait. Now `@[derive]`
@@ -4539,27 +4539,27 @@ parameter is not (its instances are checked). A field with a bool attribute key 
 part. The specialization still reports its own error afterwards (E0115 inside the body); the first
 diagnostic is the tree check's.
 
-**Serialization.** std/serial declares the traits `Serialize` and `Deserialize` as `@[derive]` with
+**Serialization.** std/serialization declares the traits `Serialize` and `Deserialize` as `@[derive]` with
 reflective defaults (`serialize_record`, `serialize_enum`, `deserialize_record`, `deserialize_enum`), so
 `@[derive(Serialize, Deserialize)]` (one direction alone is fine) is all a type needs. The attributes are
-declared there too: `serial(name, skip, default, rename_all, tag)` for every format, and `json` and `toml`
-with the same keys plus `flatten` and `unknown` (json) or `unknown` (toml), which win over `serial` for
+declared there too: `serialization(name, skip, default, rename_all, tag)` for every format, and `json` and `toml`
+with the same keys plus `flatten` and `unknown` (json) or `unknown` (toml), which win over `serialization` for
 their format when set (a non-empty text, a true flag: a format cannot switch a neutral `skip` off). A
-name `serial`, `json` or `toml` that no module of the program declares or imports as an alias resolves
-to std.serial's (`attr_named`), so `@[json(name = "x")]` needs no `import json` of the right library; an
+name `serialization`, `json` or `toml` that no module of the program declares or imports as an alias resolves
+to std.serialization's (`attr_named`), so `@[json(name = "x")]` needs no `import json` of the right library; an
 unknown key is E0821 like for any attribute. The derived bodies ask the format's name at run time
 (`s.format()`) to pick the effective value, a string compare per field; the attribute values themselves
 are comptime constants.
 
 Enums: a variant without fields is its name as a string; one with fields is a record of its fields under
-the variant's name (`{"Circle": {"r": 2}}`), or, with `serial(tag = "kind")`, a record with the tag first
+the variant's name (`{"Circle": {"r": 2}}`), or, with `serialization(tag = "kind")`, a record with the tag first
 (`{"kind": "Circle", "r": 2}`); positional fields are named by their index. `rename_all` applies to the
 variants and, inside them, to the field names. A record reads its members in any order, a missing one is
 an error naming the path unless the field is an Option (`missing`), `default` or `skip` (the type's
 Default), and an unknown member is an error unless `unknown = "ignore"` for the format.
 
 Escape hatches. (1) the per-format attributes above; (2) a per-field adapter module,
-`serial(with = module)` (C8.63); (3) a hand-written `impl Serialize for T` (or Deserialize) that
+`serialization(with = module)` (C8.63); (3) a hand-written `impl Serialize for T` (or Deserialize) that
 branches on `s.format()`. Limits found: a variant's payload fields take no attributes (the syntax
 allows none); there is no reflected type name, so the data model's `begin_record` takes only the
 number of fields. Unknown members: a record rejects the ones neither its own nor taken by a flattened
@@ -4568,7 +4568,7 @@ field (C8.63), an enum the ones neither the tag nor a field of the variant.
 ## C8.63: field adapters, unknown members (#164, #165, #166)
 
 Decisions C818 and C819. Code: compiler/parse.ei (`attr_decl`), compiler/check.ei (`is_module_key`,
-`module_value`, `ct_module_call`, `field_skipped`); std/serial.ei (`which`, `read_one`,
+`module_value`, `ct_module_call`, `field_skipped`); std/serialization.ei (`which`, `read_one`,
 `reject_unknown`, `deserialize_record`, `deserialize_enum`); tests: tests/run/serial_with.ei,
 tests/std/serial_unknown.ei, tests/checks/fail/e0822_adapter_not_imported.ei and
 e0822_names_module_not_str.ei.
@@ -4587,12 +4587,12 @@ whichever module the derivation is written in. `E0830` when the key names no mod
 E0112 when the module has no such function, E0801 when it is private. In the bounds pass (a type
 parameter) the call is checked in its instances.
 
-**Adapters.** `serial`, `json` and `toml` have `@[names_module] with`. The adapter module has
+**Adapters.** `serialization`, `json` and `toml` have `@[names_module] with`. The adapter module has
 `pub fn serialize[S: Serializer](v: T, inout s: S) -> Result[(), Error]` and
 `pub fn deserialize[D: Deserializer](d: D) -> Result[T, Error]` for the field's type T. The
-derived bodies pick the module for the format being read or written (`serial.which`: the format's
-own `with`, else `serial`'s, else the type's own implementation), so `@[json(with = as_text)]`
-changes only JSON. A field with `serial(with = m)` does not need Serialize or Deserialize for its
+derived bodies pick the module for the format being read or written (`serialization.which`: the format's
+own `with`, else `serialization`'s, else the type's own implementation), so `@[json(with = as_text)]`
+changes only JSON. A field with `serialization(with = m)` does not need Serialize or Deserialize for its
 type, and the tree check (E0833) leaves it out. A member that is absent is an error naming it
 (`missing field`) unless the field is `default` (which needs the type's Default): an adapter is not
 asked about an absent member, so an `Option` field with an adapter needs `default`.
@@ -4601,14 +4601,14 @@ asked about an absent member, so an `Option` field with an adapter needs `defaul
 its own nor taken by a flattened field. `Deserialize.deserialize_flat(d, inout known)` is how a
 flattened type adds the member names it takes (its own flattened fields' too), so the outer
 record knows the union (#165). A derived enum rejects, in a variant's body, the members that are
-neither its fields nor the tag (#166). `unknown = "ignore"` allows them and is a key of `serial` as
+neither its fields nor the tag (#166). `unknown = "ignore"` allows them and is a key of `serialization` as
 well as of `json` and `toml`. The check happens after the fields are read, so a missing or ill-typed
 field is reported before an unknown member. A hand-written type that can be flattened defines
 `deserialize_flat` with the new parameter and pushes the names it reads.
 
 ## C8.64: validation, `@[check(...)]` (#101)
 
-Decision C820. Code: std/serial.ei (`attr check`, `Checkable`, `Counted`, `check_size`,
+Decision C820. Code: std/serialization.ei (`attr check`, `Checkable`, `Counted`, `check_size`,
 `deserialize_record`, `Error.more`, `errors`, `messages`, `combine`); std/validate.ei; tests:
 tests/run/serial_check.ei, tests/std/validate.ei; eider-openapi derive.ei (`refine`) and
 tests/derive_test.ei.
@@ -4635,8 +4635,8 @@ float bounds are not expressible yet; a `min` on a `f64` field compares with the
 
 **When.** The derived `deserialize` of a record, after the record is read, runs the rules of its
 fields in field order and reports every violation together, each with the path of its field in the
-document (`lines[2].qty: must be at least 1`). `serial.Error` is `{path, msg, more}`: the first
-violation and the others in `more` (`serial.errors(e)` and `messages(e)` list them, `error_text`
+document (`lines[2].qty: must be at least 1`). `serialization.Error` is `{path, msg, more}`: the first
+violation and the others in `more` (`serialization.errors(e)` and `messages(e)` list them, `error_text`
 prints one line each). A list or map reads all its elements and reports the failures of all of
 them. A violation inside a nested record is that record's error: the parent's remaining fields
 are not judged (the parent is not built), so fix those first and read again. A key that does not fit
@@ -5283,12 +5283,12 @@ Added: `eiderc test <dir>` for the package in another directory, the skipped cou
 List is expected says the List literal is `List[...]` (#225), and E0001 for a `{...}` that is not an expression says a literal
 brace is written `{{` and `}}` (#234, where the escape already existed).
 
-## C8.95: `serial(skip_none)` (#242)
+## C8.95: `serialization(skip_none)` (#242)
 
-Decision C912. Code: std/serial.ei (`skip_none` on `serial`, `json` and `toml`, `Optional`, `serialize_record`); tests:
+Decision C912. Code: std/serialization.ei (`skip_none` on `serialization`, `json` and `toml`, `Optional`, `serialize_record`); tests:
 tests/std/serial_skip_none.ei.
 
-`@[serial(skip_none)] initrd: Option[String]` leaves the field out when it is `None` instead of writing a null (json, toml, every
+`@[serialization(skip_none)] initrd: Option[String]` leaves the field out when it is `None` instead of writing a null (json, toml, every
 format: `json(skip_none)` and `toml(skip_none)` are per format, as for the other attributes). Which fields are written is needed
 before the first one (`begin_record(n)`), so `serialize_record` decides per field in both loops. It asks the value through a new
 trait `Optional { fn is_absent }`, implemented for `Option[T]`, and only inside a `comptime if` on the attribute, so a field

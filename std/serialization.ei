@@ -1,4 +1,4 @@
-//! std/serial: format-neutral serialization (#100, #156; docs/compiler.md "C8.61").
+//! std/serialization: format-neutral serialization (#100, #156; docs/compiler.md "C8.61").
 //!
 //! A type says what it is made of, a format says how that is written. Between them is the data
 //! model: `bool`, signed and unsigned integers, floats, strings, bytes, an option (absent or
@@ -24,7 +24,7 @@
 //!
 //! Enums: a variant without fields is its name, as a string. One with fields is a record of its
 //! fields (named by the field, a positional field by its index) under the variant's name
-//! (`{"Circle": {"r": 2}}`), or, when the enum has a tag key (`@[serial(tag = "kind")]`), a
+//! (`{"Circle": {"r": 2}}`), or, when the enum has a tag key (`@[serialization(tag = "kind")]`), a
 //! record with the tag first (`{"kind": "Circle", "r": 2}`). A format that has no use for the
 //! distinction writes it its own way.
 
@@ -153,7 +153,7 @@ pub trait Serializer {
 /// A cursor on one value of a parsed document. It is a small value, copied freely; the
 /// getters go to a child (`at`, `get`, `key_at`, `value_at`) and the readers take the value as
 /// a type. A reader that does not find what it is asked for returns an `Error` that names the
-/// path: use `serial.expected`.
+/// path: use `serialization.expected`.
 pub trait Deserializer {
     fn format(self) -> str
     /// The path to this value: `items[3].qty`, empty for the document itself.
@@ -591,7 +591,7 @@ pub fn from_value_with[T: Deserialize](v: Value, max_depth: u32) -> Result[T, Er
     if too_deep(v, max_depth) {
         let mut m = "nesting is deeper than ".bytes()
         bytes.append(inout m, bytes.from_u64(max_depth as u64))
-        bytes.append(inout m, " levels (`serial.from_value_with` sets the limit)".bytes())
+        bytes.append(inout m, " levels (`serialization.from_value_with` sets the limit)".bytes())
         return Err(error_at(List.new(), m))
     }
     T.deserialize(ValueDeserializer(v, List.new()))
@@ -1145,15 +1145,15 @@ impl[T: Checkable] Checkable for Map[String, T] {
 /// variant: `name`. On a type: `rename_all` (`snake_case`, `camelCase`, `kebab-case` or
 /// `SCREAMING_SNAKE_CASE`, for the names of its fields or variants), `tag` (an enum's tag key;
 /// without one a variant with fields is written under its name).
-pub attr serial { name: str = "", skip: bool = false, skip_none: bool = false, default: bool = false, rename_all: str = "", tag: str = "", unknown: str = "", @[names_module] with: str = "" }
+pub attr serialization { name: str = "", skip: bool = false, skip_none: bool = false, default: bool = false, rename_all: str = "", tag: str = "", unknown: str = "", @[names_module] with: str = "" }
 
-/// `serial` for JSON only: what is set here wins over `serial`. Also `flatten` (a record
+/// `serialization` for JSON only: what is set here wins over `serialization`. Also `flatten` (a record
 /// field whose members are the outer object's; a record that has one accepts unknown members)
 /// and `unknown` (`deny`, the default, or `ignore`: what reading does with a member no field
 /// takes).
 pub attr json { name: str = "", skip: bool = false, skip_none: bool = false, default: bool = false, rename_all: str = "", tag: str = "", flatten: bool = false, unknown: str = "", @[names_module] with: str = "" }
 
-/// `serial` for TOML only: what is set here wins over `serial`; `unknown` as in `json`.
+/// `serialization` for TOML only: what is set here wins over `serialization`; `unknown` as in `json`.
 pub attr toml { name: str = "", skip: bool = false, skip_none: bool = false, default: bool = false, rename_all: str = "", tag: str = "", unknown: str = "", @[names_module] with: str = "" }
 
 fn is_format(fmt: str, name: str) -> bool { bytes.eq(fmt.bytes(), name.bytes()) }
@@ -1166,7 +1166,7 @@ pub fn pick(fmt: str, neutral: str, json: str, toml: str) -> str {
 }
 
 /// Which adapter module a field uses for the format `fmt`: 1 the `json` one, 2 the `toml` one,
-/// 3 the `serial` one, 0 none (the type's own `Serialize`/`Deserialize`). Each argument says
+/// 3 the `serialization` one, 0 none (the type's own `Serialize`/`Deserialize`). Each argument says
 /// whether that attribute names a module (`with`).
 pub fn which(fmt: str, json: bool, toml: bool, neutral: bool) -> u32 {
     if json && is_format(fmt, "json") { return 1 }
@@ -1229,42 +1229,42 @@ fn upper(c: u8) -> u8 {
     c
 }
 
-/// A record as a record of the data model: one field per field of the type (`serial`, `json`
+/// A record as a record of the data model: one field per field of the type (`serialization`, `json`
 /// and `toml`: renamed, skipped, flattened).
 pub fn serialize_record[T, S: Serializer](x: T, inout s: S) -> Result[(), Error] {
     let fmt = s.format()
-    let rule = pick(fmt, attr[serial](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
+    let rule = pick(fmt, attr[serialization](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
     let mut n: usize = 0
     comptime for f in fields(T) {
         let mut gone = false
-        comptime if attr[serial](f).skip_none || attr[json](f).skip_none || attr[toml](f).skip_none {
-            gone = flag(fmt, attr[serial](f).skip_none, attr[json](f).skip_none, attr[toml](f).skip_none) && x.[f].is_absent()
+        comptime if attr[serialization](f).skip_none || attr[json](f).skip_none || attr[toml](f).skip_none {
+            gone = flag(fmt, attr[serialization](f).skip_none, attr[json](f).skip_none, attr[toml](f).skip_none) && x.[f].is_absent()
         }
-        if !flag(fmt, attr[serial](f).skip, attr[json](f).skip, attr[toml](f).skip) && !gone {
+        if !flag(fmt, attr[serialization](f).skip, attr[json](f).skip, attr[toml](f).skip) && !gone {
             if !(attr[json](f).flatten && is_format(fmt, "json")) { n += 1 }
         }
     }
     s.begin_record(n)?
     comptime for f in fields(T) {
         let mut gone = false
-        comptime if attr[serial](f).skip_none || attr[json](f).skip_none || attr[toml](f).skip_none {
-            gone = flag(fmt, attr[serial](f).skip_none, attr[json](f).skip_none, attr[toml](f).skip_none) && x.[f].is_absent()
+        comptime if attr[serialization](f).skip_none || attr[json](f).skip_none || attr[toml](f).skip_none {
+            gone = flag(fmt, attr[serialization](f).skip_none, attr[json](f).skip_none, attr[toml](f).skip_none) && x.[f].is_absent()
         }
-        if !flag(fmt, attr[serial](f).skip, attr[json](f).skip, attr[toml](f).skip) && !gone {
+        if !flag(fmt, attr[serialization](f).skip, attr[json](f).skip, attr[toml](f).skip) && !gone {
             if attr[json](f).flatten && is_format(fmt, "json") {
                 s.merge_next()?
             } else {
-                s.field(member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                s.field(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
             }
-            let w = which(fmt, attr[json](f).with != "", attr[toml](f).with != "", attr[serial](f).with != "")
+            let w = which(fmt, attr[json](f).with != "", attr[toml](f).with != "", attr[serialization](f).with != "")
             if w == 1 {
-                comptime if attr[json](f).with != "" { attr[json](f).with.serialize(x.[f], inout s)? } else { panic("serial: no adapter") }
+                comptime if attr[json](f).with != "" { attr[json](f).with.serialize(x.[f], inout s)? } else { panic("serialization: no adapter") }
             } else if w == 2 {
-                comptime if attr[toml](f).with != "" { attr[toml](f).with.serialize(x.[f], inout s)? } else { panic("serial: no adapter") }
+                comptime if attr[toml](f).with != "" { attr[toml](f).with.serialize(x.[f], inout s)? } else { panic("serialization: no adapter") }
             } else if w == 3 {
-                comptime if attr[serial](f).with != "" { attr[serial](f).with.serialize(x.[f], inout s)? } else { panic("serial: no adapter") }
+                comptime if attr[serialization](f).with != "" { attr[serialization](f).with.serialize(x.[f], inout s)? } else { panic("serialization: no adapter") }
             } else {
-                comptime if attr[serial](f).with == "" { x.[f].serialize(inout s)? } else { panic("serial: no adapter") }
+                comptime if attr[serialization](f).with == "" { x.[f].serialize(inout s)? } else { panic("serialization: no adapter") }
             }
         }
     }
@@ -1274,26 +1274,26 @@ pub fn serialize_record[T, S: Serializer](x: T, inout s: S) -> Result[(), Error]
 /// The member names of record type T for the format `fmt` ("json", "toml"), in field order,
 /// skipped fields left out. `proto` only names the type (pass `none`).
 pub fn member_names[T](proto: Option[T], fmt: str) -> List[List[u8]] {
-    let rule = pick(fmt, attr[serial](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
+    let rule = pick(fmt, attr[serialization](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
     let mut out: List[List[u8]] = List.new()
     comptime for f in fields(T) {
-        if !flag(fmt, attr[serial](f).skip, attr[json](f).skip, attr[toml](f).skip) {
-            out.push(member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule))
+        if !flag(fmt, attr[serialization](f).skip, attr[json](f).skip, attr[toml](f).skip) {
+            out.push(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
         }
     }
     out
 }
 
 /// An enum: a variant without fields as its name (a string), one with fields as a record of
-/// its fields under its name, or, with a tag key (`serial(tag = "kind")`), as one with the tag
+/// its fields under its name, or, with a tag key (`serialization(tag = "kind")`), as one with the tag
 /// first.
 pub fn serialize_enum[T, S: Serializer](x: T, inout s: S) -> Result[(), Error] {
     let fmt = s.format()
-    let rule = pick(fmt, attr[serial](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
-    let tag = pick(fmt, attr[serial](T).tag, attr[json](T).tag, attr[toml](T).tag)
+    let rule = pick(fmt, attr[serialization](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
+    let tag = pick(fmt, attr[serialization](T).tag, attr[json](T).tag, attr[toml](T).tag)
     comptime for v in variants(T) {
         if v.matches(x) {
-            let name = member_name(v.name, pick(fmt, attr[serial](v).name, attr[json](v).name, attr[toml](v).name), rule)
+            let name = member_name(v.name, pick(fmt, attr[serialization](v).name, attr[json](v).name, attr[toml](v).name), rule)
             let mut n: usize = 0
             comptime for f in fields(v) { n += 1 }
             if n == 0 { return s.string(name) }
@@ -1364,37 +1364,37 @@ fn reject_unknown[D: Deserializer](d: D, known: List[List[u8]]) -> Result[(), Er
 pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: List[List[u8]]) -> Result[T, Error] {
     if d.kind() != KMap { return Err(expected(d, "a map")) }
     let fmt = d.format()
-    let rule = pick(fmt, attr[serial](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
+    let rule = pick(fmt, attr[serialization](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
     // the names of the members this record takes; a flattened field's come as it is read
     let mut known: List[List[u8]] = List.new()
     comptime for f in fields(T) {
         if !(attr[json](f).flatten && is_format(fmt, "json")) {
-            known.push(member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule))
+            known.push(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
         }
     }
     let out = T(comptime for f in fields(T) {
-            comptime if attr[serial](f).skip || attr[json](f).skip || attr[toml](f).skip {
+            comptime if attr[serialization](f).skip || attr[json](f).skip || attr[toml](f).skip {
                 default_value()
             } else {
-                comptime if attr[serial](f).with != "" || attr[json](f).with != "" || attr[toml](f).with != "" {
-                    match d.get(member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule)) {
+                comptime if attr[serialization](f).with != "" || attr[json](f).with != "" || attr[toml](f).with != "" {
+                    match d.get(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule)) {
                         Some(c) => {
-                            let w = which(fmt, attr[json](f).with != "", attr[toml](f).with != "", attr[serial](f).with != "")
+                            let w = which(fmt, attr[json](f).with != "", attr[toml](f).with != "", attr[serialization](f).with != "")
                             if w == 1 {
-                                comptime if attr[json](f).with != "" { attr[json](f).with.deserialize(c)? } else { panic("serial: no adapter") }
+                                comptime if attr[json](f).with != "" { attr[json](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
                             } else if w == 2 {
-                                comptime if attr[toml](f).with != "" { attr[toml](f).with.deserialize(c)? } else { panic("serial: no adapter") }
+                                comptime if attr[toml](f).with != "" { attr[toml](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
                             } else if w == 3 {
-                                comptime if attr[serial](f).with != "" { attr[serial](f).with.deserialize(c)? } else { panic("serial: no adapter") }
+                                comptime if attr[serialization](f).with != "" { attr[serialization](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
                             } else {
-                                comptime if attr[serial](f).with == "" { read_one(c)? } else { panic("serial: no adapter") }
+                                comptime if attr[serialization](f).with == "" { read_one(c)? } else { panic("serialization: no adapter") }
                             }
                         }
                         None => {
-                            comptime if attr[serial](f).default || attr[json](f).default || attr[toml](f).default {
+                            comptime if attr[serialization](f).default || attr[json](f).default || attr[toml](f).default {
                                 default_value()
                             } else {
-                                return Err(missing_field(d, member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule)))
+                                return Err(missing_field(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule)))
                             }
                         }
                     }
@@ -1403,13 +1403,13 @@ pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: Lis
                         if is_format(fmt, "json") {
                             flat_value(d, inout known)?
                         } else {
-                            member_value(d, member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                            member_value(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
                         }
                     } else {
-                        comptime if attr[serial](f).default || attr[json](f).default || attr[toml](f).default {
-                            member_or_default(d, member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                        comptime if attr[serialization](f).default || attr[json](f).default || attr[toml](f).default {
+                            member_or_default(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
                         } else {
-                            member_value(d, member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                            member_value(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
                         }
                     }
                 }
@@ -1418,8 +1418,8 @@ pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: Lis
     // `@[check(...)]`: every violation of this record's fields at once
     let mut bad: List[Error] = List.new()
     comptime for f in fields(T) {
-        comptime if has_attr[check](f) && !attr[serial](f).skip && !attr[json](f).skip && !attr[toml](f).skip {
-            let cpath = path_field(d.path(), member_name(f.name, pick(fmt, attr[serial](f).name, attr[json](f).name, attr[toml](f).name), rule))
+        comptime if has_attr[check](f) && !attr[serialization](f).skip && !attr[json](f).skip && !attr[toml](f).skip {
+            let cpath = path_field(d.path(), member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
             comptime if attr[check](f).min != NO_MIN || attr[check](f).max != NO_MAX || attr[check](f).format != "" || attr[check](f).one_of != "" {
                 out.[f].check_value(attr[check](f), cpath.copy(), inout bad)
             }
@@ -1440,7 +1440,7 @@ pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: Lis
         return Ok(out)
     }
     // unknown members are errors unless the type allows them
-    let policy = pick(fmt, attr[serial](T).unknown, attr[json](T).unknown, attr[toml](T).unknown)
+    let policy = pick(fmt, attr[serialization](T).unknown, attr[json](T).unknown, attr[toml](T).unknown)
     if !bytes.eq(policy.bytes(), "ignore".bytes()) { reject_unknown(d, known)? }
     Ok(out)
 }
@@ -1449,8 +1449,8 @@ pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: Lis
 /// else the one key of the map does.
 pub fn deserialize_enum[T, D: Deserializer](d: D) -> Result[T, Error] {
     let fmt = d.format()
-    let rule = pick(fmt, attr[serial](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
-    let tag = pick(fmt, attr[serial](T).tag, attr[json](T).tag, attr[toml](T).tag)
+    let rule = pick(fmt, attr[serialization](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
+    let tag = pick(fmt, attr[serialization](T).tag, attr[json](T).tag, attr[toml](T).tag)
     let k = d.kind()
     let mut name: List[u8] = List.new()
     let mut external = false
@@ -1477,8 +1477,8 @@ pub fn deserialize_enum[T, D: Deserializer](d: D) -> Result[T, Error] {
     }
     let body = enum_body(d, external)
     comptime for v in variants(T) {
-        if bytes.eq(name, member_name(v.name, pick(fmt, attr[serial](v).name, attr[json](v).name, attr[toml](v).name), rule)) {
-            let policy = pick(fmt, attr[serial](T).unknown, attr[json](T).unknown, attr[toml](T).unknown)
+        if bytes.eq(name, member_name(v.name, pick(fmt, attr[serialization](v).name, attr[json](v).name, attr[toml](v).name), rule)) {
+            let policy = pick(fmt, attr[serialization](T).unknown, attr[json](T).unknown, attr[toml](T).unknown)
             if !bytes.eq(policy.bytes(), "ignore".bytes()) && body.kind() == KMap {
                 let mut known: List[List[u8]] = List.new()
                 if tag.len() > 0 { known.push(tag.bytes()) }

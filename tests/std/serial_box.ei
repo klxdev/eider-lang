@@ -1,8 +1,8 @@
-// std/serial: Serialize, Deserialize, Counted and Checkable for Box[T] (#249). A Box is
+// std/serialization: Serialize, Deserialize, Counted and Checkable for Box[T] (#249). A Box is
 // transparent in every format, so a recursive record (a field `Option[Box[Self]]`, since a
 // record cannot hold itself by value, E0108) derives and round-trips through the Value format.
 import std.bytes
-import std.serial
+import std.serialization
 
 @[derive(Serialize, Deserialize)]
 type Node = { value: i64, next: Option[Box[Node]] }
@@ -50,108 +50,108 @@ fn names(t: Tree) -> List[u8] {
 
 fn leaf(n: str) -> Box[Tree] { Box.new(Tree(String.from(n), List.new())) }
 
-fn show(r: Result[serial.Value, serial.Error]) -> String {
+fn show(r: Result[serialization.Value, serialization.Error]) -> String {
     match r {
         Ok(v) => match v {
-            serial.VInt(n) => String.from_bytes(bytes.from_i64(n)).unwrap_or(String.from("?"))
-            serial.VNull => String.from("null")
-            serial.VStr(s) => text(s)
+            serialization.VInt(n) => String.from_bytes(bytes.from_i64(n)).unwrap_or(String.from("?"))
+            serialization.VNull => String.from("null")
+            serialization.VStr(s) => text(s)
             _ => String.from("other")
         }
-        Err(e) => text(serial.error_text(e))
+        Err(e) => text(serialization.error_text(e))
     }
 }
 
 fn main() uses io {
     // a Box is written as its contents
-    print(show(serial.to_value(Box.new(5 as i64))))
-    print(show(serial.to_value(Box.new(String.from("hi")))))
+    print(show(serialization.to_value(Box.new(5 as i64))))
+    print(show(serialization.to_value(Box.new(String.from("hi")))))
     let none: Option[Box[i64]] = None
-    print(show(serial.to_value(none)))
+    print(show(serialization.to_value(none)))
     let some: Option[Box[i64]] = Some(Box.new(7))
-    print(show(serial.to_value(some)))
-    let back = serial.from_value[Box[i64]](serial.VInt(9)).unwrap()
+    print(show(serialization.to_value(some)))
+    let back = serialization.from_value[Box[i64]](serialization.VInt(9)).unwrap()
     print(back.get())
 
     // a linked list and a tree round-trip
     let list = chain(5)
-    let lv = serial.to_value(list).unwrap()
-    let l2 = serial.from_value[Node](lv).unwrap()
+    let lv = serialization.to_value(list).unwrap()
+    let l2 = serialization.from_value[Node](lv).unwrap()
     print(length(l2))
     print(l2.next.unwrap().get().next.unwrap().get().value)
     let t = Tree(String.from("a"), List[leaf("b"), Box.new(Tree(String.from("c"), List[leaf("d"), leaf("e")]))])
-    let t2 = serial.from_value[Tree](serial.to_value(t).unwrap()).unwrap()
+    let t2 = serialization.from_value[Tree](serialization.to_value(t).unwrap()).unwrap()
     print(text(names(t2)))
 
     // an absent member: an Option[Box] is None, a required Box is an error
-    let only = serial.VMap(List[serial.Entry(String.from("value").bytes(), serial.VInt(3))])
-    let n3 = serial.from_value[Node](only).unwrap()
+    let only = serialization.VMap(List[serialization.Entry(String.from("value").bytes(), serialization.VInt(3))])
+    let n3 = serialization.from_value[Node](only).unwrap()
     print(length(n3))
-    match serial.from_value[Holder](serial.VMap(List[serial.Entry(String.from("opt").bytes(), serial.VStr("x".bytes()))])) {
+    match serialization.from_value[Holder](serialization.VMap(List[serialization.Entry(String.from("opt").bytes(), serialization.VStr("x".bytes()))])) {
         Ok(_) => print("accepted")
-        Err(e) => print(text(serial.error_text(e)))
+        Err(e) => print(text(serialization.error_text(e)))
     }
-    let h = serial.from_value[Holder](serial.VMap(List[serial.Entry(String.from("must").bytes(), serial.VInt(1))])).unwrap()
+    let h = serialization.from_value[Holder](serialization.VMap(List[serialization.Entry(String.from("must").bytes(), serialization.VInt(1))])).unwrap()
     print(h.opt.is_none())
 
     // an error names the path through the boxes
-    let bad = serial.VMap(List[
-        serial.Entry(String.from("value").bytes(), serial.VInt(1)),
-        serial.Entry(String.from("next").bytes(), serial.VMap(List[
-            serial.Entry(String.from("value").bytes(), serial.VStr("x".bytes()))
+    let bad = serialization.VMap(List[
+        serialization.Entry(String.from("value").bytes(), serialization.VInt(1)),
+        serialization.Entry(String.from("next").bytes(), serialization.VMap(List[
+            serialization.Entry(String.from("value").bytes(), serialization.VStr("x".bytes()))
         ]))
     ])
-    match serial.from_value[Node](bad) {
+    match serialization.from_value[Node](bad) {
         Ok(_) => print("accepted")
-        Err(e) => print(text(serial.error_text(e)))
+        Err(e) => print(text(serialization.error_text(e)))
     }
 
     // @[check] sees through a Box
-    let ok = serial.VMap(List[
-        serial.Entry(String.from("tag").bytes(), serial.VStr("abc".bytes())),
-        serial.Entry(String.from("n").bytes(), serial.VInt(5))
+    let ok = serialization.VMap(List[
+        serialization.Entry(String.from("tag").bytes(), serialization.VStr("abc".bytes())),
+        serialization.Entry(String.from("n").bytes(), serialization.VInt(5))
     ])
-    print(text(serial.from_value[Tagged](ok).unwrap().tag.get().bytes()))
-    let wrong = serial.VMap(List[
-        serial.Entry(String.from("tag").bytes(), serial.VStr("a".bytes())),
-        serial.Entry(String.from("n").bytes(), serial.VInt(10))
+    print(text(serialization.from_value[Tagged](ok).unwrap().tag.get().bytes()))
+    let wrong = serialization.VMap(List[
+        serialization.Entry(String.from("tag").bytes(), serialization.VStr("a".bytes())),
+        serialization.Entry(String.from("n").bytes(), serialization.VInt(10))
     ])
-    match serial.from_value[Tagged](wrong) {
+    match serialization.from_value[Tagged](wrong) {
         Ok(_) => print("accepted")
         Err(e) => {
-            for m in serial.messages(e) { print(text(m)) }
+            for m in serialization.messages(e) { print(text(m)) }
         }
     }
 
-    // the depth limit: 512 nested maps by default (serial.MAX_DEPTH), a limit of your own with from_value_with
-    print(serial.MAX_DEPTH)
-    let at = serial.to_value(chain(512)).unwrap()
-    print(length(serial.from_value[Node](at).unwrap()))
-    let over = serial.to_value(chain(513)).unwrap()
-    match serial.from_value[Node](over) {
+    // the depth limit: 512 nested maps by default (serialization.MAX_DEPTH), a limit of your own with from_value_with
+    print(serialization.MAX_DEPTH)
+    let at = serialization.to_value(chain(512)).unwrap()
+    print(length(serialization.from_value[Node](at).unwrap()))
+    let over = serialization.to_value(chain(513)).unwrap()
+    match serialization.from_value[Node](over) {
         Ok(_) => print("accepted")
-        Err(e) => print(text(serial.error_text(e)))
+        Err(e) => print(text(serialization.error_text(e)))
     }
-    print(length(serial.from_value_with[Node](over, 600).unwrap()))
-    match serial.from_value_with[Node](serial.to_value(chain(200)).unwrap(), 100) {
+    print(length(serialization.from_value_with[Node](over, 600).unwrap()))
+    match serialization.from_value_with[Node](serialization.to_value(chain(200)).unwrap(), 100) {
         Ok(_) => print("accepted")
-        Err(e) => print(text(serial.error_text(e)))
+        Err(e) => print(text(serialization.error_text(e)))
     }
     // a scalar is depth 0, a record of scalars 1
-    print(serial.from_value_with[i64](serial.VInt(4), 0).unwrap())
-    match serial.from_value_with[Node](only, 0) {
+    print(serialization.from_value_with[i64](serialization.VInt(4), 0).unwrap())
+    match serialization.from_value_with[Node](only, 0) {
         Ok(_) => print("accepted")
-        Err(e) => print(text(serial.error_text(e)))
+        Err(e) => print(text(serialization.error_text(e)))
     }
-    print(length(serial.from_value_with[Node](only, 1).unwrap()))
+    print(length(serialization.from_value_with[Node](only, 1).unwrap()))
     // a deep chain (2000 levels) round-trips with a limit that allows it
-    let deep = serial.from_value_with[Node](serial.to_value(chain(2000)).unwrap(), 5000).unwrap()
+    let deep = serialization.from_value_with[Node](serialization.to_value(chain(2000)).unwrap(), 5000).unwrap()
     print(length(deep))
     // a list nested without end is refused too, and stops at the limit with a small stack
-    let mut nest = serial.VInt(1)
-    for _ in 0..100000 { nest = serial.VList(List[nest]) }
-    match serial.from_value[List[i64]](nest) {
+    let mut nest = serialization.VInt(1)
+    for _ in 0..100000 { nest = serialization.VList(List[nest]) }
+    match serialization.from_value[List[i64]](nest) {
         Ok(_) => print("accepted")
-        Err(e) => print(text(serial.error_text(e)))
+        Err(e) => print(text(serialization.error_text(e)))
     }
 }

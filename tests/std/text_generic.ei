@@ -2,7 +2,7 @@
 // built at run time (an interpolated literal, a String field) can be passed without a conversion
 import std.bytes
 import std.io
-import std.serial
+import std.serialization
 import std.stream
 import std.testing
 
@@ -16,12 +16,12 @@ fn main() uses io, fs, clock {
     print(stream.os_error(msg, -2).message)
     let r = stream.reader_str(msg)
     print(r.data.len())
-    // std/serial: errors and member lookup
-    let e = serial.error(msg)
+    // std/serialization: errors and member lookup
+    let e = serialization.error(msg)
     io.outln(e.msg)
-    print(serial.error("lit").msg.len())
-    let v = serial.VMap(List.new())
-    print(serial.member(v, msg).is_none())
+    print(serialization.error("lit").msg.len())
+    let v = serialization.VMap(List.new())
+    print(serialization.member(v, msg).is_none())
     // std/testing: names of suites and tables, a prefix for a temp dir
     let s = testing.suite(msg)
     print(s.name)

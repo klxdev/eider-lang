@@ -1,5 +1,5 @@
 // expect: E0822 4:31
-import std.serial
+import std.serialization
 
 attr tag { @[names_module] n: i64 = 0 }
 

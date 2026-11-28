@@ -2,7 +2,7 @@
 // a record, every violation is reported at once with the path of its field.
 import adapt.even
 import std.bytes
-import std.serial
+import std.serialization
 
 @[derive(Serialize, Deserialize)]
 type Line = {
@@ -30,27 +30,27 @@ type Misuse = { @[check(format = "emial")] mail: String, @[check(min = 1)] word:
 
 fn text(b: List[u8]) -> String { String.from_bytes(b).unwrap_or(String.from("?")) }
 
-fn s(x: str) -> serial.Value { serial.VStr(x.bytes()) }
+fn s(x: str) -> serialization.Value { serialization.VStr(x.bytes()) }
 
-fn i(n: i64) -> serial.Value { serial.VInt(n) }
+fn i(n: i64) -> serialization.Value { serialization.VInt(n) }
 
-fn e(k: str, v: serial.Value) -> serial.Entry { serial.Entry(k.bytes(), v) }
+fn e(k: str, v: serialization.Value) -> serialization.Entry { serialization.Entry(k.bytes(), v) }
 
-fn list(xs: List[serial.Value]) -> serial.Value { serial.VList(xs) }
+fn list(xs: List[serialization.Value]) -> serialization.Value { serialization.VList(xs) }
 
-fn line(sku: str, qty: i64, price: i64) -> serial.Value {
-    let mut es: List[serial.Entry] = List.new()
+fn line(sku: str, qty: i64, price: i64) -> serialization.Value {
+    let mut es: List[serialization.Entry] = List.new()
     es.push(e("sku", s(sku)))
     es.push(e("qty", i(qty)))
     es.push(e("price_cents", i(price)))
-    serial.VMap(es)
+    serialization.VMap(es)
 }
 
-fn order(name: str, mail: str, prio: str, delta: i64, lines: List[serial.Value], scores: List[serial.Value], ref_id: serial.Value, ratio: f64) -> serial.Value {
-    let mut extra: List[serial.Entry] = List.new()
+fn order(name: str, mail: str, prio: str, delta: i64, lines: List[serialization.Value], scores: List[serialization.Value], ref_id: serialization.Value, ratio: f64) -> serialization.Value {
+    let mut extra: List[serialization.Entry] = List.new()
     extra.push(e("a", i(3)))
     extra.push(e("b", i(8)))
-    let mut es: List[serial.Entry] = List.new()
+    let mut es: List[serialization.Entry] = List.new()
     es.push(e("name", s(name)))
     es.push(e("email", s(mail)))
     es.push(e("priority", s(prio)))
@@ -58,22 +58,22 @@ fn order(name: str, mail: str, prio: str, delta: i64, lines: List[serial.Value],
     es.push(e("lines", list(lines)))
     es.push(e("scores", list(scores)))
     es.push(e("ref_id", ref_id))
-    es.push(e("extra", serial.VMap(extra)))
-    es.push(e("ratio", serial.VFloat(ratio)))
-    serial.VMap(es)
+    es.push(e("extra", serialization.VMap(extra)))
+    es.push(e("ratio", serialization.VFloat(ratio)))
+    serialization.VMap(es)
 }
 
-fn show(label: str, v: serial.Value) uses io {
-    let r: Result[Order, serial.Error] = serial.from_value(v)
+fn show(label: str, v: serialization.Value) uses io {
+    let r: Result[Order, serialization.Error] = serialization.from_value(v)
     print("-- {label}")
     match r {
         Ok(o) => print("ok {o.name} {o.lines.len()}")
-        Err(err) => print(text(serial.error_text(err)))
+        Err(err) => print(text(serialization.error_text(err)))
     }
 }
 
-fn ls(a: serial.Value) -> List[serial.Value] {
-    let mut xs: List[serial.Value] = List.new()
+fn ls(a: serialization.Value) -> List[serialization.Value] {
+    let mut xs: List[serialization.Value] = List.new()
     xs.push(a)
     xs
 }
@@ -84,7 +84,7 @@ fn main() uses io {
     let mut sc = ls(i(1))
     sc.push(i(2))
     show("valid", order("Ann", "ann@example.com", "low", 4, two.copy(), sc.copy(), s("123e4567-e89b-12d3-a456-426614174000"), 1.5))
-    show("valid, no ref", order("Ann", "ann@example.com", "high", -2, ls(line("x1", 99, 0)), List.new(), serial.VNull, 1.0))
+    show("valid, no ref", order("Ann", "ann@example.com", "high", -2, ls(line("x1", 99, 0)), List.new(), serialization.VNull, 1.0))
     // every violation at once
     let mut three = ls(line("s", 0, -1))
     three.push(line("ok1", 5, 5))
@@ -93,17 +93,17 @@ fn main() uses io {
     neg.push(i(-4))
     neg.push(i(-1))
     show("many", order("A", "nope", "urgent", 7, ls(line("ok", 1, 0)), neg, s("zz"), 0.5))
-    show("lines", order("Ann", "ann@example.com", "low", 0, three, List.new(), serial.VNull, 1.0))
-    show("too few lines", order("Ann", "a@b.co", "low", 0, List.new(), List.new(), serial.VNull, 1.0))
-    show("long name", order("Abcdef", "a@b.co", "low", 0, ls(line("ab", 1, 0)), List.new(), serial.VNull, 1.0))
-    let mut ms: List[serial.Entry] = List.new()
+    show("lines", order("Ann", "ann@example.com", "low", 0, three, List.new(), serialization.VNull, 1.0))
+    show("too few lines", order("Ann", "a@b.co", "low", 0, List.new(), List.new(), serialization.VNull, 1.0))
+    show("long name", order("Abcdef", "a@b.co", "low", 0, ls(line("ab", 1, 0)), List.new(), serialization.VNull, 1.0))
+    let mut ms: List[serialization.Entry] = List.new()
     ms.push(e("mail", s("a@b.co")))
     ms.push(e("word", s("w")))
     ms.push(e("n", i(1)))
-    let mr: Result[Misuse, serial.Error] = serial.from_value(serial.VMap(ms))
+    let mr: Result[Misuse, serialization.Error] = serialization.from_value(serialization.VMap(ms))
     print("-- misuse")
     match mr {
         Ok(_) => print("ok?")
-        Err(err) => print(text(serial.error_text(err)))
+        Err(err) => print(text(serialization.error_text(err)))
     }
 }

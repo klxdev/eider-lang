@@ -2291,7 +2291,7 @@ Fix: an ordinary `if` for a value known only at run time.
 trait's default methods go over its fields, so every field must have the trait as well; this
 reports the first one that doesn't, with the path and the type: `Checkout.session: type Session
 is not Serialize`. A built-in container is looked into for its type arguments (`List[Item]`
-reports `Item`). A field with a `skip` key set (`@[serial(skip)]`) is not a part.
+reports `Item`). A field with a `skip` key set (`@[serialization(skip)]`) is not a part.
 
 ```eider,compile_fail=E0833
 @[derive]
