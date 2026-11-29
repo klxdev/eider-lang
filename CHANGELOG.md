@@ -5,6 +5,10 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## 0.8.2
+
+A patch release. **Fixed: a WebAssembly module that unwraps an `Err` whose message is built at run time failed to load** (a `LinkError` on `env.ei_trap_owned`; present since 0.7.7, when the LLVM backend began to emit that call). `core/wasm/eider_rt.c` now defines `ei_trap_owned`, which reports the message like `ei_trap` and frees it. Test: `tests/wasm` (`must_be_positive`, loads and traps). The documentation of the guides, reference, tooling pages and README is brought up to 0.8.1 (back end, platforms, getting started, removed "not yet" claims), and decision C922 records the `serialization` rename. No change to the language or the compiler's output apart from the version.
+
 ## 0.8.1
 
 The rest of the memory-safety plan for 0.8 (#246): **two soundness bugs fixed** (a program the checker accepted used memory after it was freed), the claim written down, and the FFI boundary specified. A patch release, except for the rename below.
