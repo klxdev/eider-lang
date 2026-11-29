@@ -182,10 +182,6 @@ Values don't share. When several owners must see one changing value, use a handl
 - **`Mutex[T]`** across threads: `m.get()`, `m.set(v)`, `m.update(|v: T| -> T ...)`.
 - **`Chan[T]`** to send values between threads.
 
-> **Note:** `Ref[T]` is implemented in `compiler/` and arrives in `scripts/ei` with the next
-> seed regeneration (see the [tour](tour.md#shared-mutable-state-reft)). `Mutex` and
-> `Chan` work today ([Concurrency](concurrency.md)).
-
 Cycles of Refs are never freed, as with any reference count. For structures with many
 links (graphs, trees with parent pointers), the usual Eider shape is an arena: a List of
 nodes and integer indices between them, which is how the compiler itself is written.

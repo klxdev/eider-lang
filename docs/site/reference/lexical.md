@@ -127,15 +127,12 @@ int_literal = digit {digit | "_"}
 - Hexadecimal: `0xff`, `0XAB`, `0x_dead_beef`; the digits are case-insensitive. `0x` with
   no digits is E0001 "expected hex digits after 0x".
 - There are no octal or binary literals, no type suffixes (`5u8` is the literal `5`
-  followed by the name `u8`, a syntax error), and no floating-point literals.
+  followed by the name `u8`, a syntax error). Float literals are separate (below).
 - A literal is non-negative; `-5` is the negation operator applied to `5` (folded to a
   constant; see [Expressions](expressions.md)).
 - A literal larger than the largest `i128` value is E0001 "integer literal too large". Any
   smaller literal lexes, and the checker then requires it to fit its type (E0501, see
   [Types](types.md#integer-literals)).
-
-> **Note:** Floating-point literals and types are planned, not implemented
-> ([roadmap](../../design/roadmap.md), `layer/language`).
 
 ## Float literals
 

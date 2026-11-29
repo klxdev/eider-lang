@@ -4,7 +4,10 @@ Eider has value semantics without a garbage collector, lifetimes or pointers. Ev
 one meaning: what it holds. Binding a name to a value does not copy it, writes are visible
 only where the program says they are, and the compiler checks that no write invalidates
 something still being read. This page gives the rules precisely; the design rationale is in
-the [memory model design note](../../design/memory-model.md).
+the [memory model design note](../../design/memory-model.md). What the rules mean precisely is in
+[language-semantics](../../design/language-semantics.md), the argument that they are sufficient is in
+[soundness-argument](../../design/soundness-argument.md), and the claim and its trusted base are in
+[memory-safety](../../design/memory-safety.md).
 
 The rules in short:
 
@@ -364,7 +367,10 @@ its own `Drop`) or an enum payload. The writes considered are:
 - passing `P` as an `inout` argument (also as the `inout self` of a method, or a closure's
   `inout` parameter);
 - a resizing method on `P`: `push`, `pop`, `clear`, `insert`, `remove`, `push_str`,
-  `append`, `push_byte`, and `take`/`replace`.
+  `append`, `push_byte`, and `take`/`replace`;
+- `swap` on a List `P`: it frees and resizes nothing, so a reference to an element reads the
+  element now in that place, but it un-shares a shared List and moves its buffer, so the
+  references into `P` are refreshed.
 
 **Allowed** while a reference is alive:
 

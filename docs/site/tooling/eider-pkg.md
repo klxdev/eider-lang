@@ -80,13 +80,13 @@ consent, and eider-pkg writes it from what the compiler says the package uses
 (`eiderc caps` over every module of the package):
 
 ```text
-$ eider-pkg add http --git https://github.com/klxdev/eider-http.git --version 0.3.0
-added http 0.3.0 — it uses: clock, fs, io, net, threads (granted)
+$ eider-pkg add http --git https://github.com/klxdev/eider-http.git --version 0.8.1
+added http 0.8.1 — it uses: clock, fs, io, net, threads (granted)
 locked 3 package(s)
 
 $ eider-pkg update
 eider-pkg: more capabilities than granted (eider.lock is not written):
-  http 0.3.0 now also uses: fs (granted: clock, fs, io, net, threads)
+  http 0.8.1 now also uses: fs (granted: clock, fs, io, net, threads)
     first used: fs (static.ei:12)
 to accept: eider update --grant http (or --grant-all)
 
@@ -94,7 +94,7 @@ $ eider-pkg update --grant http
 locked 3 package(s)
 
 $ eider-pkg fetch
-note: http 0.3.1 no longer uses: clock; its grant is narrowed to: fs, io, net, threads
+note: http 0.8.2 no longer uses: clock; its grant is narrowed to: fs, io, net, threads
 locked 3 package(s)
 
 $ eider-pkg grant json io

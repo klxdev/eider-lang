@@ -1,6 +1,6 @@
 # Calling C, and calling Eider from C
 
-Eider compiles to C, so it can call C functions directly and be called from C and C++.
+Eider compiles to native code through LLVM IR and links with C, so it can call C functions directly and be called from C and C++.
 Both directions are deliberately narrow: integers, floats, `bool` and strings cross (and
 byte lists, to C, as a pointer and a length), no pointers reach Eider code, and every call
 into C is marked so that unmanaged code is always visible, in the source and in the package

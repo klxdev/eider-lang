@@ -41,7 +41,7 @@ true
 - Bitwise operators `& | ^ ~ << >>` work on integers; mixing them with comparisons or
   arithmetic needs parentheses (`(a & b) == c`), and the compiler offers them.
 - `const LIMIT: usize = 64` declares a constant; `const X: u64 = comptime f(10)` runs
-  `f` at compile time (integer and `bool` constants).
+  `f` at compile time (integer, `bool` and `str` constants).
 
 ```eider
 fn main() uses io {
@@ -347,9 +347,8 @@ false
   (`insert`, `get` returning an `Option`, `remove`, `contains`, `keys`, `values`).
 - `for x in xs` walks a List, an array, a range `a..b` (`b` excluded) or a Map's
   `(key, value)` pairs (a Map's order is the same on every run, but neither sorted nor
-  insertion order). `while`, `while let`, `break` and `continue` work as usual; labeled
-  loops (`outer: for ...`, `break outer`) are in the compiler sources and arrive with the
-  next seed.
+  insertion order). `while`, `while let`, `break` and `continue` work as usual, and loops
+  can be labeled (`outer: for ...`, `break outer`).
 - Indexing out of bounds traps. Collections are values: assigning or passing one never
   shares mutable state, and the copies are cheap (copy-on-write).
 
@@ -420,14 +419,13 @@ Some("zucchini")
 Generic functions and types are compiled once per type they are used with
 (monomorphized), and trait calls are static: no boxes, no virtual calls. A bound such as
 `T: Ord` says what a generic body may do with a `T`; leave it out and the compiler offers
-to add it (E0605). Dynamic dispatch (`dyn Trait`) is planned.
+to add it (E0605). Dynamic dispatch is `dyn Trait`, below.
 
 ### Operation traits
 
 Everything the language does with a value is a trait in the prelude: `Copy` (`.copy()`),
 `Eq` (`==`), `Ord` (`<`, `compare`), `Hash` (Map keys), `Show` (`print`, `to_string`),
-`Iter` (`for`) and `Drop` (cleanup); `Default` (`T.default()`) follows with the next seed
-regeneration. Records, enums, tuples, Lists and Maps get
+`Iter` (`for`), `Drop` (cleanup) and `Default` (`T.default()`). Records, enums, tuples, Lists and Maps get
 them automatically when all their parts have them. A type's own package can implement one
 instead:
 
@@ -678,7 +676,7 @@ To share state that several owners change (a cache, a graph), use a `Ref[T]`. Co
 Ref are handles to the same value; access is scoped to a closure, so no reference to the
 inside escapes:
 
-```eider,ignore
+```eider
 fn main() uses io {
     let hits = Ref.new(0)
     let counter = hits                      // the same cell
@@ -693,11 +691,6 @@ fn main() uses io {
 2
 20
 ```
-
-> **Note:** `Ref[T]` (and closures with `inout` parameters) are implemented in the compiler
-> sources (`compiler/`) but not yet in the committed seed that `scripts/ei` builds, so this
-> example is not run by the docs' tests. It works with the compiler built from
-> `compiler/` today, and with `scripts/ei` after the next seed regeneration.
 
 A Ref is for one thread. Across threads, the same shape is `Mutex[T]`.
 

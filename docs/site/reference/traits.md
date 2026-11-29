@@ -5,10 +5,7 @@ generic functions, types and impls take type parameters whose *bounds* say which
 they need. Every operation the language performs on values (copying, equality, ordering,
 hashing, printing, iteration, cleanup, default values, error conversion) is a trait of the
 prelude, derived automatically for ordinary types. Dispatch is static: generic code is
-compiled once per set of type arguments (monomorphization).
-
-> **Note:** There are no trait objects (`dyn Trait`) yet; a trait is only usable as a
-> bound. They are planned: see the [roadmap](../../design/roadmap.md) (P0.7).
+compiled once per set of type arguments (monomorphization), except through [`dyn Trait`](#dyn-trait).
 
 ## Declaring a trait
 

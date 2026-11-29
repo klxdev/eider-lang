@@ -43,10 +43,10 @@ shown.
   exhaustive.
 - **Effects** are declared: a function that does I/O says `uses io`, and dependencies are
   granted the capabilities they may use.
-- **Generics** are monomorphized and traits are statically dispatched; the operations the
+- **Generics** are monomorphized and traits are statically dispatched (`dyn Trait` is the opt-in exception); the operations the
   language performs (copy, equality, ordering, hashing, printing, iteration, cleanup,
   defaults) are traits, derived automatically.
-- **Output** is portable C11, compiled by the system C compiler.
+- **Output** is LLVM IR, compiled by clang.
 
 ## Not yet in the language
 
@@ -54,14 +54,9 @@ These are designed or planned, not implemented; each page notes what it is missi
 the [roadmap](../../design/roadmap.md) and the [memory model](../../design/memory-model.md)
 design.
 
-- `char`, `Decimal` and `BigInt`, the integer widths `i8`, `i16`, `u16`, `i128`, `u128`,
-  `isize`;
-- `dyn Trait` (dynamic dispatch);
+- `char`, `Decimal` and `BigInt`, the integer widths `i8`, `i128`, `u128`, `isize`;
 - `select` in the language, a stackless transform for tasks (tasks are stackful, C830);
-- attributes, comptime reflection;
-- a comptime interpreter (comptime constants are computed by compiling and running C, and
-  only integers and `bool` are allowed);
-- strings and records across the WebAssembly boundary.
+- records, other Lists, `Option` and `Result` across the WebAssembly boundary.
 
 ## Compiler versions
 

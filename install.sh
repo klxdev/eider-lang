@@ -12,7 +12,7 @@
 # The signature is checked with OpenSSL 3 (`openssl pkeyutl -rawin`), else with minisign.
 # Anything that doesn't match stops the script, and nothing is installed.
 #
-#   --version V      a release other than the latest (0.1.0)
+#   --version V      a release other than the latest
 #   --toolchain      then run `eider toolchain install` (the latest toolchain, as default)
 #   --toolchain-version V   then run `eider toolchain install V` (V: MAJOR.MINOR.PATCH, or a
 #                    MAJOR.MINOR series for its newest patch), to start on a toolchain other than

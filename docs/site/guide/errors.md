@@ -375,7 +375,8 @@ fn main() uses io {
 }
 ```
 
-`eider: runtime error: index out of bounds (main.ei:4)`. A trap can't be caught. In a
-service that means one bad request could stop the process, so validate input before
-arithmetic or indexing (eider-rpc's examples/kvstore checks for overflow before adding);
-containing traps is planned.
+`eider: runtime error: index out of bounds (main.ei:4)`. A trap is not an error value
+you can match on. In a service, one bad request could stop the process, so validate input
+before arithmetic or indexing (eider-rpc's examples/kvstore checks for overflow before
+adding), and run each request inside `Task.catch` to contain a trap that gets through
+([Concurrency](concurrency.md#containing-a-trap)).

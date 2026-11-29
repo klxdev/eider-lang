@@ -102,8 +102,8 @@ A library (`eiderc build --lib`, `--wasm`) has no `main`; see [FFI](ffi.md).
 
 `eiderc run` exits with the program's code, or 128 + the signal number when the program is
 killed by a signal. The driver's own codes: 1 when the program doesn't compile, 2 for a usage
-error (unknown command or option, missing file), 3 when the generated C fails to compile
-(the C is kept), which is a compiler bug.
+error (unknown command or option, missing file), 3 for an internal error while generating
+code, which is a compiler bug.
 
 ## Traps
 

@@ -21,6 +21,12 @@ channels, tasks, the event loop) has its own page, docs/runtime.md.
 | **`deque`**, **`set`**, **`heap`** | `Deque[T]`; `Set[T: Hash + Eq]`; `Heap[T: Ord]` (min or max) and a stable priority `Queue[T]` | none |
 | **`encoding`** | hex, base64 (standard and URL-safe, padded or not, strict decoding), little/big-endian integers | none |
 | **`serialization`** | format-neutral serialization over a data model (bool, integers, floats, string, bytes, option, list, map, record, variant, time): the traits `Serialize`, `Deserialize` (for types) and `Serializer`, `Deserializer` (for formats), implementations for the built-in types (including `Option[T]` and `Box[T]`, which is written as its contents, so a recursive record derives), `Bytes`, and `Value`, the data model as a tree with `to_value` and `from_value`; errors name the path (`items[3].qty`) | none |
+| **`error`**, **`checked`**, **`math`**, **`embed`** | `Error`, `Failure` and `.context` ("Errors and std/error"); `checked_*` integer arithmetic returning `Option`; math functions; files packed into the program at compile time ("Embedded files") | none |
+| **`config`** | a service's settings from defaults, a TOML file, the environment and flags (in that order of precedence), read as typed values (`str`, `int`, `bool`, `duration_ms`) | `io` for `env` |
+| **`validate`** | the named formats of `@[check(format = "...")]` (`email`, `uuid`, `uri`, `date`, ...) as plain functions on bytes | none |
+| **`service`** | draining on SIGTERM and SIGINT (`cancel_on`, `cancel_on_term` cancel a `task.Token`) and process exit codes (`exit_code`) | `io, clock, threads` |
+| **`profile`** | the profiler from inside a program built with `--profile`: `start`, `stop`, `reset`, `snapshot`, `capture`, `with_label` (docs/runtime.md "Profiler") | `fs`; `capture`: `fs, io, clock` |
+| **`floatconv`** | decimal text to exactly rounded IEEE 754 bits in integer arithmetic; what the compiler reads float literals with and `strings.parse_f64` wraps | none |
 | **`testing`** | `assert_eq` with a diff, `Suite`, `diff_lines`, `table`, `bench`, `fuzz`, `temp_dir`; test doubles: `FakeClock`, scripted Reader and Writer, an in-memory pipe | `io` to print |
 
 The modules in bold are layer/std's first wave (decisions C23 to C29, C36 and C37). Their tests are in
@@ -232,6 +238,9 @@ at run time (an interpolated literal, a field) can be passed as it is. Every cal
 it, and `fs.statvfs(path)` is the file system's block size, total, free and available bytes and inodes (`available` is what an
 unprivileged process can use). Tests: tests/std/fs_stat.ei.
 
+`fd.Owned` is a descriptor that closes itself when its last holder goes (`fd.own(n)` takes one over, `fd.open_owned(path, flags, mode)`
+opens one, `raw()` gives the number for the `fd` functions).
+
 ## Starting programs (`std/child`)
 
 `child.start_with(argv, options)` starts a program with no shell in between and says which step failed if it can't:
@@ -368,10 +377,9 @@ String is an `error.Error`, "Errors and std/error" above).
 
 - After 8.6 (references): zero-copy reads (`read` into a caller's buffer, views into
   BufReader's buffer).
-- After P0.2 (lightweight tasks): `Fd` waits park the task instead of the thread; the API
-  stays.
+- ~~After P0.2 (lightweight tasks): `Fd` waits park the task instead of the thread~~ (done: in a task `ec_fd_wait` parks the task in the reactor, docs/runtime.md; the API stayed).
 - `dyn Error` causes (P0.7), so a Failure can keep a stream.Error's kind.
 - `var` is gone from std (and the language, decision C897): the last one, std/sort's
   `var a = xs`, is a List built by pushing the elements, which needs neither a `Copy` bound
   nor a mutable alias of a read-only parameter.
-- ~~Seeded SipHash Map (C6)~~ (done, C805: unspecified order, `Map.deterministic()`), ~~RFC 3339 and wall-clock types~~ (done, C806), `BTreeMap`, RwLock/Once, logging and config (roadmap layer/std).
+- ~~Seeded SipHash Map (C6)~~ (done, C805: unspecified order, `Map.deterministic()`), ~~RFC 3339 and wall-clock types~~ (done, C806), `BTreeMap`, RwLock/Once and logging (roadmap layer/std; config is `std/config`, a logging library is eider-logging).

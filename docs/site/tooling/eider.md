@@ -10,7 +10,7 @@ eider toolchain install          # the latest release, which becomes the default
 eider run hello.ei               # eiderc run, with the selected toolchain
 eider new warehouse              # a new package (eider-pkg init)
 eider new api --template service   # or lib, wasm; cli is the default
-eider add json --git https://github.com/klxdev/eider-json.git --version 0.8.0
+eider add json --git https://github.com/klxdev/eider-json.git --version 0.8.1
                                  # a dependency, granted what it uses
 eider update                     # stops if a dependency now uses more; --grant json accepts
 eider +0.1.0 test lib.ei         # one command with another installed version
@@ -27,7 +27,7 @@ GitHub token with read access to it: `GH_TOKEN`, else `GITHUB_TOKEN`, else the o
 gh release download --repo klxdev/eider-lang --pattern install.sh
 sh install.sh                    # eider into ~/.eider/bin
 sh install.sh --toolchain        # ... and then `eider toolchain install`
-sh install.sh --toolchain-version 0.7   # ... and then `eider toolchain install 0.8`
+sh install.sh --toolchain-version 0.8   # ... and then `eider toolchain install 0.8`
 sh install.sh --modify-path      # ... and add ~/.eider/bin to PATH in ~/.profile (and
                                  #     ~/.bashrc, ~/.zshrc when they exist)
 ```
@@ -42,7 +42,7 @@ export PATH="$HOME/.eider/bin:$PATH"
 ```
 
 Releases exist for linux-x86_64 and linux-aarch64 (the aarch64 build is cross-compiled
-and, until an arm64 machine or CI exists, untested beyond static checks). Elsewhere, build
+and has not been run: only static checks; [Cross-compiling](cross.md#aarch64) lists what was run natively on arm64). Elsewhere, build
 from source: [Getting started](../guide/getting-started.md).
 
 ## Commands
@@ -107,7 +107,7 @@ A project's toolchain is pinned by its `eider.toml`: `eider = "MAJOR.MINOR"` und
 project `eider` runs the newest installed patch of that series, installing it first with
 `EIDER_AUTO_INSTALL=1`, and the compiler refuses a toolchain of another series (E0811). A pin to an
 exact patch version is not provided: a patch release does not break compatibility
-([Versions and releases](releases.md)), so the series is the unit; to try one patch, `eider +0.7.1 ...`.
+([Versions and releases](releases.md)), so the series is the unit; to try one patch, `eider +0.8.1 ...`.
 
 ## Where things go
 

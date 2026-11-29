@@ -26,7 +26,7 @@ scripts/selfhost.sh                       # seed -> stage1 -> stage2 -> stage3, 
 
 | Area | Status |
 |---|---|
-| Types | `i32`, `i64`, `u8`, `u32`, `u64`, `usize` (checked `as`), `bool`, `str`, `()`, records, payload enums, tuples, fixed arrays, type aliases, generics (monomorphized, with trait bounds), traits with static dispatch |
+| Types | `i32`, `i64`, `u8`, `u32`, `u64`, `usize` (checked `as`), `bool`, `str`, `()`, records, payload enums, tuples, fixed arrays, type aliases, generics (monomorphized, with trait bounds), traits with default methods, static dispatch and `dyn Trait` |
 | Operation traits | `Copy`, `Eq`, `Ord`, `Hash`, `Show`, `Iter`, `Drop`, `Default` in the prelude, derived automatically, overridable by the type's own package (`.copy()`, `==`, `<`, Map keys, `print`, `for`, cleanup, `T.default()` / `x.take()`) |
 | Heap | `String`, `List[T]`, `Map[K,V]`, `Box[T]` with value semantics and copy-on-write buffers; drops on every exit path; no GC, no borrow annotations |
 | References | `let x = place` is a read-only reference, `let mut x = place` a mutable alias, fresh values are owned, `.copy()` takes an independent value; the protection rule (E0308) rejects invalidating writes while a reference is alive; `Ref[T]` for shared mutable state on one thread (docs/design/memory-model.md) |
@@ -37,23 +37,22 @@ scripts/selfhost.sh                       # seed -> stage1 -> stage2 -> stage3, 
 | Concurrency | `spawn`, `Task[T].join`, `Mutex[T]` (`get/set/update`), `Chan[T]` (`send/recv/close`); std's atomics, locks, bounded channels with `select`, task groups, thread pool, event loop (docs/runtime.md); guarded thread stacks; `uses threads`; no shared mutable state except through these |
 | Comptime | `const X: T = comptime expr` (evaluated by a generated program with no capabilities) |
 | Safety | no null, no implicit conversions, checked `as`, overflow traps (`+% -% *%` wrap), bounds checks, stack overflow reported as a trap, immutable by default, `inout` exclusivity, capabilities per function and per package (`uses io, fs, net, clock, threads`; grants in eider.toml) |
-| Diagnostics | 58 stable codes (`diag.all_codes()`), every independent error reported, exact spans, `--json`, machine-applicable `fix` (round-trip verified) |
-| Back end | standard C11; strict left-to-right evaluation; clean under `-pedantic`, ASan, UBSan, TSan; gcc and clang agree; `--profile` builds with the sampling profiler (eider-profiler) |
+| Diagnostics | stable codes (`diag.all_codes()`), every independent error reported, exact spans, `--json`, machine-applicable `fix` (round-trip verified) |
+| Back end | LLVM IR built by clang 17 or newer, with a small C11 core; strict left-to-right evaluation; clean under ASan, UBSan and TSan; `--profile` builds with the sampling profiler (eider-profiler) |
 | Tools | object and link cache with parallel units and a size limit (`EIDER_CACHE`, `-j`, `eiderc cache`), `eiderc ide` (eider-analyzer), `eiderc doc` (eider-doc, the site in docs/site) |
 
 ## Verification
 
-`scripts/verify.sh`: the compile-fail/pass suite (tests/checks: 93 files, 56/56 codes), run tests on gcc, clang, ASan+UBSan and TSan, the C core, std, packages and the package manager, the pinned libraries (fetched into `.vendor/` on first use and hash-checked against `vendor.lock`: `scripts/vendor.sh`), the docs site and its doc tests, the crypto backends that are present, the compiler against its recorded oracle (`scripts/test-compiler.sh`), the compiler and run tests with the other clang versions (17, 20, 23; the `llvms` leg), the seed reproducing itself, C and C++ consumers of an exported library, the sibling repositories (editor tooling, libraries) when checked out next to this one, and a Node check of the WebAssembly build. It ends with `ALL GREEN` (naming the legs skipped for a missing toolchain).
+`scripts/verify.sh`: the compile-fail/pass suite (tests/checks), run tests (the C core built with gcc and with clang, then ASan+UBSan and TSan), the C core, std, packages and the package manager, the pinned libraries (fetched into `.vendor/` on first use and hash-checked against `vendor.lock`: `scripts/vendor.sh`), the docs site and its doc tests, the crypto backends that are present, the compiler against its recorded oracle (`scripts/test-compiler.sh`), the compiler and run tests with the other clang versions (17, 20, 23; the `llvms` leg), the seed reproducing itself, C and C++ consumers of an exported library, the sibling repositories (editor tooling, libraries) when checked out next to this one, and a Node check of the WebAssembly build. It ends with `ALL GREEN` (naming the legs skipped for a missing toolchain).
 
 ## Known limits
 
 - `test` stops at a test's first failed assert. (Compile errors: every independent one is reported, at most `--max-errors N`, default 100.)
 - Closures can't mutate captured variables (use an `inout` parameter or a `Ref`); recursion needs `Box`; references are re-derived places, not C pointers (docs/design/memory-model.md, "Open items").
-- Trait dispatch is static only (no `dyn`); no default method bodies.
-- WASM exports are scalars only (no strings/records across the boundary yet); no threads on WASM. FFI to `extern "c"` uses an ELF `asm` label (Mach-O would need a prefix).
+- WASM exports take integers, floats, `bool`, `String` and `List[u8]` (no records, other Lists, `Option` or `Result` across the boundary yet); no threads on WASM. FFI to `extern "c"` uses an ELF `asm` label (Mach-O would need a prefix).
 - `comptime` re-runs the whole front end per constant.
-- The front end is whole-program every time; the cache only skips the C compiler.
-- Exercised on x86-64 Linux only.
+- The front end is whole-program every time; the cache only skips clang.
+- Exercised on x86-64 Linux, and natively on AArch64 Linux (tests/core, tests/safety and the task tests under TSan; the musl cross-built aarch64 release binary has not been run). macOS is untested.
 
 ## Layout
 

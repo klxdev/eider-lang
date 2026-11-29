@@ -195,6 +195,12 @@ with `sh scripts/publish.sh <version> --allow-skipped-legs` (`release.sh` takes 
 release says so, in `skipped_legs` of RELEASE.toml and in the release notes, which list each skipped
 leg. `--skip-verify` is different: it builds nothing that may be released.
 
+A verify run that ended ALL GREEN is remembered (`scripts/verify-stamp.sh`, `target/verify-green.*`) for the exact state it
+ran on: the eider-lang commit, the commit of each library repository next to it (a dirty or absent one is part of the
+state) and the versions of cc, clang, gcc, wasm-ld, node and zig. `release.sh` reuses it instead of running verify again
+when it matches, and the same goes for selfhost; a dirty eider-lang tree has no state, so nothing is recorded or reused.
+The release's own build is always from scratch.
+
 ### What a release requires and says about memory safety
 
 `scripts/verify.sh` has these memory-safety checks, and a release is built only from a run where **all of them ran and

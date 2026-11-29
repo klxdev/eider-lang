@@ -1,6 +1,6 @@
 # C interop (FFI)
 
-Eider compiles to C11, and talks to C in both directions: it can call C functions
+Eider compiles to native code through clang, and talks to C in both directions: it can call C functions
 declared with `extern "c"`, and it can export functions to C (and C++) as a static and a
 shared library with a header. Everything that crosses the boundary is restricted to types
 C can represent without Eider's ownership rules: integers, `bool` and `str`, plus records
@@ -255,12 +255,12 @@ program; there is no unwinding into C.
 loader `name.js`. `check --wasm` and `emit-header --wasm` check and describe it. Exports
 are more restricted (E0806, checked only with `--wasm`):
 
-- parameters are integers or `bool`; the result is an integer, `bool` or `()`;
+- parameters are integers, `f32`, `f64`, `bool`, `String` or `List[u8]`; the result is one of those or `()`;
 - the program may not use threads (`spawn`, `Task`, `Mutex`, `Chan`; reported at 1:1).
 
 Output goes through the host (`print` calls the loader's write function), and a trap
 becomes a wasm `unreachable` after its message is printed.
 
-> **Note:** Strings and records across the WebAssembly boundary are not supported yet. The
+> **Note:** Records, other Lists, `Option` and `Result` can't cross the WebAssembly boundary. The
 > generated loader passes `u32` results above the signed range back as negative numbers and
 > `u64`/`usize` ones as negative BigInts, and an export parameter named `x` breaks it.

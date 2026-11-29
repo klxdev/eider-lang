@@ -51,8 +51,13 @@ headers and libraries. The link then needs the target's compiler runtime (the `_
 long-double helpers that musl's `printf` calls): LLVM's `compiler-rt` builtins for aarch64
 (`--rtlib=compiler-rt`) or libgcc for the target, which clang does not ship for foreign targets,
 so a plain clang on an x86-64 host fails with `unable to find library -lgcc` until you provide it
-(through `EIDER_CFLAGS`, or a cross toolchain that includes it). A built aarch64 binary has not
-been run by this repository's tests (there is no aarch64 machine or emulator in them).
+(through `EIDER_CFLAGS`, or a cross toolchain that includes it). A cross-built aarch64 binary
+(the musl release artifact) has not been run.
+
+Native aarch64 was exercised for 0.8.1 on AWS Graviton (Ubuntu 24.04, clang 18.1.3): the compiler
+built natively there and ran `tests/core` (including its TSan and ASan+UBSan runs), `tests/safety`
+and the task tests with no failures. The full compiler suite and `tests/std/run.sh` were not run
+on arm64, and macOS is untested. These runs are not part of `scripts/verify.sh`.
 
 On non-x86-64 targets the task runtime uses `ucontext`, which musl does not have; per #226 a musl
 AArch64 program therefore runs its tasks as OS threads (not checked here). An AArch64 assembly

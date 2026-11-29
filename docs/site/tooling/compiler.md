@@ -60,10 +60,10 @@ and exit code 2. With no arguments at all, eiderc prints its usage to stderr and
 ### Help and version
 
 `help`, `--help` and `-h` print the usage to stdout and exit 0. `version` and `--version`
-print `eiderc <version>` (`eiderc 0.1.0`) and exit 0: the toolchain's version, from
+print `eiderc <version>` (for example `eiderc 0.8.1`) and exit 0: the toolchain's version, from
 `VERSION` at the root of eider-lang, which also versions core, std, eider-pkg and eider-doc
 (see [Releases](releases.md)). Programs can read it too: `import core.version` has
-`version.VERSION` (`"0.1.0"`), `MAJOR`, `MINOR`, `PATCH` and `SERIES` (`"0.1"`).
+`version.VERSION` (`"0.8.1"` in 0.8.1), `MAJOR`, `MINOR`, `PATCH` and `SERIES` (`"0.8"`).
 
 ## Options
 
@@ -311,6 +311,6 @@ natively, which is what `scripts/ei` does. `sh scripts/selfhost.sh` builds stage
 compiler with it, then with itself, and checks that the last two emit identical LLVM IR and
 build identical seeds (`SELF-HOSTED`); `--seed` writes the new seed after a compiler change,
 and `--from-seed` checks that the seed is current. The compiler may only use language features the committed seed supports, so a feature
-lands in `compiler/` first and is used there only after the seed is regenerated. That is
-why a few features (`Ref[T]`, labeled loops, `Default`, method chains across lines) are in
-the compiler sources but not yet in the compiler `scripts/ei` builds.
+lands in `compiler/` first and is used there only after the seed is regenerated. The seed in 0.8.1
+is current: it accepts `Ref[T]`, labeled loops, `Default` and method chains across lines
+(checked with a stage0 built from it on `compiler/tests/run/{refs_conflict,labels,defaults}.ei`).

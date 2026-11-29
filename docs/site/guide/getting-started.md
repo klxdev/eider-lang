@@ -30,8 +30,9 @@ compiler needs nothing but a C compiler; building programs with it needs clang.
 - A C11 compiler: `cc`, gcc or clang (set `CC` to choose one).
 - clang 17 or newer, to build programs (`EIDER_LLVM_CC` to choose one): eiderc emits LLVM
   IR. Without it, eiderc still checks programs (`check`), but can't build them.
-- A POSIX system with threads (`-pthread`). Development happens on x86-64 Linux, which is
-  the only platform tested so far.
+- A POSIX system with threads (`-pthread`). Development happens on x86-64 Linux. AArch64
+  Linux has been tested natively (Ubuntu 24.04, clang 18: `tests/core`, `tests/safety` and
+  the task tests under ThreadSanitizer passed); macOS is untested.
 
 Optional:
 
@@ -43,15 +44,16 @@ There is no other dependency: no Python, no make, no third-party C libraries.
 ## Install with eider
 
 The quickest way in is a published release, installed with `eider`, the Eider command
-([eider](../tooling/eider.md)). The releases are on the private GitHub repository
-klxdev/eider-lang, so you need access to it and a GitHub token: `GH_TOKEN`, or
+([eider](../tooling/eider.md)). The releases are on the GitHub repository
+klxdev/eider-lang (public, so no special access is needed), but `install.sh` and `eider`
+send a GitHub token with every request and stop without one: set `GH_TOKEN`, or run
 `gh auth login`. Then:
 
 ```sh
 gh release download --repo klxdev/eider-lang --pattern install.sh
 sh install.sh --toolchain        # eider into ~/.eider/bin, then the latest toolchain
 export PATH="$HOME/.eider/bin:$PATH"
-eider version                    # eider 0.1.0, toolchain 0.1.0 (...)
+eider version                    # eider 0.8.1, then the toolchain's version and path
 ```
 
 `install.sh` and `eider` check every download's SHA-256 against the release's
@@ -158,14 +160,13 @@ Hello from Eider, 2026! [    2026] [0x7ea]
 
 | Command | What it does |
 |---|---|
-| `scripts/ei run file.ei` | compile (C at `-O0`, fast) and run |
+| `scripts/ei run file.ei` | compile (clang at `-O0`, fast) and run |
 | `scripts/ei run --release file.ei` | the same at `-O2` |
 | `scripts/ei build file.ei -o name` | a native binary at `-O2` (default name: the file's stem) |
 | `scripts/ei test file.ei` | compile and run the file's `test` blocks |
 | `scripts/ei check file.ei` | type-check only; prints `ok` or the errors (`--json` for tools) |
 
-`run` doesn't pass arguments to the program; to give it arguments, `build` it and run the
-binary. Compiled binaries are cached (by default under `~/.cache/eider`), so running an
+`run` passes the arguments after the file to the program (`scripts/ei run prog.ei a b`). Compiled binaries are cached (by default under `~/.cache/eider`), so running an
 unchanged program again skips the C compiler. [The compiler CLI](../tooling/compiler.md)
 lists every command and option.
 
@@ -255,6 +256,7 @@ This makes `greet/eider.toml` and a `greet/main.ei` that prints a line:
 name = "greet"
 version = "0.1.0"
 main = "main.ei"
+eider = "0.8"
 ```
 
 Run it like any file: `scripts/ei run greet/main.ei`. (`-C dir` runs eider-pkg in `dir`; you
@@ -264,13 +266,14 @@ can also `cd greet` and leave it out. The examples below run inside `greet/`, wi
 ### Add a dependency
 
 Add [eider-json](https://github.com/klxdev/eider-json) as a git dependency (its release
-0.1.0, the tag `v0.1.0`):
+0.8.1, the tag `v0.8.1`):
 
 ```sh
-$EIDER/scripts/eider-pkg add json --git https://github.com/klxdev/eider-json.git --version 0.1.0
+$EIDER/scripts/eider-pkg add json --git https://github.com/klxdev/eider-json.git --version 0.8.1
 ```
 
 ```text
+added json 0.8.1 — it uses nothing
 locked 1 package(s)
 ```
 
@@ -317,7 +320,7 @@ $EIDER/scripts/eider-pkg add notes --path ../notes
 
 ```text
 added notes 0.1.0 — it uses: fs (granted)
-locked 1 package(s)
+locked 2 package(s)
 ```
 
 ```toml

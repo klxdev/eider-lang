@@ -38,19 +38,19 @@ main = "main.ei"
 
 [deps.http]
 git = "https://github.com/klxdev/eider-http.git"
-version = "0.1.0"
+version = "0.8.0"
 uses = ["net", "io", "clock", "threads"]
 
 [deps.rpc]
 git = "https://github.com/klxdev/eider-rpc.git"
-version = "0.1.0"
+version = "0.8.0"
 uses = ["net", "io", "clock"]
 ```
 
 `eider-pkg fetch` resolves them (eider-json comes along as their dependency) and writes
 `eider.lock`; the code imports them by name, `import http.server`,
 `import rpc.jsonrpc`. Before 1.0 each library's MAJOR.MINOR is the toolchain's (here
-0.1), so a release of the library goes with a release of Eider.
+0.8), so a release of the library goes with a release of Eider.
 
 To work offline, or on a checkout of a library with your own changes, name the checkouts in
 `EIDER_PKG_OVERRIDE` when you fetch:
@@ -119,13 +119,14 @@ let signal = watcher.join()    // 15 for SIGTERM, 2 for SIGINT
 
 ## What to know before you start
 
-- The server speaks plain HTTP: run it on loopback or a private interface behind a
-  TLS-terminating proxy. TLS 1.3 written in Eider is planned.
-- One OS thread serves one connection at a time, from a fixed pool; serving a connection
-  per task, which lifts this without changing the server's API, is the next step
-  (docs/design/lightweight-tasks.md, M4).
-- A trap in a handler ends the process ([Errors](errors.md)): validate input before
-  arithmetic and indexing.
+- The server speaks plain HTTP unless you give it TLS: eider-http's `http/secure` serves and
+  dials TLS 1.3 through [eider-tls](https://github.com/klxdev/eider-tls), written in Eider,
+  which has had no outside review or audit; or run on loopback or a private interface behind
+  a TLS-terminating proxy.
+- Each connection is a lightweight task ([Concurrency](concurrency.md)).
+- A trap in a handler is contained by eider-http (a 500 and a log line, see
+  [Containing a trap](concurrency.md#containing-a-trap)), but validate input before
+  arithmetic and indexing anyway: a trap leaks and can leave shared state half updated.
 - Shared state goes in a `std/sync` `Lock[T]` ([Concurrency](concurrency.md)): handlers run
   on several worker threads at once.
 - To profile a service, build it with `--profile` and use eider-http's `http/profiling`

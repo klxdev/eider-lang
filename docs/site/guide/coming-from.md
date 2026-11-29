@@ -7,7 +7,7 @@ running code.
 ## From Rust
 
 What carries over: `Result`, `Option` and `?`; exhaustive `match` with nested patterns;
-traits with static dispatch and monomorphized generics; `impl` blocks; no null; overflow
+traits with static dispatch (and `dyn Trait` for dynamic) and monomorphized generics; `impl` blocks; no null; overflow
 checks; `From` conversions for `?`; a lock file with hashes.
 
 What is different:
@@ -25,11 +25,10 @@ What is different:
 - `Ref[T]` is `Rc<RefCell<T>>` (same run-time conflict check); `Mutex[T]` is
   `Arc<Mutex<T>>`. Neither needs wrapping in another type.
 - **Operation traits are derived without `#[derive]`**: a type has `Eq`, `Ord`, `Hash`,
-  `Show` (Debug/Display in one) and `Copy` when its parts do. No opt-out. (`Default` joins
-  them with the next seed regeneration.)
+  `Show` (Debug/Display in one) and `Copy` when its parts do. No opt-out. `Default` too.
 - **Capabilities**: a function that does I/O says `uses io, fs, ...`, and a dependency gets
   only the capabilities your `eider.toml` grants. Rust has no equivalent.
-- Missing today: `dyn Trait`, macros (by design: `comptime` instead), `async`
+- Missing today: macros (by design: `comptime` instead), `async`
   (by design: any function may block, and a task that blocks parks without colouring),
   closures that mutate captures (pass `inout` or use a `Ref`), slices and views.
 - Records are built positionally, `Point(1, 2)`; enum variants are in scope unqualified
@@ -65,7 +64,7 @@ What is different:
 ## From Zig
 
 What carries over: no hidden control flow, no hidden allocations you have to free, no
-garbage collector, `comptime` (for constants, for now), errors as values, integer overflow
+garbage collector, `comptime` (for constants and reflection), errors as values, integer overflow
 checks, cross-language interop through C, a self-hosted compiler that builds from a C
 seed.
 
@@ -80,16 +79,15 @@ What is different:
   `defer` and `errdefer` work as in Zig (`errdefer` runs when the function returns `Err` or
   `None`), and `Drop` cleans up when the last holder goes.
 - **Traits and bounded generics** instead of `anytype` and duck typing.
-- `comptime` evaluates integer and `bool` constants only; comptime reflection (for
-  serializers) is planned.
+- `comptime` computes integer, `bool` and `str` constants, and comptime reflection
+  (`comptime for f in fields(T)`) is what the serializers use.
 - Capabilities: functions declare their effects, and dependencies are granted them.
-- Labeled loops use Zig's `name: for` / `break name` shape (in the compiler sources; the
-  committed seed doesn't have them yet).
+- Labeled loops use Zig's `name: for` / `break name` shape.
 
 ## From C
 
-What carries over: the output is C11, so anything that runs C runs Eider, and the
-generated code is readable (`scripts/ei emit-llvm file.ei`); `extern "c"` calls C functions
+What carries over: programs link with C (and the small runtime is C11), and the
+generated LLVM IR is readable (`scripts/ei emit-llvm file.ei`); `extern "c"` calls C functions
 directly and `export fn` builds `.a`/`.so` libraries with a header ([FFI](ffi.md)).
 
 What is different:
@@ -128,5 +126,5 @@ What is different:
 - Side effects are declared: a function that prints or reads files says `uses io` or
   `uses fs`.
 - To run Eider in a JavaScript runtime, build a WebAssembly module: `build --wasm` writes a
-  `.wasm`, a `.d.ts` and a loader ([WebAssembly](wasm.md)). Exports take numbers and
-  booleans today.
+  `.wasm`, a `.d.ts` and a loader ([WebAssembly](wasm.md)). Exports take numbers,
+  booleans, `String` and `List[u8]`.

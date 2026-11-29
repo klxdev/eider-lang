@@ -22,9 +22,8 @@ Type names are ordinary identifiers, not keywords: `i32`, `String` and `List` ar
 compiler knows. A type with parameters is written with square brackets: `List[i32]`,
 `Map[String, List[u8]]`.
 
-> **Note:** There are no `i8`, `i128`, `u128` or `isize`, no `char` type, no
-> `Decimal` or `BigInt` and no `dyn Trait`. `dyn Trait` is planned; see the
-> [roadmap](../../design/roadmap.md) (`layer/language`, P0.7).
+> **Note:** There are no `i8`, `i128`, `u128` or `isize`, no `char` type and no
+> `Decimal` or `BigInt`.
 
 ## Integer types
 
