@@ -14,3 +14,9 @@ export fn sum_to(n: i32) -> i64 {
     return l.sum()
 }
 export fn div(a: i32, b: i32) -> i32 { return a / b }
+fn positive(n: i32) -> Result[i32, String] {
+    if n > 0 { return Ok(n) }
+    return Err("{n} is not positive")
+}
+// unwrap of an Err whose message is built for the trap (ei_trap_owned): the module must load and trap
+export fn must_be_positive(n: i32) -> i32 { return positive(n).unwrap() }

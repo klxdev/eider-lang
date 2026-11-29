@@ -32,7 +32,7 @@ void ei_set_files(const char *const *files, int32_t n) {
 }
 void ei_set_trap_jmp(jmp_buf *jb) { trap_jmp = jb; }
 
-_Noreturn void ei_trap(const char *msg, int32_t line) {
+static _Noreturn void trap_impl(const char *msg, int32_t line, char *owned) {
   const char *file = trap_file ? trap_file : "";
   int32_t f = line > 0 ? line >> 20 : 0;
   if (f > 0 && f < trap_nfiles && trap_files && trap_files[f]) {
@@ -41,11 +41,17 @@ _Noreturn void ei_trap(const char *msg, int32_t line) {
   }
   if (trap_jmp) {
     printf("FAILED\n    %s (%s:%" PRId32 ")\n", msg, file, line);
+    if (owned) ei_buf_free(owned);
     longjmp(*trap_jmp, 1);
   }
   fprintf(stderr, "eider: runtime error: %s (%s:%" PRId32 ")\n", msg, file, line);
   ei_host_leave(101);
 }
+
+_Noreturn void ei_trap(const char *msg, int32_t line) { trap_impl(msg, line, NULL); }
+
+// ei_trap with a message that is a fresh String's text, which the trap owns and frees (the same as core/eider_rt.c)
+_Noreturn void ei_trap_owned(char *msg, int32_t line) { trap_impl(msg, line, msg); }
 
 // ---- allocation
 
