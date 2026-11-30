@@ -6,6 +6,7 @@ export interface EiderExports {
   is_even(n: number): boolean;
   sum_to(n: number): bigint;
   div(a: number, b: number): number;
+  must_be_positive(n: number): number;
 }
 export interface EiderImports { [name: string]: (...args: any[]) => any }
 export function load(wasm: BufferSource | WebAssembly.Module, imports?: EiderImports): Promise<EiderExports>;
@@ -30,5 +31,6 @@ export async function load(wasm, imports = {}) {
     is_even: (n) => !!$x.eider_is_even(n),
     sum_to: (n) => $x.eider_sum_to(n),
     div: (a, b) => $x.eider_div(a, b),
+    must_be_positive: (n) => $x.eider_must_be_positive(n),
   };
 }
