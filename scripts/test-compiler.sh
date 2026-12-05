@@ -292,8 +292,11 @@ has_tests() { grep -q '^test ' "$1"; }
 # The probe uses setjmp/longjmp, which traps and the test driver rely on: a sanitizer that cannot follow them (TSan
 # on glibc 2.4x here: "can't find longjmp buf") would fail every trapping program, so it is skipped with the others.
 sans="undefined"
+sanprobe="address thread"
+# EIDER_SANITIZERS=0 (verify.sh's release scope): no sanitizer or leak passes, which qualification runs
+[ "${EIDER_SANITIZERS:-1}" = 0 ] && { sans=; sanprobe=; }
 printf '#include <setjmp.h>\nstatic jmp_buf j;\nstatic void jump(void) { longjmp(j, 1); }\nint main(void) { if (setjmp(j) == 0) jump(); return 0; }\n' >$tmp/probe.c
-for s in address thread; do
+for s in $sanprobe; do
   if ${CC:-cc} -fsanitize=$s -o $tmp/probe $tmp/probe.c 2>/dev/null && $tmp/probe >/dev/null 2>&1; then
     sans="$sans $s"
   else
@@ -357,6 +360,7 @@ for f in tests/run/*.ei compiler/tests/run/*.ei; do
       fi
     done
     # no allocation may be left when the program ends normally
+    [ "${EIDER_SANITIZERS:-1}" = 0 ] && continue
     rleak=$((rleak + 1))
     outcome env EIDER_CFLAGS="-Werror -DEI_RT_COUNT_ALLOCS" $new $cmd "$f"
     leakline=$(grep '^eider: outstanding allocations: ' $tmp/e)
@@ -381,9 +385,9 @@ if [ "$ragree" = "$rscope" ]; then v="ok  "; else v="FAIL"; fi
 echo "$v run: $ragree/$rscope run tests in scope agree ($rtotal tests; $rexpected compared with hand-written expected output)"
 echo "     out of scope:$routside"
 if [ "$rsan_ok" = "$rsan" ]; then v="ok  "; else v="FAIL"; fi
-echo "$v sanitize: $rsan_ok/$rsan runs at -O2 under -fsanitize={$sans} match"
+[ -n "$sans" ] && echo "$v sanitize: $rsan_ok/$rsan runs at -O2 under -fsanitize={$sans} match"
 if [ "$rleak_ok" = "$rleak" ]; then v="ok  "; else v="FAIL"; fi
-echo "$v leaks: $rleak_ok/$rleak runs end with no outstanding allocation (-DEI_RT_COUNT_ALLOCS)"
+[ -n "$sans" ] && echo "$v leaks: $rleak_ok/$rleak runs end with no outstanding allocation (-DEI_RT_COUNT_ALLOCS)"
 
 # determinism: the same input gives byte-identical LLVM IR, also from another directory
 det=target/determinism
@@ -764,7 +768,9 @@ grep -q '^false$' $pdir/off.out || { echo "FAIL profile: EIDER_PROF=off still pr
 [ $? = 101 ] || { echo "FAIL profile: ref_trap exit"; pfail=1; }
 pcheck '"kind":"ref",' $pdir/ref.prof "ref_trap: the conflict"
 # under the sanitizers the toolchain has (ASan+UBSan, TSan), the waits program again
-for san in "address,undefined" thread; do
+profsans="address,undefined thread"
+[ "${EIDER_SANITIZERS:-1}" = 0 ] && profsans=
+for san in $(echo $profsans); do
   printf '#include <setjmp.h>\nstatic jmp_buf j;\nstatic void jump(void) { longjmp(j, 1); }\nint main(void) { if (setjmp(j) == 0) jump(); return 0; }\n' > $pdir/probe.c
   ${CC:-cc} -fsanitize=$san -o $pdir/probe $pdir/probe.c 2>/dev/null && $pdir/probe >/dev/null 2>&1 || { echo "skip profile: no -fsanitize=$san"; continue; }
   for t in conc cow; do

@@ -175,7 +175,7 @@ sh scripts/publish.sh 0.1.0              # and then those
    `## <version>` section, the release key exists (mode 0600) and is the key embedded in
    `eider` and `install.sh`, and the tag doesn't exist yet.
 2. **Runs `scripts/release.sh`** (below), which builds every file of the release into
-   `target/release/assets/v<version>/` after verify is ALL GREEN.
+   `target/release/assets/v<version>/` after the release tests are ALL GREEN.
 3. **Signs** `SHA256SUMS` with the release key (`SHA256SUMS.minisig`), checks the signature,
    and installs the release from that directory into a scratch `EIDER_HOME` with the
    release's own `eider`, then builds and runs a program with it.
@@ -199,26 +199,31 @@ A verify run that ended ALL GREEN is remembered (`scripts/verify-stamp.sh`, `tar
 ran on: the eider-lang commit, the commit of each library repository next to it (a dirty or absent one is part of the
 state) and the versions of cc, clang, gcc, wasm-ld, node and zig. `release.sh` reuses it instead of running verify again
 when it matches, and the same goes for selfhost; a dirty eider-lang tree has no state, so nothing is recorded or reused.
+Within a selfhost, the compiler tests are not run again when verify passed them for the same state and
+settings on a compiler byte-identical to stage2.
 The release's own build is always from scratch.
 
-### What a release requires and says about memory safety
+### Release tests and qualification
 
-`scripts/verify.sh` has these memory-safety checks, and a release is built only from a run where **all of them ran and
-passed** (a skipped leg stops `release.sh` unless the owner passes `--allow-skipped-legs`, which is then recorded in
-`RELEASE.toml`):
+A release tests that Eider works; qualification checks that it is safe. They run apart.
 
-- `tests/safety` (the rule corpus: programs that must be rejected, programs that must be accepted, run-time behaviour,
-  the FFI overrun guard, the compile-time/compiled differential, every rule having its tests);
-- `sanitizer fuzzing`: 1,000 mutants (`VERIFY_SAN_FUZZ`, fixed `VERIFY_SAN_SEED`) whose accepted programs are built and run under
-  ASan+UBSan with the C-core invariant checks; any report is a soundness bug and fails the leg;
-- `proofs` (`scripts/proofs.sh`): the Lean 4 proofs of the safety model build with no `sorry` and no `axiom`;
-- `cbmc` (`tests/cbmc/run.sh`): the bounded model checking of the C core's buffer code;
-- the TSan legs (the thread crossing points; they skip on a glibc whose TSan cannot follow `longjmp`, so a release is made
-  in the Fedora 44 image `scripts/release-env/`, which has Lean, CBMC and a working TSan).
+| | Release (`release.sh`, `VERIFY_SCOPE=release`) | Qualification (`scripts/qualify.sh`) |
+|---|---|---|
+| compiler | compile-fail suite, oracle, determinism, LLVM, fmt, watch, cross, wasm, `tests/safety` | the oracle's sanitizer and leak passes, 1,000 sanitizer fuzz mutants, the `tests/safety` TSan run |
+| programs | `gcc` and `clang` run tests, export | `asan` and `tsan` run tests |
+| core, std | functional tests (and UBSan in trap mode) | ASan, UBSan, TSan |
+| seed, self-hosting | seed current, `wasm2c` tests, fixed point | `wasm2c` and stage0 under sanitizers, seed fuzzing, leak check |
+| libraries, tools | siblings, packages, pkg, docs, eider, crypto vectors | crypto vectors under ASan+UBSan |
+| clang versions | the quick matrix (`llvms`) | the full matrix |
+| proofs | | Lean proofs, CBMC |
 
-`RELEASE.toml` lists what passed under `memory_safety`. A release's `CHANGELOG.md` section has a **Soundness** line when it
-fixes a violation of the claim (`docs/design/soundness-policy.md`); an S0 or S1 fix is its first item. A change to a rule, to
-the C core's buffer code or to the model updates its proof, harness or corpus in the same commit (the legs fail otherwise).
+Publishing does not wait for qualification. `RELEASE.toml` says `qualification = "pending"` and the release notes make no
+memory-safety claim. `scripts/qualify.sh` writes `target/qualification/<commit>.txt`; only a record that says
+`result: qualified` supports the claim. Signing and attaching the record to a published release is done by hand for now.
+
+A change to a rule, to the C core's buffer code or to the model still updates its proof, harness or corpus in the same
+commit. A release's `CHANGELOG.md` section has a **Soundness** line when it fixes a violation of the claim
+(`docs/design/soundness-policy.md`); an S0 or S1 fix is its first item.
 
 ### What scripts/release.sh builds
 

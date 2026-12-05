@@ -6,7 +6,9 @@
 #                                    build byte-identical seeds), that stage2 frees everything
 #                                    it allocates while compiling compiler/
 #                                    (-DEI_RT_COUNT_ALLOCS), then run scripts/test-compiler.sh
-#                                    against stage2
+#                                    against stage2 (not rerun when
+#                                    verify.sh passed it on a byte-identical compiler for this
+#                                    state: scripts/verify-stamp.sh check-compiler)
 #   scripts/selfhost.sh --seed       ...and write stage2's seed to seed/eiderc.wasm (and the
 #                                    clang that built it to seed/eiderc.wasm.clang)
 #   scripts/selfhost.sh --from-seed  build stage0 from the seed with only a C compiler and check
@@ -102,6 +104,7 @@ step "the seed: stage1 and stage2 build the same"
 "$out/stage2" build --wasm-core "$src" -o "$out/stage2.wasm" >"$out/err.log" 2>&1 || die "stage2 build --wasm-core failed" "$out/err.log"
 cmp -s "$out/stage1.wasm" "$out/stage2.wasm" || die "stage1 and stage2 build different seeds"
 ok
+if [ "${EIDER_SANITIZERS:-1}" != 0 ]; then   # the leak check is qualification's
 step "stage2 leaks nothing (compiler/)"
 # the runtime's allocation counter (core/RUNTIME.md, ei_check_leaks)
 EIDER_CFLAGS=-DEI_RT_COUNT_ALLOCS "$out/stage1" build "$src" -o "$out/stage2-count" >"$out/err.log" 2>&1 || die "could not build the counting stage2" "$out/err.log"
@@ -109,10 +112,15 @@ EIDER_CFLAGS=-DEI_RT_COUNT_ALLOCS "$out/stage1" build "$src" -o "$out/stage2-cou
 cmp -s "$out/count.ll" "$out/stage2.ll" || die "the counting stage2 emits different LLVM IR"
 grep -qx 'eider: outstanding allocations: 0' "$out/count.log" || die "allocations left over" "$out/count.log"
 ok
+fi
 step "stage2 passes scripts/test-compiler.sh"
-EIDERC="$root/$out/stage2" sh scripts/test-compiler.sh > "$out/tests.log" 2>&1 || die "test failures" "$out/tests.log"
-grep -q FAIL "$out/tests.log" && die "test failures" "$out/tests.log"
-ok
+if sh scripts/verify-stamp.sh check-compiler "$out/stage2"; then
+  echo "ok (not rerun: verify.sh passed them on this same binary, for this state)"
+else
+  EIDERC="$root/$out/stage2" sh scripts/test-compiler.sh > "$out/tests.log" 2>&1 || die "test failures" "$out/tests.log"
+  grep -q FAIL "$out/tests.log" && die "test failures" "$out/tests.log"
+  ok
+fi
 if [ "$1" = "--seed" ]; then
   cp "$out/stage2.wasm" seed/eiderc.wasm
   clang_id > seed/eiderc.wasm.clang
