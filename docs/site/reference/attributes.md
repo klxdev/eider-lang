@@ -122,6 +122,8 @@ the line of the call, not their own line: an assertion helper then points at the
 ```eider
 @[track_caller]
 fn must_be_positive(n: i32) { assert n > 0, "not positive" }
+
+fn main() { must_be_positive(1) }
 ```
 
 A tracked function that calls another passes the location on. It goes on functions only (E0822) and takes

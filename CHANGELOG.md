@@ -5,7 +5,7 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
-## 0.9.0 (in progress)
+## Unreleased (0.9.0)
 
 - **`@[track_caller]`; `testing.assert_eq` names the caller's line (#72).** A function declared `@[track_caller]` reports the line of its call in its `panic` and `assert`, so an assertion helper points at the test that used it. `testing.assert_eq`, `assert_ne` and `assert_ok` are declared with it: a failure used to name a line of std/testing.ei. docs/site/reference/attributes.md, "The built-in attributes".
 
