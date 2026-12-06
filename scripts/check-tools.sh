@@ -86,7 +86,7 @@ fi
 
 # The libraries' checkouts, exported as the EIDER_<NAME> their scripts/env.sh reads (json
 # falls back to .vendor/json, the release this checkout pins).
-LIBS="toml json markdown logging command http rpc openapi compression tls postgres sql"
+LIBS="toml json markdown logging command proto http rpc openapi compression tls postgres sql"
 for n in $LIBS; do
   var=EIDER_$(echo "$n" | tr 'a-z' 'A-Z')
   if d=$(repo_dir "eider-$n" "$var"); then eval "$var=\$d"; export "$var"; else unset "$var"; fi
@@ -153,7 +153,7 @@ fi
 
 # ---- the libraries and frameworks
 # needs <name>: the git dependencies (other than json) it can't build without
-needs() { case $1 in http) echo "logging" ;; rpc|openapi) echo "http logging" ;; postgres) echo "tls" ;; sql) echo "postgres tls" ;; *) echo "" ;; esac; }
+needs() { case $1 in http) echo "logging" ;; rpc) echo "http logging proto" ;; openapi) echo "http logging" ;; postgres) echo "tls" ;; sql) echo "postgres tls" ;; *) echo "" ;; esac; }
 for n in $LIBS; do
   var=EIDER_$(echo "$n" | tr 'a-z' 'A-Z')
   eval "d=\${$var:-}"

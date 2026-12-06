@@ -5,7 +5,7 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
-## Unreleased (0.9.0)
+## 0.9.0
 
 **The release key changed** (decision C937): releases from 0.9.0 are signed with key `533A12EDFCBCE054`; the secret half of the previous key was lost with the machine that held it. An `eider` older than 0.9.0 rejects them: reinstall once with `install.sh` (`eider self update` cannot). The key now lives in GitHub: a release is built as an unsigned draft (`sh scripts/ship.sh <version> --unsigned`) and the workflow "Sign release" signs and publishes it once the owner approves the run.
 
