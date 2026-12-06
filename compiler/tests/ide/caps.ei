@@ -1,0 +1,34 @@
+// The capabilities each call needs from its caller (ide.ei `caps`, #208): a plain `uses`, a capability parameter
+// bound at the call, a trait method, and nothing for a call that needs none.
+import std.time
+
+trait Source {
+    fn pull(self) -> i64 uses io
+}
+
+type Loud = { n: i64 }
+
+impl Source for Loud {
+    fn pull(self) -> i64 uses io {
+        print(self.n)
+        self.n
+    }
+}
+
+fn twice[uses E](f: fn() -> i64 uses E) -> i64 uses E { f() + f() }
+
+fn pure(n: i64) -> i64 { n + 1 }
+
+fn noisy() -> i64 uses io {
+    print(1)
+    1
+}
+
+fn main() uses io, clock {
+    let t = time.mono_ms()
+    print(pure(3))
+    let r = twice(noisy)
+    let l = Loud(2)
+    let k = l.pull()
+    print(t + r + k)
+}

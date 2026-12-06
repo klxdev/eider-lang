@@ -373,7 +373,11 @@ pub type RecRef = { m: u32, line: u32, col: u32, qual: bool, tm: u32, tline: u32
 /// binding declared there.
 pub type RecTy = { m: u32, line: u32, col: u32, qual: bool, binding: bool, ty: u32 }
 
-pub type Rec = { on: bool, refs: List[RecRef], tys: List[RecTy] }
+pub type Rec = { on: bool, refs: List[RecRef], tys: List[RecTy], caps: List[RecCap] }
+
+/// The capabilities (a mask over the capability names) the call at (line, col) of module m needs from its caller:
+/// what the callee's `uses` comes to at this call, with capability parameters and `uses R` resolved (#208).
+pub type RecCap = { m: u32, line: u32, col: u32, qual: bool, mask: u32 }
 
 /// Whether use node n starts at an import alias (`alias.Name`).
 fn is_qual(n: ast.Node) -> bool {
@@ -3921,7 +3925,7 @@ fn new_checker(p: resolve.Program, lib: bool) -> C {
         List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), List.new(),
         List.new(), List.new(), List.new(),
         no_subst(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(),
-        0, Map.new(), true, resolve.NOMOD, resolve.NOMOD, types.UNIT, List.new(), 0, 0, 0, 0, no_hint(), 0, false, lib, 0, false, Rec(false, List.new(), List.new()),
+        0, Map.new(), true, resolve.NOMOD, resolve.NOMOD, types.UNIT, List.new(), 0, 0, 0, 0, no_hint(), 0, false, lib, 0, false, Rec(false, List.new(), List.new(), List.new()),
         List.new(), List.new(), false, Map.new(), false, false, Map.new(), List.new(), lt, no_refs(),
         Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0, 0)
 }
@@ -5344,6 +5348,13 @@ fn mask_syms(c: C, mask: u32) -> List[u32] {
     out
 }
 
+/// The capability names in the order of their mask bits (ide.ei turns a recorded mask into text with it).
+pub fn cap_list(c: C) -> List[List[u8]] {
+    let mut out: List[List[u8]] = List.new()
+    for x in c.w.caps { out.push(nm(c, x)) }
+    out
+}
+
 /// The mask of capability symbols, leaving out `ffi`, which stays inside its package and so
 /// is not part of a fn type.
 fn syms_mask(c: C, syms: List[u32]) -> u32 {
@@ -6759,7 +6770,27 @@ fn compile_match(inout c: C, m: ast.Node, dest: Dest, exp: u32) -> Result[u32, d
     let missing: Option[List[List[u8]]] = if c.pat_bad { None } else { pats.missing(c.pt, c.t, c.p.names, rows, tys) }
     match missing {
         Some(w) => {
-            return Err(errh("E0101", m.line, m.col, q("non-exhaustive match: `", w[0], "` is not handled"), "add an arm for it, or a `_` arm"))
+            // every unhandled shape, for the reader and for the editor's fix that adds all the arms (#208)
+            let mut left: u32 = 64
+            let mut also: List[u8] = List.new()
+            let mut more: u32 = 0
+            for x in pats.missing_all(c.pt, c.t, c.p.names, rows, tys, inout left) {
+                if bytes.eq(x[0], w[0]) { continue }
+                if more == 12 {
+                    bytes.append(inout also, s(", ..."))
+                    break
+                }
+                bytes.append(inout also, if more == 0 { s("`") } else { s(", `") })
+                bytes.append(inout also, x[0])
+                also.push(96)
+                more += 1
+            }
+            let mut d = errh("E0101", m.line, m.col, q("non-exhaustive match: `", w[0], "` is not handled"), "add an arm for it, or a `_` arm")
+            if more > 0 {
+                d.help = s("add an arm for it, or a `_` arm; also not handled: ")
+                bytes.append(inout d.help, also)
+            }
+            return Err(d)
         }
         None => {}
     }
@@ -8692,6 +8723,20 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
                 let meth = if capn.b > 0 { capn.b - 1 } else { NONE }
                 for x in impl_caps(inout c, cts, cv, meth) { need.push(x) }
             }
+        }
+    }
+    if c.rec.on && !c.mute {
+        let mut asked: List[u32] = List.new()
+        for cap in need {
+            if needs_cap(c, fm, cap) { asked.push(cap) }
+        }
+        if asked.len() > 0 {
+            let mut mask: u32 = 0
+            for cap in asked {
+                let ci = cap_ix(c, cap)
+                if ci != NONE { mask = mask_or(mask, bit_of(ci)) }
+            }
+            c.rec.caps.push(RecCap(c.am, n.line, n.col, is_qual(n), mask))
         }
     }
     for cap in need {

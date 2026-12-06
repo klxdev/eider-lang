@@ -451,3 +451,74 @@ pub fn missing(p: Pats, t: types.Types, names: intern.Interner, m: M, tys: List[
     for x in w { out.push(x) }
     Some(out)
 }
+
+/// Witnesses (each one text per column) that together cover every value no row matches: `missing` gives one, this
+/// gives one per unhandled shape, so a fix can add every arm at once (#208). For each constructor of the first
+/// column's type: one that some row names is specialized and its witnesses kept; one that no row names gives itself
+/// (with `_` fields) for each witness of the rows that start with a wildcard. `left` bounds the work: it counts down
+/// at every witness found, and nothing more is looked for at 0.
+pub fn missing_all(p: Pats, t: types.Types, names: intern.Interner, m: M, tys: List[u32], inout left: u32) -> List[List[List[u8]]] {
+    let mut out: List[List[List[u8]]] = List.new()
+    if left == 0 { return out }
+    if tys.len() == 0 {
+        if m.n == 0 {
+            out.push(List.new())
+            left -= 1
+        }
+        return out
+    }
+    if types.kind(t, tys[0]) == types.T_INT && has_ranges(p, m, NONE) {
+        match missing_int(p, t, names, m, tys) {
+            Some(w) => {
+                out.push(w)
+                left -= 1
+            }
+            None => {}
+        }
+        return out
+    }
+    let hs = heads(p, m)
+    match sig(t, tys[0]) {
+        Some(all) => {
+            let mut defw: List[List[List[u8]]] = List.new()
+            let mut have_def = false
+            for s in all {
+                if left == 0 { break }
+                let n = s.fields.len() as u32
+                if heads_have(p, hs, s.ck, s.ca) {
+                    let c = Pat(false, s.ck, s.ca, 0, 0, 0, 0)
+                    for w in missing_all(p, t, names, specialize(p, m, c, n), concat(s.fields, tail(tys)), inout left) {
+                        let mut inner: List[List[u8]] = List.new()
+                        for i in 0..n { inner.push(w[i as usize]) }
+                        let mut one: List[List[u8]] = List.new()
+                        one.push(show(t, names, tys[0], s.ck, s.ca, 0, inner))
+                        for i in n..w.len() as u32 { one.push(w[i as usize]) }
+                        out.push(one)
+                    }
+                } else {
+                    if !have_def {
+                        defw = missing_all(p, t, names, default_rows(p, m), tail(tys), inout left)
+                        have_def = true
+                    }
+                    for w in defw {
+                        let mut inner: List[List[u8]] = List.new()
+                        for i in 0..n { inner.push(sys.lit("_")) }
+                        let mut one: List[List[u8]] = List.new()
+                        one.push(show(t, names, tys[0], s.ck, s.ca, 0, inner))
+                        for x in w { one.push(x) }
+                        out.push(one)
+                    }
+                }
+            }
+            return out
+        }
+        None => {}
+    }
+    for w in missing_all(p, t, names, default_rows(p, m), tail(tys), inout left) {
+        let mut one: List[List[u8]] = List.new()
+        one.push(sys.lit("_"))
+        for x in w { one.push(x) }
+        out.push(one)
+    }
+    out
+}

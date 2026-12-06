@@ -17,11 +17,15 @@
 //       signature or type as source-like text.
 //   pub type Ref = { span: Span, target: u32 }          a use and the Symbol it resolves to
 //   pub type TypeAt = { span: Span, text: List[u8] }    the type of an expression or binding
-//   pub type Analysis = { diags: List[diag.Diag], symbols: List[Symbol], refs: List[Ref], types: List[TypeAt], files: List[List[u8]], lints: List[lint.Finding], expansions: List[Expansion] }
+//   pub type Analysis = { diags: List[diag.Diag], symbols: List[Symbol], refs: List[Ref], types: List[TypeAt], files: List[List[u8]], lints: List[lint.Finding], expansions: List[Expansion], caps: List[CapAt] }
 //       lints: what `eiderc lint` reports for the entry file's package (lint.ei; levels from
 //       its eider.toml; a Finding has the lint's name, its level, the diagnostic with its
 //       machine-applicable `fix` when there is one, and the file); editors show them as hints
 //       (warnings for level warn, errors for deny)
+//   pub type CapAt = { span: Span, text: List[u8] }
+//       caps: the capabilities each call needs from its caller, at the called name: `io, net` (what the callee's
+//       `uses` comes to at that call: capability parameters and `uses R` resolved). Calls that need none have no
+//       entry; a call in a generic body has the union over its instances
 //   pub type Expansion = { name: List[u8], file: List[u8], line: u32, col: u32, text: List[u8] }
 //       expansions: one per specialization of a body that uses comptime reflection (a
 //       `@[derive]`d method for a type): the instance's name, the position of the reflective
@@ -104,7 +108,9 @@ pub type Ref = { span: Span, target: u32 }
 
 pub type TypeAt = { span: Span, text: List[u8] }
 
-pub type Analysis = { diags: List[diag.Diag], symbols: List[Symbol], refs: List[Ref], types: List[TypeAt], files: List[List[u8]], lints: List[lint.Finding], expansions: List[Expansion] }
+pub type CapAt = { span: Span, text: List[u8] }
+
+pub type Analysis = { diags: List[diag.Diag], symbols: List[Symbol], refs: List[Ref], types: List[TypeAt], files: List[List[u8]], lints: List[lint.Finding], expansions: List[Expansion], caps: List[CapAt] }
 
 /// A specialization of a body that uses comptime reflection (a `@[derive]`d method for a type, a
 /// reflective generic function for its type arguments): `name` as the typed IR names it, the
@@ -127,7 +133,7 @@ pub fn analyze(entry: List[u8], overlay_paths: List[List[u8]], overlay_texts: Li
         Some(t) => t
         None => {
             diags.push(read_diag(entry))
-            return Analysis(diags, List.new(), List.new(), List.new(), files, List.new(), List.new())
+            return Analysis(diags, List.new(), List.new(), List.new(), files, List.new(), List.new(), List.new())
         }
     }
     let mut names = intern.new()
@@ -138,7 +144,7 @@ pub fn analyze(entry: List[u8], overlay_paths: List[List[u8]], overlay_texts: Li
     let mut found = front.merge(lx.diags, pr.diags)
     resolve.note_syntax(inout ld.p, 0, found)
     for d in ld.diags { found.push(d) }
-    if ld.fatal { return build(ld.p, no_rec(), types.new(), finals(found, entry), List.new(), List.new()) }
+    if ld.fatal { return build(ld.p, no_rec(), types.new(), finals(found, entry), List.new(), List.new(), List.new()) }
     let ev = consteval.eval_all(ld.p)
     for d in ev.diags { found.push(d) }
     let rc = check.check_ide(ev.p)
@@ -163,7 +169,7 @@ pub fn analyze(entry: List[u8], overlay_paths: List[List[u8]], overlay_texts: Li
         let n = rc.c.p.mods[r.m as usize].ast.nodes[r.node as usize]
         exps.push(Expansion(rc.c.ir.fns[r.f as usize].name, rc.c.p.mods[r.m as usize].path, n.line, n.col, texts[i].copy()))
     }
-    build(rc.c.p, rc.c.rec, rc.c.t, finals(found, entry), lf, exps)
+    build(rc.c.p, rc.c.rec, rc.c.t, finals(found, entry), lf, exps, check.cap_list(rc.c))
 }
 
 /// The diagnostics as `eiderc check` prints them (each once, final_diag).
@@ -173,7 +179,7 @@ fn finals(ds: List[diag.Diag], entry: List[u8]) -> List[diag.Diag] {
     out
 }
 
-fn no_rec() -> check.Rec { check.Rec(false, List.new(), List.new()) }
+fn no_rec() -> check.Rec { check.Rec(false, List.new(), List.new(), List.new()) }
 
 /// The diagnostic as `eiderc check` prints it (main.ei report: names demangled), naming
 /// its file.
@@ -231,7 +237,28 @@ fn akey(m: u32, line: u32, col: u32) -> u64 {
     (m as u64) * 17592186044416 + (l as u64) * 4194304 + c as u64
 }
 
-fn build(p: resolve.Program, rec: check.Rec, t: types.Types, diags: List[diag.Diag], lints: List[lint.Finding], exps: List[Expansion]) -> Analysis {
+fn mask_or(a: u32, b: u32) -> u32 {
+    let mut out: u32 = 0
+    let mut bit: u32 = 1
+    for i in 0..9 {
+        if types.has_bit(a, i as u32) || types.has_bit(b, i as u32) { out += bit }
+        bit *= 2
+    }
+    out
+}
+
+fn cap_text(names: List[List[u8]], mask: u32) -> List[u8] {
+    let mut out: List[u8] = List.new()
+    for i in 0..names.len() {
+        if !types.has_bit(mask, i as u32) { continue }
+        if out.len() > 0 { put(inout out, ", ") }
+        bytes.append(inout out, names[i])
+    }
+    out
+}
+
+/// `names[i]`: the name of capability i (the bits of a recorded capability mask).
+fn build(p: resolve.Program, rec: check.Rec, t: types.Types, diags: List[diag.Diag], lints: List[lint.Finding], exps: List[Expansion], names: List[List[u8]]) -> Analysis {
     let mut b = B(p, List.new(), Map.new(), List.new(), Map.new(), Map.new(), Map.new(), List.new(), List.new())
     for r in rec.refs { b.used.insert(akey(r.m, r.line, r.col), true) }
     for x in rec.tys {
@@ -309,7 +336,30 @@ fn build(p: resolve.Program, rec: check.Rec, t: types.Types, diags: List[diag.Di
     for i in order(refs.keys) { sorted_refs.push(refs.refs[i as usize]) }
     let mut sorted_tys: List[TypeAt] = List.new()
     for i in order(tkeys) { sorted_tys.push(tys[i as usize]) }
-    Analysis(diags, b.syms, sorted_refs, sorted_tys, files, lints, exps)
+    // capability needs per call: one entry per called name, the union of what its instances asked for
+    let mut cmask: Map[u64, u32] = Map.new()
+    let mut cspan: Map[u64, Span] = Map.new()
+    let mut ckeys: List[u64] = List.new()
+    for x in rec.caps {
+        let ti = use_tok(b, x.m, x.line, x.col, x.qual)
+        if ti == NONE { continue }
+        let sp = tok_span(b, x.m, ti, ti)
+        let k = akey(x.m, sp.line, sp.col)
+        match cmask.get(k) {
+            Some(old) => cmask.insert(k, mask_or(old, x.mask))
+            None => {
+                cmask.insert(k, x.mask)
+                cspan.insert(k, sp)
+                ckeys.push(k)
+            }
+        }
+    }
+    let mut cap_ats: List[CapAt] = List.new()
+    for i in order(ckeys) {
+        let k = ckeys[i as usize]
+        cap_ats.push(CapAt(cspan.get(k).unwrap(), cap_text(names, cmask.get(k).unwrap_or(0))))
+    }
+    Analysis(diags, b.syms, sorted_refs, sorted_tys, files, lints, exps, cap_ats)
 }
 
 /// Refs being collected, with their positions (akey) and, per position, the target already
@@ -1213,6 +1263,22 @@ pub fn dump(a: Analysis) -> List[u8] {
         out.push(32)
         bytes.append(inout out, t.name)
         out.push(10)
+    }
+    let mut own_caps = false
+    for x in a.caps {
+        if a.files.len() > 0 && bytes.eq(x.span.file, a.files[0]) { own_caps = true }
+    }
+    if own_caps {
+        put(inout out, "caps\n")
+        for x in a.caps {
+            // the entry file's only: the calls inside std would fill every golden
+            if a.files.len() == 0 || !bytes.eq(x.span.file, a.files[0]) { continue }
+            put(inout out, "  ")
+            place(inout out, x.span, prelude)
+            put(inout out, " uses ")
+            bytes.append(inout out, x.text)
+            out.push(10)
+        }
     }
     put(inout out, "types\n")
     let mut tprelude: u32 = 0

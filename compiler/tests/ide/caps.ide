@@ -1,0 +1,3057 @@
+files
+  compiler/tests/ide/caps.ei
+  <root>/std/time.ei
+  <root>/core/os.ei
+  <prelude>
+diags
+symbols
+  0 module caps compiler/tests/ide/caps.ei:1:1-1:1 full 1:1-35:1 :: compiler/tests/ide/caps.ei
+  1 trait Source compiler/tests/ide/caps.ei:5:7-5:13 full 5:1-7:2 :: trait Source
+  2 method pull compiler/tests/ide/caps.ei:6:8-6:12 full 6:5-6:33 in 1 :: fn pull(self) -> i64 uses io
+  3 param self compiler/tests/ide/caps.ei:6:13-6:17 full 6:13-6:17 in 2 :: self
+  4 type Loud compiler/tests/ide/caps.ei:9:6-9:10 full 9:1-9:23 :: type Loud
+  5 field n compiler/tests/ide/caps.ei:9:15-9:16 full 9:15-9:21 in 4 :: n: i64
+  6 fn twice compiler/tests/ide/caps.ei:18:4-18:9 full 18:1-18:68 :: fn twice[uses E](f: fn() -> i64 uses E) -> i64 uses E
+  7 param f compiler/tests/ide/caps.ei:18:18-18:19 full 18:18-18:39 in 6 :: f: fn() -> i64 uses E
+  8 fn pure compiler/tests/ide/caps.ei:20:4-20:8 full 20:1-20:33 :: fn pure(n: i64) -> i64
+  9 param n compiler/tests/ide/caps.ei:20:9-20:10 full 20:9-20:15 in 8 :: n: i64
+  10 fn noisy compiler/tests/ide/caps.ei:22:4-22:9 full 22:1-25:2 :: fn noisy() -> i64 uses io
+  11 fn main compiler/tests/ide/caps.ei:27:4-27:8 full 27:1-34:2 :: fn main() uses io, clock
+  12 local t compiler/tests/ide/caps.ei:28:9-28:10 full 28:5-28:27 in 11 :: i64
+  13 local r compiler/tests/ide/caps.ei:30:9-30:10 full 30:5-30:25 in 11 :: i64
+  14 local l compiler/tests/ide/caps.ei:31:9-31:10 full 31:5-31:20 in 11 :: Loud
+  15 local k compiler/tests/ide/caps.ei:32:9-32:10 full 32:5-32:21 in 11 :: i64
+  16 method pull compiler/tests/ide/caps.ei:12:8-12:12 full 12:5-15:6 in 4 :: fn pull(self) -> i64 uses io
+  17 param self compiler/tests/ide/caps.ei:12:13-12:17 full 12:13-12:17 in 16 :: self
+  18 module time <root>/std/time.ei:1:1-1:1 full 1:1-482:1 :: <root>/std/time.ei
+  19 fn mono_ns <root>/std/time.ei:9:8-9:15 full 9:1-9:57 :: pub fn mono_ns() -> i64 uses clock
+  20 fn mono_ms <root>/std/time.ei:12:8-12:15 full 12:1-12:67 :: pub fn mono_ms() -> i64 uses clock
+  21 fn wall_ns <root>/std/time.ei:16:8-16:15 full 16:1-16:57 :: pub fn wall_ns() -> i64 uses clock
+  22 fn unix_seconds <root>/std/time.ei:19:8-19:20 full 19:1-19:75 :: pub fn unix_seconds() -> i64 uses clock
+  23 fn sleep_ns <root>/std/time.ei:22:8-22:16 full 22:1-22:56 :: pub fn sleep_ns(ns: i64) uses clock
+  24 param ns <root>/std/time.ei:22:17-22:19 full 22:17-22:24 in 23 :: ns: i64
+  25 fn sleep_ms <root>/std/time.ei:24:8-24:16 full 24:1-24:66 :: pub fn sleep_ms(ms: i64) uses clock
+  26 param ms <root>/std/time.ei:24:17-24:19 full 24:17-24:24 in 25 :: ms: i64
+  27 const MAX <root>/std/time.ei:26:7-26:10 full 26:1-26:37 :: const MAX: i64 = 9223372036854775807
+  28 type Duration <root>/std/time.ei:32:10-32:18 full 32:1-32:32 :: pub type Duration
+  29 field ns <root>/std/time.ei:32:23-32:25 full 32:23-32:30 in 28 :: ns: i64
+  30 fn nanos <root>/std/time.ei:34:8-34:13 full 34:1-34:49 :: pub fn nanos(n: i64) -> Duration
+  31 param n <root>/std/time.ei:34:14-34:15 full 34:14-34:20 in 30 :: n: i64
+  32 fn micros <root>/std/time.ei:35:8-35:14 full 35:1-35:57 :: pub fn micros(n: i64) -> Duration
+  33 param n <root>/std/time.ei:35:15-35:16 full 35:15-35:21 in 32 :: n: i64
+  34 fn millis <root>/std/time.ei:36:8-36:14 full 36:1-36:60 :: pub fn millis(n: i64) -> Duration
+  35 param n <root>/std/time.ei:36:15-36:16 full 36:15-36:21 in 34 :: n: i64
+  36 fn seconds <root>/std/time.ei:37:8-37:15 full 37:1-37:64 :: pub fn seconds(n: i64) -> Duration
+  37 param n <root>/std/time.ei:37:16-37:17 full 37:16-37:22 in 36 :: n: i64
+  38 fn zero <root>/std/time.ei:38:8-38:12 full 38:1-38:42 :: pub fn zero() -> Duration
+  39 type Deadline <root>/std/time.ei:71:10-71:18 full 71:1-71:35 :: pub type Deadline
+  40 field at_ns <root>/std/time.ei:71:23-71:28 full 71:23-71:33 in 39 :: at_ns: i64
+  41 fn never <root>/std/time.ei:74:8-74:13 full 74:1-74:45 :: pub fn never() -> Deadline
+  42 fn after <root>/std/time.ei:77:8-77:13 full 77:1-82:2 :: pub fn after(d: Duration) -> Deadline uses clock
+  43 param d <root>/std/time.ei:77:14-77:15 full 77:14-77:25 in 42 :: d: Duration
+  44 local now <root>/std/time.ei:78:9-78:12 full 78:5-78:32 in 42 :: i64
+  45 fn after_ms <root>/std/time.ei:85:8-85:16 full 85:1-85:70 :: pub fn after_ms(ms: i64) -> Deadline uses clock
+  46 param ms <root>/std/time.ei:85:17-85:19 full 85:17-85:24 in 45 :: ms: i64
+  47 fn now <root>/std/time.ei:88:8-88:11 full 88:1-88:68 :: pub fn now() -> Deadline uses clock
+  48 fn at_mono_ns <root>/std/time.ei:91:8-91:18 full 91:1-91:56 :: pub fn at_mono_ns(ns: i64) -> Deadline
+  49 param ns <root>/std/time.ei:91:19-91:21 full 91:19-91:26 in 48 :: ns: i64
+  50 fn sleep <root>/std/time.ei:122:8-122:13 full 122:1-122:59 :: pub fn sleep(d: Duration) uses clock
+  51 param d <root>/std/time.ei:122:14-122:15 full 122:14-122:25 in 50 :: d: Duration
+  52 fn sleep_until <root>/std/time.ei:125:8-125:19 full 125:1-128:2 :: pub fn sleep_until(dl: Deadline) uses clock
+  53 param dl <root>/std/time.ei:125:20-125:22 full 125:20-125:32 in 52 :: dl: Deadline
+  54 local left <root>/std/time.ei:126:9-126:13 full 126:5-126:30 in 52 :: time.Duration
+  55 trait Clock <root>/std/time.ei:139:11-139:16 full 139:1-146:2 :: pub trait Clock
+  56 method mono_ns <root>/std/time.ei:141:8-141:15 full 141:5-141:39 in 55 :: fn mono_ns(self) -> i64 uses clock
+  57 param self <root>/std/time.ei:141:16-141:20 full 141:16-141:20 in 56 :: self
+  58 method wall_ns <root>/std/time.ei:143:8-143:15 full 143:5-143:39 in 55 :: fn wall_ns(self) -> i64 uses clock
+  59 param self <root>/std/time.ei:143:16-143:20 full 143:16-143:20 in 58 :: self
+  60 method sleep <root>/std/time.ei:145:8-145:13 full 145:5-145:43 in 55 :: fn sleep(self, d: Duration) uses clock
+  61 param self <root>/std/time.ei:145:14-145:18 full 145:14-145:18 in 60 :: self
+  62 param d <root>/std/time.ei:145:20-145:21 full 145:20-145:31 in 60 :: d: Duration
+  63 type System <root>/std/time.ei:149:10-149:16 full 149:1-149:33 :: pub type System
+  64 field unused <root>/std/time.ei:149:21-149:27 full 149:21-149:31 in 63 :: unused: u8
+  65 fn system <root>/std/time.ei:151:8-151:14 full 151:1-151:40 :: pub fn system() -> System
+  66 fn deadline_on <root>/std/time.ei:160:8-160:19 full 160:1-165:2 :: pub fn deadline_on[C: Clock](c: C, d: Duration) -> Deadline uses clock
+  67 param c <root>/std/time.ei:160:30-160:31 full 160:30-160:34 in 66 :: c: C
+  68 param d <root>/std/time.ei:160:36-160:37 full 160:36-160:47 in 66 :: d: Duration
+  69 local now <root>/std/time.ei:161:9-161:12 full 161:5-161:26 in 66
+  70 fn expired_on <root>/std/time.ei:168:8-168:18 full 168:1-171:2 :: pub fn expired_on[C: Clock](c: C, dl: Deadline) -> bool uses clock
+  71 param c <root>/std/time.ei:168:29-168:30 full 168:29-168:33 in 70 :: c: C
+  72 param dl <root>/std/time.ei:168:35-168:37 full 168:35-168:47 in 70 :: dl: Deadline
+  73 fn remaining_on <root>/std/time.ei:174:8-174:20 full 174:1-179:2 :: pub fn remaining_on[C: Clock](c: C, dl: Deadline) -> Duration uses clock
+  74 param c <root>/std/time.ei:174:31-174:32 full 174:31-174:35 in 73 :: c: C
+  75 param dl <root>/std/time.ei:174:37-174:39 full 174:37-174:49 in 73 :: dl: Deadline
+  76 local now <root>/std/time.ei:176:9-176:12 full 176:5-176:26 in 73
+  77 type Timestamp <root>/std/time.ei:192:10-192:19 full 192:1-192:47 :: pub type Timestamp
+  78 field secs <root>/std/time.ei:192:24-192:28 full 192:24-192:33 in 77 :: secs: i64
+  79 field nanos <root>/std/time.ei:192:35-192:40 full 192:35-192:45 in 77 :: nanos: i64
+  80 type DateTime <root>/std/time.ei:197:10-197:18 full 197:1-197:122 :: pub type DateTime
+  81 field year <root>/std/time.ei:197:23-197:27 full 197:23-197:32 in 80 :: year: i64
+  82 field month <root>/std/time.ei:197:34-197:39 full 197:34-197:44 in 80 :: month: i64
+  83 field day <root>/std/time.ei:197:46-197:49 full 197:46-197:54 in 80 :: day: i64
+  84 field hour <root>/std/time.ei:197:56-197:60 full 197:56-197:65 in 80 :: hour: i64
+  85 field minute <root>/std/time.ei:197:67-197:73 full 197:67-197:78 in 80 :: minute: i64
+  86 field second <root>/std/time.ei:197:80-197:86 full 197:80-197:91 in 80 :: second: i64
+  87 field nanos <root>/std/time.ei:197:93-197:98 full 197:93-197:103 in 80 :: nanos: i64
+  88 field offset_min <root>/std/time.ei:197:105-197:115 full 197:105-197:120 in 80 :: offset_min: i64
+  89 const NS_PER_SEC <root>/std/time.ei:199:7-199:17 full 199:1-199:35 :: const NS_PER_SEC: i64 = 1000000000
+  90 fn timestamp <root>/std/time.ei:203:8-203:17 full 203:1-211:2 :: pub fn timestamp(secs: i64, nanos: i64) -> Timestamp
+  91 param secs <root>/std/time.ei:203:18-203:22 full 203:18-203:27 in 90 :: secs: i64
+  92 param nanos <root>/std/time.ei:203:29-203:34 full 203:29-203:39 in 90 :: nanos: i64
+  93 local s <root>/std/time.ei:204:13-204:14 full 204:5-204:42 in 90 :: i64
+  94 local n <root>/std/time.ei:205:13-205:14 full 205:5-205:35 in 90 :: i64
+  95 fn unix <root>/std/time.ei:214:8-214:12 full 214:1-214:59 :: pub fn unix(secs: i64) -> Timestamp
+  96 param secs <root>/std/time.ei:214:13-214:17 full 214:13-214:22 in 95 :: secs: i64
+  97 fn unix_nanos <root>/std/time.ei:217:8-217:18 full 217:1-217:61 :: pub fn unix_nanos(ns: i64) -> Timestamp
+  98 param ns <root>/std/time.ei:217:19-217:21 full 217:19-217:26 in 97 :: ns: i64
+  99 fn now_utc <root>/std/time.ei:220:8-220:15 full 220:1-220:75 :: pub fn now_utc() -> Timestamp uses clock
+  100 fn pad_num <root>/std/time.ei:325:4-325:11 full 325:1-333:2 :: fn pad_num(inout o: String, n: i64, width: usize)
+  101 param o <root>/std/time.ei:325:18-325:19 full 325:12-325:27 in 100 :: inout o: String
+  102 param n <root>/std/time.ei:325:29-325:30 full 325:29-325:35 in 100 :: n: i64
+  103 param width <root>/std/time.ei:325:37-325:42 full 325:37-325:49 in 100 :: width: usize
+  104 local t <root>/std/time.ei:326:9-326:10 full 326:5-326:31 in 100 :: String
+  105 local k <root>/std/time.ei:327:13-327:14 full 327:5-327:24 in 100 :: usize
+  106 fn days_from_civil <root>/std/time.ei:336:4-336:19 full 336:1-345:2 :: fn days_from_civil(year: i64, month: i64, day: i64) -> i64
+  107 param year <root>/std/time.ei:336:20-336:24 full 336:20-336:29 in 106 :: year: i64
+  108 param month <root>/std/time.ei:336:31-336:36 full 336:31-336:41 in 106 :: month: i64
+  109 param day <root>/std/time.ei:336:43-336:46 full 336:43-336:51 in 106 :: day: i64
+  110 local y <root>/std/time.ei:337:9-337:10 full 337:5-337:53 in 106 :: i64
+  111 local ya <root>/std/time.ei:338:9-338:11 full 338:5-338:46 in 106 :: i64
+  112 local era <root>/std/time.ei:339:9-339:12 full 339:5-339:23 in 106 :: i64
+  113 local yoe <root>/std/time.ei:340:9-340:12 full 340:5-340:28 in 106 :: i64
+  114 local mp <root>/std/time.ei:341:9-341:11 full 341:5-341:59 in 106 :: i64
+  115 local doy <root>/std/time.ei:342:9-342:12 full 342:5-342:43 in 106 :: i64
+  116 local doe <root>/std/time.ei:343:9-343:12 full 343:5-343:52 in 106 :: i64
+  117 fn civil_from_days <root>/std/time.ei:348:4-348:19 full 348:1-361:2 :: fn civil_from_days(z0: i64) -> (i64, i64, i64)
+  118 param z0 <root>/std/time.ei:348:20-348:22 full 348:20-348:27 in 117 :: z0: i64
+  119 local z <root>/std/time.ei:349:9-349:10 full 349:5-349:24 in 117 :: i64
+  120 local za <root>/std/time.ei:350:9-350:11 full 350:5-350:49 in 117 :: i64
+  121 local era <root>/std/time.ei:351:9-351:12 full 351:5-351:26 in 117 :: i64
+  122 local doe <root>/std/time.ei:352:9-352:12 full 352:5-352:31 in 117 :: i64
+  123 local yoe <root>/std/time.ei:353:9-353:12 full 353:5-353:68 in 117 :: i64
+  124 local doy <root>/std/time.ei:354:9-354:12 full 354:5-354:54 in 117 :: i64
+  125 local mp <root>/std/time.ei:355:9-355:11 full 355:5-355:33 in 117 :: i64
+  126 local d <root>/std/time.ei:356:9-356:10 full 356:5-356:41 in 117 :: i64
+  127 local m <root>/std/time.ei:357:9-357:10 full 357:5-357:50 in 117 :: i64
+  128 local y <root>/std/time.ei:358:9-358:10 full 358:5-358:28 in 117 :: i64
+  129 local yy <root>/std/time.ei:359:9-359:11 full 359:5-359:44 in 117 :: i64
+  130 fn is_leap <root>/std/time.ei:363:4-363:11 full 363:1-363:76 :: fn is_leap(y: i64) -> bool
+  131 param y <root>/std/time.ei:363:12-363:13 full 363:12-363:18 in 130 :: y: i64
+  132 fn days_in_month <root>/std/time.ei:365:4-365:17 full 365:1-369:2 :: fn days_in_month(y: i64, m: i64) -> i64
+  133 param y <root>/std/time.ei:365:18-365:19 full 365:18-365:24 in 132 :: y: i64
+  134 param m <root>/std/time.ei:365:26-365:27 full 365:26-365:32 in 132 :: m: i64
+  135 fn datetime <root>/std/time.ei:373:8-373:16 full 373:1-383:2 :: pub fn datetime(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64, nanos: i64, offset_min: i64) -> Result[DateTime, String]
+  136 param year <root>/std/time.ei:373:17-373:21 full 373:17-373:26 in 135 :: year: i64
+  137 param month <root>/std/time.ei:373:28-373:33 full 373:28-373:38 in 135 :: month: i64
+  138 param day <root>/std/time.ei:373:40-373:43 full 373:40-373:48 in 135 :: day: i64
+  139 param hour <root>/std/time.ei:373:50-373:54 full 373:50-373:59 in 135 :: hour: i64
+  140 param minute <root>/std/time.ei:373:61-373:67 full 373:61-373:72 in 135 :: minute: i64
+  141 param second <root>/std/time.ei:373:74-373:80 full 373:74-373:85 in 135 :: second: i64
+  142 param nanos <root>/std/time.ei:373:87-373:92 full 373:87-373:97 in 135 :: nanos: i64
+  143 param offset_min <root>/std/time.ei:373:99-373:109 full 373:99-373:114 in 135 :: offset_min: i64
+  144 fn digits <root>/std/time.ei:386:4-386:10 full 386:1-395:2 :: fn digits(t: List[u8], i: usize, n: usize) -> i64
+  145 param t <root>/std/time.ei:386:11-386:12 full 386:11-386:22 in 144 :: t: List[u8]
+  146 param i <root>/std/time.ei:386:24-386:25 full 386:24-386:32 in 144 :: i: usize
+  147 param n <root>/std/time.ei:386:34-386:35 full 386:34-386:42 in 144 :: n: usize
+  148 local v <root>/std/time.ei:388:13-388:14 full 388:5-388:23 in 144 :: i64
+  149 local k <root>/std/time.ei:389:9-389:10 full 389:9-389:10 in 144 :: usize
+  150 local c <root>/std/time.ei:390:13-390:14 full 390:9-390:25 in 144 :: u8
+  151 fn bad <root>/std/time.ei:397:4-397:7 full 397:1-402:2 :: fn bad(why: str, at: usize) -> String
+  152 param why <root>/std/time.ei:397:8-397:11 full 397:8-397:16 in 151 :: why: str
+  153 param at <root>/std/time.ei:397:18-397:20 full 397:18-397:27 in 151 :: at: usize
+  154 local m <root>/std/time.ei:398:13-398:14 full 398:5-398:33 in 151 :: String
+  155 fn parse_rfc3339 <root>/std/time.ei:409:8-409:21 full 409:1-475:2 :: pub fn parse_rfc3339(text: List[u8]) -> Result[DateTime, String]
+  156 param text <root>/std/time.ei:409:22-409:26 full 409:22-409:36 in 155 :: text: List[u8]
+  157 local n <root>/std/time.ei:410:9-410:10 full 410:5-410:23 in 155 :: usize
+  158 local year <root>/std/time.ei:411:9-411:13 full 411:5-411:34 in 155 :: i64
+  159 local month <root>/std/time.ei:414:9-414:14 full 414:5-414:35 in 155 :: i64
+  160 local day <root>/std/time.ei:417:9-417:12 full 417:5-417:33 in 155 :: i64
+  161 local hour <root>/std/time.ei:420:9-420:13 full 420:5-420:35 in 155 :: i64
+  162 local minute <root>/std/time.ei:423:9-423:15 full 423:5-423:37 in 155 :: i64
+  163 local second <root>/std/time.ei:426:9-426:15 full 426:5-426:37 in 155 :: i64
+  164 local i <root>/std/time.ei:428:13-428:14 full 428:5-428:26 in 155 :: usize
+  165 local nanos <root>/std/time.ei:429:13-429:18 full 429:5-429:27 in 155 :: i64
+  166 local start <root>/std/time.ei:432:13-432:18 full 432:9-432:29 in 155 :: usize
+  167 local scale <root>/std/time.ei:433:17-433:22 full 433:9-433:39 in 155 :: i64
+  168 local offset <root>/std/time.ei:442:13-442:19 full 442:5-442:28 in 155 :: i64
+  169 local sign <root>/std/time.ei:446:13-446:17 full 446:9-446:59 in 155 :: i64
+  170 local oh <root>/std/time.ei:447:13-447:15 full 447:9-447:40 in 155 :: i64
+  171 local om <root>/std/time.ei:450:13-450:15 full 450:9-450:40 in 155 :: i64
+  172 local leap <root>/std/time.ei:460:13-460:17 full 460:5-460:25 in 155 :: bool
+  173 local sec <root>/std/time.ei:461:13-461:16 full 461:5-461:32 in 155 :: i64
+  174 local utc_min <root>/std/time.ei:463:13-463:20 full 463:9-463:59 in 155 :: i64
+  175 local um <root>/std/time.ei:464:13-464:15 full 464:9-464:68 in 155 :: i64
+  176 local dt <root>/std/time.ei:469:9-469:11 full 469:5-469:75 in 155 :: time.DateTime
+  177 fn parse_timestamp <root>/std/time.ei:478:8-478:23 full 478:1-481:2 :: pub fn parse_timestamp(text: List[u8]) -> Result[Timestamp, String]
+  178 param text <root>/std/time.ei:478:24-478:28 full 478:24-478:38 in 177 :: text: List[u8]
+  179 local dt <root>/std/time.ei:479:9-479:11 full 479:5-479:34 in 177 :: time.DateTime
+  180 method as_ns <root>/std/time.ei:41:8-41:13 full 41:5-41:38 in 28 :: fn as_ns(self) -> i64
+  181 param self <root>/std/time.ei:41:14-41:18 full 41:14-41:18 in 180 :: self
+  182 method as_ms <root>/std/time.ei:43:8-43:13 full 43:5-43:48 in 28 :: fn as_ms(self) -> i64
+  183 param self <root>/std/time.ei:43:14-43:18 full 43:14-43:18 in 182 :: self
+  184 method as_ms_ceil <root>/std/time.ei:45:8-45:18 full 45:5-48:6 in 28 :: fn as_ms_ceil(self) -> i64
+  185 param self <root>/std/time.ei:45:19-45:23 full 45:19-45:23 in 184 :: self
+  186 method is_zero <root>/std/time.ei:49:8-49:15 full 49:5-49:46 in 28 :: fn is_zero(self) -> bool
+  187 param self <root>/std/time.ei:49:16-49:20 full 49:16-49:20 in 186 :: self
+  188 method plus <root>/std/time.ei:51:8-51:12 full 51:5-54:6 in 28 :: fn plus(self, o: Duration) -> Duration
+  189 param self <root>/std/time.ei:51:13-51:17 full 51:13-51:17 in 188 :: self
+  190 param o <root>/std/time.ei:51:19-51:20 full 51:19-51:30 in 188 :: o: Duration
+  191 method minus <root>/std/time.ei:56:8-56:13 full 56:5-59:6 in 28 :: fn minus(self, o: Duration) -> Duration
+  192 param self <root>/std/time.ei:56:14-56:18 full 56:14-56:18 in 191 :: self
+  193 param o <root>/std/time.ei:56:20-56:21 full 56:20-56:31 in 191 :: o: Duration
+  194 method times <root>/std/time.ei:60:8-60:13 full 60:5-60:65 in 28 :: fn times(self, k: i64) -> Duration
+  195 param self <root>/std/time.ei:60:14-60:18 full 60:14-60:18 in 194 :: self
+  196 param k <root>/std/time.ei:60:20-60:21 full 60:20-60:26 in 194 :: k: i64
+  197 method shorter <root>/std/time.ei:61:8-61:15 full 61:5-64:6 in 28 :: fn shorter(self, o: Duration) -> Duration
+  198 param self <root>/std/time.ei:61:16-61:20 full 61:16-61:20 in 197 :: self
+  199 param o <root>/std/time.ei:61:22-61:23 full 61:22-61:33 in 197 :: o: Duration
+  200 method is_never <root>/std/time.ei:94:8-94:16 full 94:5-94:52 in 39 :: fn is_never(self) -> bool
+  201 param self <root>/std/time.ei:94:17-94:21 full 94:17-94:21 in 200 :: self
+  202 method mono_ns <root>/std/time.ei:95:8-95:15 full 95:5-95:43 in 39 :: fn mono_ns(self) -> i64
+  203 param self <root>/std/time.ei:95:16-95:20 full 95:16-95:20 in 202 :: self
+  204 method expired <root>/std/time.ei:97:8-97:15 full 97:5-100:6 in 39 :: fn expired(self) -> bool uses clock
+  205 param self <root>/std/time.ei:97:16-97:20 full 97:16-97:20 in 204 :: self
+  206 method remaining <root>/std/time.ei:102:8-102:17 full 102:5-107:6 in 39 :: fn remaining(self) -> Duration uses clock
+  207 param self <root>/std/time.ei:102:18-102:22 full 102:18-102:22 in 206 :: self
+  208 local now <root>/std/time.ei:104:13-104:16 full 104:9-104:36 in 206 :: i64
+  209 method timeout_ms <root>/std/time.ei:110:8-110:18 full 110:5-113:6 in 39 :: fn timeout_ms(self) -> i64 uses clock
+  210 param self <root>/std/time.ei:110:19-110:23 full 110:19-110:23 in 209 :: self
+  211 method earlier <root>/std/time.ei:115:8-115:15 full 115:5-118:6 in 39 :: fn earlier(self, o: Deadline) -> Deadline
+  212 param self <root>/std/time.ei:115:16-115:20 full 115:16-115:20 in 211 :: self
+  213 param o <root>/std/time.ei:115:22-115:23 full 115:22-115:33 in 211 :: o: Deadline
+  214 method mono_ns <root>/std/time.ei:154:8-154:15 full 154:5-154:61 in 63 :: fn mono_ns(self) -> i64 uses clock
+  215 param self <root>/std/time.ei:154:16-154:20 full 154:16-154:20 in 214 :: self
+  216 method wall_ns <root>/std/time.ei:155:8-155:15 full 155:5-155:61 in 63 :: fn wall_ns(self) -> i64 uses clock
+  217 param self <root>/std/time.ei:155:16-155:20 full 155:16-155:20 in 216 :: self
+  218 method sleep <root>/std/time.ei:156:8-156:13 full 156:5-156:65 in 63 :: fn sleep(self, d: Duration) uses clock
+  219 param self <root>/std/time.ei:156:14-156:18 full 156:14-156:18 in 218 :: self
+  220 param d <root>/std/time.ei:156:20-156:21 full 156:20-156:31 in 218 :: d: Duration
+  221 method unix_seconds <root>/std/time.ei:224:8-224:20 full 224:5-224:47 in 77 :: fn unix_seconds(self) -> i64
+  222 param self <root>/std/time.ei:224:21-224:25 full 224:21-224:25 in 221 :: self
+  223 method nanosecond <root>/std/time.ei:226:8-226:18 full 226:5-226:46 in 77 :: fn nanosecond(self) -> i64
+  224 param self <root>/std/time.ei:226:19-226:23 full 226:19-226:23 in 223 :: self
+  225 method unix_nanos <root>/std/time.ei:228:8-228:18 full 228:5-228:71 in 77 :: fn unix_nanos(self) -> i64
+  226 param self <root>/std/time.ei:228:19-228:23 full 228:19-228:23 in 225 :: self
+  227 method plus <root>/std/time.ei:230:8-230:12 full 230:5-230:121 in 77 :: fn plus(self, d: Duration) -> Timestamp
+  228 param self <root>/std/time.ei:230:13-230:17 full 230:13-230:17 in 227 :: self
+  229 param d <root>/std/time.ei:230:19-230:20 full 230:19-230:30 in 227 :: d: Duration
+  230 method minus <root>/std/time.ei:232:8-232:13 full 232:5-232:122 in 77 :: fn minus(self, d: Duration) -> Timestamp
+  231 param self <root>/std/time.ei:232:14-232:18 full 232:14-232:18 in 230 :: self
+  232 param d <root>/std/time.ei:232:20-232:21 full 232:20-232:31 in 230 :: d: Duration
+  233 method since <root>/std/time.ei:235:8-235:13 full 235:5-240:6 in 77 :: fn since(self, earlier: Timestamp) -> Duration
+  234 param self <root>/std/time.ei:235:14-235:18 full 235:14-235:18 in 233 :: self
+  235 param earlier <root>/std/time.ei:235:20-235:27 full 235:20-235:38 in 233 :: earlier: Timestamp
+  236 local ds <root>/std/time.ei:237:13-237:15 full 237:9-237:42 in 233 :: i64
+  237 method is_before <root>/std/time.ei:241:8-241:17 full 241:5-244:6 in 77 :: fn is_before(self, o: Timestamp) -> bool
+  238 param self <root>/std/time.ei:241:18-241:22 full 241:18-241:22 in 237 :: self
+  239 param o <root>/std/time.ei:241:24-241:25 full 241:24-241:36 in 237 :: o: Timestamp
+  240 method is_after <root>/std/time.ei:245:8-245:16 full 245:5-245:66 in 77 :: fn is_after(self, o: Timestamp) -> bool
+  241 param self <root>/std/time.ei:245:17-245:21 full 245:17-245:21 in 240 :: self
+  242 param o <root>/std/time.ei:245:23-245:24 full 245:23-245:35 in 240 :: o: Timestamp
+  243 method to_datetime <root>/std/time.ei:247:8-247:19 full 247:5-257:6 in 77 :: fn to_datetime(self, offset_min: i64) -> DateTime
+  244 param self <root>/std/time.ei:247:20-247:24 full 247:20-247:24 in 243 :: self
+  245 param offset_min <root>/std/time.ei:247:26-247:36 full 247:26-247:41 in 243 :: offset_min: i64
+  246 local local <root>/std/time.ei:248:13-248:18 full 248:9-248:48 in 243 :: i64
+  247 local days <root>/std/time.ei:249:17-249:21 full 249:9-249:37 in 243 :: i64
+  248 local rem <root>/std/time.ei:250:17-250:20 full 250:9-250:36 in 243 :: i64
+  249 local y <root>/std/time.ei:255:14-255:15 full 255:14-255:15 in 243 :: i64
+  250 local m <root>/std/time.ei:255:17-255:18 full 255:17-255:18 in 243 :: i64
+  251 local d <root>/std/time.ei:255:20-255:21 full 255:20-255:21 in 243 :: i64
+  252 method utc <root>/std/time.ei:259:8-259:11 full 259:5-259:53 in 77 :: fn utc(self) -> DateTime
+  253 param self <root>/std/time.ei:259:12-259:16 full 259:12-259:16 in 252 :: self
+  254 method rfc3339 <root>/std/time.ei:262:8-262:15 full 262:5-262:56 in 77 :: fn rfc3339(self) -> String
+  255 param self <root>/std/time.ei:262:16-262:20 full 262:16-262:20 in 254 :: self
+  256 method compare <root>/std/time.ei:266:8-266:15 full 266:5-270:6 in 77 :: fn compare(self, o: Timestamp) -> Ordering
+  257 param self <root>/std/time.ei:266:16-266:20 full 266:16-266:20 in 256 :: self
+  258 param o <root>/std/time.ei:266:22-266:23 full 266:22-266:34 in 256 :: o: Timestamp
+  259 method to_timestamp <root>/std/time.ei:275:8-275:20 full 275:5-278:6 in 80 :: fn to_timestamp(self) -> Timestamp
+  260 param self <root>/std/time.ei:275:21-275:25 full 275:21-275:25 in 259 :: self
+  261 local days <root>/std/time.ei:276:13-276:17 full 276:9-276:68 in 259 :: i64
+  262 method weekday <root>/std/time.ei:280:8-280:15 full 280:5-285:6 in 80 :: fn weekday(self) -> i64
+  263 param self <root>/std/time.ei:280:16-280:20 full 280:16-280:20 in 262 :: self
+  264 local z <root>/std/time.ei:281:13-281:14 full 281:9-281:65 in 262 :: i64
+  265 local w <root>/std/time.ei:282:13-282:14 full 282:9-282:28 in 262 :: i64
+  266 method day_of_year <root>/std/time.ei:287:8-287:19 full 287:5-287:124 in 80 :: fn day_of_year(self) -> i64
+  267 param self <root>/std/time.ei:287:20-287:24 full 287:20-287:24 in 266 :: self
+  268 method rfc3339 <root>/std/time.ei:290:8-290:15 full 290:5-321:6 in 80 :: fn rfc3339(self) -> String
+  269 param self <root>/std/time.ei:290:16-290:20 full 290:16-290:20 in 268 :: self
+  270 local o <root>/std/time.ei:291:17-291:18 full 291:9-291:36 in 268 :: String
+  271 local frac <root>/std/time.ei:304:21-304:25 full 304:13-304:43 in 268 :: String
+  272 local end <root>/std/time.ei:306:21-306:24 full 306:13-306:35 in 268 :: usize
+  273 local a <root>/std/time.ei:314:17-314:18 full 314:13-314:92 in 268 :: i64
+  274 module os <root>/core/os.ei:1:1-1:1 full 1:1-288:1 :: <root>/core/os.ei
+  275 fn ec_err_kind <root>/core/os.ei:20:15-20:26 full 20:1-20:41 :: extern "c" fn ec_err_kind(e: i64) -> i32
+  276 param e <root>/core/os.ei:20:27-20:28 full 20:27-20:33 in 275 :: e: i64
+  277 fn ec_fd_open <root>/core/os.ei:21:15-21:25 full 21:1-21:55 :: extern "c" fn ec_fd_open(flags: i32, mode: i32) -> i64
+  278 param flags <root>/core/os.ei:21:26-21:31 full 21:26-21:36 in 277 :: flags: i32
+  279 param mode <root>/core/os.ei:21:38-21:42 full 21:38-21:47 in 277 :: mode: i32
+  280 fn ec_fd_close <root>/core/os.ei:22:15-22:26 full 22:1-22:42 :: extern "c" fn ec_fd_close(fd: i32) -> i64
+  281 param fd <root>/core/os.ei:22:27-22:29 full 22:27-22:34 in 280 :: fd: i32
+  282 fn ec_fd_write <root>/core/os.ei:23:15-23:26 full 23:1-23:42 :: extern "c" fn ec_fd_write(fd: i32) -> i64
+  283 param fd <root>/core/os.ei:23:27-23:29 full 23:27-23:34 in 282 :: fd: i32
+  284 fn ec_fd_pread <root>/core/os.ei:24:15-24:26 full 24:1-24:62 :: extern "c" fn ec_fd_pread(fd: i32, max: i64, off: i64) -> i64
+  285 param fd <root>/core/os.ei:24:27-24:29 full 24:27-24:34 in 284 :: fd: i32
+  286 param max <root>/core/os.ei:24:36-24:39 full 24:36-24:44 in 284 :: max: i64
+  287 param off <root>/core/os.ei:24:46-24:49 full 24:46-24:54 in 284 :: off: i64
+  288 fn ec_fd_pwrite <root>/core/os.ei:25:15-25:27 full 25:1-25:53 :: extern "c" fn ec_fd_pwrite(fd: i32, off: i64) -> i64
+  289 param fd <root>/core/os.ei:25:28-25:30 full 25:28-25:35 in 288 :: fd: i32
+  290 param off <root>/core/os.ei:25:37-25:40 full 25:37-25:45 in 288 :: off: i64
+  291 fn ec_fd_seek <root>/core/os.ei:26:15-26:25 full 26:1-26:64 :: extern "c" fn ec_fd_seek(fd: i32, off: i64, whence: i32) -> i64
+  292 param fd <root>/core/os.ei:26:26-26:28 full 26:26-26:33 in 291 :: fd: i32
+  293 param off <root>/core/os.ei:26:35-26:38 full 26:35-26:43 in 291 :: off: i64
+  294 param whence <root>/core/os.ei:26:45-26:51 full 26:45-26:56 in 291 :: whence: i32
+  295 fn ec_fd_sync <root>/core/os.ei:27:15-27:25 full 27:1-27:57 :: extern "c" fn ec_fd_sync(fd: i32, data_only: i32) -> i64
+  296 param fd <root>/core/os.ei:27:26-27:28 full 27:26-27:33 in 295 :: fd: i32
+  297 param data_only <root>/core/os.ei:27:35-27:44 full 27:35-27:49 in 295 :: data_only: i32
+  298 fn ec_fd_truncate <root>/core/os.ei:28:15-28:29 full 28:1-28:55 :: extern "c" fn ec_fd_truncate(fd: i32, len: i64) -> i64
+  299 param fd <root>/core/os.ei:28:30-28:32 full 28:30-28:37 in 298 :: fd: i32
+  300 param len <root>/core/os.ei:28:39-28:42 full 28:39-28:47 in 298 :: len: i64
+  301 fn ec_fd_stat <root>/core/os.ei:29:15-29:25 full 29:1-29:41 :: extern "c" fn ec_fd_stat(fd: i32) -> i64
+  302 param fd <root>/core/os.ei:29:26-29:28 full 29:26-29:33 in 301 :: fd: i32
+  303 fn ec_stat <root>/core/os.ei:30:15-30:22 full 30:1-30:42 :: extern "c" fn ec_stat(follow: i32) -> i64
+  304 param follow <root>/core/os.ei:30:23-30:29 full 30:23-30:34 in 303 :: follow: i32
+  305 fn ec_touch <root>/core/os.ei:31:15-31:23 full 31:1-31:32 :: extern "c" fn ec_touch() -> i64
+  306 fn ec_fd_chmod <root>/core/os.ei:32:15-32:26 full 32:1-32:53 :: extern "c" fn ec_fd_chmod(fd: i32, mode: i32) -> i64
+  307 param fd <root>/core/os.ei:32:27-32:29 full 32:27-32:34 in 306 :: fd: i32
+  308 param mode <root>/core/os.ei:32:36-32:40 full 32:36-32:45 in 306 :: mode: i32
+  309 fn ec_chmod <root>/core/os.ei:33:15-33:23 full 33:1-33:41 :: extern "c" fn ec_chmod(mode: i32) -> i64
+  310 param mode <root>/core/os.ei:33:24-33:28 full 33:24-33:33 in 309 :: mode: i32
+  311 fn ec_statvfs <root>/core/os.ei:34:15-34:25 full 34:1-34:34 :: extern "c" fn ec_statvfs() -> i64
+  312 fn ec_write_file_mode <root>/core/os.ei:35:15-35:33 full 35:1-35:64 :: extern "c" fn ec_write_file_mode(append: i32, mode: i32) -> i64
+  313 param append <root>/core/os.ei:35:34-35:40 full 35:34-35:45 in 312 :: append: i32
+  314 param mode <root>/core/os.ei:35:47-35:51 full 35:47-35:56 in 312 :: mode: i32
+  315 fn ec_fd_lock <root>/core/os.ei:36:15-36:25 full 36:1-36:50 :: extern "c" fn ec_fd_lock(fd: i32, op: i32) -> i64
+  316 param fd <root>/core/os.ei:36:26-36:28 full 36:26-36:33 in 315 :: fd: i32
+  317 param op <root>/core/os.ei:36:35-36:37 full 36:35-36:42 in 315 :: op: i32
+  318 fn ec_fd_nonblock <root>/core/os.ei:37:15-37:29 full 37:1-37:54 :: extern "c" fn ec_fd_nonblock(fd: i32, on: i32) -> i64
+  319 param fd <root>/core/os.ei:37:30-37:32 full 37:30-37:37 in 318 :: fd: i32
+  320 param on <root>/core/os.ei:37:39-37:41 full 37:39-37:46 in 318 :: on: i32
+  321 fn ec_fd_dup <root>/core/os.ei:38:15-38:24 full 38:1-38:40 :: extern "c" fn ec_fd_dup(fd: i32) -> i64
+  322 param fd <root>/core/os.ei:38:25-38:27 full 38:25-38:32 in 321 :: fd: i32
+  323 fn ec_pipe <root>/core/os.ei:39:15-39:22 full 39:1-39:31 :: extern "c" fn ec_pipe() -> i64
+  324 fn ec_sock_open <root>/core/os.ei:40:15-40:27 full 40:1-40:73 :: extern "c" fn ec_sock_open(family: i32, kind: i32, nonblock: i32) -> i64
+  325 param family <root>/core/os.ei:40:28-40:34 full 40:28-40:39 in 324 :: family: i32
+  326 param kind <root>/core/os.ei:40:41-40:45 full 40:41-40:50 in 324 :: kind: i32
+  327 param nonblock <root>/core/os.ei:40:52-40:60 full 40:52-40:65 in 324 :: nonblock: i32
+  328 fn ec_sock_pair <root>/core/os.ei:41:15-41:27 full 41:1-41:45 :: extern "c" fn ec_sock_pair(kind: i32) -> i64
+  329 param kind <root>/core/os.ei:41:28-41:32 full 41:28-41:37 in 328 :: kind: i32
+  330 fn ec_sock_bind <root>/core/os.ei:42:15-42:27 full 42:1-42:43 :: extern "c" fn ec_sock_bind(fd: i32) -> i64
+  331 param fd <root>/core/os.ei:42:28-42:30 full 42:28-42:35 in 330 :: fd: i32
+  332 fn ec_sock_listen <root>/core/os.ei:43:15-43:29 full 43:1-43:59 :: extern "c" fn ec_sock_listen(fd: i32, backlog: i32) -> i64
+  333 param fd <root>/core/os.ei:43:30-43:32 full 43:30-43:37 in 332 :: fd: i32
+  334 param backlog <root>/core/os.ei:43:39-43:46 full 43:39-43:51 in 332 :: backlog: i32
+  335 fn ec_sock_accept <root>/core/os.ei:44:15-44:29 full 44:1-44:60 :: extern "c" fn ec_sock_accept(fd: i32, nonblock: i32) -> i64
+  336 param fd <root>/core/os.ei:44:30-44:32 full 44:30-44:37 in 335 :: fd: i32
+  337 param nonblock <root>/core/os.ei:44:39-44:47 full 44:39-44:52 in 335 :: nonblock: i32
+  338 fn ec_sock_connect <root>/core/os.ei:45:15-45:30 full 45:1-45:46 :: extern "c" fn ec_sock_connect(fd: i32) -> i64
+  339 param fd <root>/core/os.ei:45:31-45:33 full 45:31-45:38 in 338 :: fd: i32
+  340 fn ec_sock_error <root>/core/os.ei:46:15-46:28 full 46:1-46:44 :: extern "c" fn ec_sock_error(fd: i32) -> i64
+  341 param fd <root>/core/os.ei:46:29-46:31 full 46:29-46:36 in 340 :: fd: i32
+  342 fn ec_sock_shutdown <root>/core/os.ei:47:15-47:31 full 47:1-47:57 :: extern "c" fn ec_sock_shutdown(fd: i32, how: i32) -> i64
+  343 param fd <root>/core/os.ei:47:32-47:34 full 47:32-47:39 in 342 :: fd: i32
+  344 param how <root>/core/os.ei:47:41-47:44 full 47:41-47:49 in 342 :: how: i32
+  345 fn ec_sock_send <root>/core/os.ei:48:15-48:27 full 48:1-48:43 :: extern "c" fn ec_sock_send(fd: i32) -> i64
+  346 param fd <root>/core/os.ei:48:28-48:30 full 48:28-48:35 in 345 :: fd: i32
+  347 fn ec_sock_recv <root>/core/os.ei:49:15-49:27 full 49:1-49:64 :: extern "c" fn ec_sock_recv(fd: i32, max: i64, peek: i32) -> i64
+  348 param fd <root>/core/os.ei:49:28-49:30 full 49:28-49:35 in 347 :: fd: i32
+  349 param max <root>/core/os.ei:49:37-49:40 full 49:37-49:45 in 347 :: max: i64
+  350 param peek <root>/core/os.ei:49:47-49:51 full 49:47-49:56 in 347 :: peek: i32
+  351 fn ec_sock_sendto <root>/core/os.ei:50:15-50:29 full 50:1-50:60 :: extern "c" fn ec_sock_sendto(fd: i32, addr_len: i32) -> i64
+  352 param fd <root>/core/os.ei:50:30-50:32 full 50:30-50:37 in 351 :: fd: i32
+  353 param addr_len <root>/core/os.ei:50:39-50:47 full 50:39-50:52 in 351 :: addr_len: i32
+  354 fn ec_sock_recvfrom <root>/core/os.ei:51:15-51:31 full 51:1-51:57 :: extern "c" fn ec_sock_recvfrom(fd: i32, max: i64) -> i64
+  355 param fd <root>/core/os.ei:51:32-51:34 full 51:32-51:39 in 354 :: fd: i32
+  356 param max <root>/core/os.ei:51:41-51:44 full 51:41-51:49 in 354 :: max: i64
+  357 fn ec_sock_name <root>/core/os.ei:52:15-52:27 full 52:1-52:54 :: extern "c" fn ec_sock_name(fd: i32, peer: i32) -> i64
+  358 param fd <root>/core/os.ei:52:28-52:30 full 52:28-52:35 in 357 :: fd: i32
+  359 param peer <root>/core/os.ei:52:37-52:41 full 52:37-52:46 in 357 :: peer: i32
+  360 fn ec_sock_setopt <root>/core/os.ei:53:15-53:29 full 53:1-53:67 :: extern "c" fn ec_sock_setopt(fd: i32, opt: i32, value: i64) -> i64
+  361 param fd <root>/core/os.ei:53:30-53:32 full 53:30-53:37 in 360 :: fd: i32
+  362 param opt <root>/core/os.ei:53:39-53:42 full 53:39-53:47 in 360 :: opt: i32
+  363 param value <root>/core/os.ei:53:49-53:54 full 53:49-53:59 in 360 :: value: i64
+  364 fn ec_sock_getopt <root>/core/os.ei:54:15-54:29 full 54:1-54:55 :: extern "c" fn ec_sock_getopt(fd: i32, opt: i32) -> i64
+  365 param fd <root>/core/os.ei:54:30-54:32 full 54:30-54:37 in 364 :: fd: i32
+  366 param opt <root>/core/os.ei:54:39-54:42 full 54:39-54:47 in 364 :: opt: i32
+  367 fn ec_dns_lookup <root>/core/os.ei:55:15-55:28 full 55:1-55:71 :: extern "c" fn ec_dns_lookup(family: i32, kind: i32, flags: i32) -> i64
+  368 param family <root>/core/os.ei:55:29-55:35 full 55:29-55:40 in 367 :: family: i32
+  369 param kind <root>/core/os.ei:55:42-55:46 full 55:42-55:51 in 367 :: kind: i32
+  370 param flags <root>/core/os.ei:55:53-55:58 full 55:53-55:63 in 367 :: flags: i32
+  371 fn ec_dns_start <root>/core/os.ei:56:15-56:27 full 56:1-56:70 :: extern "c" fn ec_dns_start(family: i32, kind: i32, flags: i32) -> i64
+  372 param family <root>/core/os.ei:56:28-56:34 full 56:28-56:39 in 371 :: family: i32
+  373 param kind <root>/core/os.ei:56:41-56:45 full 56:41-56:50 in 371 :: kind: i32
+  374 param flags <root>/core/os.ei:56:52-56:57 full 56:52-56:62 in 371 :: flags: i32
+  375 fn ec_dns_job_fd <root>/core/os.ei:57:15-57:28 full 57:1-57:45 :: extern "c" fn ec_dns_job_fd(job: i64) -> i64
+  376 param job <root>/core/os.ei:57:29-57:32 full 57:29-57:37 in 375 :: job: i64
+  377 fn ec_dns_finish <root>/core/os.ei:58:15-58:28 full 58:1-58:45 :: extern "c" fn ec_dns_finish(job: i64) -> i64
+  378 param job <root>/core/os.ei:58:29-58:32 full 58:29-58:37 in 377 :: job: i64
+  379 fn ec_dns_cancel <root>/core/os.ei:59:15-59:28 full 59:1-59:45 :: extern "c" fn ec_dns_cancel(job: i64) -> i64
+  380 param job <root>/core/os.ei:59:29-59:32 full 59:29-59:37 in 379 :: job: i64
+  381 fn ec_dns_reverse <root>/core/os.ei:60:15-60:29 full 60:1-60:48 :: extern "c" fn ec_dns_reverse(flags: i32) -> i64
+  382 param flags <root>/core/os.ei:60:30-60:35 full 60:30-60:40 in 381 :: flags: i32
+  383 fn ec_poll_new <root>/core/os.ei:61:15-61:26 full 61:1-61:35 :: extern "c" fn ec_poll_new() -> i64
+  384 fn ec_poll_ctl <root>/core/os.ei:62:15-62:26 full 62:1-62:88 :: extern "c" fn ec_poll_ctl(pfd: i32, op: i32, fd: i32, interest: i32, token: i64) -> i64
+  385 param pfd <root>/core/os.ei:62:27-62:30 full 62:27-62:35 in 384 :: pfd: i32
+  386 param op <root>/core/os.ei:62:37-62:39 full 62:37-62:44 in 384 :: op: i32
+  387 param fd <root>/core/os.ei:62:46-62:48 full 62:46-62:53 in 384 :: fd: i32
+  388 param interest <root>/core/os.ei:62:55-62:63 full 62:55-62:68 in 384 :: interest: i32
+  389 param token <root>/core/os.ei:62:70-62:75 full 62:70-62:80 in 384 :: token: i64
+  390 fn ec_poll_wait <root>/core/os.ei:63:15-63:27 full 63:1-63:71 :: extern "c" fn ec_poll_wait(pfd: i32, max: i32, timeout_ms: i64) -> i64
+  391 param pfd <root>/core/os.ei:63:28-63:31 full 63:28-63:36 in 390 :: pfd: i32
+  392 param max <root>/core/os.ei:63:38-63:41 full 63:38-63:46 in 390 :: max: i32
+  393 param timeout_ms <root>/core/os.ei:63:48-63:58 full 63:48-63:63 in 390 :: timeout_ms: i64
+  394 fn ec_waker_new <root>/core/os.ei:64:15-64:27 full 64:1-64:36 :: extern "c" fn ec_waker_new() -> i64
+  395 fn ec_waker_wake <root>/core/os.ei:65:15-65:28 full 65:1-65:45 :: extern "c" fn ec_waker_wake(wfd: i32) -> i64
+  396 param wfd <root>/core/os.ei:65:29-65:32 full 65:29-65:37 in 395 :: wfd: i32
+  397 fn ec_time_mono_ns <root>/core/os.ei:66:15-66:30 full 66:1-66:39 :: extern "c" fn ec_time_mono_ns() -> i64
+  398 fn ec_time_wall_ns <root>/core/os.ei:67:15-67:30 full 67:1-67:39 :: extern "c" fn ec_time_wall_ns() -> i64
+  399 fn ec_sleep_ns <root>/core/os.ei:68:15-68:26 full 68:1-68:42 :: extern "c" fn ec_sleep_ns(ns: i64) -> i64
+  400 param ns <root>/core/os.ei:68:27-68:29 full 68:27-68:34 in 399 :: ns: i64
+  401 fn ec_signal_fd <root>/core/os.ei:69:15-69:27 full 69:1-69:36 :: extern "c" fn ec_signal_fd() -> i64
+  402 fn ec_signal_set <root>/core/os.ei:70:15-70:28 full 70:1-70:55 :: extern "c" fn ec_signal_set(sig: i32, how: i32) -> i64
+  403 param sig <root>/core/os.ei:70:29-70:32 full 70:29-70:37 in 402 :: sig: i32
+  404 param how <root>/core/os.ei:70:39-70:42 full 70:39-70:47 in 402 :: how: i32
+  405 fn ec_signal_mask <root>/core/os.ei:71:15-71:29 full 71:1-71:58 :: extern "c" fn ec_signal_mask(sig: i32, block: i32) -> i64
+  406 param sig <root>/core/os.ei:71:30-71:33 full 71:30-71:38 in 405 :: sig: i32
+  407 param block <root>/core/os.ei:71:40-71:45 full 71:40-71:50 in 405 :: block: i32
+  408 fn ec_random <root>/core/os.ei:72:15-72:24 full 72:1-72:54 :: extern "c" fn ec_random(n: i64, nonblock: i32) -> i64
+  409 param n <root>/core/os.ei:72:25-72:26 full 72:25-72:31 in 408 :: n: i64
+  410 param nonblock <root>/core/os.ei:72:33-72:41 full 72:33-72:46 in 408 :: nonblock: i32
+  411 fn ec_spawn <root>/core/os.ei:73:15-73:23 full 73:1-73:74 :: extern "c" fn ec_spawn(in_mode: i32, out_mode: i32, err_mode: i32) -> i64
+  412 param in_mode <root>/core/os.ei:73:24-73:31 full 73:24-73:36 in 411 :: in_mode: i32
+  413 param out_mode <root>/core/os.ei:73:38-73:46 full 73:38-73:51 in 411 :: out_mode: i32
+  414 param err_mode <root>/core/os.ei:73:53-73:61 full 73:53-73:66 in 411 :: err_mode: i32
+  415 fn ec_spawn_ex <root>/core/os.ei:74:15-74:26 full 74:1-74:111 :: extern "c" fn ec_spawn_ex(in_spec: i32, out_spec: i32, err_spec: i32, flags: i32, argc: i32, envc: i32) -> i64
+  416 param in_spec <root>/core/os.ei:74:27-74:34 full 74:27-74:39 in 415 :: in_spec: i32
+  417 param out_spec <root>/core/os.ei:74:41-74:49 full 74:41-74:54 in 415 :: out_spec: i32
+  418 param err_spec <root>/core/os.ei:74:56-74:64 full 74:56-74:69 in 415 :: err_spec: i32
+  419 param flags <root>/core/os.ei:74:71-74:76 full 74:71-74:81 in 415 :: flags: i32
+  420 param argc <root>/core/os.ei:74:83-74:87 full 74:83-74:92 in 415 :: argc: i32
+  421 param envc <root>/core/os.ei:74:94-74:98 full 74:94-74:103 in 415 :: envc: i32
+  422 fn ec_setsid <root>/core/os.ei:75:15-75:24 full 75:1-75:33 :: extern "c" fn ec_setsid() -> i64
+  423 fn ec_run_ex <root>/core/os.ei:76:15-76:24 full 76:1-76:112 :: extern "c" fn ec_run_ex(out_mode: i32, err_mode: i32, timeout_ms: i64, flags: i32, argc: i32, envc: i32) -> i64
+  424 param out_mode <root>/core/os.ei:76:25-76:33 full 76:25-76:38 in 423 :: out_mode: i32
+  425 param err_mode <root>/core/os.ei:76:40-76:48 full 76:40-76:53 in 423 :: err_mode: i32
+  426 param timeout_ms <root>/core/os.ei:76:55-76:65 full 76:55-76:70 in 423 :: timeout_ms: i64
+  427 param flags <root>/core/os.ei:76:72-76:77 full 76:72-76:82 in 423 :: flags: i32
+  428 param argc <root>/core/os.ei:76:84-76:88 full 76:84-76:93 in 423 :: argc: i32
+  429 param envc <root>/core/os.ei:76:95-76:99 full 76:95-76:104 in 423 :: envc: i32
+  430 fn ec_setpgid <root>/core/os.ei:77:15-77:25 full 77:1-77:53 :: extern "c" fn ec_setpgid(pid: i32, pgid: i32) -> i64
+  431 param pid <root>/core/os.ei:77:26-77:29 full 77:26-77:34 in 430 :: pid: i32
+  432 param pgid <root>/core/os.ei:77:36-77:40 full 77:36-77:45 in 430 :: pgid: i32
+  433 fn ec_getpgid <root>/core/os.ei:78:15-78:25 full 78:1-78:42 :: extern "c" fn ec_getpgid(pid: i32) -> i64
+  434 param pid <root>/core/os.ei:78:26-78:29 full 78:26-78:34 in 433 :: pid: i32
+  435 fn ec_wait <root>/core/os.ei:79:15-79:22 full 79:1-79:52 :: extern "c" fn ec_wait(pid: i32, nohang: i32) -> i64
+  436 param pid <root>/core/os.ei:79:23-79:26 full 79:23-79:31 in 435 :: pid: i32
+  437 param nohang <root>/core/os.ei:79:33-79:39 full 79:33-79:44 in 435 :: nohang: i32
+  438 fn ec_kill <root>/core/os.ei:80:15-80:22 full 80:1-80:49 :: extern "c" fn ec_kill(pid: i32, sig: i32) -> i64
+  439 param pid <root>/core/os.ei:80:23-80:26 full 80:23-80:31 in 438 :: pid: i32
+  440 param sig <root>/core/os.ei:80:33-80:36 full 80:33-80:41 in 438 :: sig: i32
+  441 fn ec_getpid <root>/core/os.ei:81:15-81:24 full 81:1-81:33 :: extern "c" fn ec_getpid() -> i64
+  442 fn flag <root>/core/os.ei:83:4-83:8 full 83:1-86:2 :: fn flag(b: bool) -> i32
+  443 param b <root>/core/os.ei:83:9-83:10 full 83:9-83:16 in 442 :: b: bool
+  444 fn le_u32 <root>/core/os.ei:89:8-89:14 full 89:1-97:2 :: pub fn le_u32(b: List[u8], at: usize) -> u32
+  445 param b <root>/core/os.ei:89:15-89:16 full 89:15-89:26 in 444 :: b: List[u8]
+  446 param at <root>/core/os.ei:89:28-89:30 full 89:28-89:37 in 444 :: at: usize
+  447 local v <root>/core/os.ei:90:13-90:14 full 90:5-90:23 in 444 :: u32
+  448 local i <root>/core/os.ei:91:13-91:14 full 91:5-91:25 in 444 :: usize
+  449 fn le_fd <root>/core/os.ei:100:8-100:13 full 100:1-104:2 :: pub fn le_fd(b: List[u8], at: usize) -> i32
+  450 param b <root>/core/os.ei:100:14-100:15 full 100:14-100:25 in 449 :: b: List[u8]
+  451 param at <root>/core/os.ei:100:27-100:29 full 100:27-100:36 in 449 :: at: usize
+  452 local v <root>/core/os.ei:101:9-101:10 full 101:5-101:26 in 449 :: u32
+  453 fn le_u64 <root>/core/os.ei:107:8-107:14 full 107:1-115:2 :: pub fn le_u64(b: List[u8], at: usize) -> u64
+  454 param b <root>/core/os.ei:107:15-107:16 full 107:15-107:26 in 453 :: b: List[u8]
+  455 param at <root>/core/os.ei:107:28-107:30 full 107:28-107:37 in 453 :: at: usize
+  456 local v <root>/core/os.ei:108:13-108:14 full 108:5-108:23 in 453 :: u64
+  457 local i <root>/core/os.ei:109:13-109:14 full 109:5-109:25 in 453 :: usize
+  458 fn err_kind <root>/core/os.ei:118:8-118:16 full 118:1-118:80 :: pub fn err_kind(status: i64) -> i32 uses ffi
+  459 param status <root>/core/os.ei:118:17-118:23 full 118:17-118:28 in 458 :: status: i64
+  460 fn fd_open <root>/core/os.ei:121:8-121:15 full 121:1-121:97 :: pub fn fd_open(flags: i32, mode: i32) -> i64 uses fs, ffi
+  461 param flags <root>/core/os.ei:121:16-121:21 full 121:16-121:26 in 460 :: flags: i32
+  462 param mode <root>/core/os.ei:121:28-121:32 full 121:28-121:37 in 460 :: mode: i32
+  463 fn fd_close <root>/core/os.ei:122:8-122:16 full 122:1-122:76 :: pub fn fd_close(fd: i32) -> i64 uses io, ffi
+  464 param fd <root>/core/os.ei:122:17-122:19 full 122:17-122:24 in 463 :: fd: i32
+  465 fn fd_write <root>/core/os.ei:123:8-123:16 full 123:1-123:76 :: pub fn fd_write(fd: i32) -> i64 uses io, ffi
+  466 param fd <root>/core/os.ei:123:17-123:19 full 123:17-123:24 in 465 :: fd: i32
+  467 fn fd_pread <root>/core/os.ei:124:8-124:16 full 124:1-124:106 :: pub fn fd_pread(fd: i32, max: i64, off: i64) -> i64 uses io, ffi
+  468 param fd <root>/core/os.ei:124:17-124:19 full 124:17-124:24 in 467 :: fd: i32
+  469 param max <root>/core/os.ei:124:26-124:29 full 124:26-124:34 in 467 :: max: i64
+  470 param off <root>/core/os.ei:124:36-124:39 full 124:36-124:44 in 467 :: off: i64
+  471 fn fd_pwrite <root>/core/os.ei:125:8-125:17 full 125:1-125:93 :: pub fn fd_pwrite(fd: i32, off: i64) -> i64 uses io, ffi
+  472 param fd <root>/core/os.ei:125:18-125:20 full 125:18-125:25 in 471 :: fd: i32
+  473 param off <root>/core/os.ei:125:27-125:30 full 125:27-125:35 in 471 :: off: i64
+  474 fn fd_seek <root>/core/os.ei:126:8-126:15 full 126:1-126:110 :: pub fn fd_seek(fd: i32, off: i64, whence: i32) -> i64 uses io, ffi
+  475 param fd <root>/core/os.ei:126:16-126:18 full 126:16-126:23 in 474 :: fd: i32
+  476 param off <root>/core/os.ei:126:25-126:28 full 126:25-126:33 in 474 :: off: i64
+  477 param whence <root>/core/os.ei:126:35-126:41 full 126:35-126:46 in 474 :: whence: i32
+  478 fn fd_sync <root>/core/os.ei:127:8-127:15 full 127:1-130:2 :: pub fn fd_sync(fd: i32, data_only: bool) -> i64 uses fs, ffi
+  479 param fd <root>/core/os.ei:127:16-127:18 full 127:16-127:23 in 478 :: fd: i32
+  480 param data_only <root>/core/os.ei:127:25-127:34 full 127:25-127:40 in 478 :: data_only: bool
+  481 local d <root>/core/os.ei:128:9-128:10 full 128:5-128:28 in 478 :: i32
+  482 fn fd_truncate <root>/core/os.ei:131:8-131:19 full 131:1-131:97 :: pub fn fd_truncate(fd: i32, len: i64) -> i64 uses fs, ffi
+  483 param fd <root>/core/os.ei:131:20-131:22 full 131:20-131:27 in 482 :: fd: i32
+  484 param len <root>/core/os.ei:131:29-131:32 full 131:29-131:37 in 482 :: len: i64
+  485 fn fd_stat <root>/core/os.ei:132:8-132:15 full 132:1-132:74 :: pub fn fd_stat(fd: i32) -> i64 uses fs, ffi
+  486 param fd <root>/core/os.ei:132:16-132:18 full 132:16-132:23 in 485 :: fd: i32
+  487 fn stat <root>/core/os.ei:133:8-133:12 full 133:1-136:2 :: pub fn stat(follow: bool) -> i64 uses fs, ffi
+  488 param follow <root>/core/os.ei:133:13-133:19 full 133:13-133:25 in 487 :: follow: bool
+  489 local f <root>/core/os.ei:134:9-134:10 full 134:5-134:25 in 487 :: i32
+  490 fn touch <root>/core/os.ei:137:8-137:13 full 137:1-137:61 :: pub fn touch() -> i64 uses fs, ffi
+  491 fn fd_chmod <root>/core/os.ei:138:8-138:16 full 138:1-138:93 :: pub fn fd_chmod(fd: i32, mode: i32) -> i64 uses fs, ffi
+  492 param fd <root>/core/os.ei:138:17-138:19 full 138:17-138:24 in 491 :: fd: i32
+  493 param mode <root>/core/os.ei:138:26-138:30 full 138:26-138:35 in 491 :: mode: i32
+  494 fn statvfs <root>/core/os.ei:140:8-140:15 full 140:1-140:65 :: pub fn statvfs() -> i64 uses fs, ffi
+  495 fn chmod <root>/core/os.ei:142:8-142:13 full 142:1-142:74 :: pub fn chmod(mode: i32) -> i64 uses fs, ffi
+  496 param mode <root>/core/os.ei:142:14-142:18 full 142:14-142:23 in 495 :: mode: i32
+  497 fn write_file_mode <root>/core/os.ei:144:8-144:23 full 144:1-147:2 :: pub fn write_file_mode(append: bool, mode: i32) -> i64 uses fs, ffi
+  498 param append <root>/core/os.ei:144:24-144:30 full 144:24-144:36 in 497 :: append: bool
+  499 param mode <root>/core/os.ei:144:38-144:42 full 144:38-144:47 in 497 :: mode: i32
+  500 local a <root>/core/os.ei:145:9-145:10 full 145:5-145:39 in 497 :: i32
+  501 fn fd_release <root>/core/os.ei:150:8-150:18 full 150:1-150:67 :: pub fn fd_release(fd: i32) uses ffi
+  502 param fd <root>/core/os.ei:150:19-150:21 full 150:19-150:26 in 501 :: fd: i32
+  503 fn fd_lock <root>/core/os.ei:151:8-151:15 full 151:1-151:87 :: pub fn fd_lock(fd: i32, op: i32) -> i64 uses fs, ffi
+  504 param fd <root>/core/os.ei:151:16-151:18 full 151:16-151:23 in 503 :: fd: i32
+  505 param op <root>/core/os.ei:151:25-151:27 full 151:25-151:32 in 503 :: op: i32
+  506 fn fd_nonblock <root>/core/os.ei:152:8-152:19 full 152:1-155:2 :: pub fn fd_nonblock(fd: i32, on: bool) -> i64 uses io, ffi
+  507 param fd <root>/core/os.ei:152:20-152:22 full 152:20-152:27 in 506 :: fd: i32
+  508 param on <root>/core/os.ei:152:29-152:31 full 152:29-152:37 in 506 :: on: bool
+  509 local o <root>/core/os.ei:153:9-153:10 full 153:5-153:21 in 506 :: i32
+  510 fn fd_dup <root>/core/os.ei:156:8-156:14 full 156:1-156:72 :: pub fn fd_dup(fd: i32) -> i64 uses io, ffi
+  511 param fd <root>/core/os.ei:156:15-156:17 full 156:15-156:22 in 510 :: fd: i32
+  512 fn pipe <root>/core/os.ei:157:8-157:12 full 157:1-157:59 :: pub fn pipe() -> i64 uses io, ffi
+  513 fn sock_open <root>/core/os.ei:160:8-160:17 full 160:1-163:2 :: pub fn sock_open(family: i32, kind: i32, nonblock: bool) -> i64 uses net, ffi
+  514 param family <root>/core/os.ei:160:18-160:24 full 160:18-160:29 in 513 :: family: i32
+  515 param kind <root>/core/os.ei:160:31-160:35 full 160:31-160:40 in 513 :: kind: i32
+  516 param nonblock <root>/core/os.ei:160:42-160:50 full 160:42-160:56 in 513 :: nonblock: bool
+  517 local n <root>/core/os.ei:161:9-161:10 full 161:5-161:27 in 513 :: i32
+  518 fn sock_pair <root>/core/os.ei:164:8-164:17 full 164:1-164:83 :: pub fn sock_pair(kind: i32) -> i64 uses net, ffi
+  519 param kind <root>/core/os.ei:164:18-164:22 full 164:18-164:27 in 518 :: kind: i32
+  520 fn sock_bind <root>/core/os.ei:165:8-165:17 full 165:1-165:79 :: pub fn sock_bind(fd: i32) -> i64 uses net, ffi
+  521 param fd <root>/core/os.ei:165:18-165:20 full 165:18-165:25 in 520 :: fd: i32
+  522 fn sock_listen <root>/core/os.ei:166:8-166:19 full 166:1-166:106 :: pub fn sock_listen(fd: i32, backlog: i32) -> i64 uses net, ffi
+  523 param fd <root>/core/os.ei:166:20-166:22 full 166:20-166:27 in 522 :: fd: i32
+  524 param backlog <root>/core/os.ei:166:29-166:36 full 166:29-166:41 in 522 :: backlog: i32
+  525 fn sock_accept <root>/core/os.ei:167:8-167:19 full 167:1-170:2 :: pub fn sock_accept(fd: i32, nonblock: bool) -> i64 uses net, ffi
+  526 param fd <root>/core/os.ei:167:20-167:22 full 167:20-167:27 in 525 :: fd: i32
+  527 param nonblock <root>/core/os.ei:167:29-167:37 full 167:29-167:43 in 525 :: nonblock: bool
+  528 local n <root>/core/os.ei:168:9-168:10 full 168:5-168:27 in 525 :: i32
+  529 fn sock_connect <root>/core/os.ei:171:8-171:20 full 171:1-171:85 :: pub fn sock_connect(fd: i32) -> i64 uses net, ffi
+  530 param fd <root>/core/os.ei:171:21-171:23 full 171:21-171:28 in 529 :: fd: i32
+  531 fn sock_error <root>/core/os.ei:172:8-172:18 full 172:1-172:81 :: pub fn sock_error(fd: i32) -> i64 uses net, ffi
+  532 param fd <root>/core/os.ei:172:19-172:21 full 172:19-172:26 in 531 :: fd: i32
+  533 fn sock_shutdown <root>/core/os.ei:173:8-173:21 full 173:1-173:102 :: pub fn sock_shutdown(fd: i32, how: i32) -> i64 uses net, ffi
+  534 param fd <root>/core/os.ei:173:22-173:24 full 173:22-173:29 in 533 :: fd: i32
+  535 param how <root>/core/os.ei:173:31-173:34 full 173:31-173:39 in 533 :: how: i32
+  536 fn sock_send <root>/core/os.ei:174:8-174:17 full 174:1-174:79 :: pub fn sock_send(fd: i32) -> i64 uses net, ffi
+  537 param fd <root>/core/os.ei:174:18-174:20 full 174:18-174:25 in 536 :: fd: i32
+  538 fn sock_recv <root>/core/os.ei:175:8-175:17 full 175:1-178:2 :: pub fn sock_recv(fd: i32, max: i64, peek: bool) -> i64 uses net, ffi
+  539 param fd <root>/core/os.ei:175:18-175:20 full 175:18-175:25 in 538 :: fd: i32
+  540 param max <root>/core/os.ei:175:27-175:30 full 175:27-175:35 in 538 :: max: i64
+  541 param peek <root>/core/os.ei:175:37-175:41 full 175:37-175:47 in 538 :: peek: bool
+  542 local p <root>/core/os.ei:176:9-176:10 full 176:5-176:23 in 538 :: i32
+  543 fn sock_sendto <root>/core/os.ei:179:8-179:19 full 179:1-179:108 :: pub fn sock_sendto(fd: i32, addr_len: i32) -> i64 uses net, ffi
+  544 param fd <root>/core/os.ei:179:20-179:22 full 179:20-179:27 in 543 :: fd: i32
+  545 param addr_len <root>/core/os.ei:179:29-179:37 full 179:29-179:42 in 543 :: addr_len: i32
+  546 fn sock_recvfrom <root>/core/os.ei:180:8-180:21 full 180:1-180:102 :: pub fn sock_recvfrom(fd: i32, max: i64) -> i64 uses net, ffi
+  547 param fd <root>/core/os.ei:180:22-180:24 full 180:22-180:29 in 546 :: fd: i32
+  548 param max <root>/core/os.ei:180:31-180:34 full 180:31-180:39 in 546 :: max: i64
+  549 fn sock_name <root>/core/os.ei:181:8-181:17 full 181:1-184:2 :: pub fn sock_name(fd: i32, peer: bool) -> i64 uses net, ffi
+  550 param fd <root>/core/os.ei:181:18-181:20 full 181:18-181:25 in 549 :: fd: i32
+  551 param peer <root>/core/os.ei:181:27-181:31 full 181:27-181:37 in 549 :: peer: bool
+  552 local p <root>/core/os.ei:182:9-182:10 full 182:5-182:23 in 549 :: i32
+  553 fn sock_setopt <root>/core/os.ei:185:8-185:19 full 185:1-185:117 :: pub fn sock_setopt(fd: i32, opt: i32, value: i64) -> i64 uses net, ffi
+  554 param fd <root>/core/os.ei:185:20-185:22 full 185:20-185:27 in 553 :: fd: i32
+  555 param opt <root>/core/os.ei:185:29-185:32 full 185:29-185:37 in 553 :: opt: i32
+  556 param value <root>/core/os.ei:185:39-185:44 full 185:39-185:49 in 553 :: value: i64
+  557 fn sock_getopt <root>/core/os.ei:186:8-186:19 full 186:1-186:98 :: pub fn sock_getopt(fd: i32, opt: i32) -> i64 uses net, ffi
+  558 param fd <root>/core/os.ei:186:20-186:22 full 186:20-186:27 in 557 :: fd: i32
+  559 param opt <root>/core/os.ei:186:29-186:32 full 186:29-186:37 in 557 :: opt: i32
+  560 fn dns_lookup <root>/core/os.ei:187:8-187:18 full 187:1-187:125 :: pub fn dns_lookup(family: i32, kind: i32, flags: i32) -> i64 uses net, ffi
+  561 param family <root>/core/os.ei:187:19-187:25 full 187:19-187:30 in 560 :: family: i32
+  562 param kind <root>/core/os.ei:187:32-187:36 full 187:32-187:41 in 560 :: kind: i32
+  563 param flags <root>/core/os.ei:187:43-187:48 full 187:43-187:53 in 560 :: flags: i32
+  564 fn dns_start <root>/core/os.ei:188:8-188:17 full 188:1-188:123 :: pub fn dns_start(family: i32, kind: i32, flags: i32) -> i64 uses net, ffi
+  565 param family <root>/core/os.ei:188:18-188:24 full 188:18-188:29 in 564 :: family: i32
+  566 param kind <root>/core/os.ei:188:31-188:35 full 188:31-188:40 in 564 :: kind: i32
+  567 param flags <root>/core/os.ei:188:42-188:47 full 188:42-188:52 in 564 :: flags: i32
+  568 fn dns_job_fd <root>/core/os.ei:189:8-189:18 full 189:1-189:83 :: pub fn dns_job_fd(job: i64) -> i64 uses net, ffi
+  569 param job <root>/core/os.ei:189:19-189:22 full 189:19-189:27 in 568 :: job: i64
+  570 fn dns_finish <root>/core/os.ei:190:8-190:18 full 190:1-190:83 :: pub fn dns_finish(job: i64) -> i64 uses net, ffi
+  571 param job <root>/core/os.ei:190:19-190:22 full 190:19-190:27 in 570 :: job: i64
+  572 fn dns_cancel <root>/core/os.ei:191:8-191:18 full 191:1-191:83 :: pub fn dns_cancel(job: i64) -> i64 uses net, ffi
+  573 param job <root>/core/os.ei:191:19-191:22 full 191:19-191:27 in 572 :: job: i64
+  574 fn dns_reverse <root>/core/os.ei:192:8-192:19 full 192:1-192:89 :: pub fn dns_reverse(flags: i32) -> i64 uses net, ffi
+  575 param flags <root>/core/os.ei:192:20-192:25 full 192:20-192:30 in 574 :: flags: i32
+  576 fn poll_new <root>/core/os.ei:195:8-195:16 full 195:1-195:67 :: pub fn poll_new() -> i64 uses io, ffi
+  577 fn poll_ctl <root>/core/os.ei:196:8-196:16 full 196:1-198:2 :: pub fn poll_ctl(pfd: i32, op: i32, fd: i32, interest: i32, token: i64) -> i64 uses io, ffi
+  578 param pfd <root>/core/os.ei:196:17-196:20 full 196:17-196:25 in 577 :: pfd: i32
+  579 param op <root>/core/os.ei:196:27-196:29 full 196:27-196:34 in 577 :: op: i32
+  580 param fd <root>/core/os.ei:196:36-196:38 full 196:36-196:43 in 577 :: fd: i32
+  581 param interest <root>/core/os.ei:196:45-196:53 full 196:45-196:58 in 577 :: interest: i32
+  582 param token <root>/core/os.ei:196:60-196:65 full 196:60-196:70 in 577 :: token: i64
+  583 fn poll_wait <root>/core/os.ei:199:8-199:17 full 199:1-199:124 :: pub fn poll_wait(pfd: i32, max: i32, timeout_ms: i64) -> i64 uses io, ffi
+  584 param pfd <root>/core/os.ei:199:18-199:21 full 199:18-199:26 in 583 :: pfd: i32
+  585 param max <root>/core/os.ei:199:28-199:31 full 199:28-199:36 in 583 :: max: i32
+  586 param timeout_ms <root>/core/os.ei:199:38-199:48 full 199:38-199:53 in 583 :: timeout_ms: i64
+  587 fn waker_new <root>/core/os.ei:200:8-200:17 full 200:1-200:69 :: pub fn waker_new() -> i64 uses io, ffi
+  588 fn waker_wake <root>/core/os.ei:201:8-201:18 full 201:1-201:82 :: pub fn waker_wake(wfd: i32) -> i64 uses io, ffi
+  589 param wfd <root>/core/os.ei:201:19-201:22 full 201:19-201:27 in 588 :: wfd: i32
+  590 fn time_mono_ns <root>/core/os.ei:204:8-204:20 full 204:1-204:78 :: pub fn time_mono_ns() -> i64 uses clock, ffi
+  591 fn time_wall_ns <root>/core/os.ei:205:8-205:20 full 205:1-205:78 :: pub fn time_wall_ns() -> i64 uses clock, ffi
+  592 fn sleep_ns <root>/core/os.ei:206:8-206:16 full 206:1-206:79 :: pub fn sleep_ns(ns: i64) -> i64 uses clock, ffi
+  593 param ns <root>/core/os.ei:206:17-206:19 full 206:17-206:24 in 592 :: ns: i64
+  594 fn signal_fd <root>/core/os.ei:209:8-209:17 full 209:1-209:69 :: pub fn signal_fd() -> i64 uses io, ffi
+  595 fn signal_set <root>/core/os.ei:210:8-210:18 full 210:1-210:97 :: pub fn signal_set(sig: i32, how: i32) -> i64 uses io, ffi
+  596 param sig <root>/core/os.ei:210:19-210:22 full 210:19-210:27 in 595 :: sig: i32
+  597 param how <root>/core/os.ei:210:29-210:32 full 210:29-210:37 in 595 :: how: i32
+  598 fn signal_mask <root>/core/os.ei:211:8-211:19 full 211:1-214:2 :: pub fn signal_mask(sig: i32, block: bool) -> i64 uses io, ffi
+  599 param sig <root>/core/os.ei:211:20-211:23 full 211:20-211:28 in 598 :: sig: i32
+  600 param block <root>/core/os.ei:211:30-211:35 full 211:30-211:41 in 598 :: block: bool
+  601 local b <root>/core/os.ei:212:9-212:10 full 212:5-212:24 in 598 :: i32
+  602 fn random <root>/core/os.ei:217:8-217:14 full 217:1-220:2 :: pub fn random(n: i64, nonblock: bool) -> i64 uses io, ffi
+  603 param n <root>/core/os.ei:217:15-217:16 full 217:15-217:21 in 602 :: n: i64
+  604 param nonblock <root>/core/os.ei:217:23-217:31 full 217:23-217:37 in 602 :: nonblock: bool
+  605 local b <root>/core/os.ei:218:9-218:10 full 218:5-218:27 in 602 :: i32
+  606 fn spawn <root>/core/os.ei:223:8-223:13 full 223:1-223:139 :: pub fn spawn(in_mode: i32, out_mode: i32, err_mode: i32) -> i64 uses io, fs, net, ffi
+  607 param in_mode <root>/core/os.ei:223:14-223:21 full 223:14-223:26 in 606 :: in_mode: i32
+  608 param out_mode <root>/core/os.ei:223:28-223:36 full 223:28-223:41 in 606 :: out_mode: i32
+  609 param err_mode <root>/core/os.ei:223:43-223:51 full 223:43-223:56 in 606 :: err_mode: i32
+  610 fn spawn_ex <root>/core/os.ei:226:8-226:16 full 226:1-226:198 :: pub fn spawn_ex(in_spec: i32, out_spec: i32, err_spec: i32, flags: i32, argc: i32, envc: i32) -> i64 uses io, fs, net, ffi
+  611 param in_spec <root>/core/os.ei:226:17-226:24 full 226:17-226:29 in 610 :: in_spec: i32
+  612 param out_spec <root>/core/os.ei:226:31-226:39 full 226:31-226:44 in 610 :: out_spec: i32
+  613 param err_spec <root>/core/os.ei:226:46-226:54 full 226:46-226:59 in 610 :: err_spec: i32
+  614 param flags <root>/core/os.ei:226:61-226:66 full 226:61-226:71 in 610 :: flags: i32
+  615 param argc <root>/core/os.ei:226:73-226:77 full 226:73-226:82 in 610 :: argc: i32
+  616 param envc <root>/core/os.ei:226:84-226:88 full 226:84-226:93 in 610 :: envc: i32
+  617 fn setsid <root>/core/os.ei:227:8-227:14 full 227:1-227:72 :: pub fn setsid() -> i64 uses io, fs, net, ffi
+  618 fn run_ex <root>/core/os.ei:230:8-230:14 full 230:1-230:200 :: pub fn run_ex(out_mode: i32, err_mode: i32, timeout_ms: i64, flags: i32, argc: i32, envc: i32) -> i64 uses io, fs, net, ffi
+  619 param out_mode <root>/core/os.ei:230:15-230:23 full 230:15-230:28 in 618 :: out_mode: i32
+  620 param err_mode <root>/core/os.ei:230:30-230:38 full 230:30-230:43 in 618 :: err_mode: i32
+  621 param timeout_ms <root>/core/os.ei:230:45-230:55 full 230:45-230:60 in 618 :: timeout_ms: i64
+  622 param flags <root>/core/os.ei:230:62-230:67 full 230:62-230:72 in 618 :: flags: i32
+  623 param argc <root>/core/os.ei:230:74-230:78 full 230:74-230:83 in 618 :: argc: i32
+  624 param envc <root>/core/os.ei:230:85-230:89 full 230:85-230:94 in 618 :: envc: i32
+  625 fn setpgid <root>/core/os.ei:231:8-231:15 full 231:1-231:102 :: pub fn setpgid(pid: i32, pgid: i32) -> i64 uses io, fs, net, ffi
+  626 param pid <root>/core/os.ei:231:16-231:19 full 231:16-231:24 in 625 :: pid: i32
+  627 param pgid <root>/core/os.ei:231:26-231:30 full 231:26-231:35 in 625 :: pgid: i32
+  628 fn getpgid <root>/core/os.ei:232:8-232:15 full 232:1-232:85 :: pub fn getpgid(pid: i32) -> i64 uses io, fs, net, ffi
+  629 param pid <root>/core/os.ei:232:16-232:19 full 232:16-232:24 in 628 :: pid: i32
+  630 fn wait <root>/core/os.ei:233:8-233:12 full 233:1-236:2 :: pub fn wait(pid: i32, nohang: bool) -> i64 uses io, fs, net, ffi
+  631 param pid <root>/core/os.ei:233:13-233:16 full 233:13-233:21 in 630 :: pid: i32
+  632 param nohang <root>/core/os.ei:233:23-233:29 full 233:23-233:35 in 630 :: nohang: bool
+  633 local n <root>/core/os.ei:234:9-234:10 full 234:5-234:25 in 630 :: i32
+  634 fn kill <root>/core/os.ei:237:8-237:12 full 237:1-237:94 :: pub fn kill(pid: i32, sig: i32) -> i64 uses io, fs, net, ffi
+  635 param pid <root>/core/os.ei:237:13-237:16 full 237:13-237:21 in 634 :: pid: i32
+  636 param sig <root>/core/os.ei:237:23-237:26 full 237:23-237:31 in 634 :: sig: i32
+  637 fn getpid <root>/core/os.ei:238:8-238:14 full 238:1-238:63 :: pub fn getpid() -> i64 uses io, ffi
+  638 fn ec_fd_wait <root>/core/os.ei:241:15-241:25 full 241:1-241:73 :: extern "c" fn ec_fd_wait(fd: i32, interest: i32, timeout_ms: i64) -> i64
+  639 param fd <root>/core/os.ei:241:26-241:28 full 241:26-241:33 in 638 :: fd: i32
+  640 param interest <root>/core/os.ei:241:35-241:43 full 241:35-241:48 in 638 :: interest: i32
+  641 param timeout_ms <root>/core/os.ei:241:50-241:60 full 241:50-241:65 in 638 :: timeout_ms: i64
+  642 fn fd_wait <root>/core/os.ei:242:8-242:15 full 242:1-242:128 :: pub fn fd_wait(fd: i32, interest: i32, timeout_ms: i64) -> i64 uses io, ffi
+  643 param fd <root>/core/os.ei:242:16-242:18 full 242:16-242:23 in 642 :: fd: i32
+  644 param interest <root>/core/os.ei:242:25-242:33 full 242:25-242:38 in 642 :: interest: i32
+  645 param timeout_ms <root>/core/os.ei:242:40-242:50 full 242:40-242:55 in 642 :: timeout_ms: i64
+  646 fn ec_fd_wait2 <root>/core/os.ei:245:15-245:26 full 245:1-245:100 :: extern "c" fn ec_fd_wait2(fd: i32, interest: i32, fd2: i32, interest2: i32, timeout_ms: i64) -> i64
+  647 param fd <root>/core/os.ei:245:27-245:29 full 245:27-245:34 in 646 :: fd: i32
+  648 param interest <root>/core/os.ei:245:36-245:44 full 245:36-245:49 in 646 :: interest: i32
+  649 param fd2 <root>/core/os.ei:245:51-245:54 full 245:51-245:59 in 646 :: fd2: i32
+  650 param interest2 <root>/core/os.ei:245:61-245:70 full 245:61-245:75 in 646 :: interest2: i32
+  651 param timeout_ms <root>/core/os.ei:245:77-245:87 full 245:77-245:92 in 646 :: timeout_ms: i64
+  652 fn fd_wait2 <root>/core/os.ei:246:8-246:16 full 246:1-246:172 :: pub fn fd_wait2(fd: i32, interest: i32, fd2: i32, interest2: i32, timeout_ms: i64) -> i64 uses io, ffi
+  653 param fd <root>/core/os.ei:246:17-246:19 full 246:17-246:24 in 652 :: fd: i32
+  654 param interest <root>/core/os.ei:246:26-246:34 full 246:26-246:39 in 652 :: interest: i32
+  655 param fd2 <root>/core/os.ei:246:41-246:44 full 246:41-246:49 in 652 :: fd2: i32
+  656 param interest2 <root>/core/os.ei:246:51-246:60 full 246:51-246:65 in 652 :: interest2: i32
+  657 param timeout_ms <root>/core/os.ei:246:67-246:77 full 246:67-246:82 in 652 :: timeout_ms: i64
+  658 fn ec_parker_new <root>/core/os.ei:249:15-249:28 full 249:1-249:37 :: extern "c" fn ec_parker_new() -> i64
+  659 fn ec_parker_park <root>/core/os.ei:250:15-250:29 full 250:1-250:61 :: extern "c" fn ec_parker_park(h: i64, timeout_ms: i64) -> i64
+  660 param h <root>/core/os.ei:250:30-250:31 full 250:30-250:36 in 659 :: h: i64
+  661 param timeout_ms <root>/core/os.ei:250:38-250:48 full 250:38-250:53 in 659 :: timeout_ms: i64
+  662 fn ec_parker_unpark <root>/core/os.ei:251:15-251:31 full 251:1-251:46 :: extern "c" fn ec_parker_unpark(h: i64) -> i64
+  663 param h <root>/core/os.ei:251:32-251:33 full 251:32-251:38 in 662 :: h: i64
+  664 fn ec_parker_clear <root>/core/os.ei:252:15-252:30 full 252:1-252:45 :: extern "c" fn ec_parker_clear(h: i64) -> i64
+  665 param h <root>/core/os.ei:252:31-252:32 full 252:31-252:37 in 664 :: h: i64
+  666 fn ec_parker_close <root>/core/os.ei:253:15-253:30 full 253:1-253:45 :: extern "c" fn ec_parker_close(h: i64) -> i64
+  667 param h <root>/core/os.ei:253:31-253:32 full 253:31-253:37 in 666 :: h: i64
+  668 fn ec_fd_wait_ev <root>/core/os.ei:254:15-254:28 full 254:1-254:84 :: extern "c" fn ec_fd_wait_ev(fd: i32, interest: i32, h: i64, timeout_ms: i64) -> i64
+  669 param fd <root>/core/os.ei:254:29-254:31 full 254:29-254:36 in 668 :: fd: i32
+  670 param interest <root>/core/os.ei:254:38-254:46 full 254:38-254:51 in 668 :: interest: i32
+  671 param h <root>/core/os.ei:254:53-254:54 full 254:53-254:59 in 668 :: h: i64
+  672 param timeout_ms <root>/core/os.ei:254:61-254:71 full 254:61-254:76 in 668 :: timeout_ms: i64
+  673 fn parker_new <root>/core/os.ei:255:8-255:18 full 255:1-255:71 :: pub fn parker_new() -> i64 uses io, ffi
+  674 fn parker_park <root>/core/os.ei:256:8-256:19 full 256:1-256:109 :: pub fn parker_park(h: i64, timeout_ms: i64) -> i64 uses io, ffi
+  675 param h <root>/core/os.ei:256:20-256:21 full 256:20-256:26 in 674 :: h: i64
+  676 param timeout_ms <root>/core/os.ei:256:28-256:38 full 256:28-256:43 in 674 :: timeout_ms: i64
+  677 fn parker_unpark <root>/core/os.ei:257:8-257:21 full 257:1-257:84 :: pub fn parker_unpark(h: i64) -> i64 uses io, ffi
+  678 param h <root>/core/os.ei:257:22-257:23 full 257:22-257:28 in 677 :: h: i64
+  679 fn parker_clear <root>/core/os.ei:258:8-258:20 full 258:1-258:82 :: pub fn parker_clear(h: i64) -> i64 uses io, ffi
+  680 param h <root>/core/os.ei:258:21-258:22 full 258:21-258:27 in 679 :: h: i64
+  681 fn parker_close <root>/core/os.ei:259:8-259:20 full 259:1-259:82 :: pub fn parker_close(h: i64) -> i64 uses io, ffi
+  682 param h <root>/core/os.ei:259:21-259:22 full 259:21-259:27 in 681 :: h: i64
+  683 fn ei_guard_enter <root>/core/os.ei:262:15-262:29 full 262:1-262:31 :: extern "c" fn ei_guard_enter()
+  684 fn ei_guard_leave <root>/core/os.ei:263:15-263:29 full 263:1-263:31 :: extern "c" fn ei_guard_leave()
+  685 fn guard_enter <root>/core/os.ei:264:8-264:19 full 264:1-264:62 :: pub fn guard_enter() uses ffi
+  686 fn guard_leave <root>/core/os.ei:265:8-265:19 full 265:1-265:62 :: pub fn guard_leave() uses ffi
+  687 fn ec_task_dump <root>/core/os.ei:267:15-267:27 full 267:1-267:36 :: extern "c" fn ec_task_dump() -> i64
+  688 fn task_dump <root>/core/os.ei:268:8-268:17 full 268:1-268:69 :: pub fn task_dump() -> i64 uses io, ffi
+  689 fn fd_wait_ev <root>/core/os.ei:270:8-270:18 full 270:1-270:145 :: pub fn fd_wait_ev(fd: i32, interest: i32, h: i64, timeout_ms: i64) -> i64 uses io, ffi
+  690 param fd <root>/core/os.ei:270:19-270:21 full 270:19-270:26 in 689 :: fd: i32
+  691 param interest <root>/core/os.ei:270:28-270:36 full 270:28-270:41 in 689 :: interest: i32
+  692 param h <root>/core/os.ei:270:43-270:44 full 270:43-270:49 in 689 :: h: i64
+  693 param timeout_ms <root>/core/os.ei:270:51-270:61 full 270:51-270:66 in 689 :: timeout_ms: i64
+  694 fn ec_atomic_new <root>/core/os.ei:274:15-274:28 full 274:1-274:43 :: extern "c" fn ec_atomic_new(v: i64) -> i64
+  695 param v <root>/core/os.ei:274:29-274:30 full 274:29-274:35 in 694 :: v: i64
+  696 fn ec_atomic_free <root>/core/os.ei:275:15-275:29 full 275:1-275:44 :: extern "c" fn ec_atomic_free(h: i64) -> i64
+  697 param h <root>/core/os.ei:275:30-275:31 full 275:30-275:36 in 696 :: h: i64
+  698 fn ec_atomic_load <root>/core/os.ei:276:15-276:29 full 276:1-276:56 :: extern "c" fn ec_atomic_load(h: i64, order: i32) -> i64
+  699 param h <root>/core/os.ei:276:30-276:31 full 276:30-276:36 in 698 :: h: i64
+  700 param order <root>/core/os.ei:276:38-276:43 full 276:38-276:48 in 698 :: order: i32
+  701 fn ec_atomic_store <root>/core/os.ei:277:15-277:30 full 277:1-277:65 :: extern "c" fn ec_atomic_store(h: i64, v: i64, order: i32) -> i64
+  702 param h <root>/core/os.ei:277:31-277:32 full 277:31-277:37 in 701 :: h: i64
+  703 param v <root>/core/os.ei:277:39-277:40 full 277:39-277:45 in 701 :: v: i64
+  704 param order <root>/core/os.ei:277:47-277:52 full 277:47-277:57 in 701 :: order: i32
+  705 fn ec_atomic_swap <root>/core/os.ei:278:15-278:29 full 278:1-278:64 :: extern "c" fn ec_atomic_swap(h: i64, v: i64, order: i32) -> i64
+  706 param h <root>/core/os.ei:278:30-278:31 full 278:30-278:36 in 705 :: h: i64
+  707 param v <root>/core/os.ei:278:38-278:39 full 278:38-278:44 in 705 :: v: i64
+  708 param order <root>/core/os.ei:278:46-278:51 full 278:46-278:56 in 705 :: order: i32
+  709 fn ec_atomic_add <root>/core/os.ei:279:15-279:28 full 279:1-279:63 :: extern "c" fn ec_atomic_add(h: i64, n: i64, order: i32) -> i64
+  710 param h <root>/core/os.ei:279:29-279:30 full 279:29-279:35 in 709 :: h: i64
+  711 param n <root>/core/os.ei:279:37-279:38 full 279:37-279:43 in 709 :: n: i64
+  712 param order <root>/core/os.ei:279:45-279:50 full 279:45-279:55 in 709 :: order: i32
+  713 fn ec_atomic_cas <root>/core/os.ei:280:15-280:28 full 280:1-280:84 :: extern "c" fn ec_atomic_cas(h: i64, expected: i64, desired: i64, order: i32) -> i64
+  714 param h <root>/core/os.ei:280:29-280:30 full 280:29-280:35 in 713 :: h: i64
+  715 param expected <root>/core/os.ei:280:37-280:45 full 280:37-280:50 in 713 :: expected: i64
+  716 param desired <root>/core/os.ei:280:52-280:59 full 280:52-280:64 in 713 :: desired: i64
+  717 param order <root>/core/os.ei:280:66-280:71 full 280:66-280:76 in 713 :: order: i32
+  718 fn atomic_new <root>/core/os.ei:281:8-281:18 full 281:1-281:74 :: pub fn atomic_new(v: i64) -> i64 uses ffi
+  719 param v <root>/core/os.ei:281:19-281:20 full 281:19-281:25 in 718 :: v: i64
+  720 fn atomic_free <root>/core/os.ei:282:8-282:19 full 282:1-282:76 :: pub fn atomic_free(h: i64) -> i64 uses ffi
+  721 param h <root>/core/os.ei:282:20-282:21 full 282:20-282:26 in 720 :: h: i64
+  722 fn atomic_load <root>/core/os.ei:283:8-283:19 full 283:1-283:95 :: pub fn atomic_load(h: i64, order: i32) -> i64 uses ffi
+  723 param h <root>/core/os.ei:283:20-283:21 full 283:20-283:26 in 722 :: h: i64
+  724 param order <root>/core/os.ei:283:28-283:33 full 283:28-283:38 in 722 :: order: i32
+  725 fn atomic_store <root>/core/os.ei:284:8-284:20 full 284:1-284:108 :: pub fn atomic_store(h: i64, v: i64, order: i32) -> i64 uses ffi
+  726 param h <root>/core/os.ei:284:21-284:22 full 284:21-284:27 in 725 :: h: i64
+  727 param v <root>/core/os.ei:284:29-284:30 full 284:29-284:35 in 725 :: v: i64
+  728 param order <root>/core/os.ei:284:37-284:42 full 284:37-284:47 in 725 :: order: i32
+  729 fn atomic_swap <root>/core/os.ei:285:8-285:19 full 285:1-285:106 :: pub fn atomic_swap(h: i64, v: i64, order: i32) -> i64 uses ffi
+  730 param h <root>/core/os.ei:285:20-285:21 full 285:20-285:26 in 729 :: h: i64
+  731 param v <root>/core/os.ei:285:28-285:29 full 285:28-285:34 in 729 :: v: i64
+  732 param order <root>/core/os.ei:285:36-285:41 full 285:36-285:46 in 729 :: order: i32
+  733 fn atomic_add <root>/core/os.ei:286:8-286:18 full 286:1-286:104 :: pub fn atomic_add(h: i64, n: i64, order: i32) -> i64 uses ffi
+  734 param h <root>/core/os.ei:286:19-286:20 full 286:19-286:25 in 733 :: h: i64
+  735 param n <root>/core/os.ei:286:27-286:28 full 286:27-286:33 in 733 :: n: i64
+  736 param order <root>/core/os.ei:286:35-286:40 full 286:35-286:45 in 733 :: order: i32
+  737 fn atomic_cas <root>/core/os.ei:287:8-287:18 full 287:1-287:141 :: pub fn atomic_cas(h: i64, expected: i64, desired: i64, order: i32) -> i64 uses ffi
+  738 param h <root>/core/os.ei:287:19-287:20 full 287:19-287:25 in 737 :: h: i64
+  739 param expected <root>/core/os.ei:287:27-287:35 full 287:27-287:40 in 737 :: expected: i64
+  740 param desired <root>/core/os.ei:287:42-287:49 full 287:42-287:54 in 737 :: desired: i64
+  741 param order <root>/core/os.ei:287:56-287:61 full 287:56-287:66 in 737 :: order: i32
+  (105 symbols in <prelude>)
+refs
+  compiler/tests/ide/caps.ei:3:12-3:16 -> 18 module time
+  compiler/tests/ide/caps.ei:11:6-11:12 -> 1 trait Source
+  compiler/tests/ide/caps.ei:11:17-11:21 -> 4 type Loud
+  compiler/tests/ide/caps.ei:13:15-13:19 -> 17 param self
+  compiler/tests/ide/caps.ei:13:20-13:21 -> 5 field n
+  compiler/tests/ide/caps.ei:14:9-14:13 -> 17 param self
+  compiler/tests/ide/caps.ei:14:14-14:15 -> 5 field n
+  compiler/tests/ide/caps.ei:18:57-18:58 -> 7 param f
+  compiler/tests/ide/caps.ei:18:63-18:64 -> 7 param f
+  compiler/tests/ide/caps.ei:20:26-20:27 -> 9 param n
+  compiler/tests/ide/caps.ei:28:13-28:17 -> 18 module time
+  compiler/tests/ide/caps.ei:28:18-28:25 -> 20 fn mono_ms
+  compiler/tests/ide/caps.ei:29:11-29:15 -> 8 fn pure
+  compiler/tests/ide/caps.ei:30:13-30:18 -> 6 fn twice
+  compiler/tests/ide/caps.ei:30:19-30:24 -> 10 fn noisy
+  compiler/tests/ide/caps.ei:31:13-31:17 -> 4 type Loud
+  compiler/tests/ide/caps.ei:32:13-32:14 -> 14 local l
+  compiler/tests/ide/caps.ei:32:15-32:19 -> 16 method pull
+  compiler/tests/ide/caps.ei:33:11-33:12 -> 12 local t
+  compiler/tests/ide/caps.ei:33:15-33:16 -> 13 local r
+  compiler/tests/ide/caps.ei:33:19-33:20 -> 15 local k
+  <root>/std/time.ei:6:13-6:15 -> 274 module os
+  <root>/std/time.ei:9:38-9:40 -> 274 module os
+  <root>/std/time.ei:9:41-9:53 -> 590 fn time_mono_ns
+  <root>/std/time.ei:12:38-12:40 -> 274 module os
+  <root>/std/time.ei:12:41-12:53 -> 590 fn time_mono_ns
+  <root>/std/time.ei:16:38-16:40 -> 274 module os
+  <root>/std/time.ei:16:41-16:53 -> 591 fn time_wall_ns
+  <root>/std/time.ei:19:43-19:45 -> 274 module os
+  <root>/std/time.ei:19:46-19:58 -> 591 fn time_wall_ns
+  <root>/std/time.ei:22:39-22:41 -> 274 module os
+  <root>/std/time.ei:22:42-22:50 -> 592 fn sleep_ns
+  <root>/std/time.ei:22:51-22:53 -> 24 param ns
+  <root>/std/time.ei:24:39-24:41 -> 274 module os
+  <root>/std/time.ei:24:42-24:50 -> 592 fn sleep_ns
+  <root>/std/time.ei:24:51-24:53 -> 26 param ms
+  <root>/std/time.ei:34:25-34:33 -> 28 type Duration
+  <root>/std/time.ei:34:36-34:44 -> 28 type Duration
+  <root>/std/time.ei:34:45-34:46 -> 31 param n
+  <root>/std/time.ei:35:26-35:34 -> 28 type Duration
+  <root>/std/time.ei:35:37-35:45 -> 28 type Duration
+  <root>/std/time.ei:35:46-35:47 -> 33 param n
+  <root>/std/time.ei:36:26-36:34 -> 28 type Duration
+  <root>/std/time.ei:36:37-36:45 -> 28 type Duration
+  <root>/std/time.ei:36:46-36:47 -> 35 param n
+  <root>/std/time.ei:37:27-37:35 -> 28 type Duration
+  <root>/std/time.ei:37:38-37:46 -> 28 type Duration
+  <root>/std/time.ei:37:47-37:48 -> 37 param n
+  <root>/std/time.ei:38:18-38:26 -> 28 type Duration
+  <root>/std/time.ei:38:29-38:37 -> 28 type Duration
+  <root>/std/time.ei:40:6-40:14 -> 28 type Duration
+  <root>/std/time.ei:41:29-41:33 -> 181 param self
+  <root>/std/time.ei:41:34-41:36 -> 29 field ns
+  <root>/std/time.ei:43:29-43:33 -> 183 param self
+  <root>/std/time.ei:43:34-43:36 -> 29 field ns
+  <root>/std/time.ei:46:12-46:16 -> 185 param self
+  <root>/std/time.ei:46:17-46:19 -> 29 field ns
+  <root>/std/time.ei:47:10-47:14 -> 185 param self
+  <root>/std/time.ei:47:15-47:17 -> 29 field ns
+  <root>/std/time.ei:49:32-49:36 -> 187 param self
+  <root>/std/time.ei:49:37-49:39 -> 29 field ns
+  <root>/std/time.ei:51:22-51:30 -> 28 type Duration
+  <root>/std/time.ei:51:35-51:43 -> 28 type Duration
+  <root>/std/time.ei:52:12-52:13 -> 190 param o
+  <root>/std/time.ei:52:14-52:16 -> 29 field ns
+  <root>/std/time.ei:52:24-52:28 -> 189 param self
+  <root>/std/time.ei:52:29-52:31 -> 29 field ns
+  <root>/std/time.ei:52:34-52:37 -> 27 const MAX
+  <root>/std/time.ei:52:40-52:41 -> 190 param o
+  <root>/std/time.ei:52:42-52:44 -> 29 field ns
+  <root>/std/time.ei:52:54-52:62 -> 28 type Duration
+  <root>/std/time.ei:52:63-52:66 -> 27 const MAX
+  <root>/std/time.ei:53:9-53:17 -> 28 type Duration
+  <root>/std/time.ei:53:18-53:22 -> 189 param self
+  <root>/std/time.ei:53:23-53:25 -> 29 field ns
+  <root>/std/time.ei:53:28-53:29 -> 190 param o
+  <root>/std/time.ei:53:30-53:32 -> 29 field ns
+  <root>/std/time.ei:56:23-56:31 -> 28 type Duration
+  <root>/std/time.ei:56:36-56:44 -> 28 type Duration
+  <root>/std/time.ei:57:12-57:13 -> 193 param o
+  <root>/std/time.ei:57:14-57:16 -> 29 field ns
+  <root>/std/time.ei:57:20-57:24 -> 192 param self
+  <root>/std/time.ei:57:25-57:27 -> 29 field ns
+  <root>/std/time.ei:57:37-57:45 -> 28 type Duration
+  <root>/std/time.ei:58:9-58:17 -> 28 type Duration
+  <root>/std/time.ei:58:18-58:22 -> 192 param self
+  <root>/std/time.ei:58:23-58:25 -> 29 field ns
+  <root>/std/time.ei:58:28-58:29 -> 193 param o
+  <root>/std/time.ei:58:30-58:32 -> 29 field ns
+  <root>/std/time.ei:60:31-60:39 -> 28 type Duration
+  <root>/std/time.ei:60:42-60:50 -> 28 type Duration
+  <root>/std/time.ei:60:51-60:55 -> 195 param self
+  <root>/std/time.ei:60:56-60:58 -> 29 field ns
+  <root>/std/time.ei:60:61-60:62 -> 196 param k
+  <root>/std/time.ei:61:25-61:33 -> 28 type Duration
+  <root>/std/time.ei:61:38-61:46 -> 28 type Duration
+  <root>/std/time.ei:62:12-62:13 -> 199 param o
+  <root>/std/time.ei:62:14-62:16 -> 29 field ns
+  <root>/std/time.ei:62:19-62:23 -> 198 param self
+  <root>/std/time.ei:62:24-62:26 -> 29 field ns
+  <root>/std/time.ei:62:36-62:37 -> 199 param o
+  <root>/std/time.ei:63:9-63:13 -> 198 param self
+  <root>/std/time.ei:74:19-74:27 -> 39 type Deadline
+  <root>/std/time.ei:74:30-74:38 -> 39 type Deadline
+  <root>/std/time.ei:74:39-74:42 -> 27 const MAX
+  <root>/std/time.ei:77:17-77:25 -> 28 type Duration
+  <root>/std/time.ei:77:30-77:38 -> 39 type Deadline
+  <root>/std/time.ei:78:15-78:17 -> 274 module os
+  <root>/std/time.ei:78:18-78:30 -> 590 fn time_mono_ns
+  <root>/std/time.ei:79:8-79:9 -> 43 param d
+  <root>/std/time.ei:79:10-79:12 -> 29 field ns
+  <root>/std/time.ei:79:16-79:19 -> 27 const MAX
+  <root>/std/time.ei:79:22-79:25 -> 44 local now
+  <root>/std/time.ei:79:35-79:43 -> 39 type Deadline
+  <root>/std/time.ei:79:44-79:47 -> 27 const MAX
+  <root>/std/time.ei:80:8-80:9 -> 43 param d
+  <root>/std/time.ei:80:10-80:12 -> 29 field ns
+  <root>/std/time.ei:80:27-80:35 -> 39 type Deadline
+  <root>/std/time.ei:80:36-80:39 -> 44 local now
+  <root>/std/time.ei:81:5-81:13 -> 39 type Deadline
+  <root>/std/time.ei:81:14-81:17 -> 44 local now
+  <root>/std/time.ei:81:20-81:21 -> 43 param d
+  <root>/std/time.ei:81:22-81:24 -> 29 field ns
+  <root>/std/time.ei:85:29-85:37 -> 39 type Deadline
+  <root>/std/time.ei:85:51-85:56 -> 42 fn after
+  <root>/std/time.ei:85:57-85:63 -> 34 fn millis
+  <root>/std/time.ei:85:64-85:66 -> 46 param ms
+  <root>/std/time.ei:88:17-88:25 -> 39 type Deadline
+  <root>/std/time.ei:88:39-88:47 -> 39 type Deadline
+  <root>/std/time.ei:88:48-88:50 -> 274 module os
+  <root>/std/time.ei:88:51-88:63 -> 590 fn time_mono_ns
+  <root>/std/time.ei:91:31-91:39 -> 39 type Deadline
+  <root>/std/time.ei:91:42-91:50 -> 39 type Deadline
+  <root>/std/time.ei:91:51-91:53 -> 49 param ns
+  <root>/std/time.ei:93:6-93:14 -> 39 type Deadline
+  <root>/std/time.ei:94:33-94:37 -> 201 param self
+  <root>/std/time.ei:94:38-94:43 -> 40 field at_ns
+  <root>/std/time.ei:94:47-94:50 -> 27 const MAX
+  <root>/std/time.ei:95:31-95:35 -> 203 param self
+  <root>/std/time.ei:95:36-95:41 -> 40 field at_ns
+  <root>/std/time.ei:98:12-98:16 -> 205 param self
+  <root>/std/time.ei:98:17-98:22 -> 40 field at_ns
+  <root>/std/time.ei:98:26-98:29 -> 27 const MAX
+  <root>/std/time.ei:99:9-99:11 -> 274 module os
+  <root>/std/time.ei:99:12-99:24 -> 590 fn time_mono_ns
+  <root>/std/time.ei:99:30-99:34 -> 205 param self
+  <root>/std/time.ei:99:35-99:40 -> 40 field at_ns
+  <root>/std/time.ei:102:27-102:35 -> 28 type Duration
+  <root>/std/time.ei:103:12-103:16 -> 207 param self
+  <root>/std/time.ei:103:17-103:22 -> 40 field at_ns
+  <root>/std/time.ei:103:26-103:29 -> 27 const MAX
+  <root>/std/time.ei:103:39-103:47 -> 28 type Duration
+  <root>/std/time.ei:103:48-103:51 -> 27 const MAX
+  <root>/std/time.ei:104:19-104:21 -> 274 module os
+  <root>/std/time.ei:104:22-104:34 -> 590 fn time_mono_ns
+  <root>/std/time.ei:105:12-105:15 -> 208 local now
+  <root>/std/time.ei:105:19-105:23 -> 207 param self
+  <root>/std/time.ei:105:24-105:29 -> 40 field at_ns
+  <root>/std/time.ei:105:39-105:47 -> 28 type Duration
+  <root>/std/time.ei:106:9-106:17 -> 28 type Duration
+  <root>/std/time.ei:106:18-106:22 -> 207 param self
+  <root>/std/time.ei:106:23-106:28 -> 40 field at_ns
+  <root>/std/time.ei:106:31-106:34 -> 208 local now
+  <root>/std/time.ei:111:12-111:16 -> 210 param self
+  <root>/std/time.ei:111:17-111:22 -> 40 field at_ns
+  <root>/std/time.ei:111:26-111:29 -> 27 const MAX
+  <root>/std/time.ei:112:9-112:13 -> 210 param self
+  <root>/std/time.ei:112:14-112:23 -> 206 method remaining
+  <root>/std/time.ei:112:26-112:36 -> 184 method as_ms_ceil
+  <root>/std/time.ei:115:25-115:33 -> 39 type Deadline
+  <root>/std/time.ei:115:38-115:46 -> 39 type Deadline
+  <root>/std/time.ei:116:12-116:13 -> 213 param o
+  <root>/std/time.ei:116:14-116:19 -> 40 field at_ns
+  <root>/std/time.ei:116:22-116:26 -> 212 param self
+  <root>/std/time.ei:116:27-116:32 -> 40 field at_ns
+  <root>/std/time.ei:116:42-116:43 -> 213 param o
+  <root>/std/time.ei:117:9-117:13 -> 212 param self
+  <root>/std/time.ei:122:17-122:25 -> 28 type Duration
+  <root>/std/time.ei:122:40-122:42 -> 274 module os
+  <root>/std/time.ei:122:43-122:51 -> 592 fn sleep_ns
+  <root>/std/time.ei:122:52-122:53 -> 51 param d
+  <root>/std/time.ei:122:54-122:56 -> 29 field ns
+  <root>/std/time.ei:125:24-125:32 -> 39 type Deadline
+  <root>/std/time.ei:126:16-126:18 -> 53 param dl
+  <root>/std/time.ei:126:19-126:28 -> 206 method remaining
+  <root>/std/time.ei:127:8-127:12 -> 54 local left
+  <root>/std/time.ei:127:13-127:15 -> 29 field ns
+  <root>/std/time.ei:127:22-127:24 -> 274 module os
+  <root>/std/time.ei:127:25-127:33 -> 592 fn sleep_ns
+  <root>/std/time.ei:127:34-127:38 -> 54 local left
+  <root>/std/time.ei:127:39-127:41 -> 29 field ns
+  <root>/std/time.ei:151:20-151:26 -> 63 type System
+  <root>/std/time.ei:151:29-151:35 -> 63 type System
+  <root>/std/time.ei:153:6-153:11 -> 55 trait Clock
+  <root>/std/time.ei:153:16-153:22 -> 63 type System
+  <root>/std/time.ei:154:42-154:44 -> 274 module os
+  <root>/std/time.ei:154:45-154:57 -> 590 fn time_mono_ns
+  <root>/std/time.ei:155:42-155:44 -> 274 module os
+  <root>/std/time.ei:155:45-155:57 -> 591 fn time_wall_ns
+  <root>/std/time.ei:156:23-156:31 -> 28 type Duration
+  <root>/std/time.ei:156:46-156:48 -> 274 module os
+  <root>/std/time.ei:156:49-156:57 -> 592 fn sleep_ns
+  <root>/std/time.ei:156:58-156:59 -> 220 param d
+  <root>/std/time.ei:156:60-156:62 -> 29 field ns
+  <root>/std/time.ei:160:23-160:28 -> 55 trait Clock
+  <root>/std/time.ei:168:22-168:27 -> 55 trait Clock
+  <root>/std/time.ei:174:24-174:29 -> 55 trait Clock
+  <root>/std/time.ei:203:44-203:53 -> 77 type Timestamp
+  <root>/std/time.ei:204:17-204:21 -> 91 param secs
+  <root>/std/time.ei:204:24-204:29 -> 92 param nanos
+  <root>/std/time.ei:204:32-204:42 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:205:17-205:22 -> 92 param nanos
+  <root>/std/time.ei:205:25-205:35 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:206:8-206:9 -> 94 local n
+  <root>/std/time.ei:207:9-207:10 -> 94 local n
+  <root>/std/time.ei:207:14-207:24 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:208:9-208:10 -> 93 local s
+  <root>/std/time.ei:210:5-210:14 -> 77 type Timestamp
+  <root>/std/time.ei:210:15-210:16 -> 93 local s
+  <root>/std/time.ei:210:18-210:19 -> 94 local n
+  <root>/std/time.ei:214:27-214:36 -> 77 type Timestamp
+  <root>/std/time.ei:214:39-214:48 -> 77 type Timestamp
+  <root>/std/time.ei:214:49-214:53 -> 96 param secs
+  <root>/std/time.ei:217:31-217:40 -> 77 type Timestamp
+  <root>/std/time.ei:217:43-217:52 -> 90 fn timestamp
+  <root>/std/time.ei:217:56-217:58 -> 98 param ns
+  <root>/std/time.ei:220:21-220:30 -> 77 type Timestamp
+  <root>/std/time.ei:220:44-220:54 -> 97 fn unix_nanos
+  <root>/std/time.ei:220:55-220:57 -> 274 module os
+  <root>/std/time.ei:220:58-220:70 -> 591 fn time_wall_ns
+  <root>/std/time.ei:222:6-222:15 -> 77 type Timestamp
+  <root>/std/time.ei:224:36-224:40 -> 222 param self
+  <root>/std/time.ei:224:41-224:45 -> 78 field secs
+  <root>/std/time.ei:226:34-226:38 -> 224 param self
+  <root>/std/time.ei:226:39-226:44 -> 79 field nanos
+  <root>/std/time.ei:228:34-228:38 -> 226 param self
+  <root>/std/time.ei:228:39-228:43 -> 78 field secs
+  <root>/std/time.ei:228:46-228:56 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:228:59-228:63 -> 226 param self
+  <root>/std/time.ei:228:64-228:69 -> 79 field nanos
+  <root>/std/time.ei:230:22-230:30 -> 28 type Duration
+  <root>/std/time.ei:230:35-230:44 -> 77 type Timestamp
+  <root>/std/time.ei:230:47-230:56 -> 90 fn timestamp
+  <root>/std/time.ei:230:57-230:61 -> 228 param self
+  <root>/std/time.ei:230:62-230:66 -> 78 field secs
+  <root>/std/time.ei:230:69-230:70 -> 229 param d
+  <root>/std/time.ei:230:71-230:73 -> 29 field ns
+  <root>/std/time.ei:230:76-230:86 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:230:88-230:92 -> 228 param self
+  <root>/std/time.ei:230:93-230:98 -> 79 field nanos
+  <root>/std/time.ei:230:101-230:102 -> 229 param d
+  <root>/std/time.ei:230:103-230:105 -> 29 field ns
+  <root>/std/time.ei:230:108-230:118 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:232:23-232:31 -> 28 type Duration
+  <root>/std/time.ei:232:36-232:45 -> 77 type Timestamp
+  <root>/std/time.ei:232:48-232:57 -> 90 fn timestamp
+  <root>/std/time.ei:232:58-232:62 -> 231 param self
+  <root>/std/time.ei:232:63-232:67 -> 78 field secs
+  <root>/std/time.ei:232:70-232:71 -> 232 param d
+  <root>/std/time.ei:232:72-232:74 -> 29 field ns
+  <root>/std/time.ei:232:77-232:87 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:232:89-232:93 -> 231 param self
+  <root>/std/time.ei:232:94-232:99 -> 79 field nanos
+  <root>/std/time.ei:232:102-232:103 -> 232 param d
+  <root>/std/time.ei:232:104-232:106 -> 29 field ns
+  <root>/std/time.ei:232:109-232:119 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:235:29-235:38 -> 77 type Timestamp
+  <root>/std/time.ei:235:43-235:51 -> 28 type Duration
+  <root>/std/time.ei:236:13-236:17 -> 234 param self
+  <root>/std/time.ei:236:18-236:26 -> 240 method is_after
+  <root>/std/time.ei:236:27-236:34 -> 235 param earlier
+  <root>/std/time.ei:236:45-236:53 -> 28 type Duration
+  <root>/std/time.ei:237:18-237:22 -> 234 param self
+  <root>/std/time.ei:237:23-237:27 -> 78 field secs
+  <root>/std/time.ei:237:30-237:37 -> 235 param earlier
+  <root>/std/time.ei:237:38-237:42 -> 78 field secs
+  <root>/std/time.ei:238:12-238:14 -> 236 local ds
+  <root>/std/time.ei:238:38-238:46 -> 28 type Duration
+  <root>/std/time.ei:238:47-238:50 -> 27 const MAX
+  <root>/std/time.ei:239:9-239:17 -> 28 type Duration
+  <root>/std/time.ei:239:18-239:20 -> 236 local ds
+  <root>/std/time.ei:239:23-239:33 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:239:36-239:40 -> 234 param self
+  <root>/std/time.ei:239:41-239:46 -> 79 field nanos
+  <root>/std/time.ei:239:49-239:56 -> 235 param earlier
+  <root>/std/time.ei:239:57-239:62 -> 79 field nanos
+  <root>/std/time.ei:241:27-241:36 -> 77 type Timestamp
+  <root>/std/time.ei:242:12-242:16 -> 238 param self
+  <root>/std/time.ei:242:17-242:21 -> 78 field secs
+  <root>/std/time.ei:242:25-242:26 -> 239 param o
+  <root>/std/time.ei:242:27-242:31 -> 78 field secs
+  <root>/std/time.ei:242:41-242:45 -> 238 param self
+  <root>/std/time.ei:242:46-242:50 -> 78 field secs
+  <root>/std/time.ei:242:53-242:54 -> 239 param o
+  <root>/std/time.ei:242:55-242:59 -> 78 field secs
+  <root>/std/time.ei:243:9-243:13 -> 238 param self
+  <root>/std/time.ei:243:14-243:19 -> 79 field nanos
+  <root>/std/time.ei:243:22-243:23 -> 239 param o
+  <root>/std/time.ei:243:24-243:29 -> 79 field nanos
+  <root>/std/time.ei:245:26-245:35 -> 77 type Timestamp
+  <root>/std/time.ei:245:47-245:48 -> 242 param o
+  <root>/std/time.ei:245:49-245:58 -> 237 method is_before
+  <root>/std/time.ei:245:59-245:63 -> 241 param self
+  <root>/std/time.ei:247:46-247:54 -> 80 type DateTime
+  <root>/std/time.ei:248:21-248:25 -> 244 param self
+  <root>/std/time.ei:248:26-248:30 -> 78 field secs
+  <root>/std/time.ei:248:33-248:43 -> 245 param offset_min
+  <root>/std/time.ei:249:24-249:29 -> 246 local local
+  <root>/std/time.ei:250:23-250:28 -> 246 local local
+  <root>/std/time.ei:251:12-251:15 -> 248 local rem
+  <root>/std/time.ei:252:13-252:16 -> 248 local rem
+  <root>/std/time.ei:253:13-253:17 -> 247 local days
+  <root>/std/time.ei:255:25-255:40 -> 117 fn civil_from_days
+  <root>/std/time.ei:255:41-255:45 -> 247 local days
+  <root>/std/time.ei:256:9-256:17 -> 80 type DateTime
+  <root>/std/time.ei:256:18-256:19 -> 249 local y
+  <root>/std/time.ei:256:21-256:22 -> 250 local m
+  <root>/std/time.ei:256:24-256:25 -> 251 local d
+  <root>/std/time.ei:256:27-256:30 -> 248 local rem
+  <root>/std/time.ei:256:39-256:42 -> 248 local rem
+  <root>/std/time.ei:256:56-256:59 -> 248 local rem
+  <root>/std/time.ei:256:66-256:70 -> 244 param self
+  <root>/std/time.ei:256:71-256:76 -> 79 field nanos
+  <root>/std/time.ei:256:78-256:88 -> 245 param offset_min
+  <root>/std/time.ei:259:21-259:29 -> 80 type DateTime
+  <root>/std/time.ei:259:32-259:36 -> 253 param self
+  <root>/std/time.ei:259:37-259:48 -> 243 method to_datetime
+  <root>/std/time.ei:262:34-262:38 -> 255 param self
+  <root>/std/time.ei:262:39-262:42 -> 252 method utc
+  <root>/std/time.ei:262:45-262:52 -> 268 method rfc3339
+  <root>/std/time.ei:265:6-265:9 -> <prelude> trait Ord
+  <root>/std/time.ei:265:14-265:23 -> 77 type Timestamp
+  <root>/std/time.ei:266:25-266:34 -> 77 type Timestamp
+  <root>/std/time.ei:266:39-266:47 -> <prelude> type Ordering
+  <root>/std/time.ei:267:12-267:16 -> 257 param self
+  <root>/std/time.ei:267:17-267:26 -> 237 method is_before
+  <root>/std/time.ei:267:27-267:28 -> 258 param o
+  <root>/std/time.ei:267:39-267:43 -> <prelude> variant Less
+  <root>/std/time.ei:268:12-268:13 -> 258 param o
+  <root>/std/time.ei:268:14-268:23 -> 237 method is_before
+  <root>/std/time.ei:268:24-268:28 -> 257 param self
+  <root>/std/time.ei:268:39-268:46 -> <prelude> variant Greater
+  <root>/std/time.ei:269:9-269:14 -> <prelude> variant Equal
+  <root>/std/time.ei:273:6-273:14 -> 80 type DateTime
+  <root>/std/time.ei:275:30-275:39 -> 77 type Timestamp
+  <root>/std/time.ei:276:20-276:35 -> 106 fn days_from_civil
+  <root>/std/time.ei:276:36-276:40 -> 260 param self
+  <root>/std/time.ei:276:41-276:45 -> 81 field year
+  <root>/std/time.ei:276:47-276:51 -> 260 param self
+  <root>/std/time.ei:276:52-276:57 -> 82 field month
+  <root>/std/time.ei:276:59-276:63 -> 260 param self
+  <root>/std/time.ei:276:64-276:67 -> 83 field day
+  <root>/std/time.ei:277:9-277:18 -> 90 fn timestamp
+  <root>/std/time.ei:277:19-277:23 -> 261 local days
+  <root>/std/time.ei:277:34-277:38 -> 260 param self
+  <root>/std/time.ei:277:39-277:43 -> 84 field hour
+  <root>/std/time.ei:277:53-277:57 -> 260 param self
+  <root>/std/time.ei:277:58-277:64 -> 85 field minute
+  <root>/std/time.ei:277:72-277:76 -> 260 param self
+  <root>/std/time.ei:277:77-277:83 -> 86 field second
+  <root>/std/time.ei:277:86-277:90 -> 260 param self
+  <root>/std/time.ei:277:91-277:101 -> 88 field offset_min
+  <root>/std/time.ei:277:108-277:112 -> 260 param self
+  <root>/std/time.ei:277:113-277:118 -> 87 field nanos
+  <root>/std/time.ei:281:17-281:32 -> 106 fn days_from_civil
+  <root>/std/time.ei:281:33-281:37 -> 263 param self
+  <root>/std/time.ei:281:38-281:42 -> 81 field year
+  <root>/std/time.ei:281:44-281:48 -> 263 param self
+  <root>/std/time.ei:281:49-281:54 -> 82 field month
+  <root>/std/time.ei:281:56-281:60 -> 263 param self
+  <root>/std/time.ei:281:61-281:64 -> 83 field day
+  <root>/std/time.ei:282:18-282:19 -> 264 local z
+  <root>/std/time.ei:283:12-283:13 -> 265 local w
+  <root>/std/time.ei:283:27-283:28 -> 265 local w
+  <root>/std/time.ei:284:9-284:10 -> 265 local w
+  <root>/std/time.ei:287:35-287:50 -> 106 fn days_from_civil
+  <root>/std/time.ei:287:51-287:55 -> 267 param self
+  <root>/std/time.ei:287:56-287:60 -> 81 field year
+  <root>/std/time.ei:287:62-287:66 -> 267 param self
+  <root>/std/time.ei:287:67-287:72 -> 82 field month
+  <root>/std/time.ei:287:74-287:78 -> 267 param self
+  <root>/std/time.ei:287:79-287:82 -> 83 field day
+  <root>/std/time.ei:287:86-287:101 -> 106 fn days_from_civil
+  <root>/std/time.ei:287:102-287:106 -> 267 param self
+  <root>/std/time.ei:287:107-287:111 -> 81 field year
+  <root>/std/time.ei:292:9-292:16 -> 100 fn pad_num
+  <root>/std/time.ei:292:23-292:24 -> 270 local o
+  <root>/std/time.ei:292:26-292:30 -> 269 param self
+  <root>/std/time.ei:292:31-292:35 -> 81 field year
+  <root>/std/time.ei:293:9-293:10 -> 270 local o
+  <root>/std/time.ei:294:9-294:16 -> 100 fn pad_num
+  <root>/std/time.ei:294:23-294:24 -> 270 local o
+  <root>/std/time.ei:294:26-294:30 -> 269 param self
+  <root>/std/time.ei:294:31-294:36 -> 82 field month
+  <root>/std/time.ei:295:9-295:10 -> 270 local o
+  <root>/std/time.ei:296:9-296:16 -> 100 fn pad_num
+  <root>/std/time.ei:296:23-296:24 -> 270 local o
+  <root>/std/time.ei:296:26-296:30 -> 269 param self
+  <root>/std/time.ei:296:31-296:34 -> 83 field day
+  <root>/std/time.ei:297:9-297:10 -> 270 local o
+  <root>/std/time.ei:298:9-298:16 -> 100 fn pad_num
+  <root>/std/time.ei:298:23-298:24 -> 270 local o
+  <root>/std/time.ei:298:26-298:30 -> 269 param self
+  <root>/std/time.ei:298:31-298:35 -> 84 field hour
+  <root>/std/time.ei:299:9-299:10 -> 270 local o
+  <root>/std/time.ei:300:9-300:16 -> 100 fn pad_num
+  <root>/std/time.ei:300:23-300:24 -> 270 local o
+  <root>/std/time.ei:300:26-300:30 -> 269 param self
+  <root>/std/time.ei:300:31-300:37 -> 85 field minute
+  <root>/std/time.ei:301:9-301:10 -> 270 local o
+  <root>/std/time.ei:302:9-302:16 -> 100 fn pad_num
+  <root>/std/time.ei:302:23-302:24 -> 270 local o
+  <root>/std/time.ei:302:26-302:30 -> 269 param self
+  <root>/std/time.ei:302:31-302:37 -> 86 field second
+  <root>/std/time.ei:303:12-303:16 -> 269 param self
+  <root>/std/time.ei:303:17-303:22 -> 87 field nanos
+  <root>/std/time.ei:305:13-305:20 -> 100 fn pad_num
+  <root>/std/time.ei:305:27-305:31 -> 271 local frac
+  <root>/std/time.ei:305:33-305:37 -> 269 param self
+  <root>/std/time.ei:305:38-305:43 -> 87 field nanos
+  <root>/std/time.ei:307:19-307:22 -> 272 local end
+  <root>/std/time.ei:307:30-307:34 -> 271 local frac
+  <root>/std/time.ei:307:40-307:43 -> 272 local end
+  <root>/std/time.ei:307:57-307:60 -> 272 local end
+  <root>/std/time.ei:308:13-308:14 -> 270 local o
+  <root>/std/time.ei:309:13-309:14 -> 270 local o
+  <root>/std/time.ei:309:22-309:26 -> 271 local frac
+  <root>/std/time.ei:309:36-309:39 -> 272 local end
+  <root>/std/time.ei:311:12-311:16 -> 269 param self
+  <root>/std/time.ei:311:17-311:27 -> 88 field offset_min
+  <root>/std/time.ei:312:13-312:14 -> 270 local o
+  <root>/std/time.ei:314:24-314:28 -> 269 param self
+  <root>/std/time.ei:314:29-314:39 -> 88 field offset_min
+  <root>/std/time.ei:314:50-314:54 -> 269 param self
+  <root>/std/time.ei:314:55-314:65 -> 88 field offset_min
+  <root>/std/time.ei:314:75-314:79 -> 269 param self
+  <root>/std/time.ei:314:80-314:90 -> 88 field offset_min
+  <root>/std/time.ei:315:16-315:20 -> 269 param self
+  <root>/std/time.ei:315:21-315:31 -> 88 field offset_min
+  <root>/std/time.ei:315:38-315:39 -> 270 local o
+  <root>/std/time.ei:315:63-315:64 -> 270 local o
+  <root>/std/time.ei:316:13-316:20 -> 100 fn pad_num
+  <root>/std/time.ei:316:27-316:28 -> 270 local o
+  <root>/std/time.ei:316:30-316:31 -> 273 local a
+  <root>/std/time.ei:317:13-317:14 -> 270 local o
+  <root>/std/time.ei:318:13-318:20 -> 100 fn pad_num
+  <root>/std/time.ei:318:27-318:28 -> 270 local o
+  <root>/std/time.ei:318:30-318:31 -> 273 local a
+  <root>/std/time.ei:320:9-320:10 -> 270 local o
+  <root>/std/time.ei:326:29-326:30 -> 102 param n
+  <root>/std/time.ei:327:17-327:18 -> 104 local t
+  <root>/std/time.ei:328:11-328:12 -> 105 local k
+  <root>/std/time.ei:328:15-328:20 -> 103 param width
+  <root>/std/time.ei:329:9-329:10 -> 101 param o
+  <root>/std/time.ei:330:9-330:10 -> 105 local k
+  <root>/std/time.ei:332:5-332:6 -> 101 param o
+  <root>/std/time.ei:332:14-332:15 -> 104 local t
+  <root>/std/time.ei:337:16-337:21 -> 108 param month
+  <root>/std/time.ei:337:29-337:33 -> 107 param year
+  <root>/std/time.ei:337:47-337:51 -> 107 param year
+  <root>/std/time.ei:338:17-338:18 -> 110 local y
+  <root>/std/time.ei:338:26-338:27 -> 110 local y
+  <root>/std/time.ei:338:37-338:38 -> 110 local y
+  <root>/std/time.ei:339:15-339:17 -> 111 local ya
+  <root>/std/time.ei:340:15-340:16 -> 110 local y
+  <root>/std/time.ei:340:19-340:22 -> 112 local era
+  <root>/std/time.ei:341:17-341:22 -> 108 param month
+  <root>/std/time.ei:341:29-341:34 -> 108 param month
+  <root>/std/time.ei:341:48-341:53 -> 108 param month
+  <root>/std/time.ei:342:22-342:24 -> 114 local mp
+  <root>/std/time.ei:342:36-342:39 -> 109 param day
+  <root>/std/time.ei:343:15-343:18 -> 113 local yoe
+  <root>/std/time.ei:343:27-343:30 -> 113 local yoe
+  <root>/std/time.ei:343:37-343:40 -> 113 local yoe
+  <root>/std/time.ei:343:49-343:52 -> 115 local doy
+  <root>/std/time.ei:344:5-344:8 -> 112 local era
+  <root>/std/time.ei:344:20-344:23 -> 116 local doe
+  <root>/std/time.ei:349:13-349:15 -> 118 param z0
+  <root>/std/time.ei:350:17-350:18 -> 119 local z
+  <root>/std/time.ei:350:26-350:27 -> 119 local z
+  <root>/std/time.ei:350:37-350:38 -> 119 local z
+  <root>/std/time.ei:351:15-351:17 -> 120 local za
+  <root>/std/time.ei:352:15-352:16 -> 119 local z
+  <root>/std/time.ei:352:19-352:22 -> 121 local era
+  <root>/std/time.ei:353:16-353:19 -> 122 local doe
+  <root>/std/time.ei:353:22-353:25 -> 122 local doe
+  <root>/std/time.ei:353:35-353:38 -> 122 local doe
+  <root>/std/time.ei:353:49-353:52 -> 122 local doe
+  <root>/std/time.ei:354:15-354:18 -> 122 local doe
+  <root>/std/time.ei:354:28-354:31 -> 123 local yoe
+  <root>/std/time.ei:354:34-354:37 -> 123 local yoe
+  <root>/std/time.ei:354:44-354:47 -> 123 local yoe
+  <root>/std/time.ei:355:19-355:22 -> 124 local doy
+  <root>/std/time.ei:356:13-356:16 -> 124 local doy
+  <root>/std/time.ei:356:26-356:28 -> 125 local mp
+  <root>/std/time.ei:357:16-357:18 -> 125 local mp
+  <root>/std/time.ei:357:26-357:28 -> 125 local mp
+  <root>/std/time.ei:357:42-357:44 -> 125 local mp
+  <root>/std/time.ei:358:13-358:16 -> 123 local yoe
+  <root>/std/time.ei:358:19-358:22 -> 121 local era
+  <root>/std/time.ei:359:17-359:18 -> 127 local m
+  <root>/std/time.ei:359:26-359:27 -> 128 local y
+  <root>/std/time.ei:359:41-359:42 -> 128 local y
+  <root>/std/time.ei:360:6-360:8 -> 129 local yy
+  <root>/std/time.ei:360:10-360:11 -> 127 local m
+  <root>/std/time.ei:360:13-360:14 -> 126 local d
+  <root>/std/time.ei:363:30-363:31 -> 131 param y
+  <root>/std/time.ei:363:45-363:46 -> 131 param y
+  <root>/std/time.ei:363:61-363:62 -> 131 param y
+  <root>/std/time.ei:366:8-366:9 -> 134 param m
+  <root>/std/time.ei:366:27-366:34 -> 130 fn is_leap
+  <root>/std/time.ei:366:35-366:36 -> 133 param y
+  <root>/std/time.ei:367:8-367:9 -> 134 param m
+  <root>/std/time.ei:367:18-367:19 -> 134 param m
+  <root>/std/time.ei:367:28-367:29 -> 134 param m
+  <root>/std/time.ei:367:38-367:39 -> 134 param m
+  <root>/std/time.ei:373:119-373:125 -> <prelude> type Result
+  <root>/std/time.ei:373:126-373:134 -> 80 type DateTime
+  <root>/std/time.ei:374:8-374:12 -> 136 param year
+  <root>/std/time.ei:374:20-374:24 -> 136 param year
+  <root>/std/time.ei:374:41-374:44 -> <prelude> variant Err
+  <root>/std/time.ei:375:8-375:13 -> 137 param month
+  <root>/std/time.ei:375:21-375:26 -> 137 param month
+  <root>/std/time.ei:375:41-375:44 -> <prelude> variant Err
+  <root>/std/time.ei:376:8-376:11 -> 138 param day
+  <root>/std/time.ei:376:19-376:22 -> 138 param day
+  <root>/std/time.ei:376:25-376:38 -> 132 fn days_in_month
+  <root>/std/time.ei:376:39-376:43 -> 136 param year
+  <root>/std/time.ei:376:45-376:50 -> 137 param month
+  <root>/std/time.ei:376:61-376:64 -> <prelude> variant Err
+  <root>/std/time.ei:377:8-377:12 -> 139 param hour
+  <root>/std/time.ei:377:20-377:24 -> 139 param hour
+  <root>/std/time.ei:377:39-377:42 -> <prelude> variant Err
+  <root>/std/time.ei:378:8-378:14 -> 140 param minute
+  <root>/std/time.ei:378:22-378:28 -> 140 param minute
+  <root>/std/time.ei:378:43-378:46 -> <prelude> variant Err
+  <root>/std/time.ei:379:8-379:14 -> 141 param second
+  <root>/std/time.ei:379:22-379:28 -> 141 param second
+  <root>/std/time.ei:379:43-379:46 -> <prelude> variant Err
+  <root>/std/time.ei:380:8-380:13 -> 142 param nanos
+  <root>/std/time.ei:380:21-380:26 -> 142 param nanos
+  <root>/std/time.ei:380:30-380:40 -> 89 const NS_PER_SEC
+  <root>/std/time.ei:380:50-380:53 -> <prelude> variant Err
+  <root>/std/time.ei:381:8-381:18 -> 143 param offset_min
+  <root>/std/time.ei:381:31-381:41 -> 143 param offset_min
+  <root>/std/time.ei:381:59-381:62 -> <prelude> variant Err
+  <root>/std/time.ei:382:5-382:7 -> <prelude> variant Ok
+  <root>/std/time.ei:382:8-382:16 -> 80 type DateTime
+  <root>/std/time.ei:382:17-382:21 -> 136 param year
+  <root>/std/time.ei:382:23-382:28 -> 137 param month
+  <root>/std/time.ei:382:30-382:33 -> 138 param day
+  <root>/std/time.ei:382:35-382:39 -> 139 param hour
+  <root>/std/time.ei:382:41-382:47 -> 140 param minute
+  <root>/std/time.ei:382:49-382:55 -> 141 param second
+  <root>/std/time.ei:382:57-382:62 -> 142 param nanos
+  <root>/std/time.ei:382:64-382:74 -> 143 param offset_min
+  <root>/std/time.ei:387:8-387:9 -> 146 param i
+  <root>/std/time.ei:387:12-387:13 -> 147 param n
+  <root>/std/time.ei:387:16-387:17 -> 145 param t
+  <root>/std/time.ei:389:17-389:18 -> 147 param n
+  <root>/std/time.ei:390:17-390:18 -> 145 param t
+  <root>/std/time.ei:390:19-390:20 -> 146 param i
+  <root>/std/time.ei:390:23-390:24 -> 149 local k
+  <root>/std/time.ei:391:12-391:13 -> 150 local c
+  <root>/std/time.ei:391:22-391:23 -> 150 local c
+  <root>/std/time.ei:392:9-392:10 -> 148 local v
+  <root>/std/time.ei:392:13-392:14 -> 148 local v
+  <root>/std/time.ei:392:23-392:24 -> 150 local c
+  <root>/std/time.ei:394:5-394:6 -> 148 local v
+  <root>/std/time.ei:398:29-398:32 -> 152 param why
+  <root>/std/time.ei:399:5-399:6 -> 154 local m
+  <root>/std/time.ei:400:5-400:6 -> 154 local m
+  <root>/std/time.ei:400:30-400:32 -> 153 param at
+  <root>/std/time.ei:401:5-401:6 -> 154 local m
+  <root>/std/time.ei:409:41-409:47 -> <prelude> type Result
+  <root>/std/time.ei:409:48-409:56 -> 80 type DateTime
+  <root>/std/time.ei:410:13-410:17 -> 156 param text
+  <root>/std/time.ei:411:16-411:22 -> 144 fn digits
+  <root>/std/time.ei:411:23-411:27 -> 156 param text
+  <root>/std/time.ei:412:8-412:12 -> 158 local year
+  <root>/std/time.ei:412:26-412:29 -> <prelude> variant Err
+  <root>/std/time.ei:412:30-412:33 -> 151 fn bad
+  <root>/std/time.ei:413:8-413:9 -> 157 local n
+  <root>/std/time.ei:413:17-413:21 -> 156 param text
+  <root>/std/time.ei:413:40-413:43 -> <prelude> variant Err
+  <root>/std/time.ei:413:44-413:47 -> 151 fn bad
+  <root>/std/time.ei:414:17-414:23 -> 144 fn digits
+  <root>/std/time.ei:414:24-414:28 -> 156 param text
+  <root>/std/time.ei:415:8-415:13 -> 159 local month
+  <root>/std/time.ei:415:27-415:30 -> <prelude> variant Err
+  <root>/std/time.ei:415:31-415:34 -> 151 fn bad
+  <root>/std/time.ei:416:8-416:9 -> 157 local n
+  <root>/std/time.ei:416:17-416:21 -> 156 param text
+  <root>/std/time.ei:416:40-416:43 -> <prelude> variant Err
+  <root>/std/time.ei:416:44-416:47 -> 151 fn bad
+  <root>/std/time.ei:417:15-417:21 -> 144 fn digits
+  <root>/std/time.ei:417:22-417:26 -> 156 param text
+  <root>/std/time.ei:418:8-418:11 -> 160 local day
+  <root>/std/time.ei:418:25-418:28 -> <prelude> variant Err
+  <root>/std/time.ei:418:29-418:32 -> 151 fn bad
+  <root>/std/time.ei:419:8-419:9 -> 157 local n
+  <root>/std/time.ei:419:20-419:24 -> 156 param text
+  <root>/std/time.ei:419:38-419:42 -> 156 param text
+  <root>/std/time.ei:419:57-419:61 -> 156 param text
+  <root>/std/time.ei:419:82-419:85 -> <prelude> variant Err
+  <root>/std/time.ei:419:86-419:89 -> 151 fn bad
+  <root>/std/time.ei:420:16-420:22 -> 144 fn digits
+  <root>/std/time.ei:420:23-420:27 -> 156 param text
+  <root>/std/time.ei:421:8-421:12 -> 161 local hour
+  <root>/std/time.ei:421:26-421:29 -> <prelude> variant Err
+  <root>/std/time.ei:421:30-421:33 -> 151 fn bad
+  <root>/std/time.ei:422:8-422:9 -> 157 local n
+  <root>/std/time.ei:422:18-422:22 -> 156 param text
+  <root>/std/time.ei:422:42-422:45 -> <prelude> variant Err
+  <root>/std/time.ei:422:46-422:49 -> 151 fn bad
+  <root>/std/time.ei:423:18-423:24 -> 144 fn digits
+  <root>/std/time.ei:423:25-423:29 -> 156 param text
+  <root>/std/time.ei:424:8-424:14 -> 162 local minute
+  <root>/std/time.ei:424:28-424:31 -> <prelude> variant Err
+  <root>/std/time.ei:424:32-424:35 -> 151 fn bad
+  <root>/std/time.ei:425:8-425:9 -> 157 local n
+  <root>/std/time.ei:425:18-425:22 -> 156 param text
+  <root>/std/time.ei:425:42-425:45 -> <prelude> variant Err
+  <root>/std/time.ei:425:46-425:49 -> 151 fn bad
+  <root>/std/time.ei:426:18-426:24 -> 144 fn digits
+  <root>/std/time.ei:426:25-426:29 -> 156 param text
+  <root>/std/time.ei:427:8-427:14 -> 163 local second
+  <root>/std/time.ei:427:28-427:31 -> <prelude> variant Err
+  <root>/std/time.ei:427:32-427:35 -> 151 fn bad
+  <root>/std/time.ei:430:8-430:9 -> 164 local i
+  <root>/std/time.ei:430:12-430:13 -> 157 local n
+  <root>/std/time.ei:430:17-430:21 -> 156 param text
+  <root>/std/time.ei:430:22-430:23 -> 164 local i
+  <root>/std/time.ei:431:9-431:10 -> 164 local i
+  <root>/std/time.ei:432:21-432:22 -> 164 local i
+  <root>/std/time.ei:434:15-434:16 -> 164 local i
+  <root>/std/time.ei:434:19-434:20 -> 157 local n
+  <root>/std/time.ei:434:24-434:28 -> 156 param text
+  <root>/std/time.ei:434:29-434:30 -> 164 local i
+  <root>/std/time.ei:434:41-434:45 -> 156 param text
+  <root>/std/time.ei:434:46-434:47 -> 164 local i
+  <root>/std/time.ei:435:13-435:18 -> 165 local nanos
+  <root>/std/time.ei:435:23-435:27 -> 156 param text
+  <root>/std/time.ei:435:28-435:29 -> 164 local i
+  <root>/std/time.ei:435:46-435:51 -> 167 local scale
+  <root>/std/time.ei:436:13-436:18 -> 167 local scale
+  <root>/std/time.ei:436:21-436:26 -> 167 local scale
+  <root>/std/time.ei:437:13-437:14 -> 164 local i
+  <root>/std/time.ei:439:12-439:13 -> 164 local i
+  <root>/std/time.ei:439:17-439:22 -> 166 local start
+  <root>/std/time.ei:439:32-439:35 -> <prelude> variant Err
+  <root>/std/time.ei:439:36-439:39 -> 151 fn bad
+  <root>/std/time.ei:439:69-439:70 -> 164 local i
+  <root>/std/time.ei:441:8-441:9 -> 164 local i
+  <root>/std/time.ei:441:13-441:14 -> 157 local n
+  <root>/std/time.ei:441:24-441:27 -> <prelude> variant Err
+  <root>/std/time.ei:441:28-441:31 -> 151 fn bad
+  <root>/std/time.ei:441:61-441:62 -> 164 local i
+  <root>/std/time.ei:443:8-443:12 -> 156 param text
+  <root>/std/time.ei:443:13-443:14 -> 164 local i
+  <root>/std/time.ei:443:25-443:29 -> 156 param text
+  <root>/std/time.ei:443:30-443:31 -> 164 local i
+  <root>/std/time.ei:444:9-444:10 -> 164 local i
+  <root>/std/time.ei:445:15-445:19 -> 156 param text
+  <root>/std/time.ei:445:20-445:21 -> 164 local i
+  <root>/std/time.ei:445:32-445:36 -> 156 param text
+  <root>/std/time.ei:445:37-445:38 -> 164 local i
+  <root>/std/time.ei:446:28-446:32 -> 156 param text
+  <root>/std/time.ei:446:33-446:34 -> 164 local i
+  <root>/std/time.ei:447:18-447:24 -> 144 fn digits
+  <root>/std/time.ei:447:25-447:29 -> 156 param text
+  <root>/std/time.ei:447:31-447:32 -> 164 local i
+  <root>/std/time.ei:448:12-448:14 -> 170 local oh
+  <root>/std/time.ei:448:28-448:31 -> <prelude> variant Err
+  <root>/std/time.ei:448:32-448:35 -> 151 fn bad
+  <root>/std/time.ei:448:72-448:73 -> 164 local i
+  <root>/std/time.ei:449:12-449:13 -> 164 local i
+  <root>/std/time.ei:449:21-449:22 -> 157 local n
+  <root>/std/time.ei:449:26-449:30 -> 156 param text
+  <root>/std/time.ei:449:31-449:32 -> 164 local i
+  <root>/std/time.ei:449:53-449:56 -> <prelude> variant Err
+  <root>/std/time.ei:449:57-449:60 -> 151 fn bad
+  <root>/std/time.ei:449:91-449:92 -> 164 local i
+  <root>/std/time.ei:450:18-450:24 -> 144 fn digits
+  <root>/std/time.ei:450:25-450:29 -> 156 param text
+  <root>/std/time.ei:450:31-450:32 -> 164 local i
+  <root>/std/time.ei:451:12-451:14 -> 171 local om
+  <root>/std/time.ei:451:28-451:31 -> <prelude> variant Err
+  <root>/std/time.ei:451:32-451:35 -> 151 fn bad
+  <root>/std/time.ei:451:74-451:75 -> 164 local i
+  <root>/std/time.ei:452:12-452:14 -> 170 local oh
+  <root>/std/time.ei:452:23-452:25 -> 171 local om
+  <root>/std/time.ei:452:40-452:43 -> <prelude> variant Err
+  <root>/std/time.ei:452:44-452:47 -> 151 fn bad
+  <root>/std/time.ei:452:71-452:72 -> 164 local i
+  <root>/std/time.ei:453:9-453:15 -> 168 local offset
+  <root>/std/time.ei:453:18-453:22 -> 169 local sign
+  <root>/std/time.ei:453:26-453:28 -> 170 local oh
+  <root>/std/time.ei:453:36-453:38 -> 171 local om
+  <root>/std/time.ei:454:9-454:10 -> 164 local i
+  <root>/std/time.ei:456:16-456:19 -> <prelude> variant Err
+  <root>/std/time.ei:456:20-456:23 -> 151 fn bad
+  <root>/std/time.ei:456:53-456:54 -> 164 local i
+  <root>/std/time.ei:458:8-458:9 -> 164 local i
+  <root>/std/time.ei:458:13-458:14 -> 157 local n
+  <root>/std/time.ei:458:24-458:27 -> <prelude> variant Err
+  <root>/std/time.ei:458:28-458:31 -> 151 fn bad
+  <root>/std/time.ei:458:66-458:67 -> 164 local i
+  <root>/std/time.ei:461:19-461:25 -> 163 local second
+  <root>/std/time.ei:462:8-462:14 -> 163 local second
+  <root>/std/time.ei:463:24-463:28 -> 161 local hour
+  <root>/std/time.ei:463:36-463:42 -> 162 local minute
+  <root>/std/time.ei:463:45-463:51 -> 168 local offset
+  <root>/std/time.ei:464:21-464:28 -> 174 local utc_min
+  <root>/std/time.ei:464:35-464:42 -> 174 local utc_min
+  <root>/std/time.ei:464:59-464:66 -> 174 local utc_min
+  <root>/std/time.ei:465:12-465:14 -> 175 local um
+  <root>/std/time.ei:465:40-465:43 -> <prelude> variant Err
+  <root>/std/time.ei:465:44-465:47 -> 151 fn bad
+  <root>/std/time.ei:466:9-466:13 -> 172 local leap
+  <root>/std/time.ei:467:9-467:12 -> 173 local sec
+  <root>/std/time.ei:469:14-469:22 -> 135 fn datetime
+  <root>/std/time.ei:469:23-469:27 -> 158 local year
+  <root>/std/time.ei:469:29-469:34 -> 159 local month
+  <root>/std/time.ei:469:36-469:39 -> 160 local day
+  <root>/std/time.ei:469:41-469:45 -> 161 local hour
+  <root>/std/time.ei:469:47-469:53 -> 162 local minute
+  <root>/std/time.ei:469:55-469:58 -> 173 local sec
+  <root>/std/time.ei:469:60-469:65 -> 165 local nanos
+  <root>/std/time.ei:469:67-469:73 -> 168 local offset
+  <root>/std/time.ei:470:8-470:12 -> 172 local leap
+  <root>/std/time.ei:472:16-472:18 -> <prelude> variant Ok
+  <root>/std/time.ei:472:19-472:23 -> 95 fn unix
+  <root>/std/time.ei:472:24-472:26 -> 176 local dt
+  <root>/std/time.ei:472:27-472:39 -> 259 method to_timestamp
+  <root>/std/time.ei:472:42-472:46 -> 78 field secs
+  <root>/std/time.ei:472:52-472:63 -> 243 method to_datetime
+  <root>/std/time.ei:472:64-472:70 -> 168 local offset
+  <root>/std/time.ei:474:5-474:7 -> <prelude> variant Ok
+  <root>/std/time.ei:474:8-474:10 -> 176 local dt
+  <root>/std/time.ei:478:43-478:49 -> <prelude> type Result
+  <root>/std/time.ei:478:50-478:59 -> 77 type Timestamp
+  <root>/std/time.ei:479:14-479:27 -> 155 fn parse_rfc3339
+  <root>/std/time.ei:479:28-479:32 -> 178 param text
+  <root>/std/time.ei:480:5-480:7 -> <prelude> variant Ok
+  <root>/std/time.ei:480:8-480:10 -> 179 local dt
+  <root>/std/time.ei:480:11-480:23 -> 259 method to_timestamp
+  <root>/core/os.ei:84:8-84:9 -> 443 param b
+  <root>/core/os.ei:92:11-92:12 -> 448 local i
+  <root>/core/os.ei:93:9-93:10 -> 448 local i
+  <root>/core/os.ei:94:9-94:10 -> 447 local v
+  <root>/core/os.ei:94:13-94:14 -> 447 local v
+  <root>/core/os.ei:94:24-94:25 -> 445 param b
+  <root>/core/os.ei:94:26-94:28 -> 446 param at
+  <root>/core/os.ei:94:31-94:32 -> 448 local i
+  <root>/core/os.ei:96:5-96:6 -> 447 local v
+  <root>/core/os.ei:101:13-101:19 -> 444 fn le_u32
+  <root>/core/os.ei:101:20-101:21 -> 450 param b
+  <root>/core/os.ei:101:23-101:25 -> 451 param at
+  <root>/core/os.ei:102:8-102:9 -> 452 local v
+  <root>/core/os.ei:103:5-103:6 -> 452 local v
+  <root>/core/os.ei:110:11-110:12 -> 457 local i
+  <root>/core/os.ei:111:9-111:10 -> 457 local i
+  <root>/core/os.ei:112:9-112:10 -> 456 local v
+  <root>/core/os.ei:112:13-112:14 -> 456 local v
+  <root>/core/os.ei:112:24-112:25 -> 454 param b
+  <root>/core/os.ei:112:26-112:28 -> 455 param at
+  <root>/core/os.ei:112:31-112:32 -> 457 local i
+  <root>/core/os.ei:114:5-114:6 -> 456 local v
+  <root>/core/os.ei:118:57-118:68 -> 275 fn ec_err_kind
+  <root>/core/os.ei:118:69-118:75 -> 459 param status
+  <root>/core/os.ei:121:70-121:80 -> 277 fn ec_fd_open
+  <root>/core/os.ei:121:81-121:86 -> 461 param flags
+  <root>/core/os.ei:121:88-121:92 -> 462 param mode
+  <root>/core/os.ei:122:57-122:68 -> 280 fn ec_fd_close
+  <root>/core/os.ei:122:69-122:71 -> 464 param fd
+  <root>/core/os.ei:123:57-123:68 -> 282 fn ec_fd_write
+  <root>/core/os.ei:123:69-123:71 -> 466 param fd
+  <root>/core/os.ei:124:77-124:88 -> 284 fn ec_fd_pread
+  <root>/core/os.ei:124:89-124:91 -> 468 param fd
+  <root>/core/os.ei:124:93-124:96 -> 469 param max
+  <root>/core/os.ei:124:98-124:101 -> 470 param off
+  <root>/core/os.ei:125:68-125:80 -> 288 fn ec_fd_pwrite
+  <root>/core/os.ei:125:81-125:83 -> 472 param fd
+  <root>/core/os.ei:125:85-125:88 -> 473 param off
+  <root>/core/os.ei:126:79-126:89 -> 291 fn ec_fd_seek
+  <root>/core/os.ei:126:90-126:92 -> 475 param fd
+  <root>/core/os.ei:126:94-126:97 -> 476 param off
+  <root>/core/os.ei:126:99-126:105 -> 477 param whence
+  <root>/core/os.ei:128:13-128:17 -> 442 fn flag
+  <root>/core/os.ei:128:18-128:27 -> 480 param data_only
+  <root>/core/os.ei:129:14-129:24 -> 295 fn ec_fd_sync
+  <root>/core/os.ei:129:25-129:27 -> 479 param fd
+  <root>/core/os.ei:129:29-129:30 -> 481 local d
+  <root>/core/os.ei:131:70-131:84 -> 298 fn ec_fd_truncate
+  <root>/core/os.ei:131:85-131:87 -> 483 param fd
+  <root>/core/os.ei:131:89-131:92 -> 484 param len
+  <root>/core/os.ei:132:56-132:66 -> 301 fn ec_fd_stat
+  <root>/core/os.ei:132:67-132:69 -> 486 param fd
+  <root>/core/os.ei:134:13-134:17 -> 442 fn flag
+  <root>/core/os.ei:134:18-134:24 -> 488 param follow
+  <root>/core/os.ei:135:14-135:21 -> 303 fn ec_stat
+  <root>/core/os.ei:135:22-135:23 -> 489 local f
+  <root>/core/os.ei:137:47-137:55 -> 305 fn ec_touch
+  <root>/core/os.ei:138:68-138:79 -> 306 fn ec_fd_chmod
+  <root>/core/os.ei:138:80-138:82 -> 492 param fd
+  <root>/core/os.ei:138:84-138:88 -> 493 param mode
+  <root>/core/os.ei:140:49-140:59 -> 311 fn ec_statvfs
+  <root>/core/os.ei:142:56-142:64 -> 309 fn ec_chmod
+  <root>/core/os.ei:142:65-142:69 -> 496 param mode
+  <root>/core/os.ei:145:16-145:22 -> 498 param append
+  <root>/core/os.ei:146:14-146:32 -> 312 fn ec_write_file_mode
+  <root>/core/os.ei:146:33-146:34 -> 500 local a
+  <root>/core/os.ei:146:36-146:40 -> 499 param mode
+  <root>/core/os.ei:150:48-150:59 -> 280 fn ec_fd_close
+  <root>/core/os.ei:150:60-150:62 -> 502 param fd
+  <root>/core/os.ei:151:65-151:75 -> 315 fn ec_fd_lock
+  <root>/core/os.ei:151:76-151:78 -> 504 param fd
+  <root>/core/os.ei:151:80-151:82 -> 505 param op
+  <root>/core/os.ei:153:13-153:17 -> 442 fn flag
+  <root>/core/os.ei:153:18-153:20 -> 508 param on
+  <root>/core/os.ei:154:14-154:28 -> 318 fn ec_fd_nonblock
+  <root>/core/os.ei:154:29-154:31 -> 507 param fd
+  <root>/core/os.ei:154:33-154:34 -> 509 local o
+  <root>/core/os.ei:156:55-156:64 -> 321 fn ec_fd_dup
+  <root>/core/os.ei:156:65-156:67 -> 511 param fd
+  <root>/core/os.ei:157:46-157:53 -> 323 fn ec_pipe
+  <root>/core/os.ei:161:13-161:17 -> 442 fn flag
+  <root>/core/os.ei:161:18-161:26 -> 516 param nonblock
+  <root>/core/os.ei:162:14-162:26 -> 324 fn ec_sock_open
+  <root>/core/os.ei:162:27-162:33 -> 514 param family
+  <root>/core/os.ei:162:35-162:39 -> 515 param kind
+  <root>/core/os.ei:162:41-162:42 -> 517 local n
+  <root>/core/os.ei:164:61-164:73 -> 328 fn ec_sock_pair
+  <root>/core/os.ei:164:74-164:78 -> 519 param kind
+  <root>/core/os.ei:165:59-165:71 -> 330 fn ec_sock_bind
+  <root>/core/os.ei:165:72-165:74 -> 521 param fd
+  <root>/core/os.ei:166:75-166:89 -> 332 fn ec_sock_listen
+  <root>/core/os.ei:166:90-166:92 -> 523 param fd
+  <root>/core/os.ei:166:94-166:101 -> 524 param backlog
+  <root>/core/os.ei:168:13-168:17 -> 442 fn flag
+  <root>/core/os.ei:168:18-168:26 -> 527 param nonblock
+  <root>/core/os.ei:169:14-169:28 -> 335 fn ec_sock_accept
+  <root>/core/os.ei:169:29-169:31 -> 526 param fd
+  <root>/core/os.ei:169:33-169:34 -> 528 local n
+  <root>/core/os.ei:171:62-171:77 -> 338 fn ec_sock_connect
+  <root>/core/os.ei:171:78-171:80 -> 530 param fd
+  <root>/core/os.ei:172:60-172:73 -> 340 fn ec_sock_error
+  <root>/core/os.ei:172:74-172:76 -> 532 param fd
+  <root>/core/os.ei:173:73-173:89 -> 342 fn ec_sock_shutdown
+  <root>/core/os.ei:173:90-173:92 -> 534 param fd
+  <root>/core/os.ei:173:94-173:97 -> 535 param how
+  <root>/core/os.ei:174:59-174:71 -> 345 fn ec_sock_send
+  <root>/core/os.ei:174:72-174:74 -> 537 param fd
+  <root>/core/os.ei:176:13-176:17 -> 442 fn flag
+  <root>/core/os.ei:176:18-176:22 -> 541 param peek
+  <root>/core/os.ei:177:14-177:26 -> 347 fn ec_sock_recv
+  <root>/core/os.ei:177:27-177:29 -> 539 param fd
+  <root>/core/os.ei:177:31-177:34 -> 540 param max
+  <root>/core/os.ei:177:36-177:37 -> 542 local p
+  <root>/core/os.ei:179:76-179:90 -> 351 fn ec_sock_sendto
+  <root>/core/os.ei:179:91-179:93 -> 544 param fd
+  <root>/core/os.ei:179:95-179:103 -> 545 param addr_len
+  <root>/core/os.ei:180:73-180:89 -> 354 fn ec_sock_recvfrom
+  <root>/core/os.ei:180:90-180:92 -> 547 param fd
+  <root>/core/os.ei:180:94-180:97 -> 548 param max
+  <root>/core/os.ei:182:13-182:17 -> 442 fn flag
+  <root>/core/os.ei:182:18-182:22 -> 551 param peer
+  <root>/core/os.ei:183:14-183:26 -> 357 fn ec_sock_name
+  <root>/core/os.ei:183:27-183:29 -> 550 param fd
+  <root>/core/os.ei:183:31-183:32 -> 552 local p
+  <root>/core/os.ei:185:83-185:97 -> 360 fn ec_sock_setopt
+  <root>/core/os.ei:185:98-185:100 -> 554 param fd
+  <root>/core/os.ei:185:102-185:105 -> 555 param opt
+  <root>/core/os.ei:185:107-185:112 -> 556 param value
+  <root>/core/os.ei:186:71-186:85 -> 364 fn ec_sock_getopt
+  <root>/core/os.ei:186:86-186:88 -> 558 param fd
+  <root>/core/os.ei:186:90-186:93 -> 559 param opt
+  <root>/core/os.ei:187:87-187:100 -> 367 fn ec_dns_lookup
+  <root>/core/os.ei:187:101-187:107 -> 561 param family
+  <root>/core/os.ei:187:109-187:113 -> 562 param kind
+  <root>/core/os.ei:187:115-187:120 -> 563 param flags
+  <root>/core/os.ei:188:86-188:98 -> 371 fn ec_dns_start
+  <root>/core/os.ei:188:99-188:105 -> 565 param family
+  <root>/core/os.ei:188:107-188:111 -> 566 param kind
+  <root>/core/os.ei:188:113-188:118 -> 567 param flags
+  <root>/core/os.ei:189:61-189:74 -> 375 fn ec_dns_job_fd
+  <root>/core/os.ei:189:75-189:78 -> 569 param job
+  <root>/core/os.ei:190:61-190:74 -> 377 fn ec_dns_finish
+  <root>/core/os.ei:190:75-190:78 -> 571 param job
+  <root>/core/os.ei:191:61-191:74 -> 379 fn ec_dns_cancel
+  <root>/core/os.ei:191:75-191:78 -> 573 param job
+  <root>/core/os.ei:192:64-192:78 -> 381 fn ec_dns_reverse
+  <root>/core/os.ei:192:79-192:84 -> 575 param flags
+  <root>/core/os.ei:195:50-195:61 -> 383 fn ec_poll_new
+  <root>/core/os.ei:197:14-197:25 -> 384 fn ec_poll_ctl
+  <root>/core/os.ei:197:26-197:29 -> 578 param pfd
+  <root>/core/os.ei:197:31-197:33 -> 579 param op
+  <root>/core/os.ei:197:35-197:37 -> 580 param fd
+  <root>/core/os.ei:197:39-197:47 -> 581 param interest
+  <root>/core/os.ei:197:49-197:54 -> 582 param token
+  <root>/core/os.ei:199:86-199:98 -> 390 fn ec_poll_wait
+  <root>/core/os.ei:199:99-199:102 -> 584 param pfd
+  <root>/core/os.ei:199:104-199:107 -> 585 param max
+  <root>/core/os.ei:199:109-199:119 -> 586 param timeout_ms
+  <root>/core/os.ei:200:51-200:63 -> 394 fn ec_waker_new
+  <root>/core/os.ei:201:60-201:73 -> 395 fn ec_waker_wake
+  <root>/core/os.ei:201:74-201:77 -> 589 param wfd
+  <root>/core/os.ei:204:57-204:72 -> 397 fn ec_time_mono_ns
+  <root>/core/os.ei:205:57-205:72 -> 398 fn ec_time_wall_ns
+  <root>/core/os.ei:206:60-206:71 -> 399 fn ec_sleep_ns
+  <root>/core/os.ei:206:72-206:74 -> 593 param ns
+  <root>/core/os.ei:209:51-209:63 -> 401 fn ec_signal_fd
+  <root>/core/os.ei:210:70-210:83 -> 402 fn ec_signal_set
+  <root>/core/os.ei:210:84-210:87 -> 596 param sig
+  <root>/core/os.ei:210:89-210:92 -> 597 param how
+  <root>/core/os.ei:212:13-212:17 -> 442 fn flag
+  <root>/core/os.ei:212:18-212:23 -> 600 param block
+  <root>/core/os.ei:213:14-213:28 -> 405 fn ec_signal_mask
+  <root>/core/os.ei:213:29-213:32 -> 599 param sig
+  <root>/core/os.ei:213:34-213:35 -> 601 local b
+  <root>/core/os.ei:218:13-218:17 -> 442 fn flag
+  <root>/core/os.ei:218:18-218:26 -> 604 param nonblock
+  <root>/core/os.ei:219:14-219:23 -> 408 fn ec_random
+  <root>/core/os.ei:219:24-219:25 -> 603 param n
+  <root>/core/os.ei:219:27-219:28 -> 605 local b
+  <root>/core/os.ei:223:98-223:106 -> 411 fn ec_spawn
+  <root>/core/os.ei:223:107-223:114 -> 607 param in_mode
+  <root>/core/os.ei:223:116-223:124 -> 608 param out_mode
+  <root>/core/os.ei:223:126-223:134 -> 609 param err_mode
+  <root>/core/os.ei:226:135-226:146 -> 415 fn ec_spawn_ex
+  <root>/core/os.ei:226:147-226:154 -> 611 param in_spec
+  <root>/core/os.ei:226:156-226:164 -> 612 param out_spec
+  <root>/core/os.ei:226:166-226:174 -> 613 param err_spec
+  <root>/core/os.ei:226:176-226:181 -> 614 param flags
+  <root>/core/os.ei:226:183-226:187 -> 615 param argc
+  <root>/core/os.ei:226:189-226:193 -> 616 param envc
+  <root>/core/os.ei:227:57-227:66 -> 422 fn ec_setsid
+  <root>/core/os.ei:230:136-230:145 -> 423 fn ec_run_ex
+  <root>/core/os.ei:230:146-230:154 -> 619 param out_mode
+  <root>/core/os.ei:230:156-230:164 -> 620 param err_mode
+  <root>/core/os.ei:230:166-230:176 -> 621 param timeout_ms
+  <root>/core/os.ei:230:178-230:183 -> 622 param flags
+  <root>/core/os.ei:230:185-230:189 -> 623 param argc
+  <root>/core/os.ei:230:191-230:195 -> 624 param envc
+  <root>/core/os.ei:231:77-231:87 -> 430 fn ec_setpgid
+  <root>/core/os.ei:231:88-231:91 -> 626 param pid
+  <root>/core/os.ei:231:93-231:97 -> 627 param pgid
+  <root>/core/os.ei:232:66-232:76 -> 433 fn ec_getpgid
+  <root>/core/os.ei:232:77-232:80 -> 629 param pid
+  <root>/core/os.ei:234:13-234:17 -> 442 fn flag
+  <root>/core/os.ei:234:18-234:24 -> 632 param nohang
+  <root>/core/os.ei:235:14-235:21 -> 435 fn ec_wait
+  <root>/core/os.ei:235:22-235:25 -> 631 param pid
+  <root>/core/os.ei:235:27-235:28 -> 633 local n
+  <root>/core/os.ei:237:73-237:80 -> 438 fn ec_kill
+  <root>/core/os.ei:237:81-237:84 -> 635 param pid
+  <root>/core/os.ei:237:86-237:89 -> 636 param sig
+  <root>/core/os.ei:238:48-238:57 -> 441 fn ec_getpid
+  <root>/core/os.ei:242:88-242:98 -> 638 fn ec_fd_wait
+  <root>/core/os.ei:242:99-242:101 -> 643 param fd
+  <root>/core/os.ei:242:103-242:111 -> 644 param interest
+  <root>/core/os.ei:242:113-242:123 -> 645 param timeout_ms
+  <root>/core/os.ei:246:115-246:126 -> 646 fn ec_fd_wait2
+  <root>/core/os.ei:246:127-246:129 -> 653 param fd
+  <root>/core/os.ei:246:131-246:139 -> 654 param interest
+  <root>/core/os.ei:246:141-246:144 -> 655 param fd2
+  <root>/core/os.ei:246:146-246:155 -> 656 param interest2
+  <root>/core/os.ei:246:157-246:167 -> 657 param timeout_ms
+  <root>/core/os.ei:255:52-255:65 -> 658 fn ec_parker_new
+  <root>/core/os.ei:256:76-256:90 -> 659 fn ec_parker_park
+  <root>/core/os.ei:256:91-256:92 -> 675 param h
+  <root>/core/os.ei:256:94-256:104 -> 676 param timeout_ms
+  <root>/core/os.ei:257:61-257:77 -> 662 fn ec_parker_unpark
+  <root>/core/os.ei:257:78-257:79 -> 678 param h
+  <root>/core/os.ei:258:60-258:75 -> 664 fn ec_parker_clear
+  <root>/core/os.ei:258:76-258:77 -> 680 param h
+  <root>/core/os.ei:259:60-259:75 -> 666 fn ec_parker_close
+  <root>/core/os.ei:259:76-259:77 -> 682 param h
+  <root>/core/os.ei:264:42-264:56 -> 683 fn ei_guard_enter
+  <root>/core/os.ei:265:42-265:56 -> 684 fn ei_guard_leave
+  <root>/core/os.ei:268:51-268:63 -> 687 fn ec_task_dump
+  <root>/core/os.ei:270:99-270:112 -> 668 fn ec_fd_wait_ev
+  <root>/core/os.ei:270:113-270:115 -> 690 param fd
+  <root>/core/os.ei:270:117-270:125 -> 691 param interest
+  <root>/core/os.ei:270:127-270:128 -> 692 param h
+  <root>/core/os.ei:270:130-270:140 -> 693 param timeout_ms
+  <root>/core/os.ei:281:54-281:67 -> 694 fn ec_atomic_new
+  <root>/core/os.ei:281:68-281:69 -> 719 param v
+  <root>/core/os.ei:282:55-282:69 -> 696 fn ec_atomic_free
+  <root>/core/os.ei:282:70-282:71 -> 721 param h
+  <root>/core/os.ei:283:67-283:81 -> 698 fn ec_atomic_load
+  <root>/core/os.ei:283:82-283:83 -> 723 param h
+  <root>/core/os.ei:283:85-283:90 -> 724 param order
+  <root>/core/os.ei:284:76-284:91 -> 701 fn ec_atomic_store
+  <root>/core/os.ei:284:92-284:93 -> 726 param h
+  <root>/core/os.ei:284:95-284:96 -> 727 param v
+  <root>/core/os.ei:284:98-284:103 -> 728 param order
+  <root>/core/os.ei:285:75-285:89 -> 705 fn ec_atomic_swap
+  <root>/core/os.ei:285:90-285:91 -> 730 param h
+  <root>/core/os.ei:285:93-285:94 -> 731 param v
+  <root>/core/os.ei:285:96-285:101 -> 732 param order
+  <root>/core/os.ei:286:74-286:87 -> 709 fn ec_atomic_add
+  <root>/core/os.ei:286:88-286:89 -> 734 param h
+  <root>/core/os.ei:286:91-286:92 -> 735 param n
+  <root>/core/os.ei:286:94-286:99 -> 736 param order
+  <root>/core/os.ei:287:95-287:108 -> 713 fn ec_atomic_cas
+  <root>/core/os.ei:287:109-287:110 -> 738 param h
+  <root>/core/os.ei:287:112-287:120 -> 739 param expected
+  <root>/core/os.ei:287:122-287:129 -> 740 param desired
+  <root>/core/os.ei:287:131-287:136 -> 741 param order
+caps
+  compiler/tests/ide/caps.ei:28:18-28:25 uses clock
+  compiler/tests/ide/caps.ei:30:13-30:18 uses io
+  compiler/tests/ide/caps.ei:32:15-32:19 uses io
+types
+  compiler/tests/ide/caps.ei:12:13-12:17 : Loud
+  compiler/tests/ide/caps.ei:13:9-13:14 : ()
+  compiler/tests/ide/caps.ei:13:15-13:19 : Loud
+  compiler/tests/ide/caps.ei:13:20-13:21 : i64
+  compiler/tests/ide/caps.ei:14:9-14:13 : Loud
+  compiler/tests/ide/caps.ei:14:14-14:15 : i64
+  compiler/tests/ide/caps.ei:18:18-18:19 : fn() -> i64
+  compiler/tests/ide/caps.ei:18:57-18:58 : i64
+  compiler/tests/ide/caps.ei:18:63-18:64 : i64
+  compiler/tests/ide/caps.ei:20:9-20:10 : i64
+  compiler/tests/ide/caps.ei:20:26-20:27 : i64
+  compiler/tests/ide/caps.ei:23:5-23:10 : ()
+  compiler/tests/ide/caps.ei:28:9-28:10 : i64
+  compiler/tests/ide/caps.ei:28:18-28:25 : i64
+  compiler/tests/ide/caps.ei:29:5-29:10 : ()
+  compiler/tests/ide/caps.ei:29:11-29:15 : i64
+  compiler/tests/ide/caps.ei:30:9-30:10 : i64
+  compiler/tests/ide/caps.ei:30:13-30:18 : i64
+  compiler/tests/ide/caps.ei:30:19-30:24 : fn() -> i64
+  compiler/tests/ide/caps.ei:31:9-31:10 : Loud
+  compiler/tests/ide/caps.ei:31:13-31:17 : Loud
+  compiler/tests/ide/caps.ei:32:9-32:10 : i64
+  compiler/tests/ide/caps.ei:32:13-32:14 : Loud
+  compiler/tests/ide/caps.ei:32:15-32:19 : i64
+  compiler/tests/ide/caps.ei:33:5-33:10 : ()
+  compiler/tests/ide/caps.ei:33:11-33:12 : i64
+  compiler/tests/ide/caps.ei:33:15-33:16 : i64
+  compiler/tests/ide/caps.ei:33:19-33:20 : i64
+  <root>/std/time.ei:9:41-9:53 : i64
+  <root>/std/time.ei:12:41-12:53 : i64
+  <root>/std/time.ei:16:41-16:53 : i64
+  <root>/std/time.ei:19:46-19:58 : i64
+  <root>/std/time.ei:22:17-22:19 : i64
+  <root>/std/time.ei:22:42-22:50 : i64
+  <root>/std/time.ei:22:51-22:53 : i64
+  <root>/std/time.ei:24:17-24:19 : i64
+  <root>/std/time.ei:24:42-24:50 : i64
+  <root>/std/time.ei:24:51-24:53 : i64
+  <root>/std/time.ei:34:14-34:15 : i64
+  <root>/std/time.ei:34:36-34:44 : time.Duration
+  <root>/std/time.ei:34:45-34:46 : i64
+  <root>/std/time.ei:35:15-35:16 : i64
+  <root>/std/time.ei:35:37-35:45 : time.Duration
+  <root>/std/time.ei:35:46-35:47 : i64
+  <root>/std/time.ei:36:15-36:16 : i64
+  <root>/std/time.ei:36:37-36:45 : time.Duration
+  <root>/std/time.ei:36:46-36:47 : i64
+  <root>/std/time.ei:37:16-37:17 : i64
+  <root>/std/time.ei:37:38-37:46 : time.Duration
+  <root>/std/time.ei:37:47-37:48 : i64
+  <root>/std/time.ei:38:29-38:37 : time.Duration
+  <root>/std/time.ei:41:14-41:18 : time.Duration
+  <root>/std/time.ei:41:29-41:33 : time.Duration
+  <root>/std/time.ei:41:34-41:36 : i64
+  <root>/std/time.ei:43:14-43:18 : time.Duration
+  <root>/std/time.ei:43:29-43:33 : time.Duration
+  <root>/std/time.ei:43:34-43:36 : i64
+  <root>/std/time.ei:45:19-45:23 : time.Duration
+  <root>/std/time.ei:46:12-46:16 : time.Duration
+  <root>/std/time.ei:46:17-46:19 : i64
+  <root>/std/time.ei:47:10-47:14 : time.Duration
+  <root>/std/time.ei:47:15-47:17 : i64
+  <root>/std/time.ei:49:16-49:20 : time.Duration
+  <root>/std/time.ei:49:32-49:36 : time.Duration
+  <root>/std/time.ei:49:37-49:39 : i64
+  <root>/std/time.ei:51:13-51:17 : time.Duration
+  <root>/std/time.ei:51:19-51:20 : time.Duration
+  <root>/std/time.ei:52:12-52:13 : time.Duration
+  <root>/std/time.ei:52:14-52:16 : i64
+  <root>/std/time.ei:52:24-52:28 : time.Duration
+  <root>/std/time.ei:52:29-52:31 : i64
+  <root>/std/time.ei:52:34-52:37 : i64
+  <root>/std/time.ei:52:40-52:41 : time.Duration
+  <root>/std/time.ei:52:42-52:44 : i64
+  <root>/std/time.ei:52:54-52:62 : time.Duration
+  <root>/std/time.ei:52:63-52:66 : i64
+  <root>/std/time.ei:53:9-53:17 : time.Duration
+  <root>/std/time.ei:53:18-53:22 : time.Duration
+  <root>/std/time.ei:53:23-53:25 : i64
+  <root>/std/time.ei:53:28-53:29 : time.Duration
+  <root>/std/time.ei:53:30-53:32 : i64
+  <root>/std/time.ei:56:14-56:18 : time.Duration
+  <root>/std/time.ei:56:20-56:21 : time.Duration
+  <root>/std/time.ei:57:12-57:13 : time.Duration
+  <root>/std/time.ei:57:14-57:16 : i64
+  <root>/std/time.ei:57:20-57:24 : time.Duration
+  <root>/std/time.ei:57:25-57:27 : i64
+  <root>/std/time.ei:57:37-57:45 : time.Duration
+  <root>/std/time.ei:58:9-58:17 : time.Duration
+  <root>/std/time.ei:58:18-58:22 : time.Duration
+  <root>/std/time.ei:58:23-58:25 : i64
+  <root>/std/time.ei:58:28-58:29 : time.Duration
+  <root>/std/time.ei:58:30-58:32 : i64
+  <root>/std/time.ei:60:14-60:18 : time.Duration
+  <root>/std/time.ei:60:20-60:21 : i64
+  <root>/std/time.ei:60:42-60:50 : time.Duration
+  <root>/std/time.ei:60:51-60:55 : time.Duration
+  <root>/std/time.ei:60:56-60:58 : i64
+  <root>/std/time.ei:60:61-60:62 : i64
+  <root>/std/time.ei:61:16-61:20 : time.Duration
+  <root>/std/time.ei:61:22-61:23 : time.Duration
+  <root>/std/time.ei:62:12-62:13 : time.Duration
+  <root>/std/time.ei:62:14-62:16 : i64
+  <root>/std/time.ei:62:19-62:23 : time.Duration
+  <root>/std/time.ei:62:24-62:26 : i64
+  <root>/std/time.ei:62:36-62:37 : time.Duration
+  <root>/std/time.ei:63:9-63:13 : time.Duration
+  <root>/std/time.ei:74:30-74:38 : time.Deadline
+  <root>/std/time.ei:74:39-74:42 : i64
+  <root>/std/time.ei:77:14-77:15 : time.Duration
+  <root>/std/time.ei:78:9-78:12 : i64
+  <root>/std/time.ei:78:18-78:30 : i64
+  <root>/std/time.ei:79:8-79:9 : time.Duration
+  <root>/std/time.ei:79:10-79:12 : i64
+  <root>/std/time.ei:79:16-79:19 : i64
+  <root>/std/time.ei:79:22-79:25 : i64
+  <root>/std/time.ei:79:35-79:43 : time.Deadline
+  <root>/std/time.ei:79:44-79:47 : i64
+  <root>/std/time.ei:80:8-80:9 : time.Duration
+  <root>/std/time.ei:80:10-80:12 : i64
+  <root>/std/time.ei:80:27-80:35 : time.Deadline
+  <root>/std/time.ei:80:36-80:39 : i64
+  <root>/std/time.ei:81:5-81:13 : time.Deadline
+  <root>/std/time.ei:81:14-81:17 : i64
+  <root>/std/time.ei:81:20-81:21 : time.Duration
+  <root>/std/time.ei:81:22-81:24 : i64
+  <root>/std/time.ei:85:17-85:19 : i64
+  <root>/std/time.ei:85:51-85:56 : time.Deadline
+  <root>/std/time.ei:85:57-85:63 : time.Duration
+  <root>/std/time.ei:85:64-85:66 : i64
+  <root>/std/time.ei:88:39-88:47 : time.Deadline
+  <root>/std/time.ei:88:51-88:63 : i64
+  <root>/std/time.ei:91:19-91:21 : i64
+  <root>/std/time.ei:91:42-91:50 : time.Deadline
+  <root>/std/time.ei:91:51-91:53 : i64
+  <root>/std/time.ei:94:17-94:21 : time.Deadline
+  <root>/std/time.ei:94:33-94:37 : time.Deadline
+  <root>/std/time.ei:94:38-94:43 : i64
+  <root>/std/time.ei:94:47-94:50 : i64
+  <root>/std/time.ei:95:16-95:20 : time.Deadline
+  <root>/std/time.ei:95:31-95:35 : time.Deadline
+  <root>/std/time.ei:95:36-95:41 : i64
+  <root>/std/time.ei:97:16-97:20 : time.Deadline
+  <root>/std/time.ei:98:12-98:16 : time.Deadline
+  <root>/std/time.ei:98:17-98:22 : i64
+  <root>/std/time.ei:98:26-98:29 : i64
+  <root>/std/time.ei:99:12-99:24 : i64
+  <root>/std/time.ei:99:30-99:34 : time.Deadline
+  <root>/std/time.ei:99:35-99:40 : i64
+  <root>/std/time.ei:102:18-102:22 : time.Deadline
+  <root>/std/time.ei:103:12-103:16 : time.Deadline
+  <root>/std/time.ei:103:17-103:22 : i64
+  <root>/std/time.ei:103:26-103:29 : i64
+  <root>/std/time.ei:103:39-103:47 : time.Duration
+  <root>/std/time.ei:103:48-103:51 : i64
+  <root>/std/time.ei:104:13-104:16 : i64
+  <root>/std/time.ei:104:22-104:34 : i64
+  <root>/std/time.ei:105:12-105:15 : i64
+  <root>/std/time.ei:105:19-105:23 : time.Deadline
+  <root>/std/time.ei:105:24-105:29 : i64
+  <root>/std/time.ei:105:39-105:47 : time.Duration
+  <root>/std/time.ei:106:9-106:17 : time.Duration
+  <root>/std/time.ei:106:18-106:22 : time.Deadline
+  <root>/std/time.ei:106:23-106:28 : i64
+  <root>/std/time.ei:106:31-106:34 : i64
+  <root>/std/time.ei:110:19-110:23 : time.Deadline
+  <root>/std/time.ei:111:12-111:16 : time.Deadline
+  <root>/std/time.ei:111:17-111:22 : i64
+  <root>/std/time.ei:111:26-111:29 : i64
+  <root>/std/time.ei:112:9-112:13 : time.Deadline
+  <root>/std/time.ei:112:14-112:23 : time.Duration
+  <root>/std/time.ei:112:26-112:36 : i64
+  <root>/std/time.ei:115:16-115:20 : time.Deadline
+  <root>/std/time.ei:115:22-115:23 : time.Deadline
+  <root>/std/time.ei:116:12-116:13 : time.Deadline
+  <root>/std/time.ei:116:14-116:19 : i64
+  <root>/std/time.ei:116:22-116:26 : time.Deadline
+  <root>/std/time.ei:116:27-116:32 : i64
+  <root>/std/time.ei:116:42-116:43 : time.Deadline
+  <root>/std/time.ei:117:9-117:13 : time.Deadline
+  <root>/std/time.ei:122:14-122:15 : time.Duration
+  <root>/std/time.ei:122:43-122:51 : i64
+  <root>/std/time.ei:122:52-122:53 : time.Duration
+  <root>/std/time.ei:122:54-122:56 : i64
+  <root>/std/time.ei:125:20-125:22 : time.Deadline
+  <root>/std/time.ei:126:9-126:13 : time.Duration
+  <root>/std/time.ei:126:16-126:18 : time.Deadline
+  <root>/std/time.ei:126:19-126:28 : time.Duration
+  <root>/std/time.ei:127:8-127:12 : time.Duration
+  <root>/std/time.ei:127:13-127:15 : i64
+  <root>/std/time.ei:127:25-127:33 : i64
+  <root>/std/time.ei:127:34-127:38 : time.Duration
+  <root>/std/time.ei:127:39-127:41 : i64
+  <root>/std/time.ei:151:29-151:35 : time.System
+  <root>/std/time.ei:154:16-154:20 : time.System
+  <root>/std/time.ei:154:45-154:57 : i64
+  <root>/std/time.ei:155:16-155:20 : time.System
+  <root>/std/time.ei:155:45-155:57 : i64
+  <root>/std/time.ei:156:14-156:18 : time.System
+  <root>/std/time.ei:156:20-156:21 : time.Duration
+  <root>/std/time.ei:156:49-156:57 : i64
+  <root>/std/time.ei:156:58-156:59 : time.Duration
+  <root>/std/time.ei:156:60-156:62 : i64
+  <root>/std/time.ei:203:18-203:22 : i64
+  <root>/std/time.ei:203:29-203:34 : i64
+  <root>/std/time.ei:204:13-204:14 : i64
+  <root>/std/time.ei:204:17-204:21 : i64
+  <root>/std/time.ei:204:24-204:29 : i64
+  <root>/std/time.ei:204:32-204:42 : i64
+  <root>/std/time.ei:205:13-205:14 : i64
+  <root>/std/time.ei:205:17-205:22 : i64
+  <root>/std/time.ei:205:25-205:35 : i64
+  <root>/std/time.ei:206:8-206:9 : i64
+  <root>/std/time.ei:207:9-207:10 : i64
+  <root>/std/time.ei:207:14-207:24 : i64
+  <root>/std/time.ei:208:9-208:10 : i64
+  <root>/std/time.ei:210:5-210:14 : time.Timestamp
+  <root>/std/time.ei:210:15-210:16 : i64
+  <root>/std/time.ei:210:18-210:19 : i64
+  <root>/std/time.ei:214:13-214:17 : i64
+  <root>/std/time.ei:214:39-214:48 : time.Timestamp
+  <root>/std/time.ei:214:49-214:53 : i64
+  <root>/std/time.ei:217:19-217:21 : i64
+  <root>/std/time.ei:217:43-217:52 : time.Timestamp
+  <root>/std/time.ei:217:56-217:58 : i64
+  <root>/std/time.ei:220:44-220:54 : time.Timestamp
+  <root>/std/time.ei:220:58-220:70 : i64
+  <root>/std/time.ei:224:21-224:25 : time.Timestamp
+  <root>/std/time.ei:224:36-224:40 : time.Timestamp
+  <root>/std/time.ei:224:41-224:45 : i64
+  <root>/std/time.ei:226:19-226:23 : time.Timestamp
+  <root>/std/time.ei:226:34-226:38 : time.Timestamp
+  <root>/std/time.ei:226:39-226:44 : i64
+  <root>/std/time.ei:228:19-228:23 : time.Timestamp
+  <root>/std/time.ei:228:34-228:38 : time.Timestamp
+  <root>/std/time.ei:228:39-228:43 : i64
+  <root>/std/time.ei:228:46-228:56 : i64
+  <root>/std/time.ei:228:59-228:63 : time.Timestamp
+  <root>/std/time.ei:228:64-228:69 : i64
+  <root>/std/time.ei:230:13-230:17 : time.Timestamp
+  <root>/std/time.ei:230:19-230:20 : time.Duration
+  <root>/std/time.ei:230:47-230:56 : time.Timestamp
+  <root>/std/time.ei:230:57-230:61 : time.Timestamp
+  <root>/std/time.ei:230:62-230:66 : i64
+  <root>/std/time.ei:230:69-230:70 : time.Duration
+  <root>/std/time.ei:230:71-230:73 : i64
+  <root>/std/time.ei:230:76-230:86 : i64
+  <root>/std/time.ei:230:88-230:92 : time.Timestamp
+  <root>/std/time.ei:230:93-230:98 : i64
+  <root>/std/time.ei:230:101-230:102 : time.Duration
+  <root>/std/time.ei:230:103-230:105 : i64
+  <root>/std/time.ei:230:108-230:118 : i64
+  <root>/std/time.ei:232:14-232:18 : time.Timestamp
+  <root>/std/time.ei:232:20-232:21 : time.Duration
+  <root>/std/time.ei:232:48-232:57 : time.Timestamp
+  <root>/std/time.ei:232:58-232:62 : time.Timestamp
+  <root>/std/time.ei:232:63-232:67 : i64
+  <root>/std/time.ei:232:70-232:71 : time.Duration
+  <root>/std/time.ei:232:72-232:74 : i64
+  <root>/std/time.ei:232:77-232:87 : i64
+  <root>/std/time.ei:232:89-232:93 : time.Timestamp
+  <root>/std/time.ei:232:94-232:99 : i64
+  <root>/std/time.ei:232:102-232:103 : time.Duration
+  <root>/std/time.ei:232:104-232:106 : i64
+  <root>/std/time.ei:232:109-232:119 : i64
+  <root>/std/time.ei:235:14-235:18 : time.Timestamp
+  <root>/std/time.ei:235:20-235:27 : time.Timestamp
+  <root>/std/time.ei:236:13-236:17 : time.Timestamp
+  <root>/std/time.ei:236:18-236:26 : bool
+  <root>/std/time.ei:236:27-236:34 : time.Timestamp
+  <root>/std/time.ei:236:45-236:53 : time.Duration
+  <root>/std/time.ei:237:13-237:15 : i64
+  <root>/std/time.ei:237:18-237:22 : time.Timestamp
+  <root>/std/time.ei:237:23-237:27 : i64
+  <root>/std/time.ei:237:30-237:37 : time.Timestamp
+  <root>/std/time.ei:237:38-237:42 : i64
+  <root>/std/time.ei:238:12-238:14 : i64
+  <root>/std/time.ei:238:38-238:46 : time.Duration
+  <root>/std/time.ei:238:47-238:50 : i64
+  <root>/std/time.ei:239:9-239:17 : time.Duration
+  <root>/std/time.ei:239:18-239:20 : i64
+  <root>/std/time.ei:239:23-239:33 : i64
+  <root>/std/time.ei:239:36-239:40 : time.Timestamp
+  <root>/std/time.ei:239:41-239:46 : i64
+  <root>/std/time.ei:239:49-239:56 : time.Timestamp
+  <root>/std/time.ei:239:57-239:62 : i64
+  <root>/std/time.ei:241:18-241:22 : time.Timestamp
+  <root>/std/time.ei:241:24-241:25 : time.Timestamp
+  <root>/std/time.ei:242:12-242:16 : time.Timestamp
+  <root>/std/time.ei:242:17-242:21 : i64
+  <root>/std/time.ei:242:25-242:26 : time.Timestamp
+  <root>/std/time.ei:242:27-242:31 : i64
+  <root>/std/time.ei:242:41-242:45 : time.Timestamp
+  <root>/std/time.ei:242:46-242:50 : i64
+  <root>/std/time.ei:242:53-242:54 : time.Timestamp
+  <root>/std/time.ei:242:55-242:59 : i64
+  <root>/std/time.ei:243:9-243:13 : time.Timestamp
+  <root>/std/time.ei:243:14-243:19 : i64
+  <root>/std/time.ei:243:22-243:23 : time.Timestamp
+  <root>/std/time.ei:243:24-243:29 : i64
+  <root>/std/time.ei:245:17-245:21 : time.Timestamp
+  <root>/std/time.ei:245:23-245:24 : time.Timestamp
+  <root>/std/time.ei:245:47-245:48 : time.Timestamp
+  <root>/std/time.ei:245:49-245:58 : bool
+  <root>/std/time.ei:245:59-245:63 : time.Timestamp
+  <root>/std/time.ei:247:20-247:24 : time.Timestamp
+  <root>/std/time.ei:247:26-247:36 : i64
+  <root>/std/time.ei:248:13-248:18 : i64
+  <root>/std/time.ei:248:21-248:25 : time.Timestamp
+  <root>/std/time.ei:248:26-248:30 : i64
+  <root>/std/time.ei:248:33-248:43 : i64
+  <root>/std/time.ei:249:17-249:21 : i64
+  <root>/std/time.ei:249:24-249:29 : i64
+  <root>/std/time.ei:250:17-250:20 : i64
+  <root>/std/time.ei:250:23-250:28 : i64
+  <root>/std/time.ei:251:12-251:15 : i64
+  <root>/std/time.ei:252:13-252:16 : i64
+  <root>/std/time.ei:253:13-253:17 : i64
+  <root>/std/time.ei:255:14-255:15 : i64
+  <root>/std/time.ei:255:17-255:18 : i64
+  <root>/std/time.ei:255:20-255:21 : i64
+  <root>/std/time.ei:255:25-255:40 : (i64, i64, i64)
+  <root>/std/time.ei:255:41-255:45 : i64
+  <root>/std/time.ei:256:9-256:17 : time.DateTime
+  <root>/std/time.ei:256:18-256:19 : i64
+  <root>/std/time.ei:256:21-256:22 : i64
+  <root>/std/time.ei:256:24-256:25 : i64
+  <root>/std/time.ei:256:27-256:30 : i64
+  <root>/std/time.ei:256:39-256:42 : i64
+  <root>/std/time.ei:256:56-256:59 : i64
+  <root>/std/time.ei:256:66-256:70 : time.Timestamp
+  <root>/std/time.ei:256:71-256:76 : i64
+  <root>/std/time.ei:256:78-256:88 : i64
+  <root>/std/time.ei:259:12-259:16 : time.Timestamp
+  <root>/std/time.ei:259:32-259:36 : time.Timestamp
+  <root>/std/time.ei:259:37-259:48 : time.DateTime
+  <root>/std/time.ei:262:16-262:20 : time.Timestamp
+  <root>/std/time.ei:262:34-262:38 : time.Timestamp
+  <root>/std/time.ei:262:39-262:42 : time.DateTime
+  <root>/std/time.ei:262:45-262:52 : String
+  <root>/std/time.ei:266:16-266:20 : time.Timestamp
+  <root>/std/time.ei:266:22-266:23 : time.Timestamp
+  <root>/std/time.ei:267:12-267:16 : time.Timestamp
+  <root>/std/time.ei:267:17-267:26 : bool
+  <root>/std/time.ei:267:27-267:28 : time.Timestamp
+  <root>/std/time.ei:267:39-267:43 : Ordering
+  <root>/std/time.ei:268:12-268:13 : time.Timestamp
+  <root>/std/time.ei:268:14-268:23 : bool
+  <root>/std/time.ei:268:24-268:28 : time.Timestamp
+  <root>/std/time.ei:268:39-268:46 : Ordering
+  <root>/std/time.ei:269:9-269:14 : Ordering
+  <root>/std/time.ei:275:21-275:25 : time.DateTime
+  <root>/std/time.ei:276:13-276:17 : i64
+  <root>/std/time.ei:276:20-276:35 : i64
+  <root>/std/time.ei:276:36-276:40 : time.DateTime
+  <root>/std/time.ei:276:41-276:45 : i64
+  <root>/std/time.ei:276:47-276:51 : time.DateTime
+  <root>/std/time.ei:276:52-276:57 : i64
+  <root>/std/time.ei:276:59-276:63 : time.DateTime
+  <root>/std/time.ei:276:64-276:67 : i64
+  <root>/std/time.ei:277:9-277:18 : time.Timestamp
+  <root>/std/time.ei:277:19-277:23 : i64
+  <root>/std/time.ei:277:34-277:38 : time.DateTime
+  <root>/std/time.ei:277:39-277:43 : i64
+  <root>/std/time.ei:277:53-277:57 : time.DateTime
+  <root>/std/time.ei:277:58-277:64 : i64
+  <root>/std/time.ei:277:72-277:76 : time.DateTime
+  <root>/std/time.ei:277:77-277:83 : i64
+  <root>/std/time.ei:277:86-277:90 : time.DateTime
+  <root>/std/time.ei:277:91-277:101 : i64
+  <root>/std/time.ei:277:108-277:112 : time.DateTime
+  <root>/std/time.ei:277:113-277:118 : i64
+  <root>/std/time.ei:280:16-280:20 : time.DateTime
+  <root>/std/time.ei:281:13-281:14 : i64
+  <root>/std/time.ei:281:17-281:32 : i64
+  <root>/std/time.ei:281:33-281:37 : time.DateTime
+  <root>/std/time.ei:281:38-281:42 : i64
+  <root>/std/time.ei:281:44-281:48 : time.DateTime
+  <root>/std/time.ei:281:49-281:54 : i64
+  <root>/std/time.ei:281:56-281:60 : time.DateTime
+  <root>/std/time.ei:281:61-281:64 : i64
+  <root>/std/time.ei:282:13-282:14 : i64
+  <root>/std/time.ei:282:18-282:19 : i64
+  <root>/std/time.ei:283:12-283:13 : i64
+  <root>/std/time.ei:283:27-283:28 : i64
+  <root>/std/time.ei:284:9-284:10 : i64
+  <root>/std/time.ei:287:20-287:24 : time.DateTime
+  <root>/std/time.ei:287:35-287:50 : i64
+  <root>/std/time.ei:287:51-287:55 : time.DateTime
+  <root>/std/time.ei:287:56-287:60 : i64
+  <root>/std/time.ei:287:62-287:66 : time.DateTime
+  <root>/std/time.ei:287:67-287:72 : i64
+  <root>/std/time.ei:287:74-287:78 : time.DateTime
+  <root>/std/time.ei:287:79-287:82 : i64
+  <root>/std/time.ei:287:86-287:101 : i64
+  <root>/std/time.ei:287:102-287:106 : time.DateTime
+  <root>/std/time.ei:287:107-287:111 : i64
+  <root>/std/time.ei:290:16-290:20 : time.DateTime
+  <root>/std/time.ei:291:17-291:18 : String
+  <root>/std/time.ei:291:28-291:32 : String
+  <root>/std/time.ei:292:9-292:16 : ()
+  <root>/std/time.ei:292:23-292:24 : String
+  <root>/std/time.ei:292:26-292:30 : time.DateTime
+  <root>/std/time.ei:292:31-292:35 : i64
+  <root>/std/time.ei:293:9-293:10 : String
+  <root>/std/time.ei:293:11-293:19 : ()
+  <root>/std/time.ei:294:9-294:16 : ()
+  <root>/std/time.ei:294:23-294:24 : String
+  <root>/std/time.ei:294:26-294:30 : time.DateTime
+  <root>/std/time.ei:294:31-294:36 : i64
+  <root>/std/time.ei:295:9-295:10 : String
+  <root>/std/time.ei:295:11-295:19 : ()
+  <root>/std/time.ei:296:9-296:16 : ()
+  <root>/std/time.ei:296:23-296:24 : String
+  <root>/std/time.ei:296:26-296:30 : time.DateTime
+  <root>/std/time.ei:296:31-296:34 : i64
+  <root>/std/time.ei:297:9-297:10 : String
+  <root>/std/time.ei:297:11-297:19 : ()
+  <root>/std/time.ei:298:9-298:16 : ()
+  <root>/std/time.ei:298:23-298:24 : String
+  <root>/std/time.ei:298:26-298:30 : time.DateTime
+  <root>/std/time.ei:298:31-298:35 : i64
+  <root>/std/time.ei:299:9-299:10 : String
+  <root>/std/time.ei:299:11-299:19 : ()
+  <root>/std/time.ei:300:9-300:16 : ()
+  <root>/std/time.ei:300:23-300:24 : String
+  <root>/std/time.ei:300:26-300:30 : time.DateTime
+  <root>/std/time.ei:300:31-300:37 : i64
+  <root>/std/time.ei:301:9-301:10 : String
+  <root>/std/time.ei:301:11-301:19 : ()
+  <root>/std/time.ei:302:9-302:16 : ()
+  <root>/std/time.ei:302:23-302:24 : String
+  <root>/std/time.ei:302:26-302:30 : time.DateTime
+  <root>/std/time.ei:302:31-302:37 : i64
+  <root>/std/time.ei:303:12-303:16 : time.DateTime
+  <root>/std/time.ei:303:17-303:22 : i64
+  <root>/std/time.ei:304:21-304:25 : String
+  <root>/std/time.ei:304:35-304:39 : String
+  <root>/std/time.ei:305:13-305:20 : ()
+  <root>/std/time.ei:305:27-305:31 : String
+  <root>/std/time.ei:305:33-305:37 : time.DateTime
+  <root>/std/time.ei:305:38-305:43 : i64
+  <root>/std/time.ei:306:21-306:24 : usize
+  <root>/std/time.ei:307:19-307:22 : usize
+  <root>/std/time.ei:307:30-307:34 : String
+  <root>/std/time.ei:307:35-307:39 : u8
+  <root>/std/time.ei:307:40-307:43 : usize
+  <root>/std/time.ei:307:57-307:60 : usize
+  <root>/std/time.ei:308:13-308:14 : String
+  <root>/std/time.ei:308:15-308:23 : ()
+  <root>/std/time.ei:309:13-309:14 : String
+  <root>/std/time.ei:309:15-309:21 : ()
+  <root>/std/time.ei:309:22-309:26 : String
+  <root>/std/time.ei:309:27-309:32 : String
+  <root>/std/time.ei:309:36-309:39 : usize
+  <root>/std/time.ei:311:12-311:16 : time.DateTime
+  <root>/std/time.ei:311:17-311:27 : i64
+  <root>/std/time.ei:312:13-312:14 : String
+  <root>/std/time.ei:312:15-312:23 : ()
+  <root>/std/time.ei:314:17-314:18 : i64
+  <root>/std/time.ei:314:24-314:28 : time.DateTime
+  <root>/std/time.ei:314:29-314:39 : i64
+  <root>/std/time.ei:314:50-314:54 : time.DateTime
+  <root>/std/time.ei:314:55-314:65 : i64
+  <root>/std/time.ei:314:75-314:79 : time.DateTime
+  <root>/std/time.ei:314:80-314:90 : i64
+  <root>/std/time.ei:315:16-315:20 : time.DateTime
+  <root>/std/time.ei:315:21-315:31 : i64
+  <root>/std/time.ei:315:38-315:39 : String
+  <root>/std/time.ei:315:40-315:48 : ()
+  <root>/std/time.ei:315:63-315:64 : String
+  <root>/std/time.ei:315:65-315:73 : ()
+  <root>/std/time.ei:316:13-316:20 : ()
+  <root>/std/time.ei:316:27-316:28 : String
+  <root>/std/time.ei:316:30-316:31 : i64
+  <root>/std/time.ei:317:13-317:14 : String
+  <root>/std/time.ei:317:15-317:23 : ()
+  <root>/std/time.ei:318:13-318:20 : ()
+  <root>/std/time.ei:318:27-318:28 : String
+  <root>/std/time.ei:318:30-318:31 : i64
+  <root>/std/time.ei:320:9-320:10 : String
+  <root>/std/time.ei:325:18-325:19 : String
+  <root>/std/time.ei:325:29-325:30 : i64
+  <root>/std/time.ei:325:37-325:42 : usize
+  <root>/std/time.ei:326:9-326:10 : String
+  <root>/std/time.ei:326:20-326:28 : String
+  <root>/std/time.ei:326:29-326:30 : i64
+  <root>/std/time.ei:327:13-327:14 : usize
+  <root>/std/time.ei:327:17-327:18 : String
+  <root>/std/time.ei:327:19-327:22 : usize
+  <root>/std/time.ei:328:11-328:12 : usize
+  <root>/std/time.ei:328:15-328:20 : usize
+  <root>/std/time.ei:329:9-329:10 : String
+  <root>/std/time.ei:329:11-329:19 : ()
+  <root>/std/time.ei:330:9-330:10 : usize
+  <root>/std/time.ei:332:5-332:6 : String
+  <root>/std/time.ei:332:7-332:13 : ()
+  <root>/std/time.ei:332:14-332:15 : String
+  <root>/std/time.ei:336:20-336:24 : i64
+  <root>/std/time.ei:336:31-336:36 : i64
+  <root>/std/time.ei:336:43-336:46 : i64
+  <root>/std/time.ei:337:9-337:10 : i64
+  <root>/std/time.ei:337:16-337:21 : i64
+  <root>/std/time.ei:337:29-337:33 : i64
+  <root>/std/time.ei:337:47-337:51 : i64
+  <root>/std/time.ei:338:9-338:11 : i64
+  <root>/std/time.ei:338:17-338:18 : i64
+  <root>/std/time.ei:338:26-338:27 : i64
+  <root>/std/time.ei:338:37-338:38 : i64
+  <root>/std/time.ei:339:9-339:12 : i64
+  <root>/std/time.ei:339:15-339:17 : i64
+  <root>/std/time.ei:340:9-340:12 : i64
+  <root>/std/time.ei:340:15-340:16 : i64
+  <root>/std/time.ei:340:19-340:22 : i64
+  <root>/std/time.ei:341:9-341:11 : i64
+  <root>/std/time.ei:341:17-341:22 : i64
+  <root>/std/time.ei:341:29-341:34 : i64
+  <root>/std/time.ei:341:48-341:53 : i64
+  <root>/std/time.ei:342:9-342:12 : i64
+  <root>/std/time.ei:342:22-342:24 : i64
+  <root>/std/time.ei:342:36-342:39 : i64
+  <root>/std/time.ei:343:9-343:12 : i64
+  <root>/std/time.ei:343:15-343:18 : i64
+  <root>/std/time.ei:343:27-343:30 : i64
+  <root>/std/time.ei:343:37-343:40 : i64
+  <root>/std/time.ei:343:49-343:52 : i64
+  <root>/std/time.ei:344:5-344:8 : i64
+  <root>/std/time.ei:344:20-344:23 : i64
+  <root>/std/time.ei:348:20-348:22 : i64
+  <root>/std/time.ei:349:9-349:10 : i64
+  <root>/std/time.ei:349:13-349:15 : i64
+  <root>/std/time.ei:350:9-350:11 : i64
+  <root>/std/time.ei:350:17-350:18 : i64
+  <root>/std/time.ei:350:26-350:27 : i64
+  <root>/std/time.ei:350:37-350:38 : i64
+  <root>/std/time.ei:351:9-351:12 : i64
+  <root>/std/time.ei:351:15-351:17 : i64
+  <root>/std/time.ei:352:9-352:12 : i64
+  <root>/std/time.ei:352:15-352:16 : i64
+  <root>/std/time.ei:352:19-352:22 : i64
+  <root>/std/time.ei:353:9-353:12 : i64
+  <root>/std/time.ei:353:16-353:19 : i64
+  <root>/std/time.ei:353:22-353:25 : i64
+  <root>/std/time.ei:353:35-353:38 : i64
+  <root>/std/time.ei:353:49-353:52 : i64
+  <root>/std/time.ei:354:9-354:12 : i64
+  <root>/std/time.ei:354:15-354:18 : i64
+  <root>/std/time.ei:354:28-354:31 : i64
+  <root>/std/time.ei:354:34-354:37 : i64
+  <root>/std/time.ei:354:44-354:47 : i64
+  <root>/std/time.ei:355:9-355:11 : i64
+  <root>/std/time.ei:355:19-355:22 : i64
+  <root>/std/time.ei:356:9-356:10 : i64
+  <root>/std/time.ei:356:13-356:16 : i64
+  <root>/std/time.ei:356:26-356:28 : i64
+  <root>/std/time.ei:357:9-357:10 : i64
+  <root>/std/time.ei:357:16-357:18 : i64
+  <root>/std/time.ei:357:26-357:28 : i64
+  <root>/std/time.ei:357:42-357:44 : i64
+  <root>/std/time.ei:358:9-358:10 : i64
+  <root>/std/time.ei:358:13-358:16 : i64
+  <root>/std/time.ei:358:19-358:22 : i64
+  <root>/std/time.ei:359:9-359:11 : i64
+  <root>/std/time.ei:359:17-359:18 : i64
+  <root>/std/time.ei:359:26-359:27 : i64
+  <root>/std/time.ei:359:41-359:42 : i64
+  <root>/std/time.ei:360:6-360:8 : i64
+  <root>/std/time.ei:360:10-360:11 : i64
+  <root>/std/time.ei:360:13-360:14 : i64
+  <root>/std/time.ei:363:12-363:13 : i64
+  <root>/std/time.ei:363:30-363:31 : i64
+  <root>/std/time.ei:363:45-363:46 : i64
+  <root>/std/time.ei:363:61-363:62 : i64
+  <root>/std/time.ei:365:18-365:19 : i64
+  <root>/std/time.ei:365:26-365:27 : i64
+  <root>/std/time.ei:366:8-366:9 : i64
+  <root>/std/time.ei:366:27-366:34 : bool
+  <root>/std/time.ei:366:35-366:36 : i64
+  <root>/std/time.ei:367:8-367:9 : i64
+  <root>/std/time.ei:367:18-367:19 : i64
+  <root>/std/time.ei:367:28-367:29 : i64
+  <root>/std/time.ei:367:38-367:39 : i64
+  <root>/std/time.ei:373:17-373:21 : i64
+  <root>/std/time.ei:373:28-373:33 : i64
+  <root>/std/time.ei:373:40-373:43 : i64
+  <root>/std/time.ei:373:50-373:54 : i64
+  <root>/std/time.ei:373:61-373:67 : i64
+  <root>/std/time.ei:373:74-373:80 : i64
+  <root>/std/time.ei:373:87-373:92 : i64
+  <root>/std/time.ei:373:99-373:109 : i64
+  <root>/std/time.ei:374:8-374:12 : i64
+  <root>/std/time.ei:374:20-374:24 : i64
+  <root>/std/time.ei:374:41-374:44 : Result[time.DateTime, String]
+  <root>/std/time.ei:374:52-374:56 : String
+  <root>/std/time.ei:375:8-375:13 : i64
+  <root>/std/time.ei:375:21-375:26 : i64
+  <root>/std/time.ei:375:41-375:44 : Result[time.DateTime, String]
+  <root>/std/time.ei:375:52-375:56 : String
+  <root>/std/time.ei:376:8-376:11 : i64
+  <root>/std/time.ei:376:19-376:22 : i64
+  <root>/std/time.ei:376:25-376:38 : i64
+  <root>/std/time.ei:376:39-376:43 : i64
+  <root>/std/time.ei:376:45-376:50 : i64
+  <root>/std/time.ei:376:61-376:64 : Result[time.DateTime, String]
+  <root>/std/time.ei:376:72-376:76 : String
+  <root>/std/time.ei:377:8-377:12 : i64
+  <root>/std/time.ei:377:20-377:24 : i64
+  <root>/std/time.ei:377:39-377:42 : Result[time.DateTime, String]
+  <root>/std/time.ei:377:50-377:54 : String
+  <root>/std/time.ei:378:8-378:14 : i64
+  <root>/std/time.ei:378:22-378:28 : i64
+  <root>/std/time.ei:378:43-378:46 : Result[time.DateTime, String]
+  <root>/std/time.ei:378:54-378:58 : String
+  <root>/std/time.ei:379:8-379:14 : i64
+  <root>/std/time.ei:379:22-379:28 : i64
+  <root>/std/time.ei:379:43-379:46 : Result[time.DateTime, String]
+  <root>/std/time.ei:379:54-379:58 : String
+  <root>/std/time.ei:380:8-380:13 : i64
+  <root>/std/time.ei:380:21-380:26 : i64
+  <root>/std/time.ei:380:30-380:40 : i64
+  <root>/std/time.ei:380:50-380:53 : Result[time.DateTime, String]
+  <root>/std/time.ei:380:61-380:65 : String
+  <root>/std/time.ei:381:8-381:18 : i64
+  <root>/std/time.ei:381:31-381:41 : i64
+  <root>/std/time.ei:381:59-381:62 : Result[time.DateTime, String]
+  <root>/std/time.ei:381:70-381:74 : String
+  <root>/std/time.ei:382:5-382:7 : Result[time.DateTime, String]
+  <root>/std/time.ei:382:8-382:16 : time.DateTime
+  <root>/std/time.ei:382:17-382:21 : i64
+  <root>/std/time.ei:382:23-382:28 : i64
+  <root>/std/time.ei:382:30-382:33 : i64
+  <root>/std/time.ei:382:35-382:39 : i64
+  <root>/std/time.ei:382:41-382:47 : i64
+  <root>/std/time.ei:382:49-382:55 : i64
+  <root>/std/time.ei:382:57-382:62 : i64
+  <root>/std/time.ei:382:64-382:74 : i64
+  <root>/std/time.ei:386:11-386:12 : List[u8]
+  <root>/std/time.ei:386:24-386:25 : usize
+  <root>/std/time.ei:386:34-386:35 : usize
+  <root>/std/time.ei:387:8-387:9 : usize
+  <root>/std/time.ei:387:12-387:13 : usize
+  <root>/std/time.ei:387:16-387:17 : List[u8]
+  <root>/std/time.ei:387:18-387:21 : usize
+  <root>/std/time.ei:388:13-388:14 : i64
+  <root>/std/time.ei:389:9-389:10 : usize
+  <root>/std/time.ei:389:17-389:18 : usize
+  <root>/std/time.ei:390:13-390:14 : u8
+  <root>/std/time.ei:390:17-390:18 : List[u8]
+  <root>/std/time.ei:390:19-390:20 : usize
+  <root>/std/time.ei:390:23-390:24 : usize
+  <root>/std/time.ei:391:12-391:13 : u8
+  <root>/std/time.ei:391:22-391:23 : u8
+  <root>/std/time.ei:392:9-392:10 : i64
+  <root>/std/time.ei:392:13-392:14 : i64
+  <root>/std/time.ei:392:23-392:24 : u8
+  <root>/std/time.ei:394:5-394:6 : i64
+  <root>/std/time.ei:397:8-397:11 : str
+  <root>/std/time.ei:397:18-397:20 : usize
+  <root>/std/time.ei:398:13-398:14 : String
+  <root>/std/time.ei:398:24-398:28 : String
+  <root>/std/time.ei:398:29-398:32 : str
+  <root>/std/time.ei:399:5-399:6 : String
+  <root>/std/time.ei:399:7-399:15 : ()
+  <root>/std/time.ei:400:5-400:6 : String
+  <root>/std/time.ei:400:7-400:13 : ()
+  <root>/std/time.ei:400:21-400:29 : String
+  <root>/std/time.ei:400:30-400:32 : usize
+  <root>/std/time.ei:401:5-401:6 : String
+  <root>/std/time.ei:409:22-409:26 : List[u8]
+  <root>/std/time.ei:410:9-410:10 : usize
+  <root>/std/time.ei:410:13-410:17 : List[u8]
+  <root>/std/time.ei:410:18-410:21 : usize
+  <root>/std/time.ei:411:9-411:13 : i64
+  <root>/std/time.ei:411:16-411:22 : i64
+  <root>/std/time.ei:411:23-411:27 : List[u8]
+  <root>/std/time.ei:412:8-412:12 : i64
+  <root>/std/time.ei:412:26-412:29 : Result[time.DateTime, String]
+  <root>/std/time.ei:412:30-412:33 : String
+  <root>/std/time.ei:413:8-413:9 : usize
+  <root>/std/time.ei:413:17-413:21 : List[u8]
+  <root>/std/time.ei:413:40-413:43 : Result[time.DateTime, String]
+  <root>/std/time.ei:413:44-413:47 : String
+  <root>/std/time.ei:414:9-414:14 : i64
+  <root>/std/time.ei:414:17-414:23 : i64
+  <root>/std/time.ei:414:24-414:28 : List[u8]
+  <root>/std/time.ei:415:8-415:13 : i64
+  <root>/std/time.ei:415:27-415:30 : Result[time.DateTime, String]
+  <root>/std/time.ei:415:31-415:34 : String
+  <root>/std/time.ei:416:8-416:9 : usize
+  <root>/std/time.ei:416:17-416:21 : List[u8]
+  <root>/std/time.ei:416:40-416:43 : Result[time.DateTime, String]
+  <root>/std/time.ei:416:44-416:47 : String
+  <root>/std/time.ei:417:9-417:12 : i64
+  <root>/std/time.ei:417:15-417:21 : i64
+  <root>/std/time.ei:417:22-417:26 : List[u8]
+  <root>/std/time.ei:418:8-418:11 : i64
+  <root>/std/time.ei:418:25-418:28 : Result[time.DateTime, String]
+  <root>/std/time.ei:418:29-418:32 : String
+  <root>/std/time.ei:419:8-419:9 : usize
+  <root>/std/time.ei:419:20-419:24 : List[u8]
+  <root>/std/time.ei:419:38-419:42 : List[u8]
+  <root>/std/time.ei:419:57-419:61 : List[u8]
+  <root>/std/time.ei:419:82-419:85 : Result[time.DateTime, String]
+  <root>/std/time.ei:419:86-419:89 : String
+  <root>/std/time.ei:420:9-420:13 : i64
+  <root>/std/time.ei:420:16-420:22 : i64
+  <root>/std/time.ei:420:23-420:27 : List[u8]
+  <root>/std/time.ei:421:8-421:12 : i64
+  <root>/std/time.ei:421:26-421:29 : Result[time.DateTime, String]
+  <root>/std/time.ei:421:30-421:33 : String
+  <root>/std/time.ei:422:8-422:9 : usize
+  <root>/std/time.ei:422:18-422:22 : List[u8]
+  <root>/std/time.ei:422:42-422:45 : Result[time.DateTime, String]
+  <root>/std/time.ei:422:46-422:49 : String
+  <root>/std/time.ei:423:9-423:15 : i64
+  <root>/std/time.ei:423:18-423:24 : i64
+  <root>/std/time.ei:423:25-423:29 : List[u8]
+  <root>/std/time.ei:424:8-424:14 : i64
+  <root>/std/time.ei:424:28-424:31 : Result[time.DateTime, String]
+  <root>/std/time.ei:424:32-424:35 : String
+  <root>/std/time.ei:425:8-425:9 : usize
+  <root>/std/time.ei:425:18-425:22 : List[u8]
+  <root>/std/time.ei:425:42-425:45 : Result[time.DateTime, String]
+  <root>/std/time.ei:425:46-425:49 : String
+  <root>/std/time.ei:426:9-426:15 : i64
+  <root>/std/time.ei:426:18-426:24 : i64
+  <root>/std/time.ei:426:25-426:29 : List[u8]
+  <root>/std/time.ei:427:8-427:14 : i64
+  <root>/std/time.ei:427:28-427:31 : Result[time.DateTime, String]
+  <root>/std/time.ei:427:32-427:35 : String
+  <root>/std/time.ei:428:13-428:14 : usize
+  <root>/std/time.ei:429:13-429:18 : i64
+  <root>/std/time.ei:430:8-430:9 : usize
+  <root>/std/time.ei:430:12-430:13 : usize
+  <root>/std/time.ei:430:17-430:21 : List[u8]
+  <root>/std/time.ei:430:22-430:23 : usize
+  <root>/std/time.ei:431:9-431:10 : usize
+  <root>/std/time.ei:432:13-432:18 : usize
+  <root>/std/time.ei:432:21-432:22 : usize
+  <root>/std/time.ei:432:23-432:27 : usize
+  <root>/std/time.ei:433:17-433:22 : i64
+  <root>/std/time.ei:434:15-434:16 : usize
+  <root>/std/time.ei:434:19-434:20 : usize
+  <root>/std/time.ei:434:24-434:28 : List[u8]
+  <root>/std/time.ei:434:29-434:30 : usize
+  <root>/std/time.ei:434:41-434:45 : List[u8]
+  <root>/std/time.ei:434:46-434:47 : usize
+  <root>/std/time.ei:435:13-435:18 : i64
+  <root>/std/time.ei:435:23-435:27 : List[u8]
+  <root>/std/time.ei:435:28-435:29 : usize
+  <root>/std/time.ei:435:46-435:51 : i64
+  <root>/std/time.ei:436:13-436:18 : i64
+  <root>/std/time.ei:436:21-436:26 : i64
+  <root>/std/time.ei:437:13-437:14 : usize
+  <root>/std/time.ei:439:12-439:13 : usize
+  <root>/std/time.ei:439:17-439:22 : usize
+  <root>/std/time.ei:439:32-439:35 : Result[time.DateTime, String]
+  <root>/std/time.ei:439:36-439:39 : String
+  <root>/std/time.ei:439:69-439:70 : usize
+  <root>/std/time.ei:441:8-441:9 : usize
+  <root>/std/time.ei:441:13-441:14 : usize
+  <root>/std/time.ei:441:24-441:27 : Result[time.DateTime, String]
+  <root>/std/time.ei:441:28-441:31 : String
+  <root>/std/time.ei:441:61-441:62 : usize
+  <root>/std/time.ei:442:13-442:19 : i64
+  <root>/std/time.ei:443:8-443:12 : List[u8]
+  <root>/std/time.ei:443:13-443:14 : usize
+  <root>/std/time.ei:443:25-443:29 : List[u8]
+  <root>/std/time.ei:443:30-443:31 : usize
+  <root>/std/time.ei:444:9-444:10 : usize
+  <root>/std/time.ei:445:15-445:19 : List[u8]
+  <root>/std/time.ei:445:20-445:21 : usize
+  <root>/std/time.ei:445:32-445:36 : List[u8]
+  <root>/std/time.ei:445:37-445:38 : usize
+  <root>/std/time.ei:446:13-446:17 : i64
+  <root>/std/time.ei:446:28-446:32 : List[u8]
+  <root>/std/time.ei:446:33-446:34 : usize
+  <root>/std/time.ei:447:13-447:15 : i64
+  <root>/std/time.ei:447:18-447:24 : i64
+  <root>/std/time.ei:447:25-447:29 : List[u8]
+  <root>/std/time.ei:447:31-447:32 : usize
+  <root>/std/time.ei:448:12-448:14 : i64
+  <root>/std/time.ei:448:28-448:31 : Result[time.DateTime, String]
+  <root>/std/time.ei:448:32-448:35 : String
+  <root>/std/time.ei:448:72-448:73 : usize
+  <root>/std/time.ei:449:12-449:13 : usize
+  <root>/std/time.ei:449:21-449:22 : usize
+  <root>/std/time.ei:449:26-449:30 : List[u8]
+  <root>/std/time.ei:449:31-449:32 : usize
+  <root>/std/time.ei:449:53-449:56 : Result[time.DateTime, String]
+  <root>/std/time.ei:449:57-449:60 : String
+  <root>/std/time.ei:449:91-449:92 : usize
+  <root>/std/time.ei:450:13-450:15 : i64
+  <root>/std/time.ei:450:18-450:24 : i64
+  <root>/std/time.ei:450:25-450:29 : List[u8]
+  <root>/std/time.ei:450:31-450:32 : usize
+  <root>/std/time.ei:451:12-451:14 : i64
+  <root>/std/time.ei:451:28-451:31 : Result[time.DateTime, String]
+  <root>/std/time.ei:451:32-451:35 : String
+  <root>/std/time.ei:451:74-451:75 : usize
+  <root>/std/time.ei:452:12-452:14 : i64
+  <root>/std/time.ei:452:23-452:25 : i64
+  <root>/std/time.ei:452:40-452:43 : Result[time.DateTime, String]
+  <root>/std/time.ei:452:44-452:47 : String
+  <root>/std/time.ei:452:71-452:72 : usize
+  <root>/std/time.ei:453:9-453:15 : i64
+  <root>/std/time.ei:453:18-453:22 : i64
+  <root>/std/time.ei:453:26-453:28 : i64
+  <root>/std/time.ei:453:36-453:38 : i64
+  <root>/std/time.ei:454:9-454:10 : usize
+  <root>/std/time.ei:456:16-456:19 : Result[time.DateTime, String]
+  <root>/std/time.ei:456:20-456:23 : String
+  <root>/std/time.ei:456:53-456:54 : usize
+  <root>/std/time.ei:458:8-458:9 : usize
+  <root>/std/time.ei:458:13-458:14 : usize
+  <root>/std/time.ei:458:24-458:27 : Result[time.DateTime, String]
+  <root>/std/time.ei:458:28-458:31 : String
+  <root>/std/time.ei:458:66-458:67 : usize
+  <root>/std/time.ei:460:13-460:17 : bool
+  <root>/std/time.ei:461:13-461:16 : i64
+  <root>/std/time.ei:461:19-461:25 : i64
+  <root>/std/time.ei:461:26-461:30 : i64
+  <root>/std/time.ei:462:8-462:14 : i64
+  <root>/std/time.ei:463:13-463:20 : i64
+  <root>/std/time.ei:463:24-463:28 : i64
+  <root>/std/time.ei:463:36-463:42 : i64
+  <root>/std/time.ei:463:45-463:51 : i64
+  <root>/std/time.ei:464:13-464:15 : i64
+  <root>/std/time.ei:464:21-464:28 : i64
+  <root>/std/time.ei:464:35-464:42 : i64
+  <root>/std/time.ei:464:59-464:66 : i64
+  <root>/std/time.ei:465:12-465:14 : i64
+  <root>/std/time.ei:465:40-465:43 : Result[time.DateTime, String]
+  <root>/std/time.ei:465:44-465:47 : String
+  <root>/std/time.ei:466:9-466:13 : bool
+  <root>/std/time.ei:467:9-467:12 : i64
+  <root>/std/time.ei:469:9-469:11 : time.DateTime
+  <root>/std/time.ei:469:14-469:22 : Result[time.DateTime, String]
+  <root>/std/time.ei:469:23-469:27 : i64
+  <root>/std/time.ei:469:29-469:34 : i64
+  <root>/std/time.ei:469:36-469:39 : i64
+  <root>/std/time.ei:469:41-469:45 : i64
+  <root>/std/time.ei:469:47-469:53 : i64
+  <root>/std/time.ei:469:55-469:58 : i64
+  <root>/std/time.ei:469:60-469:65 : i64
+  <root>/std/time.ei:469:67-469:73 : i64
+  <root>/std/time.ei:470:8-470:12 : bool
+  <root>/std/time.ei:472:16-472:18 : Result[time.DateTime, String]
+  <root>/std/time.ei:472:19-472:23 : time.Timestamp
+  <root>/std/time.ei:472:24-472:26 : time.DateTime
+  <root>/std/time.ei:472:27-472:39 : time.Timestamp
+  <root>/std/time.ei:472:42-472:46 : i64
+  <root>/std/time.ei:472:52-472:63 : time.DateTime
+  <root>/std/time.ei:472:64-472:70 : i64
+  <root>/std/time.ei:474:5-474:7 : Result[time.DateTime, String]
+  <root>/std/time.ei:474:8-474:10 : time.DateTime
+  <root>/std/time.ei:478:24-478:28 : List[u8]
+  <root>/std/time.ei:479:9-479:11 : time.DateTime
+  <root>/std/time.ei:479:14-479:27 : Result[time.DateTime, String]
+  <root>/std/time.ei:479:28-479:32 : List[u8]
+  <root>/std/time.ei:480:5-480:7 : Result[time.Timestamp, String]
+  <root>/std/time.ei:480:8-480:10 : time.DateTime
+  <root>/std/time.ei:480:11-480:23 : time.Timestamp
+  <root>/core/os.ei:83:9-83:10 : bool
+  <root>/core/os.ei:84:8-84:9 : bool
+  <root>/core/os.ei:89:15-89:16 : List[u8]
+  <root>/core/os.ei:89:28-89:30 : usize
+  <root>/core/os.ei:90:13-90:14 : u32
+  <root>/core/os.ei:91:13-91:14 : usize
+  <root>/core/os.ei:92:11-92:12 : usize
+  <root>/core/os.ei:93:9-93:10 : usize
+  <root>/core/os.ei:94:9-94:10 : u32
+  <root>/core/os.ei:94:13-94:14 : u32
+  <root>/core/os.ei:94:24-94:25 : List[u8]
+  <root>/core/os.ei:94:26-94:28 : usize
+  <root>/core/os.ei:94:31-94:32 : usize
+  <root>/core/os.ei:96:5-96:6 : u32
+  <root>/core/os.ei:100:14-100:15 : List[u8]
+  <root>/core/os.ei:100:27-100:29 : usize
+  <root>/core/os.ei:101:9-101:10 : u32
+  <root>/core/os.ei:101:13-101:19 : u32
+  <root>/core/os.ei:101:20-101:21 : List[u8]
+  <root>/core/os.ei:101:23-101:25 : usize
+  <root>/core/os.ei:102:8-102:9 : u32
+  <root>/core/os.ei:103:5-103:6 : u32
+  <root>/core/os.ei:107:15-107:16 : List[u8]
+  <root>/core/os.ei:107:28-107:30 : usize
+  <root>/core/os.ei:108:13-108:14 : u64
+  <root>/core/os.ei:109:13-109:14 : usize
+  <root>/core/os.ei:110:11-110:12 : usize
+  <root>/core/os.ei:111:9-111:10 : usize
+  <root>/core/os.ei:112:9-112:10 : u64
+  <root>/core/os.ei:112:13-112:14 : u64
+  <root>/core/os.ei:112:24-112:25 : List[u8]
+  <root>/core/os.ei:112:26-112:28 : usize
+  <root>/core/os.ei:112:31-112:32 : usize
+  <root>/core/os.ei:114:5-114:6 : u64
+  <root>/core/os.ei:118:17-118:23 : i64
+  <root>/core/os.ei:118:57-118:68 : i32
+  <root>/core/os.ei:118:69-118:75 : i64
+  <root>/core/os.ei:121:16-121:21 : i32
+  <root>/core/os.ei:121:28-121:32 : i32
+  <root>/core/os.ei:121:70-121:80 : i64
+  <root>/core/os.ei:121:81-121:86 : i32
+  <root>/core/os.ei:121:88-121:92 : i32
+  <root>/core/os.ei:122:17-122:19 : i32
+  <root>/core/os.ei:122:57-122:68 : i64
+  <root>/core/os.ei:122:69-122:71 : i32
+  <root>/core/os.ei:123:17-123:19 : i32
+  <root>/core/os.ei:123:57-123:68 : i64
+  <root>/core/os.ei:123:69-123:71 : i32
+  <root>/core/os.ei:124:17-124:19 : i32
+  <root>/core/os.ei:124:26-124:29 : i64
+  <root>/core/os.ei:124:36-124:39 : i64
+  <root>/core/os.ei:124:77-124:88 : i64
+  <root>/core/os.ei:124:89-124:91 : i32
+  <root>/core/os.ei:124:93-124:96 : i64
+  <root>/core/os.ei:124:98-124:101 : i64
+  <root>/core/os.ei:125:18-125:20 : i32
+  <root>/core/os.ei:125:27-125:30 : i64
+  <root>/core/os.ei:125:68-125:80 : i64
+  <root>/core/os.ei:125:81-125:83 : i32
+  <root>/core/os.ei:125:85-125:88 : i64
+  <root>/core/os.ei:126:16-126:18 : i32
+  <root>/core/os.ei:126:25-126:28 : i64
+  <root>/core/os.ei:126:35-126:41 : i32
+  <root>/core/os.ei:126:79-126:89 : i64
+  <root>/core/os.ei:126:90-126:92 : i32
+  <root>/core/os.ei:126:94-126:97 : i64
+  <root>/core/os.ei:126:99-126:105 : i32
+  <root>/core/os.ei:127:16-127:18 : i32
+  <root>/core/os.ei:127:25-127:34 : bool
+  <root>/core/os.ei:128:9-128:10 : i32
+  <root>/core/os.ei:128:13-128:17 : i32
+  <root>/core/os.ei:128:18-128:27 : bool
+  <root>/core/os.ei:129:14-129:24 : i64
+  <root>/core/os.ei:129:25-129:27 : i32
+  <root>/core/os.ei:129:29-129:30 : i32
+  <root>/core/os.ei:131:20-131:22 : i32
+  <root>/core/os.ei:131:29-131:32 : i64
+  <root>/core/os.ei:131:70-131:84 : i64
+  <root>/core/os.ei:131:85-131:87 : i32
+  <root>/core/os.ei:131:89-131:92 : i64
+  <root>/core/os.ei:132:16-132:18 : i32
+  <root>/core/os.ei:132:56-132:66 : i64
+  <root>/core/os.ei:132:67-132:69 : i32
+  <root>/core/os.ei:133:13-133:19 : bool
+  <root>/core/os.ei:134:9-134:10 : i32
+  <root>/core/os.ei:134:13-134:17 : i32
+  <root>/core/os.ei:134:18-134:24 : bool
+  <root>/core/os.ei:135:14-135:21 : i64
+  <root>/core/os.ei:135:22-135:23 : i32
+  <root>/core/os.ei:137:47-137:55 : i64
+  <root>/core/os.ei:138:17-138:19 : i32
+  <root>/core/os.ei:138:26-138:30 : i32
+  <root>/core/os.ei:138:68-138:79 : i64
+  <root>/core/os.ei:138:80-138:82 : i32
+  <root>/core/os.ei:138:84-138:88 : i32
+  <root>/core/os.ei:140:49-140:59 : i64
+  <root>/core/os.ei:142:14-142:18 : i32
+  <root>/core/os.ei:142:56-142:64 : i64
+  <root>/core/os.ei:142:65-142:69 : i32
+  <root>/core/os.ei:144:24-144:30 : bool
+  <root>/core/os.ei:144:38-144:42 : i32
+  <root>/core/os.ei:145:9-145:10 : i32
+  <root>/core/os.ei:145:16-145:22 : bool
+  <root>/core/os.ei:146:14-146:32 : i64
+  <root>/core/os.ei:146:33-146:34 : i32
+  <root>/core/os.ei:146:36-146:40 : i32
+  <root>/core/os.ei:150:19-150:21 : i32
+  <root>/core/os.ei:150:48-150:59 : i64
+  <root>/core/os.ei:150:60-150:62 : i32
+  <root>/core/os.ei:151:16-151:18 : i32
+  <root>/core/os.ei:151:25-151:27 : i32
+  <root>/core/os.ei:151:65-151:75 : i64
+  <root>/core/os.ei:151:76-151:78 : i32
+  <root>/core/os.ei:151:80-151:82 : i32
+  <root>/core/os.ei:152:20-152:22 : i32
+  <root>/core/os.ei:152:29-152:31 : bool
+  <root>/core/os.ei:153:9-153:10 : i32
+  <root>/core/os.ei:153:13-153:17 : i32
+  <root>/core/os.ei:153:18-153:20 : bool
+  <root>/core/os.ei:154:14-154:28 : i64
+  <root>/core/os.ei:154:29-154:31 : i32
+  <root>/core/os.ei:154:33-154:34 : i32
+  <root>/core/os.ei:156:15-156:17 : i32
+  <root>/core/os.ei:156:55-156:64 : i64
+  <root>/core/os.ei:156:65-156:67 : i32
+  <root>/core/os.ei:157:46-157:53 : i64
+  <root>/core/os.ei:160:18-160:24 : i32
+  <root>/core/os.ei:160:31-160:35 : i32
+  <root>/core/os.ei:160:42-160:50 : bool
+  <root>/core/os.ei:161:9-161:10 : i32
+  <root>/core/os.ei:161:13-161:17 : i32
+  <root>/core/os.ei:161:18-161:26 : bool
+  <root>/core/os.ei:162:14-162:26 : i64
+  <root>/core/os.ei:162:27-162:33 : i32
+  <root>/core/os.ei:162:35-162:39 : i32
+  <root>/core/os.ei:162:41-162:42 : i32
+  <root>/core/os.ei:164:18-164:22 : i32
+  <root>/core/os.ei:164:61-164:73 : i64
+  <root>/core/os.ei:164:74-164:78 : i32
+  <root>/core/os.ei:165:18-165:20 : i32
+  <root>/core/os.ei:165:59-165:71 : i64
+  <root>/core/os.ei:165:72-165:74 : i32
+  <root>/core/os.ei:166:20-166:22 : i32
+  <root>/core/os.ei:166:29-166:36 : i32
+  <root>/core/os.ei:166:75-166:89 : i64
+  <root>/core/os.ei:166:90-166:92 : i32
+  <root>/core/os.ei:166:94-166:101 : i32
+  <root>/core/os.ei:167:20-167:22 : i32
+  <root>/core/os.ei:167:29-167:37 : bool
+  <root>/core/os.ei:168:9-168:10 : i32
+  <root>/core/os.ei:168:13-168:17 : i32
+  <root>/core/os.ei:168:18-168:26 : bool
+  <root>/core/os.ei:169:14-169:28 : i64
+  <root>/core/os.ei:169:29-169:31 : i32
+  <root>/core/os.ei:169:33-169:34 : i32
+  <root>/core/os.ei:171:21-171:23 : i32
+  <root>/core/os.ei:171:62-171:77 : i64
+  <root>/core/os.ei:171:78-171:80 : i32
+  <root>/core/os.ei:172:19-172:21 : i32
+  <root>/core/os.ei:172:60-172:73 : i64
+  <root>/core/os.ei:172:74-172:76 : i32
+  <root>/core/os.ei:173:22-173:24 : i32
+  <root>/core/os.ei:173:31-173:34 : i32
+  <root>/core/os.ei:173:73-173:89 : i64
+  <root>/core/os.ei:173:90-173:92 : i32
+  <root>/core/os.ei:173:94-173:97 : i32
+  <root>/core/os.ei:174:18-174:20 : i32
+  <root>/core/os.ei:174:59-174:71 : i64
+  <root>/core/os.ei:174:72-174:74 : i32
+  <root>/core/os.ei:175:18-175:20 : i32
+  <root>/core/os.ei:175:27-175:30 : i64
+  <root>/core/os.ei:175:37-175:41 : bool
+  <root>/core/os.ei:176:9-176:10 : i32
+  <root>/core/os.ei:176:13-176:17 : i32
+  <root>/core/os.ei:176:18-176:22 : bool
+  <root>/core/os.ei:177:14-177:26 : i64
+  <root>/core/os.ei:177:27-177:29 : i32
+  <root>/core/os.ei:177:31-177:34 : i64
+  <root>/core/os.ei:177:36-177:37 : i32
+  <root>/core/os.ei:179:20-179:22 : i32
+  <root>/core/os.ei:179:29-179:37 : i32
+  <root>/core/os.ei:179:76-179:90 : i64
+  <root>/core/os.ei:179:91-179:93 : i32
+  <root>/core/os.ei:179:95-179:103 : i32
+  <root>/core/os.ei:180:22-180:24 : i32
+  <root>/core/os.ei:180:31-180:34 : i64
+  <root>/core/os.ei:180:73-180:89 : i64
+  <root>/core/os.ei:180:90-180:92 : i32
+  <root>/core/os.ei:180:94-180:97 : i64
+  <root>/core/os.ei:181:18-181:20 : i32
+  <root>/core/os.ei:181:27-181:31 : bool
+  <root>/core/os.ei:182:9-182:10 : i32
+  <root>/core/os.ei:182:13-182:17 : i32
+  <root>/core/os.ei:182:18-182:22 : bool
+  <root>/core/os.ei:183:14-183:26 : i64
+  <root>/core/os.ei:183:27-183:29 : i32
+  <root>/core/os.ei:183:31-183:32 : i32
+  <root>/core/os.ei:185:20-185:22 : i32
+  <root>/core/os.ei:185:29-185:32 : i32
+  <root>/core/os.ei:185:39-185:44 : i64
+  <root>/core/os.ei:185:83-185:97 : i64
+  <root>/core/os.ei:185:98-185:100 : i32
+  <root>/core/os.ei:185:102-185:105 : i32
+  <root>/core/os.ei:185:107-185:112 : i64
+  <root>/core/os.ei:186:20-186:22 : i32
+  <root>/core/os.ei:186:29-186:32 : i32
+  <root>/core/os.ei:186:71-186:85 : i64
+  <root>/core/os.ei:186:86-186:88 : i32
+  <root>/core/os.ei:186:90-186:93 : i32
+  <root>/core/os.ei:187:19-187:25 : i32
+  <root>/core/os.ei:187:32-187:36 : i32
+  <root>/core/os.ei:187:43-187:48 : i32
+  <root>/core/os.ei:187:87-187:100 : i64
+  <root>/core/os.ei:187:101-187:107 : i32
+  <root>/core/os.ei:187:109-187:113 : i32
+  <root>/core/os.ei:187:115-187:120 : i32
+  <root>/core/os.ei:188:18-188:24 : i32
+  <root>/core/os.ei:188:31-188:35 : i32
+  <root>/core/os.ei:188:42-188:47 : i32
+  <root>/core/os.ei:188:86-188:98 : i64
+  <root>/core/os.ei:188:99-188:105 : i32
+  <root>/core/os.ei:188:107-188:111 : i32
+  <root>/core/os.ei:188:113-188:118 : i32
+  <root>/core/os.ei:189:19-189:22 : i64
+  <root>/core/os.ei:189:61-189:74 : i64
+  <root>/core/os.ei:189:75-189:78 : i64
+  <root>/core/os.ei:190:19-190:22 : i64
+  <root>/core/os.ei:190:61-190:74 : i64
+  <root>/core/os.ei:190:75-190:78 : i64
+  <root>/core/os.ei:191:19-191:22 : i64
+  <root>/core/os.ei:191:61-191:74 : i64
+  <root>/core/os.ei:191:75-191:78 : i64
+  <root>/core/os.ei:192:20-192:25 : i32
+  <root>/core/os.ei:192:64-192:78 : i64
+  <root>/core/os.ei:192:79-192:84 : i32
+  <root>/core/os.ei:195:50-195:61 : i64
+  <root>/core/os.ei:196:17-196:20 : i32
+  <root>/core/os.ei:196:27-196:29 : i32
+  <root>/core/os.ei:196:36-196:38 : i32
+  <root>/core/os.ei:196:45-196:53 : i32
+  <root>/core/os.ei:196:60-196:65 : i64
+  <root>/core/os.ei:197:14-197:25 : i64
+  <root>/core/os.ei:197:26-197:29 : i32
+  <root>/core/os.ei:197:31-197:33 : i32
+  <root>/core/os.ei:197:35-197:37 : i32
+  <root>/core/os.ei:197:39-197:47 : i32
+  <root>/core/os.ei:197:49-197:54 : i64
+  <root>/core/os.ei:199:18-199:21 : i32
+  <root>/core/os.ei:199:28-199:31 : i32
+  <root>/core/os.ei:199:38-199:48 : i64
+  <root>/core/os.ei:199:86-199:98 : i64
+  <root>/core/os.ei:199:99-199:102 : i32
+  <root>/core/os.ei:199:104-199:107 : i32
+  <root>/core/os.ei:199:109-199:119 : i64
+  <root>/core/os.ei:200:51-200:63 : i64
+  <root>/core/os.ei:201:19-201:22 : i32
+  <root>/core/os.ei:201:60-201:73 : i64
+  <root>/core/os.ei:201:74-201:77 : i32
+  <root>/core/os.ei:204:57-204:72 : i64
+  <root>/core/os.ei:205:57-205:72 : i64
+  <root>/core/os.ei:206:17-206:19 : i64
+  <root>/core/os.ei:206:60-206:71 : i64
+  <root>/core/os.ei:206:72-206:74 : i64
+  <root>/core/os.ei:209:51-209:63 : i64
+  <root>/core/os.ei:210:19-210:22 : i32
+  <root>/core/os.ei:210:29-210:32 : i32
+  <root>/core/os.ei:210:70-210:83 : i64
+  <root>/core/os.ei:210:84-210:87 : i32
+  <root>/core/os.ei:210:89-210:92 : i32
+  <root>/core/os.ei:211:20-211:23 : i32
+  <root>/core/os.ei:211:30-211:35 : bool
+  <root>/core/os.ei:212:9-212:10 : i32
+  <root>/core/os.ei:212:13-212:17 : i32
+  <root>/core/os.ei:212:18-212:23 : bool
+  <root>/core/os.ei:213:14-213:28 : i64
+  <root>/core/os.ei:213:29-213:32 : i32
+  <root>/core/os.ei:213:34-213:35 : i32
+  <root>/core/os.ei:217:15-217:16 : i64
+  <root>/core/os.ei:217:23-217:31 : bool
+  <root>/core/os.ei:218:9-218:10 : i32
+  <root>/core/os.ei:218:13-218:17 : i32
+  <root>/core/os.ei:218:18-218:26 : bool
+  <root>/core/os.ei:219:14-219:23 : i64
+  <root>/core/os.ei:219:24-219:25 : i64
+  <root>/core/os.ei:219:27-219:28 : i32
+  <root>/core/os.ei:223:14-223:21 : i32
+  <root>/core/os.ei:223:28-223:36 : i32
+  <root>/core/os.ei:223:43-223:51 : i32
+  <root>/core/os.ei:223:98-223:106 : i64
+  <root>/core/os.ei:223:107-223:114 : i32
+  <root>/core/os.ei:223:116-223:124 : i32
+  <root>/core/os.ei:223:126-223:134 : i32
+  <root>/core/os.ei:226:17-226:24 : i32
+  <root>/core/os.ei:226:31-226:39 : i32
+  <root>/core/os.ei:226:46-226:54 : i32
+  <root>/core/os.ei:226:61-226:66 : i32
+  <root>/core/os.ei:226:73-226:77 : i32
+  <root>/core/os.ei:226:84-226:88 : i32
+  <root>/core/os.ei:226:135-226:146 : i64
+  <root>/core/os.ei:226:147-226:154 : i32
+  <root>/core/os.ei:226:156-226:164 : i32
+  <root>/core/os.ei:226:166-226:174 : i32
+  <root>/core/os.ei:226:176-226:181 : i32
+  <root>/core/os.ei:226:183-226:187 : i32
+  <root>/core/os.ei:226:189-226:193 : i32
+  <root>/core/os.ei:227:57-227:66 : i64
+  <root>/core/os.ei:230:15-230:23 : i32
+  <root>/core/os.ei:230:30-230:38 : i32
+  <root>/core/os.ei:230:45-230:55 : i64
+  <root>/core/os.ei:230:62-230:67 : i32
+  <root>/core/os.ei:230:74-230:78 : i32
+  <root>/core/os.ei:230:85-230:89 : i32
+  <root>/core/os.ei:230:136-230:145 : i64
+  <root>/core/os.ei:230:146-230:154 : i32
+  <root>/core/os.ei:230:156-230:164 : i32
+  <root>/core/os.ei:230:166-230:176 : i64
+  <root>/core/os.ei:230:178-230:183 : i32
+  <root>/core/os.ei:230:185-230:189 : i32
+  <root>/core/os.ei:230:191-230:195 : i32
+  <root>/core/os.ei:231:16-231:19 : i32
+  <root>/core/os.ei:231:26-231:30 : i32
+  <root>/core/os.ei:231:77-231:87 : i64
+  <root>/core/os.ei:231:88-231:91 : i32
+  <root>/core/os.ei:231:93-231:97 : i32
+  <root>/core/os.ei:232:16-232:19 : i32
+  <root>/core/os.ei:232:66-232:76 : i64
+  <root>/core/os.ei:232:77-232:80 : i32
+  <root>/core/os.ei:233:13-233:16 : i32
+  <root>/core/os.ei:233:23-233:29 : bool
+  <root>/core/os.ei:234:9-234:10 : i32
+  <root>/core/os.ei:234:13-234:17 : i32
+  <root>/core/os.ei:234:18-234:24 : bool
+  <root>/core/os.ei:235:14-235:21 : i64
+  <root>/core/os.ei:235:22-235:25 : i32
+  <root>/core/os.ei:235:27-235:28 : i32
+  <root>/core/os.ei:237:13-237:16 : i32
+  <root>/core/os.ei:237:23-237:26 : i32
+  <root>/core/os.ei:237:73-237:80 : i64
+  <root>/core/os.ei:237:81-237:84 : i32
+  <root>/core/os.ei:237:86-237:89 : i32
+  <root>/core/os.ei:238:48-238:57 : i64
+  <root>/core/os.ei:242:16-242:18 : i32
+  <root>/core/os.ei:242:25-242:33 : i32
+  <root>/core/os.ei:242:40-242:50 : i64
+  <root>/core/os.ei:242:88-242:98 : i64
+  <root>/core/os.ei:242:99-242:101 : i32
+  <root>/core/os.ei:242:103-242:111 : i32
+  <root>/core/os.ei:242:113-242:123 : i64
+  <root>/core/os.ei:246:17-246:19 : i32
+  <root>/core/os.ei:246:26-246:34 : i32
+  <root>/core/os.ei:246:41-246:44 : i32
+  <root>/core/os.ei:246:51-246:60 : i32
+  <root>/core/os.ei:246:67-246:77 : i64
+  <root>/core/os.ei:246:115-246:126 : i64
+  <root>/core/os.ei:246:127-246:129 : i32
+  <root>/core/os.ei:246:131-246:139 : i32
+  <root>/core/os.ei:246:141-246:144 : i32
+  <root>/core/os.ei:246:146-246:155 : i32
+  <root>/core/os.ei:246:157-246:167 : i64
+  <root>/core/os.ei:255:52-255:65 : i64
+  <root>/core/os.ei:256:20-256:21 : i64
+  <root>/core/os.ei:256:28-256:38 : i64
+  <root>/core/os.ei:256:76-256:90 : i64
+  <root>/core/os.ei:256:91-256:92 : i64
+  <root>/core/os.ei:256:94-256:104 : i64
+  <root>/core/os.ei:257:22-257:23 : i64
+  <root>/core/os.ei:257:61-257:77 : i64
+  <root>/core/os.ei:257:78-257:79 : i64
+  <root>/core/os.ei:258:21-258:22 : i64
+  <root>/core/os.ei:258:60-258:75 : i64
+  <root>/core/os.ei:258:76-258:77 : i64
+  <root>/core/os.ei:259:21-259:22 : i64
+  <root>/core/os.ei:259:60-259:75 : i64
+  <root>/core/os.ei:259:76-259:77 : i64
+  <root>/core/os.ei:264:42-264:56 : ()
+  <root>/core/os.ei:265:42-265:56 : ()
+  <root>/core/os.ei:268:51-268:63 : i64
+  <root>/core/os.ei:270:19-270:21 : i32
+  <root>/core/os.ei:270:28-270:36 : i32
+  <root>/core/os.ei:270:43-270:44 : i64
+  <root>/core/os.ei:270:51-270:61 : i64
+  <root>/core/os.ei:270:99-270:112 : i64
+  <root>/core/os.ei:270:113-270:115 : i32
+  <root>/core/os.ei:270:117-270:125 : i32
+  <root>/core/os.ei:270:127-270:128 : i64
+  <root>/core/os.ei:270:130-270:140 : i64
+  <root>/core/os.ei:281:19-281:20 : i64
+  <root>/core/os.ei:281:54-281:67 : i64
+  <root>/core/os.ei:281:68-281:69 : i64
+  <root>/core/os.ei:282:20-282:21 : i64
+  <root>/core/os.ei:282:55-282:69 : i64
+  <root>/core/os.ei:282:70-282:71 : i64
+  <root>/core/os.ei:283:20-283:21 : i64
+  <root>/core/os.ei:283:28-283:33 : i32
+  <root>/core/os.ei:283:67-283:81 : i64
+  <root>/core/os.ei:283:82-283:83 : i64
+  <root>/core/os.ei:283:85-283:90 : i32
+  <root>/core/os.ei:284:21-284:22 : i64
+  <root>/core/os.ei:284:29-284:30 : i64
+  <root>/core/os.ei:284:37-284:42 : i32
+  <root>/core/os.ei:284:76-284:91 : i64
+  <root>/core/os.ei:284:92-284:93 : i64
+  <root>/core/os.ei:284:95-284:96 : i64
+  <root>/core/os.ei:284:98-284:103 : i32
+  <root>/core/os.ei:285:20-285:21 : i64
+  <root>/core/os.ei:285:28-285:29 : i64
+  <root>/core/os.ei:285:36-285:41 : i32
+  <root>/core/os.ei:285:75-285:89 : i64
+  <root>/core/os.ei:285:90-285:91 : i64
+  <root>/core/os.ei:285:93-285:94 : i64
+  <root>/core/os.ei:285:96-285:101 : i32
+  <root>/core/os.ei:286:19-286:20 : i64
+  <root>/core/os.ei:286:27-286:28 : i64
+  <root>/core/os.ei:286:35-286:40 : i32
+  <root>/core/os.ei:286:74-286:87 : i64
+  <root>/core/os.ei:286:88-286:89 : i64
+  <root>/core/os.ei:286:91-286:92 : i64
+  <root>/core/os.ei:286:94-286:99 : i32
+  <root>/core/os.ei:287:19-287:20 : i64
+  <root>/core/os.ei:287:27-287:35 : i64
+  <root>/core/os.ei:287:42-287:49 : i64
+  <root>/core/os.ei:287:56-287:61 : i32
+  <root>/core/os.ei:287:95-287:108 : i64
+  <root>/core/os.ei:287:109-287:110 : i64
+  <root>/core/os.ei:287:112-287:120 : i64
+  <root>/core/os.ei:287:122-287:129 : i64
+  <root>/core/os.ei:287:131-287:136 : i32

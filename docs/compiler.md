@@ -5430,3 +5430,20 @@ defaults, a resulting `deny` lowered to `warn`, then the command line over that;
 reported. So `allow` written by the dependency's author is respected, its `deny` cannot fail someone else's build, and
 `--deny` on the command line can. The hits were already recorded for every module the checker saw; only the report
 was limited to the entry package. Test: compiler/tests/pkgs/app/lint_deps.ei (a dropped `Result` in geo/util.ei).
+
+## C8.105: what editors asked the compiler for (#208)
+
+Two things the analyzer could not offer because the compiler did not say them:
+
+- **Every missing arm.** `pats.missing` returns one witness, and the E0101 message still names that one. pats.ei
+  `missing_all` returns a witness per unhandled shape: for each constructor of the first column's type, one that
+  some row names is specialized and its witnesses kept, one that no row names gives itself with `_` fields for each
+  witness of the wildcard rows; a type without a constructor list (integers, strings) gives `_`. It stops after 64.
+  The match's E0101 lists them in its help (`also not handled: ...`, at most 12 then `...`), which is where the
+  analyzer reads them for the fix that adds all the arms. `let` and `for` patterns keep the single witness.
+- **The capabilities a call needs.** check.ei `call_decl` already computes what the callee's `uses` comes to at a
+  call (capability parameters bound, `uses R` resolved to the implementations' needs). With the IDE recording on it
+  notes that set as a mask (`Rec.caps`); ide.ei gives it as `Analysis.caps`, one `CapAt { span, text }` per called
+  name with the union over the instances of a generic body (`io, net`). Calls that need nothing have no entry, and
+  the built-in `print` is not a declared function, so it has none. `eiderc ide` prints the entry file's under
+  `caps`. Tests: compiler/tests/ide/caps.ei, tests/checks/fail/e0101_all_missing.ei.
