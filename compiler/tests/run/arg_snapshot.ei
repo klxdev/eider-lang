@@ -1,0 +1,39 @@
+// An argument that reads a variable holding heap data is a snapshot when a later argument can write that variable
+// (an `inout` argument, a method call, a value form), and a plain read when the later arguments only take values
+// ("C8.107"). Either way the callee sees the value as it was when the argument was read.
+type Bag = { xs: List[i64], name: String }
+
+fn grow(inout b: Bag) -> i64 {
+    for i in 0..100 { b.xs.push(i as i64) }
+    b.name.push_str("!")
+    b.xs.len() as i64
+}
+
+fn first_len(b: Bag, n: i64) -> i64 { b.xs.len() as i64 * 1000 + n }
+fn total(xs: List[i64], n: i64) -> i64 {
+    let mut s = n
+    for x in xs { s += x }
+    s
+}
+fn size(b: Bag) -> i64 { b.xs.len() as i64 }
+fn both(a: Bag, b: Bag, n: i64) -> i64 { a.xs.len() as i64 + b.xs.len() as i64 + n }
+
+impl Bag {
+    fn add(inout self, v: i64) -> i64 {
+        self.xs.push(v)
+        v
+    }
+}
+
+fn main() uses io {
+    let mut b = Bag(List[1, 2, 3], String.from("bag"))
+    // a later `inout` of the same variable: the first argument is the bag before it grew
+    print(first_len(b, grow(inout b)))
+    print(b.xs.len())
+    // a later method call that writes it
+    print(total(b.xs, b.add(7)))
+    // later arguments that only take values: no write is possible
+    print(first_len(b, size(b)))
+    print(both(b, b, size(b)))
+    print(b.name)
+}

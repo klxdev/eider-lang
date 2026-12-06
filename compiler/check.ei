@@ -7276,6 +7276,26 @@ fn call_arg_after(c: C, start: u32, len: u32, i: u32) -> bool {
     false
 }
 
+/// Whether anything in the arguments after the i-th can write a variable of the caller: an `inout` argument, a
+/// method call (its receiver may be `inout self`), an assignment, or an `if`, `match`, block or closure. A call that
+/// only takes values cannot: it works on its own copies. So `nd(c, at(c, m.c, i))` reads `c` without a snapshot, where
+/// `f(xs, grow(inout xs))` takes one ("C8.107": the snapshot shared every buffer of the value, and the next write
+/// to it copied them). The nodes of the later arguments are those after the i-th argument's in the tree, up to the
+/// last argument's (the parser adds a node after its parts); a tree not laid out so counts as writing.
+fn later_may_write(c: C, start: u32, len: u32, i: u32) -> bool {
+    if i + 1 >= len { return false }
+    let lo = at(c, start, i)
+    let hi = at(c, start, len - 1)
+    if hi <= lo { return true }
+    for id in lo + 1..hi + 1 {
+        let n = nd(c, id)
+        let k = n.kind
+        if k == ast.EMethod || k == ast.SAssign || k == ast.ELambda || k == ast.EIf || k == ast.EMatch || k == ast.EBlock || k == ast.EUnsafe { return true }
+        if k == ast.EArg && n.b != 0 { return true }
+    }
+    false
+}
+
 fn args_may_write(c: C, start: u32, len: u32) -> bool {
     for j in 0..len {
         if may_write_args(c, arg_expr(c, at(c, start, j))) { return true }
@@ -8179,7 +8199,7 @@ fn construct(inout c: C, line: u32, col: u32, di: u32, vkey: u64, start: u32, le
         let mut hint = NONE
         if !has_unbound(c, d.md, fa, sb, gs) { hint = resolve_with(inout c, d.md, fa, sb)? }
         let mut v = expr(inout c, a.a, hint)?
-        if value_arg_after(c, start, len, i) || (owns(c, v.ty) && call_arg_after(c, start, len, i)) { v = snap_read(inout c, v, x.line) }
+        if value_arg_after(c, start, len, i) || (owns(c, v.ty) && call_arg_after(c, start, len, i) && later_may_write(c, start, len, i)) { v = snap_read(inout c, v, x.line) }
         if poisoned(c, v.ty) { tainted = true }
         if hint != NONE {
             if !same(c, v.ty, hint) { return Err(mismatch(c, x.line, x.col, hint, v.ty)) }
@@ -8660,7 +8680,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
                 }
                 None => {}
             }
-            if value_arg_after(c, n.c, n.d, arr.widx[i as usize]) || (owns(c, v.ty) && call_arg_after(c, n.c, n.d, arr.widx[i as usize])) { v = snap_read(inout c, v, x.line) }
+            if value_arg_after(c, n.c, n.d, arr.widx[i as usize]) || (owns(c, v.ty) && call_arg_after(c, n.c, n.d, arr.widx[i as usize]) && later_may_write(c, n.c, n.d, arr.widx[i as usize])) { v = snap_read(inout c, v, x.line) }
             ty = v.ty
             args.push(v.op)
         }

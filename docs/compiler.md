@@ -5511,3 +5511,31 @@ A comptime result usable at item level: the expression gives the source text of 
 Not done: a generated module visible to other files (re-export it through `pub` items), and imports inside the
 text. Tests: compiler/tests/run/comptime_module.ei, tests/checks/fail/e0807_generated_syntax.ei,
 e0807_generated_import.ei, e0801_generated_private.ei, e0401_generated_body.ei, e0401_generated_not_text.ei.
+
+## C8.107: argument snapshots only where a write is possible (#8)
+
+An argument that reads a variable holding heap data is read without a count, so when a later argument of the same
+call may write that variable the read is made a snapshot first (`snap_read`: a counted copy). The test for "may
+write" was the form of the later argument alone: any call, operator, cast or `?`. So `nd(c, at(c, m.c, i))`, the
+most common shape in the compiler, took a snapshot of `c`: every buffer in the checker's state became shared, and
+the next push to each one copied it whole. Checking was quadratic in the size of the program.
+
+Measured with the profiler (scripts/profile-compiler.sh) on `eiderc check compiler/main.ei`, 2026-12-06, on the
+development machine: 16.7 s of CPU, 80% of it in four one-line IR builders, with 270,000 copy-on-write unshares
+copying 340 GiB. A program of 3,000 calls copied its IR once per call for scalar arguments and five times for
+arguments that own memory.
+
+check.ei `later_may_write` now decides: the later arguments must hold something that can write a caller's variable,
+which is an `inout` argument, a method call (the receiver may be `inout self`), an assignment, or an `if`, `match`,
+block or closure. A call that only takes values works on its own copies and cannot. It scans the nodes between the
+argument and the last argument of the call (the parser adds a node after its parts, so they are contiguous); a tree
+laid out otherwise counts as writing. The rule for value forms (`value_arg_after`) is unchanged.
+
+| `eiderc check compiler/main.ei` | before | after |
+|---|---|---|
+| wall clock | 18.6 s | 0.71 s |
+| CPU | 16.7 s | 0.26 s |
+
+Programs built by the compiler get the same change: a function that passes a large value and a computed value in
+one call no longer shares and copies it. Test: compiler/tests/run/arg_snapshot.ei (the snapshot where a later
+`inout` or method call writes, the same results where none can).
