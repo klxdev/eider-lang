@@ -1,0 +1,162 @@
+// reach: `eiderc reach <file.ei>` prints every function the program at <file> can reach from
+// `main`, one per line, in the order the IR holds them. `eider-pkg audit` reads it to tell
+// whether a function an advisory names is in the built program (docs/compiler.md, "Reachable
+// functions: eiderc reach").
+//
+// The walk is over the typed IR (ir.ei), which holds every function of every loaded module,
+// reached or not. The roots are `main`, each `export fn`, and each function that implements
+// an operation trait for a type (Ir.impls: the glue for ==, <, hash, Show, copy, iteration
+// and drop calls it without an S_CALL, so it counts as reached whenever its type is loaded).
+// The edges are S_CALL, S_CLOSURE and S_FNREF (function a) and S_DYN (function a and one
+// function per method of the trait). So the result is an over-approximation: a function
+// that is not printed is not called by the program; one that is printed may still never run.
+//
+// A name is printed as programs write it: the package, the module's path inside it, and the
+// function (`http.server.listen`, `lib.sub.deep.inner`, `lib.Point.get`), an instance of a
+// generic function with its type arguments (`lib.first[i32]`), a closure as
+// `<function>.closure<n>`. The module of a package's own file `<package>.ei` is the package
+// name alone (`lib.used`). Functions outside packages keep their IR names.
+
+import core.sys
+import std.bytes
+import eiderc.ir
+
+fn mark(f: u32, inout seen: List[bool], inout work: List[u32]) {
+    if (f as usize) < seen.len() && !seen[f as usize] {
+        seen[f as usize] = true
+        work.push(f)
+    }
+}
+
+fn walk(p: ir.Ir, b: u32, inout seen: List[bool], inout work: List[u32]) {
+    let bl = p.blocks[b as usize]
+    for i in 0..bl.len {
+        let s = p.stmts[p.extra[(bl.start + i) as usize] as usize]
+        if s.kind == ir.S_CALL || s.kind == ir.S_CLOSURE || s.kind == ir.S_FNREF {
+            mark(s.a, inout seen, inout work)
+        } else if s.kind == ir.S_DYN {
+            mark(s.a, inout seen, inout work)
+            // after the captured value: one integer operand per method, the function to call
+            for k in 1..s.c {
+                let id = p.extra[(s.b + k) as usize]
+                if id >= ir.ARG_PLACE { continue }
+                let o = p.ops[id as usize]
+                if o.kind == ir.O_INT { mark(o.v as u32, inout seen, inout work) }
+            }
+        } else if s.kind == ir.S_IF {
+            walk(p, s.b, inout seen, inout work)
+            walk(p, s.c, inout seen, inout work)
+        } else if s.kind == ir.S_LOOP {
+            walk(p, s.a, inout seen, inout work)
+            walk(p, s.b, inout seen, inout work)
+        }
+    }
+}
+
+/// The inverse of resolve.ei's `escape`, with `/` shown as `.`.
+fn unescape(b: List[u8]) -> List[u8] {
+    let mut out: List[u8] = List.new()
+    let mut i: usize = 0
+    while i < b.len() {
+        if b[i] == 95 && i + 1 < b.len() {
+            let c = b[i + 1]
+            if c == 117 {
+                out.push(95)
+            } else if c == 115 || c == 112 {
+                out.push(46)
+            } else if c == 100 {
+                out.push(45)
+            } else {
+                out.push(95)
+                out.push(c)
+            }
+            i += 2
+        } else {
+            out.push(b[i])
+            i += 1
+        }
+    }
+    out
+}
+
+fn ident(c: u8) -> bool { bytes.is_alpha(c) || bytes.is_digit(c) || c == 95 }
+
+/// An IR name with each `<stem>__0<package>[_s<path>]__<item>` in it written
+/// `<package>.<path>.<item>` (see the top).
+pub fn shown(name: List[u8]) -> List[u8] {
+    let mut out: List[u8] = List.new()
+    let mut i: usize = 0
+    while i < name.len() {
+        if !ident(name[i]) {
+            out.push(name[i])
+            i += 1
+            continue
+        }
+        let mut j = i.copy()
+        while j < name.len() && ident(name[j]) { j += 1 }
+        let tok = bytes.slice(name, i, j)
+        i = j
+        let at = match bytes.find(tok, sys.lit("__0"), 1) {
+            Some(k) => k
+            None => {
+                bytes.append(inout out, tok)
+                continue
+            }
+        }
+        let stem = bytes.slice(tok, 0, at)
+        let rest = bytes.slice(tok, at + 3, tok.len())
+        let end = match bytes.find(rest, sys.lit("__"), 0) {
+            Some(k) => k
+            None => {
+                bytes.append(inout out, tok)
+                continue
+            }
+        }
+        let pk = bytes.slice(rest, 0, end)
+        match bytes.find(pk, sys.lit("_s"), 0) {
+            Some(k) => {
+                bytes.append(inout out, unescape(bytes.slice(pk, 0, k)))
+                out.push(46)
+                bytes.append(inout out, unescape(bytes.slice(pk, k + 2, pk.len())))
+            }
+            None => {
+                let pkg = unescape(pk)
+                bytes.append(inout out, pkg)
+                if !bytes.eq(pkg, stem) {
+                    out.push(46)
+                    bytes.append(inout out, stem)
+                }
+            }
+        }
+        out.push(46)
+        bytes.append(inout out, bytes.slice(rest, end + 2, rest.len()))
+    }
+    out
+}
+
+/// The functions reachable from the roots, one shown name per line.
+pub fn list(p: ir.Ir) -> List[u8] {
+    let mut seen: List[bool] = List.new()
+    for f in p.fns { seen.push(false) }
+    let mut work: List[u32] = List.new()
+    for i in 0..p.fns.len() {
+        if !p.fns[i].is_test && bytes.eq(p.fns[i].name, sys.lit("main")) { mark(i as u32, inout seen, inout work) }
+    }
+    for e in p.exports { mark(e.f, inout seen, inout work) }
+    for f in p.impls.values() { mark(f, inout seen, inout work) }
+    while work.len() > 0 {
+        let f = match work.pop() {
+            Some(x) => x
+            None => { break }
+        }
+        let body = p.fns[f as usize].body
+        if body > 0 { walk(p, body - 1, inout seen, inout work) }
+    }
+    let mut out: List[u8] = List.new()
+    for i in 0..p.fns.len() {
+        if !seen[i] { continue }
+        bytes.append(inout out, shown(p.fns[i].name))
+        out.push(10)
+    }
+    out
+}
