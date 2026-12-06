@@ -1013,6 +1013,21 @@ printf 'test "fails" {\n    assert 1 == 2\n}\n' >$pk/tests/bad_test.ei
 [ $? = 2 ] || { echo "FAIL usage: test --jobs 0 is not a usage error"; uok=0; }
 (cd $pk && $newabs check --jobs 2 lib.ei) >/dev/null 2>&1
 [ $? = 2 ] || { echo "FAIL usage: check --jobs is not a usage error"; uok=0; }
+# `migrate` (#120): the rewrites that are safe to repeat, printed, checked and written
+mg=$tmp/mig
+mkdir -p $mg/sub
+printf 'import "std/bytes"\n\n@allow(unused_uses)\nfn main() uses io {\n    print(bytes.from_u64(3).len())\n}\n' >$mg/a.ei
+cp $mg/a.ei $mg/sub/b.ei
+printf 'fn main() uses io { print(1) }\n' >$mg/current.ei
+$newabs migrate $mg/a.ei >$tmp/mig_out 2>&1
+[ $? = 0 ] && grep -q '^import std.bytes$' $tmp/mig_out && grep -q '^@\[allow(unused_uses)\]$' $tmp/mig_out || { echo "FAIL usage: migrate <file> prints:"; head -8 $tmp/mig_out; uok=0; }
+$newabs migrate --check $mg >$tmp/mig_out 2>&1
+[ $? = 1 ] && [ "$(wc -l <$tmp/mig_out | tr -d ' ')" = 2 ] || { echo "FAIL usage: migrate --check lists:"; cat $tmp/mig_out; uok=0; }
+$newabs migrate --write $mg >$tmp/mig_out 2>&1
+[ $? = 0 ] && [ "$(grep -c '^migrated ' $tmp/mig_out)" = 2 ] && $newabs migrate --check $mg >/dev/null 2>&1 && $newabs run $mg/sub/b.ei >/dev/null 2>&1 || { echo "FAIL usage: migrate --write gives:"; cat $tmp/mig_out; uok=0; }
+$newabs migrate $mg >/dev/null 2>&1
+[ $? = 2 ] || { echo "FAIL usage: migrate <dir> without --write or --check is not a usage error"; uok=0; }
+rm -rf $mg
 rm -rf $pk
 # --sanitize and --race (#25): the program is built with the sanitizer (its runtime is in the
 # binary), a bad list or a command that can't take them is a usage error

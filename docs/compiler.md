@@ -5411,3 +5411,12 @@ method table and impls for the base do not apply (`register_impl` accepts a dist
 `unify_alias` matches it only against itself). `types.base_of` / `is_distinct` give the plain type. Tests:
 compiler/tests/run/distinct.ei, tests/checks/pass/pass_distinct.ei, tests/checks/fail/e0401_distinct_mix.ei,
 tests/checks/fail/e0111_distinct_base.ei.
+
+## C8.103: `eiderc migrate` (#120)
+
+main.ei `migrate_all`: for a file, or each `.ei` file under a directory (`fmtcmd.files_of`, the walk `fmt` uses),
+the text after `migrate.run_attrs` and then `resolve.migrate_imports`, the two rewrites that leave current code
+unchanged. Without a flag the result is printed (one file only); `--write` writes a file that changed and prints
+`migrated <path>`; `--check` prints the paths that would change and exits 1 if there are any. `migrate-strings` is
+not included: it rewrites every literal with braces, so a second run would escape interpolations. The policy the
+command serves is docs/site/tooling/compatibility.md. Test: the usage checks of scripts/test-compiler.sh.

@@ -68,6 +68,7 @@
 - [The documentation generator: eider-doc](tooling/eider-doc.md)
 - [The profiler: eider-profiler](tooling/profiler.md)
 - [Versions and releases](tooling/releases.md)
+- [Compatibility and migration](tooling/compatibility.md)
 - [The LLVM backend (experimental)](tooling/llvm.md)
 - [Cross-compiling: static executables](tooling/cross.md)
 

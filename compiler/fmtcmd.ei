@@ -25,7 +25,7 @@ fn skipped() -> List[List[u8]] {
 
 /// The `.ei` files under `root` (a file is itself), sorted; build output, VCS and vendored
 /// directories are skipped.
-fn files_of(root: List[u8]) -> Result[List[List[u8]], String] uses fs {
+pub fn files_of(root: List[u8]) -> Result[List[List[u8]], String] uses fs {
     if !fs.is_dir(root) {
         let mut one: List[List[u8]] = List.new()
         one.push(root)
