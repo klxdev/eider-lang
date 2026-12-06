@@ -1,0 +1,381 @@
+//! std/iter: lazy sequences. A `Seq` produces its items one at a time, and its adapters
+//! (`map`, `filter`, `take`, `skip`, `take_while`, `skip_while`, `enumerate`, `zip`, `chain`)
+//! wrap one sequence in another without running it: nothing is computed, and no List is
+//! built, until a consumer (`collect`, `fold`, `count`, `find`, `any`, `all`, `last`,
+//! `for_each`) or a `for` loop asks for items. An adapter is a small record holding its source
+//! and its closure; a chain of them is one value on the stack and allocates nothing
+//! (docs/decisions.md C932).
+//!
+//! ```eider
+//! import std.iter
+//!
+//! fn main() uses io {
+//!     let squares = iter.range(1, 1000000).filter(|n| n % 3 == 0).map(|n| n * n).take(3).collect()
+//!     print(squares)
+//! }
+//! ```
+//!
+//! ```output
+//! [9, 36, 81]
+//! ```
+//!
+//! Sources: `iter.range(lo, hi)`, `iter.list(xs)`, `iter.repeat(x)`, `iter.from_fn(f)`, or any
+//! type of your own with `impl iter.Seq for T`. A `for` loop takes a sequence through `each`:
+//! `for x in seq.each() { ... }`.
+
+/// A lazy sequence: `next` gives the following item, or None when there are no more (and
+/// keeps giving None afterwards). The other methods are built on it; an impl writes `next` and
+/// names `Item`.
+pub trait Seq {
+    type Item
+    fn next(inout self) -> Option[Self.Item]
+
+    /// Each item passed through `f`.
+    fn map[B](self, f: fn(Self.Item) -> B) -> Mapped[Self, fn(Self.Item) -> B] { Mapped(self, f) }
+    /// The items for which `keep` is true.
+    fn filter(self, keep: fn(Self.Item) -> bool) -> Filtered[Self, fn(Self.Item) -> bool] { Filtered(self, keep) }
+    /// At most the first `n` items; the source is not asked for more.
+    fn take(self, n: usize) -> Taken[Self] { Taken(self, n) }
+    /// Everything after the first `n` items.
+    fn skip(self, n: usize) -> Skipped[Self] { Skipped(self, n) }
+    /// The items up to the first one for which `keep` is false (that item is consumed).
+    fn take_while(self, keep: fn(Self.Item) -> bool) -> TakenWhile[Self, fn(Self.Item) -> bool] { TakenWhile(self, keep, false) }
+    /// The items from the first one for which `drop` is false.
+    fn skip_while(self, drop: fn(Self.Item) -> bool) -> SkippedWhile[Self, fn(Self.Item) -> bool] { SkippedWhile(self, drop, false) }
+    /// Each item with its position, from 0: `(index, item)`.
+    fn enumerate(self) -> Enumerated[Self] { Enumerated(self, 0) }
+    /// Pairs of this sequence's items and `other`'s, until either ends.
+    fn zip[O: Seq](self, other: O) -> Zipped[Self, O] { Zipped(self, other) }
+    /// This sequence, then `other` (of the same item type).
+    fn chain[O: Seq](self, other: O) -> Chained[Self, O] { Chained(self, other, false) }
+    /// The sequence as a value a `for` loop takes: `for x in seq.each() { ... }`.
+    fn each(self) -> Each[Self] { Each(self) }
+
+    /// All the items, in order.
+    fn collect(self) -> List[Self.Item] {
+        let mut s = self.copy()
+        let mut out: List[Self.Item] = List.new()
+        let mut more = true
+        while more {
+            match s.next() {
+                Some(x) => out.push(x)
+                None => { more = false }
+            }
+        }
+        out
+    }
+
+    /// `f(...f(f(init, a), b)..., z)` over the items a, b, ..., z.
+    fn fold[A](self, init: A, f: fn(A, Self.Item) -> A) -> A {
+        let mut s = self.copy()
+        let mut acc = init.copy()
+        let mut more = true
+        while more {
+            match s.next() {
+                Some(x) => { acc = f(acc, x) }
+                None => { more = false }
+            }
+        }
+        acc
+    }
+
+    /// How many items there are (runs the sequence to its end).
+    fn count(self) -> usize {
+        let mut s = self.copy()
+        let mut n: usize = 0
+        let mut more = true
+        while more {
+            match s.next() {
+                Some(_) => { n += 1 }
+                None => { more = false }
+            }
+        }
+        n
+    }
+
+    /// The first item for which `want` is true; later items are not asked for.
+    fn find(self, want: fn(Self.Item) -> bool) -> Option[Self.Item] {
+        let mut s = self.copy()
+        let mut out: Option[Self.Item] = None
+        let mut more = true
+        while more {
+            match s.next() {
+                Some(x) => {
+                    if want(x) {
+                        out = Some(x)
+                        more = false
+                    }
+                }
+                None => { more = false }
+            }
+        }
+        out
+    }
+
+    /// Whether `want` is true for some item (stops at the first).
+    fn any(self, want: fn(Self.Item) -> bool) -> bool {
+        let mut s = self.copy()
+        let mut more = true
+        while more {
+            match s.next() {
+                Some(x) => { if want(x) { return true } }
+                None => { more = false }
+            }
+        }
+        false
+    }
+
+    /// Whether `want` is true for every item (stops at the first for which it is not).
+    fn all(self, want: fn(Self.Item) -> bool) -> bool {
+        let mut s = self.copy()
+        let mut more = true
+        while more {
+            match s.next() {
+                Some(x) => { if !want(x) { return false } }
+                None => { more = false }
+            }
+        }
+        true
+    }
+
+    /// The last item, if there is one.
+    fn last(self) -> Option[Self.Item] {
+        let mut s = self.copy()
+        let mut out: Option[Self.Item] = None
+        let mut more = true
+        while more {
+            match s.next() {
+                Some(x) => { out = Some(x) }
+                None => { more = false }
+            }
+        }
+        out
+    }
+
+    /// Calls `f` with each item, in order.
+    fn for_each[uses E](self, f: fn(Self.Item) uses E) uses E {
+        let mut s = self.copy()
+        let mut more = true
+        while more {
+            match s.next() {
+                Some(x) => f(x)
+                None => { more = false }
+            }
+        }
+    }
+}
+
+// ---- sources
+
+/// The integers from `at` up to, not including, `end`.
+pub type Range = { at: i64, end: i64 }
+
+/// `lo, lo + 1, ..., hi - 1` (nothing when `hi <= lo`).
+pub fn range(lo: i64, hi: i64) -> Range { Range(lo, hi) }
+
+impl Seq for Range {
+    type Item = i64
+    fn next(inout self) -> Option[i64] {
+        if self.at >= self.end { return None }
+        self.at += 1
+        Some(self.at - 1)
+    }
+}
+
+/// The elements of a List, in order.
+pub type Items[T] = { xs: List[T], at: usize }
+
+/// The elements of `xs`, in order. The sequence shares the List's buffer until one of them changes.
+pub fn list[T](xs: List[T]) -> Items[T] { Items(xs, 0) }
+
+impl[T] Seq for Items[T] {
+    type Item = T
+    fn next(inout self) -> Option[T] {
+        if self.at >= self.xs.len() { return None }
+        self.at += 1
+        Some(self.xs[self.at - 1])
+    }
+}
+
+/// One value, again and again; bound it with `take`.
+pub type Repeated[T] = { x: T }
+
+pub fn repeat[T](x: T) -> Repeated[T] { Repeated(x) }
+
+impl[T] Seq for Repeated[T] {
+    type Item = T
+    fn next(inout self) -> Option[T] { Some(self.x) }
+}
+
+/// The items a function gives, until it gives None.
+pub type FromFn[F] = { f: F }
+
+/// A sequence that asks `f` for each item. A closure can't change what it captures, so `f` reads its state
+/// from a `Ref` or another shared cell.
+pub fn from_fn[T](f: fn() -> Option[T]) -> FromFn[fn() -> Option[T]] { FromFn(f) }
+
+impl[T] Seq for FromFn[fn() -> Option[T]] {
+    type Item = T
+    fn next(inout self) -> Option[T] { self.f() }
+}
+
+// ---- adapters
+
+pub type Mapped[S, F] = { src: S, f: F }
+
+impl[S: Seq, B] Seq for Mapped[S, fn(S.Item) -> B] {
+    type Item = B
+    fn next(inout self) -> Option[B] {
+        match self.src.next() {
+            Some(x) => Some(self.f(x))
+            None => None
+        }
+    }
+}
+
+pub type Filtered[S, F] = { src: S, keep: F }
+
+impl[S: Seq] Seq for Filtered[S, fn(S.Item) -> bool] {
+    type Item = S.Item
+    fn next(inout self) -> Option[S.Item] {
+        let mut out: Option[S.Item] = None
+        let mut more = true
+        while more {
+            match self.src.next() {
+                Some(x) => {
+                    if self.keep(x) {
+                        out = Some(x)
+                        more = false
+                    }
+                }
+                None => { more = false }
+            }
+        }
+        out
+    }
+}
+
+pub type Taken[S] = { src: S, left: usize }
+
+impl[S: Seq] Seq for Taken[S] {
+    type Item = S.Item
+    fn next(inout self) -> Option[S.Item] {
+        if self.left == 0 { return None }
+        self.left -= 1
+        self.src.next()
+    }
+}
+
+pub type Skipped[S] = { src: S, left: usize }
+
+impl[S: Seq] Seq for Skipped[S] {
+    type Item = S.Item
+    fn next(inout self) -> Option[S.Item] {
+        while self.left > 0 {
+            self.left -= 1
+            match self.src.next() {
+                Some(_) => {}
+                None => { self.left = 0 }
+            }
+        }
+        self.src.next()
+    }
+}
+
+pub type TakenWhile[S, F] = { src: S, keep: F, done: bool }
+
+impl[S: Seq] Seq for TakenWhile[S, fn(S.Item) -> bool] {
+    type Item = S.Item
+    fn next(inout self) -> Option[S.Item] {
+        if self.done { return None }
+        match self.src.next() {
+            Some(x) => {
+                if self.keep(x) { return Some(x) }
+                self.done = true
+                None
+            }
+            None => {
+                self.done = true
+                None
+            }
+        }
+    }
+}
+
+pub type SkippedWhile[S, F] = { src: S, drop: F, started: bool }
+
+impl[S: Seq] Seq for SkippedWhile[S, fn(S.Item) -> bool] {
+    type Item = S.Item
+    fn next(inout self) -> Option[S.Item] {
+        if self.started { return self.src.next() }
+        self.started = true
+        let mut out: Option[S.Item] = None
+        let mut more = true
+        while more {
+            match self.src.next() {
+                Some(x) => {
+                    if !self.drop(x) {
+                        out = Some(x)
+                        more = false
+                    }
+                }
+                None => { more = false }
+            }
+        }
+        out
+    }
+}
+
+pub type Enumerated[S] = { src: S, at: usize }
+
+impl[S: Seq] Seq for Enumerated[S] {
+    type Item = (usize, S.Item)
+    fn next(inout self) -> Option[(usize, S.Item)] {
+        match self.src.next() {
+            Some(x) => {
+                self.at += 1
+                Some((self.at - 1, x))
+            }
+            None => None
+        }
+    }
+}
+
+pub type Zipped[A, B] = { a: A, b: B }
+
+impl[A: Seq, B: Seq] Seq for Zipped[A, B] {
+    type Item = (A.Item, B.Item)
+    fn next(inout self) -> Option[(A.Item, B.Item)] {
+        match self.a.next() {
+            Some(x) => {
+                match self.b.next() {
+                    Some(y) => Some((x, y))
+                    None => None
+                }
+            }
+            None => None
+        }
+    }
+}
+
+pub type Chained[A, B] = { a: A, b: B, second: bool }
+
+impl[A: Seq, B: Seq] Seq for Chained[A, B] {
+    type Item = A.Item
+    fn next(inout self) -> Option[A.Item] {
+        if !self.second {
+            match self.a.next() {
+                Some(x) => { return Some(x) }
+                None => { self.second = true }
+            }
+        }
+        self.b.next()
+    }
+}
+
+/// A sequence as a value `for` takes (the language's `Iter`): `for x in seq.each() { ... }`.
+pub type Each[S] = { seq: S }
+
+impl[S: Seq] Iter for Each[S] {
+    fn next(inout self) -> Option[S.Item] { self.seq.next() }
+}

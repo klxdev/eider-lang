@@ -19,6 +19,7 @@ channels, tasks, the event loop) has its own page, docs/runtime.md.
 | **`fmt`** | integers in any radix with width, fill, alignment, sign, prefix and zero padding; padding text; a String `Builder` | none |
 | **`sort`** | stable merge sort, `sort_by`, `sort_by_key`, `sort_in_place` (heapsort, not stable), `reverse_in_place`, binary search, bounds, dedup, min/max | none |
 | **`deque`**, **`set`**, **`heap`** | `Deque[T]`; `Set[T: Hash + Eq]`; `Heap[T: Ord]` (min or max) and a stable priority `Queue[T]` | none |
+| **`iter`** | lazy sequences (#109): the `Seq` trait (`next` and an `Item` type) with the adapters `map`, `filter`, `take`, `skip`, `take_while`, `skip_while`, `enumerate`, `zip`, `chain` and the consumers `collect`, `fold`, `count`, `find`, `any`, `all`, `last`, `for_each`; sources `range`, `list`, `repeat`, `from_fn`; `each()` for a `for` loop | none |
 | **`encoding`** | hex, base64 (standard and URL-safe, padded or not, strict decoding), little/big-endian integers | none |
 | **`serialization`** | format-neutral serialization over a data model (bool, integers, floats, string, bytes, option, list, map, record, variant, time): the traits `Serialize`, `Deserialize` (for types) and `Serializer`, `Deserializer` (for formats), implementations for the built-in types (including `Option[T]` and `Box[T]`, which is written as its contents, so a recursive record derives), `Bytes`, and `Value`, the data model as a tree with `to_value` and `from_value`; errors name the path (`items[3].qty`) | none |
 | **`error`**, **`checked`**, **`math`**, **`embed`** | `Error`, `Failure` and `.context` ("Errors and std/error"); `checked_*` integer arithmetic returning `Option`; math functions; files packed into the program at compile time ("Embedded files") | none |
@@ -197,6 +198,19 @@ Methods on `f64` and `f32` over libm (core/libm.ei; no capability): `sqrt`, `cbr
 `to_bits`/`from_bits`, `total_cmp` (the IEEE total order; floats have no `Ord`), and `to_i32`...`to_usize`
 (`None` where `as` would trap); constants `math.PI`, `E`, `TAU`, `EPSILON`, `MAX`, ... and `nan()`,
 `infinity()`. See docs/site/guide/numbers.md.
+
+## Lazy sequences (`std/iter`)
+
+`iter.Seq` is a trait with an associated `Item` and one required method, `next`. Its other
+methods are defaults: each adapter returns a record that holds the source and, for `map` and
+the like, the closure (`Mapped[S, fn(S.Item) -> B]`), and implements `Seq` in turn. So
+`iter.range(0, n).filter(f).map(g).take(3)` is one value with no heap memory of its own, and
+`collect()` (or `fold`, `find`, ...) is the loop that pulls items through it; a source that
+never ends is fine as long as something bounds it. A `for` loop takes a sequence through
+`each()`, which wraps it in the language's `Iter`. The consumers work on a copy of the sequence,
+so a sequence value can be consumed again from the start. `chain` needs both sequences to have
+the same item type, which is checked where the chain is used. Generators (`yield`) are not part
+of this (decision C932).
 
 ## Collections (`std/sort`, `std/deque`, `std/set`, `std/heap`)
 

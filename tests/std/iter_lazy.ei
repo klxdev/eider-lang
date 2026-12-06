@@ -1,0 +1,63 @@
+// std/iter (#109): lazy sequences. Adapters wrap a sequence without running it; a consumer or a `for` loop
+// pulls the items through. `seen` counts how many items the source was asked for, to show the laziness.
+import std.iter
+
+type Countdown = { n: i32 }
+
+impl iter.Seq for Countdown {
+    type Item = i32
+    fn next(inout self) -> Option[i32] {
+        if self.n == 0 { return None }
+        self.n -= 1
+        Some(self.n + 1)
+    }
+}
+
+fn main() uses io {
+    // map, filter, take over an unbounded source: only what `take` needs is computed
+    let seen: Ref[i64] = Ref.new(0)
+    let squares = iter.range(1, 1000000000).map(|n| -> i64 {
+        seen.update(|inout v| { v += 1 })
+        n * n
+    }).filter(|n| n % 2 == 1).take(4).collect()
+    print("{squares} after {seen.get()} items")
+
+    // a List as a source, enumerate, zip, chain
+    let names = List["ann", "bob", "cy"]
+    for p in iter.list(names).enumerate().each() { print("{p.0}: {p.1}") }
+    let pairs = iter.list(names).zip(iter.range(10, 99)).collect()
+    print(pairs.len())
+    print(iter.range(0, 2).chain(iter.range(7, 9)).collect())
+
+    // skip, take_while, skip_while
+    print(iter.range(0, 10).skip(7).collect())
+    print(iter.range(0, 10).take_while(|n| n < 3).collect())
+    print(iter.range(0, 6).skip_while(|n| n < 4).collect())
+
+    // consumers
+    print(iter.range(1, 5).fold(0 as i64, |a, n| a + n))
+    print(iter.range(0, 100).filter(|n| n % 7 == 0).count())
+    match iter.range(1, 100).find(|n| n * n > 50) {
+        Some(n) => print(n)
+        None => print("none")
+    }
+    print("{iter.range(0, 5).any(|n| n == 3)} {iter.range(0, 5).all(|n| n < 3)}")
+    match iter.range(0, 5).last() {
+        Some(n) => print(n)
+        None => print("none")
+    }
+    iter.repeat("hi").take(2).for_each(|s| print(s))
+
+    // a type of one's own, and a function as a source
+    print(Countdown(3).map(|n| n * 10).collect())
+    let left: Ref[i32] = Ref.new(2)
+    let from = iter.from_fn(|| -> Option[i32] {
+        if left.get() == 0 { return None }
+        left.update(|inout v| { v -= 1 })
+        Some(left.get())
+    })
+    print(from.collect())
+
+    // an empty sequence
+    print(iter.range(5, 5).map(|n| n + 1).collect().len())
+}

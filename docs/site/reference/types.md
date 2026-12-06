@@ -507,7 +507,8 @@ a buffer of its own first, and the other keeps its elements. `slice` copies the 
 not a view that shares the buffer (docs/decisions.md C800). Two Lists are equal when they have equal
 elements in the same order; Lists compare lexicographically, then by length; they print as
 `[1, 2]`. Sorting is in std ([sort](api:std/sort)), as are other
-collections ([deque](api:std/deque), [set](api:std/set), [heap](api:std/heap)).
+collections ([deque](api:std/deque), [set](api:std/set), [heap](api:std/heap)). To filter and
+transform without building a List at each step, see lazy sequences ([iter](api:std/iter)).
 
 ```eider
 fn main() uses io {
