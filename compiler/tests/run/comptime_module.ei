@@ -39,9 +39,13 @@ fn gen(text: str) -> String {
 
 fn total(r: users.Row_get_user) -> i64 { r.id + r.name }
 
+// named like a parameter of strings.split, which the generator calls: leaving this function out of the generator's
+// evaluation (it names the module being generated) must not leave `split` out with it
+fn sep(r: users.Row_get_user) -> i64 { r.id }
+
 fn main() uses io {
     let u = users.get_user()
-    print(total(u))
+    print(total(u) + sep(u) - 1)
     print(users.count_users().n)
 }
 

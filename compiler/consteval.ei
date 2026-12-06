@@ -735,6 +735,7 @@ fn mentions(p: resolve.Program) -> Ment {
 /// name what they define, and so on.
 fn gone(p: resolve.Program, ment: Ment, drop: Map[u64, bool]) -> List[List[bool]] {
     let mut ks = drop.copy()
+    let mut own: Map[u64, u32] = Map.new()
     let mut out: List[List[bool]] = List.new()
     for m in 0..p.mods.len() {
         let mut g: List[bool] = List.new()
@@ -751,11 +752,19 @@ fn gone(p: resolve.Program, ment: Ment, drop: Map[u64, bool]) -> List[List[bool]
                 let mut hit = false
                 for u in ment.used[m][k] {
                     if ks.contains(u) { hit = true }
+                    match own.get(u) {
+                        Some(dm) => { if dm == m as u32 { hit = true } }
+                        None => {}
+                    }
                 }
                 if hit {
                     out[m][k] = true
                     changed = true
-                    for d in ment.defs[m][k] { ks.insert(d, true) }
+                    for d in ment.defs[m][k] {
+                        // an unprefixed name (an item of the entry file) is that item only in its own module:
+                        // elsewhere the same key is a local or a prelude name, and nothing to leave out
+                        if d < M_TAG && ((d % T_TAG) / 4294967296) == 0 { own.insert(d, m as u32) } else { ks.insert(d, true) }
+                    }
                 }
             }
         }
