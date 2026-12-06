@@ -1990,6 +1990,42 @@ program doesn't, `uses ffi` without unmanaged code and core need no grant, the g
 packages run without `uses ffi`, and a grant removed from eider.toml after the fetch is E0204
 when building).
 
+## Reachable functions: `eiderc reach`
+
+`eiderc reach <file.ei>` prints every function the program can reach from `main`, one name
+per line (#119; decision C934). `eider-pkg audit` uses it to tell whether a function an
+advisory names is in the built program. Code: compiler/reach.ei, and two lines of main.ei.
+
+The typed IR holds every function of every loaded module, called or not, so the dump of
+`eiderc ir` cannot answer this. `reach.list` walks the IR from the roots: `main`, each
+`export fn`, and each function that implements an operation trait for a type (`Ir.impls`:
+the glue for `==`, ordering, hashing, `Show`, `copy`, iteration and drop calls these
+without an S_CALL). The edges are S_CALL, S_CLOSURE and S_FNREF (the function in `a`) and
+S_DYN (the function in `a`, and one per method of the trait, as integer operands). The
+result is an over-approximation: a function that is not printed is not called by the
+program, and one that is printed may still never run. Tests are not roots.
+
+Names are printed as programs write them, not as the IR mangles them (`reach.shown`):
+`server__0http__listen` is `http.server.listen`, `deep__0lib_ssub_sdeep__inner` is
+`lib.sub.deep.inner`, and the module of a package's own `<package>.ei` is the package name
+alone (`lib.used`). An instance of a generic function keeps its type arguments
+(`lib.first[i32]`), a method is `lib.Point.get`, a closure `<function>.closure<n>`.
+Functions outside packages keep their IR names.
+
+Like `ir`, the command checks the program first and prints nothing but the errors when it
+does not compile. Tests: tests/pkg/audit.sh ("eiderc reach lists the reached functions",
+and the audit steps, which depend on it).
+
+**eider-pkg** (`packages/pkg/audit.ei`, `osv.ei`, `vet.ei`). `audit` loads `eider.lock`
+and every `.json` under the advisory directory (osv.ei: a small JSON reader, since
+eider-pkg depends on eider-toml only, and the OSV fields it needs), matches name and
+version (`osv.affects`: the `versions` list, or the events of a SEMVER range in version
+order), and runs `eiderc reach` once, only when a match names functions. `vet` reads
+`supply-chain/audits.toml` with eider-toml's flat reader (`audits.<package>.<n>.<key>`,
+`imports.<name>.path`), and `vet.check` gives the verdict for one package from its
+version, hash and grant. Both commands return their exit code (`main.finish`: 0, 1, or 2
+for an Err), unlike the other commands, which exit 1 on any error.
+
 ## C8.6: references by default
 
 Wave 3, item 8.6 (docs/design/memory-model.md, "Bindings", "The protection rule", "Build
