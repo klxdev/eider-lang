@@ -1,0 +1,75 @@
+// A module whose source is computed at compile time (#227, "C8.106"): `import name = comptime expr`. The generator
+// reads an embedded file and writes one record and one function per line; the module sees this file's imports,
+// its types serve in signatures here, and a comptime constant reads it.
+import std.strings
+import users = comptime gen(embed("comptime_module.txt"))
+
+/// One record and one function per line `name: field field ...` of the file.
+fn gen(text: str) -> String {
+    let mut out = String.from("")
+    for line in strings.split(String.from(text), "\n") {
+        if line.len() == 0 { continue }
+        let parts = strings.split(line, ":")
+        let name = strings.trim(parts[0])
+        let fields = strings.split(strings.trim(parts[1]), " ")
+        out.push_str("pub type Row_")
+        out.append(name)
+        out.push_str(" = {{ ")
+        for f in fields {
+            out.append(f)
+            out.push_str(": i64, ")
+        }
+        out.push_str("}}\npub fn ")
+        out.append(name)
+        out.push_str("() -> Row_")
+        out.append(name)
+        out.push_str(" {{ Row_")
+        out.append(name)
+        out.push_str("(")
+        let mut k = 0
+        for f in fields {
+            if k > 0 { out.push_str(", ") }
+            k += 1
+            out.append(String.from_int(k as i64))
+        }
+        out.push_str(") }}\n")
+    }
+    out
+}
+
+fn total(r: users.Row_get_user) -> i64 { r.id + r.name }
+
+fn main() uses io {
+    let u = users.get_user()
+    print(total(u))
+    print(users.count_users().n)
+}
+
+import shapes = comptime shape_src()
+
+type Pair = { a: shapes.Point, n: i64 }
+const K: i64 = comptime shapes.origin().x + 5
+
+fn shape_src() -> String {
+    let mut s = String.from("pub type Point = {{ x: i64, y: i64 }}\n")
+    s.push_str("pub type Shape = | Dot | Line(len: i64)\n")
+    s.push_str("pub fn origin() -> Point {{ Point(0, 0) }}\n")
+    s.push_str("pub fn words(t: String) -> usize {{ strings.split(t, \" \").len() }}\n")
+    s.push_str("pub const SIZE: i64 = comptime origin().x + 2\n")
+    s
+}
+
+fn area(s: shapes.Shape) -> i64 {
+    match s {
+        shapes.Dot => 0
+        shapes.Line(l) => l
+    }
+}
+
+test "a generated module's types, functions and constants" {
+    let p = Pair(shapes.origin(), 3)
+    assert p.a.x + p.n + K + shapes.SIZE == 10
+    assert shapes.words(String.from("a b c")) == 3
+    assert area(shapes.Line(7)) == 7
+    assert users.count_users().n == 1
+}

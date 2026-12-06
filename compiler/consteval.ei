@@ -86,7 +86,20 @@ pub fn eval_all(p: resolve.Program) -> Evaluated uses fs {
             }
         }
     }
-    let ment = mentions(p)
+    // `import name = comptime expr` ("C8.106") is a comptime constant of type String without a written type: give it one
+    let s_str = sym(inout prog, "String")
+    for x in pend {
+        let n = prog.mods[x.m as usize].ast.nodes[x.id as usize].copy()
+        if n.f != 1 { continue }
+        let mut md = prog.mods[x.m as usize].copy()
+        let mut tn = ast.node(ast.TName, n.line, n.col)
+        tn.a = s_str
+        let mut cn = n.copy()
+        cn.c = ast.add(inout md.ast, tn)
+        md.ast.nodes[x.id as usize] = cn
+        prog.mods[x.m as usize] = md
+    }
+    let mut ment = mentions(prog)
     let mut fails: List[Pend] = List.new()
     let mut fdiags: List[diag.Diag] = List.new()
     while pend.len() > 0 {
@@ -101,7 +114,19 @@ pub fn eval_all(p: resolve.Program) -> Evaluated uses fs {
             for j in (i + 1)..pend.len() { drop.insert(pend[j].key, true) }
             let others = drop.len() > 0
             drop.insert(x.key, true)
+            let had = prog.mods.len()
             let t = eval_one(inout prog, ment, x.m, x.id, drop, others)
+            if prog.mods.len() > had {
+                // a module was generated: what names what is counted again, and its own comptime constants wait
+                ment = mentions(prog)
+                let g = (prog.mods.len() - 1) as u32
+                let ga = prog.mods[g as usize].ast
+                for k in 0..ga.items_len {
+                    let gid = ast.at(ga, ga.items_start, k)
+                    let gn = ga.nodes[gid as usize]
+                    if gn.kind == ast.IConst && gn.e == 1 { rest.push(Pend(g, gid, 1000000 + rest.len() as u32, resolve.item_key(prog, g, gn.a))) }
+                }
+            }
             if t.ok {
                 progress = true
             } else if t.later {
@@ -112,6 +137,7 @@ pub fn eval_all(p: resolve.Program) -> Evaluated uses fs {
                 if !others {
                     let none: Map[u64, bool] = Map.new()
                     let t2 = eval_one(inout prog, ment, x.m, x.id, none, false)
+                    if prog.mods.len() > had { ment = mentions(prog) }
                     if t2.ok {
                         progress = true
                         continue
@@ -128,7 +154,9 @@ pub fn eval_all(p: resolve.Program) -> Evaluated uses fs {
             // the recorded behaviour (C7): in item order, with only the pending constants left out
             for x in rest {
                 let none: Map[u64, bool] = Map.new()
+                let had = prog.mods.len()
                 let t = eval_one(inout prog, ment, x.m, x.id, none, false)
+                if prog.mods.len() > had { ment = mentions(prog) }
                 if !t.ok {
                     failed(inout prog, x)
                     fails.push(x)
@@ -175,9 +203,36 @@ fn cycle_help(p: resolve.Program, rest: List[Pend], d: diag.Diag) -> diag.Diag {
 fn failed(inout prog: resolve.Program, x: Pend) {
     let mut md = prog.mods[x.m as usize].copy()
     let mut cn = md.ast.nodes[x.id as usize].copy()
+    if cn.f == 1 {
+        // no module: names qualified by the alias are not reported as unknown, and the item is gone
+        prog.mods[x.m as usize] = md
+        unlist(inout prog, x.m, x.id)
+        // (a prefix no module has: `broken` holds prefixes)
+        let mut bn = intern.name(prog.names, cn.a)
+        bytes.append(inout bn, s("__0gfailed"))
+        let bs = intern.intern(inout prog.names, bn, 0, bn.len())
+        let mut md2 = prog.mods[x.m as usize].copy()
+        md2.aliases.push(resolve.Alias(cn.a, bs + 1, cn.line, cn.col))
+        prog.mods[x.m as usize] = md2
+        prog.broken.push(bs + 1)
+        return
+    }
     cn.e = 2
     md.ast.nodes[x.id as usize] = cn
     prog.mods[x.m as usize] = md
+}
+
+/// Take item `id` out of module m's item list.
+fn unlist(inout p: resolve.Program, m: u32, id: u32) {
+    let mut md = p.mods[m as usize].copy()
+    let mut keep: List[u32] = List.new()
+    for k in 0..md.ast.items_len {
+        let it = ast.at(md.ast, md.ast.items_start, k)
+        if it != id { keep.push(it) }
+    }
+    md.ast.items_start = ast.list(inout md.ast, keep)
+    md.ast.items_len = keep.len() as u32
+    p.mods[m as usize] = md
 }
 
 fn e0807(p: resolve.Program, m: u32, n: ast.Node, msg: List[u8]) -> diag.Diag {
@@ -434,6 +489,30 @@ fn embed_read(p: resolve.Program, m: u32, rel: List[u8], binary: bool) -> Result
     Ok(text)
 }
 
+/// The bytes of a String value (a record around its bytes), or of a str.
+fn text_of(v: interp.Val, inout out: List[u8]) -> bool {
+    if v.k == interp.K_STR {
+        bytes.append(inout out, v.b)
+        return true
+    }
+    if v.k == interp.K_AGG && v.xs.len() == 1 { return text_of(v.xs[0], inout out) }
+    if v.k == interp.K_LIST {
+        for x in v.xs {
+            if x.k != interp.K_INT { return false }
+            out.push(x.n as u8)
+        }
+        return true
+    }
+    false
+}
+
+/// `d` naming module m's file when that is not the entry file.
+fn in_mod(p: resolve.Program, m: u32, d: diag.Diag) -> diag.Diag {
+    let mut d2 = d.copy()
+    d2.file = p.mods[m as usize].path
+    d2
+}
+
 fn done() -> Try { Try(true, false, diag.new("E0807", 0, 0, List.new())) }
 fn fail(d: diag.Diag) -> Try { Try(false, false, d) }
 
@@ -442,7 +521,7 @@ fn fail(d: diag.Diag) -> Try { Try(false, false, d) }
 /// besides this one are pending, so a check error may be theirs).
 fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64, bool], others: bool) -> Try uses fs {
     let n = p.mods[m as usize].ast.nodes[id as usize].copy()
-    let mut kind = const_kind(inout p, m, n.c)
+    let mut kind = if n.f == 1 { T_STRUCT } else { const_kind(inout p, m, n.c) }
     if kind == T_NONE { return fail(e0807(p, m, n, s("`comptime` constants can't be floats: comptime evaluates integers, bool and text, and values made of them"))) }
     // a List[u8] that is not exactly `embed("path")` is computed like any other value
     if kind == T_BYTES && !embeds(inout p, m, n.d) { kind = T_STRUCT }
@@ -482,6 +561,17 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
             bytes.append(inout msg, why)
             return Try(false, held && others, e0807(p, m, n, msg))
         }
+    }
+    if n.f == 1 {
+        // the text is a module: `name.x` in m is its item x from here on
+        let mut text: List[u8] = List.new()
+        if !text_of(v, inout text) { return fail(e0807(p, m, n, s("an `import name = comptime ...` takes a String: the source text of the module"))) }
+        match resolve.add_generated(inout p, m, id, text) {
+            Ok(_) => {}
+            Err(d) => { return fail(in_mod(p, m, d)) }
+        }
+        unlist(inout p, m, id)
+        return done()
     }
     let vn = p.mods[m as usize].ast.nodes[n.d as usize]
     let mut md = p.mods[m as usize].copy()
@@ -546,8 +636,20 @@ fn push_new(inout ks: List[u64], k: u64) {
     if !ks.contains(k) { ks.push(k) }
 }
 
+/// A type's key as a use or a definition of the type (apart from a function or constant of the same key).
+const T_TAG: u64 = 4611686018427387904
+
 fn mentions(p: resolve.Program) -> Ment {
     let none: Map[u32, bool] = Map.new()
+    // the imports still to be generated, by their key
+    let mut gens: Map[u64, bool] = Map.new()
+    for m in 0..p.mods.len() {
+        let a = p.mods[m].ast
+        for k in 0..a.items_len {
+            let n = a.nodes[ast.at(a, a.items_start, k) as usize]
+            if n.kind == ast.IConst && n.e == 1 && n.f == 1 { gens.insert(resolve.item_key(p, m as u32, n.a), true) }
+        }
+    }
     let mut used: List[List[List[u64]]] = List.new()
     let mut defs: List[List[List[u64]]] = List.new()
     for m in 0..p.mods.len() {
@@ -565,7 +667,43 @@ fn mentions(p: resolve.Program) -> Ment {
             let mut us: List[u64] = List.new()
             let mut ds: List[u64] = List.new()
             let n = a.nodes[it as usize]
+            if n.kind == ast.IType || n.kind == ast.ITrait {
+                // a type or a trait is left out only for naming a module still to be generated ("C8.106"), or a type
+                // that is: its own key (and its variants') is what the items that use it name
+                ds.push(resolve.item_key(p, m as u32, n.a))
+                if n.kind == ast.IType {
+                    for v in 0..n.f {
+                        let vn = a.nodes[ast.at(a, n.e, v) as usize]
+                        if vn.kind == ast.Variant { ds.push(resolve.item_key(p, m as u32, vn.a)) }
+                    }
+                }
+                let mut i = lo
+                while i < it {
+                    let x = a.nodes[i as usize]
+                    if x.kind == ast.TName || x.kind == ast.TGeneric {
+                        if x.b > 0 && gens.contains(resolve.item_key(p, m as u32, x.b - 1)) {
+                            push_new(inout us, resolve.item_key(p, m as u32, x.b - 1))
+                        } else {
+                            push_new(inout us, T_TAG + resolve.name_key(p, m as u32, x.a, x.b, x.line, x.col))
+                        }
+                    }
+                    i += 1
+                }
+                for d in ds.copy() { ds.push(T_TAG + d) }
+            }
             if n.kind == ast.IFn || n.kind == ast.IConst || n.kind == ast.IImpl {
+                let mut i0 = lo
+                while i0 < it {
+                    let x = a.nodes[i0 as usize]
+                    let named = x.kind == ast.EIdent || x.kind == ast.ECall || x.kind == ast.TName || x.kind == ast.TGeneric || x.kind == ast.PName || x.kind == ast.PVariant
+                    if named && x.b > 0 && gens.contains(resolve.item_key(p, m as u32, x.b - 1)) {
+                        // `name.x` where `name` is a module still to be generated: it names that import
+                        push_new(inout us, resolve.item_key(p, m as u32, x.b - 1))
+                    } else if x.kind == ast.TName || x.kind == ast.TGeneric {
+                        push_new(inout us, T_TAG + resolve.name_key(p, m as u32, x.a, x.b, x.line, x.col))
+                    }
+                    i0 += 1
+                }
                 if n.kind == ast.IFn && ast.has(n.b, ast.FN_EXTERN) {
                     ds.push(resolve.key(0, n.a))
                 } else if n.kind != ast.IImpl {

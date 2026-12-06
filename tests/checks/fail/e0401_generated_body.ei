@@ -1,0 +1,5 @@
+// expect: E0401 2:21
+// An error inside a generated module is reported in it (`file#name`), with the line quoted in the help.
+import m = comptime String.from("pub fn f() -> i64 {{ 1 }}\npub fn g() -> i64 {{ \"x\" }}\n")
+
+fn main() uses io { print(m.f() + m.g()) }

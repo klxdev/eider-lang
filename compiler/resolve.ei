@@ -355,6 +355,102 @@ fn parse_file(inout p: Program, path: List[u8], src: List[u8]) -> Result[parse.P
     }
 }
 
+/// The module that `import name = comptime expr` (item `id` of module m) stands for, given the text the expression
+/// came to ("C8.106"): parsed as a module of m's package, added to the program before m in the order, and bound to
+/// `name` in m from the import on. It has no imports of its own: it sees m's (every alias m has, from its first
+/// line), which is what lets a generator write `postgres.Conn` for a module that imports postgres. Err: the text
+/// doesn't lex or parse, or holds an import; the diagnostic is at the import and quotes the line.
+pub fn add_generated(inout p: Program, m: u32, id: u32, text: List[u8]) -> Result[u32, diag.Diag] {
+    let n = p.mods[m as usize].ast.nodes[id as usize].copy()
+    let name = intern.name(p.names, n.a).copy()
+    let mut path = p.mods[m as usize].path.copy()
+    path.push(35)
+    bytes.append(inout path, name)
+    let r = lex.lex(text, inout p.names)
+    match lex_diag(r) {
+        Some(d) => { return Err(generated_diag(n, name, text, d.line, d.msg)) }
+        None => {}
+    }
+    let lx = match r {
+        lex.Done(l) => l
+        _ => { return Err(generated_diag(n, name, text, 1, sys.lit("internal: lexer state"))) }
+    }
+    let mut known: List[u32] = List.new()
+    for a in p.mods[m as usize].aliases { known.push(a.sym) }
+    let q = match parse.parse_seeded(lx, p.names, known) {
+        Ok(x) => x
+        Err(d) => { return Err(generated_diag(n, name, text, d.line, d.msg)) }
+    }
+    p.names = q.names
+    for k in 0..q.ast.items_len {
+        let it = q.ast.nodes[ast.at(q.ast, q.ast.items_start, k) as usize]
+        if it.kind == ast.IImport || (it.kind == ast.IConst && it.f == 1) {
+            return Err(generated_diag(n, name, text, it.line, sys.lit("a generated module can't import: it sees the imports of the module that declares it")))
+        }
+    }
+    // its prefix: the name, then (hidden in messages like a package's part) the declaring module's
+    let mut mname = name.copy()
+    bytes.append(inout mname, sys.lit("__0g"))
+    let dpre = p.mods[m as usize].pre
+    if dpre > 0 { escape(inout mname, intern.name(p.names, dpre - 1)) }
+    let pre_sym = intern.intern(inout p.names, mname, 0, mname.len())
+    let pkg = p.mods[m as usize].pkg
+    let g = add_module(inout p, path, pre_sym + 1, pkg, text, q)
+    let mut seen: List[Alias] = List.new()
+    for a in p.mods[m as usize].aliases { seen.push(Alias(a.sym, a.pre, 0, 0)) }
+    p.mods[g as usize].aliases = seen
+    compute_own(inout p, g)
+    p.mods[m as usize].aliases.push(Alias(n.a, pre_sym + 1, n.line, n.col))
+    let mut order: List[u32] = List.new()
+    for x in p.order {
+        if x == m { order.push(g) }
+        order.push(x)
+    }
+    p.order = order
+    let mut sh = if (m as usize) < p.shown.len() { p.shown[m as usize].copy() } else { p.mods[m as usize].path.copy() }
+    sh.push(35)
+    bytes.append(inout sh, name)
+    p.shown.push(sh)
+    Ok(g)
+}
+
+/// Whether module m was generated (`add_generated`): its path is its declaring module's, `#`, its name.
+pub fn is_generated(p: Program, m: u32) -> bool {
+    let pre = p.mods[m as usize].pre
+    if pre == 0 { return false }
+    match bytes.find(intern.name(p.names, pre - 1), sys.lit("__0g"), 0) {
+        Some(_) => true
+        None => false
+    }
+}
+
+/// Line `line` (1-based) of `text`, without its newline ("" past the end).
+pub fn line_of(text: List[u8], line: u32) -> List[u8] {
+    let mut at: usize = 0
+    let mut ln: u32 = 1
+    while ln < line && at < text.len() {
+        if text[at] == 10 { ln += 1 }
+        at += 1
+    }
+    let mut e = at.copy()
+    while e < text.len() && text[e] != 10 { e += 1 }
+    bytes.slice(text, at, e)
+}
+
+fn generated_diag(n: ast.Node, name: List[u8], text: List[u8], line: u32, why: List[u8]) -> diag.Diag {
+    let mut msg = sys.lit("the module generated for `")
+    bytes.append(inout msg, name)
+    bytes.append(inout msg, sys.lit("` is not valid Eider: "))
+    bytes.append(inout msg, why)
+    let mut d = diag.new("E0807", n.line, n.col, msg)
+    d.help = sys.lit("line ")
+    bytes.append(inout d.help, bytes.from_u64(line as u64))
+    bytes.append(inout d.help, sys.lit(" of the generated text is `"))
+    bytes.append(inout d.help, bytes.trim(line_of(text, line)))
+    bytes.append(inout d.help, sys.lit("`; `eiderc expand --generated` prints all of it"))
+    d
+}
+
 /// Lex and parse `src` as module `path` recovering from errors (front.ei): the tree, with
 /// error nodes where parts failed; every lex and parse error goes into `diags`, naming the
 /// file.

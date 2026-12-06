@@ -92,6 +92,8 @@ type Args = {
     test_jobs: u64,
     /// `lint --deps`: the findings in the package's dependencies too
     lint_deps: bool,
+    /// `expand --generated`: the text of the modules `import name = comptime ...` made
+    generated: bool,
 }
 
 /// Comparisons go through a function so no owned temporary sits in an `else if` condition
@@ -145,6 +147,7 @@ fn usage_text() -> List[u8] {
         "  eiderc lint [<file.ei>] [--json] [--deps] [--deny|--warn|--allow <lint|group|all>]...  the lints (lint.ei) of a package's",
         "                                             modules; no file: the package here; `--list` lists them; levels also come from",
         "                                             [lints] in eider.toml; exit 1 if a denied lint is hit",
+        "  eiderc expand <file.ei> --generated        the text of each module made by `import name = comptime ...`",
         "  eiderc expand <file.ei> [<name>] [--ir]    the specialized bodies that use comptime reflection (for example `@[derive]`d",
         "                                             methods) as Eider source, with the call that asked for each (--ir: as typed IR);",
         "                                             <name>: every function whose name contains it",
@@ -335,6 +338,7 @@ fn parse_args() -> Args uses io, fs {
     let mut write = false
     let mut check = false
     let mut ir_text = false
+    let mut generated = false
     let mut coverage = false
     let mut watch = false
     let mut no_opt = false
@@ -436,6 +440,8 @@ fn parse_args() -> Args uses io, fs {
             check = true
         } else if is(a, "--ir") {
             ir_text = true
+        } else if is(a, "--generated") {
+            generated = true
         } else if is(a, "--watch") {
             watch = true
         } else if is(a, "--no-opt") {
@@ -537,6 +543,7 @@ fn parse_args() -> Args uses io, fs {
     if (lints.len() > 0 || list || lint_deps) && !is(cmd, "lint") { usage_error(sys.lit("`--deny`, `--warn`, `--allow`, `--deps` and `--list` go with `lint`")) }
     if (write || check) && !(is(cmd, "fmt") || is(cmd, "migrate")) { usage_error(sys.lit("`--write` and `--check` go with `fmt` and `migrate`")) }
     if ir_text && !is(cmd, "expand") { usage_error(sys.lit("`--ir` goes with `expand`")) }
+    if generated && !is(cmd, "expand") { usage_error(sys.lit("`--generated` goes with `expand`")) }
     if watch && !(is(cmd, "run") || is(cmd, "test")) { usage_error(sys.lit("`--watch` goes with `run` and `test`")) }
     if watch && (compile_fail || lib || wasm || wasm_core) { usage_error(sys.lit("`--watch` runs programs and tests: not with --compile-fail, --lib or --wasm")) }
     if target.len() > 0 && !(is(cmd, "build") || is(cmd, "emit-llvm")) { usage_error(sys.lit("`--target` goes with `build` or `emit-llvm`: a cross-built program runs on another machine")) }
@@ -545,7 +552,7 @@ fn parse_args() -> Args uses io, fs {
     if coverage && !is(cmd, "test") { usage_error(sys.lit("`--coverage`, `--lcov` and `--coverage-data` go with `test`")) }
     if coverage && compile_fail { usage_error(sys.lit("`--coverage` measures `test` blocks, not a compile-fail suite")) }
     if coverage && (profile > 0) { usage_error(sys.lit("`--coverage` and `--profile` don't go together")) }
-    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, watch, no_opt, target, test_jobs, lint_deps)
+    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, watch, no_opt, target, test_jobs, lint_deps, generated)
 }
 
 /// Print `d` as tests/oracle records: JSON on stdout, or the rendered form (against the source of
@@ -1000,6 +1007,21 @@ fn main() uses io, fs, net, clock {
     if diags.len() > 0 { fail(diags, a, src) }
     if is(a.cmd, "lint") {
         run_lint(k.c, a)
+        return
+    }
+    if is(a.cmd, "expand") && a.generated {
+        // each generated module ("C8.106"): `// <file>#<name>`, then its text
+        let mut any = false
+        for i in 0..k.c.p.mods.len() {
+            if !resolve.is_generated(k.c.p, i as u32) { continue }
+            if any { io.outln(sys.lit("")) }
+            any = true
+            io.outln(bytes.concat(sys.lit("// "), k.c.p.mods[i].path))
+            io.out(k.c.p.mods[i].src)
+            let t = k.c.p.mods[i].src
+            if t.len() > 0 && t[t.len() - 1] != 10 { io.outln(sys.lit("")) }
+        }
+        if !any { io.errln(sys.lit("eiderc: no module of this program is generated (`import name = comptime ...`)")) }
         return
     }
     if is(a.cmd, "expand") {

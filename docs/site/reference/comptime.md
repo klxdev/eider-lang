@@ -178,6 +178,77 @@ fn page(path: List[u8]) -> Option[List[u8]] {
 - `embed.get(archive, path)` is the file's bytes or `None`; `embed.paths` and `embed.assets`
   list them. Reading takes no capability and no file system.
 
+## Generated modules
+
+`import name = comptime expr` imports a module whose source text is computed while the program
+is compiled. The expression is a `String`; it is evaluated like a comptime constant, the text
+is parsed as a module, and `name.item` then names its `pub` items like those of any import.
+This is how a library turns a file into typed code: a record per query of a `.sql` file, a
+function per route of a schema.
+
+```text
+gen_import = "import" name "=" "comptime" expr
+```
+
+```eider
+import std.strings
+import cfg = comptime settings("port retries")
+
+/// A record with one field per word, and a function that makes one.
+fn settings(names: str) -> String {
+    let mut fields = String.from("")
+    let mut zeros = String.from("")
+    for n in strings.split(String.from(names), " ") {
+        if fields.len() > 0 {
+            fields.push_str(", ")
+            zeros.push_str(", ")
+        }
+        fields.append(n)
+        fields.push_str(": i64")
+        zeros.push_str("0")
+    }
+    let mut out = String.from("pub type Settings = {{ ")
+    out.append(fields)
+    out.push_str(" }}\npub fn empty() -> Settings {{ Settings(")
+    out.append(zeros)
+    out.push_str(") }}\n")
+    out
+}
+
+fn main() uses io {
+    let mut s: cfg.Settings = cfg.empty()
+    s.port = 8080
+    print(s.port + s.retries)
+}
+```
+
+```output
+8080
+```
+
+The rules:
+
+- **The generator is ordinary code** with the limits of every comptime expression: no
+  capabilities, so it reads files only through [`embed`](#embedding-a-file).
+- **The module sees the imports of the file that declares it**, and has none of its own (an
+  `import` in the text is E0807). A generator that writes `postgres.Conn` works in a file that
+  imports `postgres`. It does not see the declaring file's own items.
+- **Only the declaring file names it**, from the import on. Its items are private to the pair
+  unless marked `pub`; to pass a generated type on, name it in a `pub` item of your own.
+- **It is a module like any other afterwards**: its types appear in signatures, its functions
+  are checked and compiled once, and its own `comptime` constants are evaluated. Other
+  comptime constants may call into it.
+- **Errors point into the text.** Text that does not parse is E0807 at the import, with the
+  line quoted. An error inside a module that parses is reported in `file.ei#name` at its line
+  and column, and the help quotes the line. `eiderc expand <file.ei> --generated` prints the
+  whole text of each generated module.
+
+```eider,compile_fail=E0807
+import m = comptime String.from("pub fn f( -> i64 {{ 1 }}")
+
+fn main() uses io { print(m.f()) }
+```
+
 ## How a constant is evaluated
 
 The comptime constants of a program are evaluated before the program is checked. For each

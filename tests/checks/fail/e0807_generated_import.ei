@@ -1,0 +1,5 @@
+// expect: E0807 3:8
+// A generated module has no imports of its own: it sees those of the module that declares it.
+import m = comptime String.from("import std.bytes\npub fn f() -> i64 {{ 1 }}\n")
+
+fn main() uses io { print(m.f()) }

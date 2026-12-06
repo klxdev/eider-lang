@@ -530,7 +530,22 @@ fn mismatch(c: C, line: u32, col: u32, expected: u32, found: u32) -> diag.Diag {
 /// the prelude has no file).
 fn in_file(c: C, d: diag.Diag, m: u32) -> diag.Diag {
     let mut d2 = d.copy()
-    if d2.file.len() == 0 && m != resolve.NOMOD && m != c.p.prelude { d2.file = c.p.mods[m as usize].path }
+    if d2.file.len() == 0 && m != resolve.NOMOD && m != c.p.prelude {
+        d2.file = c.p.mods[m as usize].path
+        if resolve.is_generated(c.p, m) {
+            // no file holds this text ("C8.106"): quote the line the position is in
+            let mut h = s("line ")
+            bytes.append(inout h, bytes.from_u64(d.line as u64))
+            bytes.append(inout h, s(" of this generated module is `"))
+            bytes.append(inout h, bytes.trim(resolve.line_of(c.p.mods[m as usize].src, d.line)))
+            bytes.append(inout h, s("` (`eiderc expand --generated` prints all of it)"))
+            if d2.help.len() > 0 {
+                bytes.append(inout h, s("; "))
+                bytes.append(inout h, d2.help)
+            }
+            d2.help = h
+        }
+    }
     d2
 }
 

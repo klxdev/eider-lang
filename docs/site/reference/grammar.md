@@ -41,6 +41,7 @@ item        = import | module_line
             | test_item
 
 import      = "import" mpath ["as" IDENT]
+            | "import" IDENT "=" "comptime" expr          (* a generated module *)
             | "import" mpath "." "{" member { "," member } [","] "}"
             | "import" string ["as" IDENT]                    (deprecated)
 member      = mpath ["as" IDENT]

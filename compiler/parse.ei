@@ -754,6 +754,22 @@ fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
     if is_kw(p, intern.K_IMPORT) {
         let t = cur(p)
         adv(inout p)
+        // `import name = comptime expr`: a module whose source text is computed ("C8.106"). It is a comptime
+        // constant of type str marked `f` = 1; consteval.ei turns its value into the module `name`.
+        if is(p, lex.Ident) && p.i + 1 < p.toks.len() && p.toks[p.i + 1].kind == lex.Eq {
+            let al = ident(inout p)?
+            adv(inout p)
+            if !eat_kw(inout p, intern.K_COMPTIME) { return Err(err(p, "expected `comptime` after `import name =`: only a module computed at compile time is imported this way")) }
+            let v = expr(inout p)?
+            let mut n = mk(ast.IConst, al.line, al.col)
+            n.a = al.sym
+            n.d = v
+            n.e = 1
+            n.f = 1
+            p.aliases.push(al.sym)
+            items.push(add(inout p, n))
+            return Ok(true)
+        }
         if !is(p, lex.Str) { return dotted_import(inout p, t, inout items) }
         let st = cur(p)
         let si = st.val as u32
@@ -2834,6 +2850,16 @@ pub fn parse(lx: lex.Lexed, names: intern.Interner) -> Result[P, diag.Diag] {
     let r = parse_all(lx, names)
     if r.diags.len() > 0 { return Err(r.diags[0]) }
     Ok(r.p)
+}
+
+/// `parse` for a module that starts with the import aliases `aliases` already in scope (a generated module sees its
+/// declaring module's imports, "C8.106"): `alias.name` is a qualified name from the first line.
+pub fn parse_seeded(lx: lex.Lexed, names: intern.Interner, aliases: List[u32]) -> Result[P, diag.Diag] {
+    let mut p = P(lx.toks, lx.strs, 0, ast.new(), names, aliases, List.new(), lx.src, List.new(), List.new(), List.new(), 0,
+        List.new(), List.new(), false)
+    program(inout p)
+    if p.errs.len() > 0 { return Err(p.errs[0]) }
+    Ok(p)
 }
 
 /// Parse a lexed file (from `lex.lex` or `lex.lex_all`) to the end, recovering from each

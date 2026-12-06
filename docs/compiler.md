@@ -5447,3 +5447,31 @@ Two things the analyzer could not offer because the compiler did not say them:
   name with the union over the instances of a generic body (`io, net`). Calls that need nothing have no entry, and
   the built-in `print` is not a declared function, so it has none. `eiderc ide` prints the entry file's under
   `caps`. Tests: compiler/tests/ide/caps.ei, tests/checks/fail/e0101_all_missing.ei.
+
+## C8.106: generated modules, `import name = comptime expr` (#227)
+
+A comptime result usable at item level: the expression gives the source text of a module (decision C935).
+
+- **Parser.** After `import`, a name followed by `=` is this form: an IConst with `e` = 1 (comptime), `f` = 1 and no
+  type, and the name pushed on the parser's aliases so `name.x` parses as a qualified name.
+- **consteval.ei.** `eval_all` gives each such constant the type `String` and evaluates it with the others (the
+  structured-value path, since a String is a record). `eval_one` then takes the bytes (`text_of`) and calls
+  `resolve.add_generated` instead of splicing a literal, and removes the item (`unlist`). While it is pending, what
+  names it must stay out of the other evaluators: `mentions` records a use of the import's key for every name
+  qualified by it (expressions, types and patterns), and now also covers types and traits, which are left out only
+  for naming such a module or a type that was left out for it (uses and definitions of types carry `T_TAG`, apart
+  from functions of the same key). After a module is added `mentions` is computed again and the new module's own
+  comptime constants join the pending ones. A generator that fails leaves an alias with a prefix in `broken`, so the
+  names it qualifies are not reported a second time.
+- **resolve.ei `add_generated`.** Lexes and parses the text with the declaring module's aliases seeded
+  (`parse.parse_seeded`), refuses imports, and adds a module of the same package: path `<file>#<name>`, prefix
+  `<name>__0g<declaring prefix>` (hidden in messages like a package's part), the declaring module's aliases from line
+  0, its own names computed, placed before the declaring module in `order`. The declaring module gets the alias from
+  the import's position.
+- **Diagnostics.** A lex or parse error is E0807 at the import, quoting the generated line. check.ei `in_file` adds
+  the quoted line to the help of any diagnostic inside a generated module, since no file holds the text.
+  `eiderc expand <file> --generated` prints each module's text under `// <file>#<name>`.
+
+Not done: a generated module visible to other files (re-export it through `pub` items), and imports inside the
+text. Tests: compiler/tests/run/comptime_module.ei, tests/checks/fail/e0807_generated_syntax.ei,
+e0807_generated_import.ei, e0801_generated_private.ei, e0401_generated_body.ei, e0401_generated_not_text.ei.

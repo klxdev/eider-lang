@@ -1,0 +1,5 @@
+// expect: E0401 3:21
+// The expression of `import name = comptime ...` is a String: the module's source text.
+import m = comptime 42
+
+fn main() uses io { print(m.f()) }

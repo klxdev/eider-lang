@@ -1,0 +1,5 @@
+// expect: E0801 5:27
+// Only the `pub` items of a generated module are visible to the module that declares it.
+import m = comptime String.from("fn hidden() -> i64 {{ 1 }}\n")
+
+fn main() uses io { print(m.hidden()) }
