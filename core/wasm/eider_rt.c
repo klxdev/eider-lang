@@ -50,6 +50,12 @@ static _Noreturn void trap_impl(const char *msg, int32_t line, char *owned) {
 
 _Noreturn void ei_trap(const char *msg, int32_t line) { trap_impl(msg, line, NULL); }
 
+/* `@[track_caller]` (docs/compiler.md, "Caller locations"): a call of such a function leaves its line here, and the
+   function reads it first, so its `panic` and `assert` report the caller. */
+static int32_t caller_line;
+void ei_caller_set(int32_t line) { caller_line = line; }
+int32_t ei_caller_get(void) { return caller_line; }
+
 // ei_trap with a message that is a fresh String's text, which the trap owns and frees (the same as core/eider_rt.c)
 _Noreturn void ei_trap_owned(char *msg, int32_t line) { trap_impl(msg, line, msg); }
 

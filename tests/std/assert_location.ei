@@ -1,0 +1,9 @@
+// std/testing: a failing assert_eq names the line of the call, not a line of std/testing.ei (#72).
+
+import std.testing
+
+fn main() uses io {
+    testing.assert_eq(2, 2)
+    print("same")
+    testing.assert_eq(1, 2)
+}

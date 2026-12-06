@@ -143,6 +143,8 @@ type E = {
     pline: u32,
     /// float constants are written in LLVM 23's `f0x` form (F0X_LLVM; the driver decides)
     fx: bool,
+    /// in a `@[track_caller]` function: the register holding the caller's line (else empty)
+    cline: List[u8],
 }
 
 // ---- text
@@ -1044,6 +1046,25 @@ fn trap_if(inout e: E, c: List[u8], text: str, line: u32) {
     label(inout e, ok)
 }
 
+/// The line a `panic` or `assert` at `line` reports: the caller's in a `@[track_caller]` function.
+fn user_line(inout e: E, line: u32) -> List[u8] {
+    if e.cline.len() > 0 { return e.cline.copy() }
+    line_of(inout e, line)
+}
+
+/// `trap_with` for a `panic` or `assert` the program wrote (`user_line`).
+fn user_trap(inout e: E, m: List[u8], line: u32) {
+    declare(inout e, lit("ei_trap"), lit("declare void @ei_trap(ptr, i32) noreturn"))
+    let mut t = lit("call void @ei_trap(ptr ")
+    bytes.append(inout t, m)
+    bytes.append(inout t, lit(", i32 "))
+    bytes.append(inout t, user_line(inout e, line))
+    bytes.append(inout t, lit(")"))
+    stmt_text(inout e, t)
+    stmt_text(inout e, lit("unreachable"))
+    e.term = true
+}
+
 /// `call ei_trap(m, line); unreachable` (m: a pointer value).
 fn trap_with(inout e: E, m: List[u8], line: u32) {
     declare(inout e, lit("ei_trap"), lit("declare void @ei_trap(ptr, i32) noreturn"))
@@ -1822,17 +1843,17 @@ fn stmt(inout e: E, p: lower.P, id: u32) {
                 let mut t = lit("call void @ei_trap_owned(ptr ")
                 bytes.append(inout t, q)
                 bytes.append(inout t, lit(", i32 "))
-                bytes.append(inout t, line_of(inout e, s.line))
+                bytes.append(inout t, user_line(inout e, s.line))
                 bytes.append(inout t, lit(")"))
                 stmt_text(inout e, t)
                 stmt_text(inout e, lit("unreachable"))
                 e.term = true
             } else {
-                trap_with(inout e, q, s.line)
+                user_trap(inout e, q, s.line)
             }
         } else {
             let m = opv(inout e, p, s.a)
-            trap_with(inout e, m, s.line)
+            user_trap(inout e, m, s.line)
         }
     } else if k == ir.S_ASSERT {
         let c = opv(inout e, p, s.a)
@@ -1845,7 +1866,7 @@ fn stmt(inout e: E, p: lower.P, id: u32) {
             e.sused[(s.b - 1) as usize] = true
             m = num("@.s", (s.b - 1) as u64)
         }
-        trap_with(inout e, m, s.line)
+        user_trap(inout e, m, s.line)
         label(inout e, ok)
     } else if k == ir.S_BUILTIN {
         builtin(inout e, p, s)
@@ -2323,6 +2344,14 @@ fn extern_of(p: lower.P, f: u32) -> u32 {
 
 fn call_fn(inout e: E, p: lower.P, s: ir.Stmt) {
     let fd = p.ir.fns[s.a as usize]
+    if fd.track {
+        // leave the line of this call for the callee (a tracked caller passes its own caller's on)
+        declare(inout e, lit("ei_caller_set"), lit("declare void @ei_caller_set(i32)"))
+        let mut t = lit("call void @ei_caller_set(i32 ")
+        bytes.append(inout t, user_line(inout e, s.line))
+        bytes.append(inout t, lit(")"))
+        stmt_text(inout e, t)
+    }
     if internal_fn(e, p, s.a) {
         let mut d: List[u8] = List.new()
         if s.dst != NONE { d = dst_addr(s.dst) }
@@ -3716,6 +3745,12 @@ fn function(inout e: E, p: lower.P, f: u32) -> bool {
     let first_line = first_line_of(p, fd)
     if e.dbg { subprogram(inout e, p, f, first_line) }
     set_line(inout e, first_line)
+    // a `@[track_caller]` function reads the line its caller left (call_fn), before anything else can
+    e.cline = List.new()
+    if fd.track {
+        declare(inout e, lit("ei_caller_get"), lit("declare i32 @ei_caller_get()"))
+        e.cline = val(inout e, lit("call i32 @ei_caller_get()"))
+    }
     let clo = e.clo[f as usize].copy()
     if e.nc > 0 { gneed(inout e, lower.GK_ENV, f) }
     unpack_pairs(inout e, sg)
@@ -7119,7 +7154,7 @@ pub fn program(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[L
 pub fn program_prof(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32, what: u32, version: List[u8], fx: bool) -> Result[Out, List[u8]] {
     let wasm = arch == abi.WASM32
     let names = lower.c_names(p)?
-    let mut e = E(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), abi.new_lay(p, arch), List.new(), names.tys, names.fns, List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), 0, 0, 0, false, List.new(), 0, 0, 0, List.new(), List.new(), false, abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new(), debug, false, List.new(), List.new(), List.new(), 4, 0, 0, Map.new(), Map.new(), paths, dir, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), what, version, false, List.new(), 0, fx)
+    let mut e = E(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), abi.new_lay(p, arch), List.new(), names.tys, names.fns, List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), 0, 0, 0, false, List.new(), 0, 0, 0, List.new(), List.new(), false, abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new(), debug, false, List.new(), List.new(), List.new(), 4, 0, 0, Map.new(), Map.new(), paths, dir, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), what, version, false, List.new(), 0, fx, List.new())
     let nosig = abi.Sig(abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new())
     for f in 0..p.ir.fns.len() {
         e.isigs.push(nosig.copy())

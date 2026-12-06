@@ -1,0 +1,15 @@
+// `@[track_caller]`: a function's `panic` and `assert` report the line of its call; a tracked function
+// that calls another passes the line on; a plain function reports its own line.
+
+@[track_caller]
+fn must(ok: bool) { assert ok, "must failed" }
+
+@[track_caller]
+fn outer(ok: bool) { must(ok) }
+
+fn main() uses io {
+    must(true)
+    outer(true)
+    print("before")
+    outer(false)
+}

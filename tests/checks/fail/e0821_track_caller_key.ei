@@ -1,0 +1,6 @@
+// expect: E0821 3:3
+
+@[track_caller(deep)]
+fn f() {}
+
+fn main() { f() }

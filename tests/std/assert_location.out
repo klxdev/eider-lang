@@ -1,0 +1,6 @@
+same
+eider: runtime error: assertion failed: values differ
+   got: 1
+  want: 2
+  (first difference at byte 0) (tests/std/assert_location.ei:8)
+exit 101

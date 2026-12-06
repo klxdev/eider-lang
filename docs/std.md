@@ -355,9 +355,9 @@ works around any of them (`stream.Kind` lost its own Show, `stream.plain` is gon
 2. **A record name in a generic signature unifies with any type** (the known "a name that
    isn't a type parameter matches any type" quirk, LEARNINGS.md), and the result is C that
    doesn't compile rather than E0401: `plain` above accepts a `Result[i32, String]`.
-3. **A trap in an imported module names the entry file**: a program `p.ei` whose `main`
-   calls `testing.assert_eq(1, 2)` reports its message with `(p.ei:65)`, line 65 being
-   std/testing.ei's `panic`. (tests/std/testing.ei avoids pinning a trap's location.)
+3. ~~**A trap in an imported module names the entry file**~~: fixed. A trap names its module's file, and
+   `testing.assert_eq`, `assert_ne` and `assert_ok` are `@[track_caller]`, so they report the line of the
+   call (#72, docs/compiler.md "C8.96"; tests/std/assert_location.ei pins it).
 4. **A derived Show of another module's enum prints the mangled name** (`stream__TimedOut`);
    `stream.Kind` had its own Show to print `TimedOut`; it is derived now.
 

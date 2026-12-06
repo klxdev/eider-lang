@@ -116,7 +116,16 @@ own name.
 
 ## The built-in attributes
 
-Two attributes need no declaration. `@[derive]` on a trait makes it derivable, and
+Three attributes need no declaration. `@[track_caller]` on a function makes its `panic` and `assert` report
+the line of the call, not their own line: an assertion helper then points at the test that used it.
+
+```eider
+@[track_caller]
+fn must_be_positive(n: i32) { assert n > 0, "not positive" }
+```
+
+A tracked function that calls another passes the location on. It goes on functions only (E0822) and takes
+no keys (E0821). `testing.assert_eq`, `assert_ne` and `assert_ok` are declared with it. `@[derive]` on a trait makes it derivable, and
 `@[derive(Trait, ...)]` on a record or enum derives those traits for it from the trait's
 reflective default methods (see [Traits](traits.md)). `@[allow(lint, ...)]` silences lints of
 `eiderc lint` (see the [compiler tooling](../tooling/compiler.md#lints)) in the function,

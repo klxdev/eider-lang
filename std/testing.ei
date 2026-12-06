@@ -66,12 +66,14 @@ pub fn difference[T: Show](what: String, got: T, want: T) -> String {
 }
 
 /// Traps (exit 101) unless `got == want`; the message is both values.
+@[track_caller]
 pub fn assert_eq[T: Eq + Show](got: T, want: T) {
     if got == want { return }
     panic(difference(String.from("assertion failed: values differ"), got, want))
 }
 
 /// Traps unless `got != avoid`.
+@[track_caller]
 pub fn assert_ne[T: Eq + Show](got: T, avoid: T) {
     if got != avoid { return }
     let mut m = String.from("assertion failed: both are ")
@@ -80,6 +82,7 @@ pub fn assert_ne[T: Eq + Show](got: T, avoid: T) {
 }
 
 /// The value of an Ok; traps on an Err, with the error in the message.
+@[track_caller]
 pub fn assert_ok[T, E: Show](r: Result[T, E]) -> T {
     match r {
         Ok(v) => v
