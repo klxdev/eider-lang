@@ -130,6 +130,7 @@ if [ -z "$skip_verify" ]; then
     echo "release: scripts/verify.sh already ended ALL GREEN for this commit, the siblings and the toolchain (target/verify-green.log): not repeated"
     cp target/verify-green.log target/release-verify.log
   else
+    echo "release: the earlier verify is $(sh scripts/verify-stamp.sh why verify)"
     echo "release: sh scripts/verify.sh (the full matrix, with the siblings)"
     sh scripts/verify.sh > target/release-verify.log 2>&1
     tail -1 target/release-verify.log | grep -q "^ALL GREEN" || { grep "^FAIL" target/release-verify.log >&2; die "verify is not ALL GREEN (target/release-verify.log)"; }
@@ -157,6 +158,7 @@ if [ -z "$skip_verify" ]; then
   if sh scripts/verify-stamp.sh check-selfhost; then
     echo "release: scripts/selfhost.sh already printed SELF-HOSTED for this commit: not repeated"
   else
+    echo "release: the earlier selfhost is $(sh scripts/verify-stamp.sh why selfhost)"
     echo "release: sh scripts/selfhost.sh"
     sh scripts/selfhost.sh > target/release-selfhost.log 2>&1
     grep -q SELF-HOSTED target/release-selfhost.log || die "selfhost did not print SELF-HOSTED (target/release-selfhost.log)"
@@ -199,8 +201,13 @@ host_arch=$(uname -m); case $host_arch in amd64) host_arch=x86_64 ;; arm64) host
     echo "# verify ran with these legs skipped on the publishing machine (release.sh --allow-skipped-legs):"
     echo "skipped_legs = [$(sed 's/\\/\\\\/g; s/"/\\"/g; s/.*/"&"/' target/release-skipped-legs.txt | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')]"
   fi
-  # no memory-safety claim here: that is the qualification record's (scripts/qualify.sh)
-  echo "qualification = \"pending\""
+  # the memory-safety claim is the qualification record's (scripts/qualify.sh); scripts/ship.sh names one
+  # that says `qualified` for this commit in EIDER_QUALIFICATION
+  if [ -n "$EIDER_QUALIFICATION" ] && [ "$(sed -n 1p "$EIDER_QUALIFICATION" 2>/dev/null)" = "result: qualified" ] && grep -q "^eider-lang $(git rev-parse HEAD)\$" "$EIDER_QUALIFICATION"; then
+    echo "qualification = \"qualified\""
+  else
+    echo "qualification = \"pending\""
+  fi
   echo "backend = \"$backend\""
   [ -z "$clang_tested" ] || echo "clang_tested = [$clang_tested]   # the clang versions programs were built and tested with (scripts/clang-matrix.sh)"
   echo "release_key = \"$key_id\"   # minisign key id of SHA256SUMS.minisig (packages/eider/release.pub)"

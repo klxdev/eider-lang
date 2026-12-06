@@ -1,0 +1,49 @@
+// std/config: a typed record filled by reflection, `config.load` (#161).
+import std.config
+
+type Settings = {
+    @[config(default = ":8080")] addr: String,
+    @[config(default = "4")] workers: i64,
+    verbose: bool,
+    @[config(name = "http.port")] port: Option[i64],
+    name: String,
+    ratio: f64,
+}
+
+// tests/std/run.sh sets EIDER_STD_TEST=set
+type FromEnv = { @[config(name = "test", default = "unset")] mode: String }
+
+fn arg(xs: List[str]) -> List[List[u8]] {
+    let mut out: List[List[u8]] = List.new()
+    for x in xs { out.push(x.bytes()) }
+    out
+}
+
+fn main() uses io {
+    let r: Result[Settings, String] = config.load(String.from("name = \"svc\"\nratio = 0.5\n[http]\nport = 9\n"), "", arg(List["prog", "--workers", "8", "--verbose"]))
+    match r {
+        Ok(s) => print("{s.addr} {s.workers} {s.verbose} {s.port.unwrap_or(0)} {s.name} {s.ratio}")
+        Err(e) => print(e)
+    }
+    let r2: Result[Settings, String] = config.load(String.from(""), "", arg(List["prog", "--workers=many"]))
+    match r2 {
+        Ok(s) => print("ok?")
+        Err(e) => print(e)
+    }
+    // the environment layer, and a schema on top of settings made by hand
+    let c = config.schema[Settings](config.new().default("name", "by hand")).env("EIDER_CFG_TEST").unwrap()
+    let r4: Result[Settings, String] = config.read(c)
+    match r4 {
+        Ok(s) => print("ok?")
+        Err(e) => print(e)
+    }
+    print(c.source("name"))
+    print(c.source("workers"))
+    let e: Result[FromEnv, String] = config.load(String.from(""), "EIDER_STD", arg(List["prog"]))
+    print(e.unwrap().mode)
+    let r3: Result[Settings, String] = config.load(String.from(""), "", arg(List["prog", "--nope"]))
+    match r3 {
+        Ok(s) => print("ok?")
+        Err(e) => print(e)
+    }
+}

@@ -303,11 +303,44 @@ test "boots a microVM" {
 
 `--strict` (or `EIDER_TEST_STRICT=1`) makes a skip a failure, for CI machines where a missing dependency should be loud.
 
+## Waiting and ports: no fixed sleeps, no fixed ports
+
+A test that sleeps a fixed time to let something happen, or that listens on a port it chose, passes alone and
+fails on a busy machine or next to another test. Two rules avoid most of it.
+
+**Wait for the condition, with a generous deadline.** `testing.wait_until(deadline, f)` calls `f` until it
+returns true or the deadline passes, and says which. The deadline is how long the test may take when
+something is wrong, so make it long (10 seconds or more): a passing test never waits that long.
+
+```eider,ignore
+let started = Mutex.new(false)
+// ... a task that sets `started` when the server is listening ...
+assert testing.wait_until(time.after(time.seconds(10)), || { started.get() }), "the server did not start"
+```
+
+When one side of a test has a timeout of its own, give the other side a longer one: a client that waits
+5 seconds for a server whose own limit is 5 seconds fails half the time under load.
+
+**Let the system choose the port.** `testing.listen_local(nonblock)` listens on 127.0.0.1 at port 0 and
+returns the socket and the port it got. For a server that is another process, `testing.free_port()` gives a
+port that was free a moment ago. Do not pick ports from 32768 up by hand: Linux hands those to outgoing
+connections, so a fixed port there is sometimes taken.
+
+```eider,ignore
+let l = testing.listen_local(false).unwrap()
+let url = "http://127.0.0.1:{l.port}/"
+```
+
 ## Running everything
 
 - `scripts/ei test`: every test of the package in this directory (every file that has a `test` block, each run
   once, one summary); `scripts/ei test dir` does the same for the package in `dir`.
 - `scripts/ei test file.ei`: one file's test blocks.
+- `scripts/ei test --jobs N` (or `test dir --jobs N`): up to N test files of the package run at once. The
+  output is the same as without it, file by file in the order of the files. Each file's run gets a `TMPDIR`
+  of its own (`testing.temp_dir` makes its directories there), removed afterwards. A file that fails with
+  "address already in use" gets a note: a test that listens on a port it chose collides with another
+  file's (see "Waiting and ports" above). `-j N` is something else: the compile jobs of one build.
 - `scripts/ei test --compile-fail dir`: a compile-fail suite.
 - `sh tests/run.sh`, `sh tests/std/run.sh`, `sh tests/packages.sh`: the repository's run
   tests, std and packages, each comparing output with recorded files.
@@ -337,6 +370,43 @@ options for every file of the package.
 
 A service tests its routes in-process with `http/testing` (eider-http): a client that calls a
 router or a middleware stack directly, no port.
+
+## Property tests
+
+A property test states something that holds for every value of a type and lets the library look for a
+value that breaks it. `testing.property(name, seed, runs, f)` runs `f` on `runs` generated values; `f`
+fails by trapping (an `assert`, a `panic`, an overflow).
+
+```eider,ignore
+import std.testing
+
+@[derive(Arbitrary)]
+type Order = { id: u64, qty: i32, tags: List[String] }
+
+test "an order survives encoding" {
+    testing.property("order round trip", 1, 200, |o: Order| {
+        assert decode(encode(o.copy())) == o
+    })
+}
+```
+
+When a value fails, a smaller one that still fails is searched for and printed, so the report shows
+`qty=-6` and not the first large random value:
+
+```text
+FAIL orders: case 1 of 300 (seed 7)
+  counterexample: Order(id=0, qty=-6, tags=0, shape=Rect(101, 0))
+  wide and negative (tests/std/property.ei:38)
+  (made smaller in 137 steps)
+```
+
+- The same seed gives the same values on every machine; change it to try others.
+- A type is generated if it implements `testing.Arbitrary`: the integers, `bool`, `String`, `List`,
+  `Option`, and any record or enum with `@[derive(Arbitrary)]` whose parts are. It must also be `Show`,
+  to be printed.
+- For a type with rules of its own (a sorted list, a valid date), write `arbitrary` by hand from
+  `g.draw()` and `g.below(n)`, with smaller choices giving simpler values. Shrinking then works for it
+  too: it edits the choices and builds the value again, so there is no shrinker to write.
 
 ## Coverage
 

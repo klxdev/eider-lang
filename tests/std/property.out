@@ -1,0 +1,7 @@
+passed
+FAIL orders: case 1 of 300 (seed 7)
+  counterexample: Order(id=0, qty=-6, tags=0, shape=Rect(101, 0))
+  wide and negative (tests/std/property.ei:38)
+  (made smaller in 137 steps)
+eider: runtime error: property failed (tests/std/property.ei:36)
+exit 101

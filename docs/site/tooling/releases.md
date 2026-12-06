@@ -201,6 +201,10 @@ state) and the versions of cc, clang, gcc, wasm-ld, node and zig. `release.sh` r
 when it matches, and the same goes for selfhost; a dirty eider-lang tree has no state, so nothing is recorded or reused.
 Within a selfhost, the compiler tests are not run again when verify passed them for the same state and
 settings on a compiler byte-identical to stage2.
+When a record is not reused the scripts say why in one line (`sh scripts/verify-stamp.sh why verify`, `why selfhost`,
+`why compiler <binary>`): what was compared and the first part that differs, for example
+`not reused: clang differs: recorded ..., now ...`. A verify run ends with a `not run (N):` list of every check
+it skipped and the reason.
 The release's own build is always from scratch.
 
 ### Release tests and qualification
@@ -217,9 +221,23 @@ A release tests that Eider works; qualification checks that it is safe. They run
 | clang versions | the quick matrix (`llvms`) | the full matrix |
 | proofs | | Lean proofs, CBMC |
 
-Publishing does not wait for qualification. `RELEASE.toml` says `qualification = "pending"` and the release notes make no
-memory-safety claim. `scripts/qualify.sh` writes `target/qualification/<commit>.txt`; only a record that says
-`result: qualified` supports the claim. Signing and attaching the record to a published release is done by hand for now.
+`scripts/qualify.sh` writes `target/qualification/<commit>.txt`; only a record that says `result: qualified`
+supports the memory-safety claim. `publish.sh` on its own does not wait for it: `RELEASE.toml` says
+`qualification = "pending"` and the release notes make no claim.
+
+### One command
+
+```sh
+sh scripts/ship.sh 0.9.0             # qualify (or reuse the record), then publish
+sh scripts/ship.sh 0.9.0 --dry-run   # everything but the tag, the push and the GitHub release
+sh scripts/ship.sh 0.9.0 --pending   # publish without qualification, as pending
+```
+
+`ship.sh` is the release in one step. It accepts a qualification record that says `qualified` for this very
+commit, siblings and toolchain, and runs `qualify.sh` when there is none; a `failed` or `incomplete` result stops
+it with the failing or skipped checks. It then runs `publish.sh`, which writes `qualification = "qualified"` to
+`RELEASE.toml`, says so in the notes, and adds the record to the release as `QUALIFICATION.txt` with its own
+signature (`QUALIFICATION.txt.minisig`, the release key). Each step prints what it runs or reuses and why.
 
 A change to a rule, to the C core's buffer code or to the model still updates its proof, harness or corpus in the same
 commit. A release's `CHANGELOG.md` section has a **Soundness** line when it fixes a violation of the claim

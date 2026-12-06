@@ -996,6 +996,23 @@ printf 'test "skipped: target/ is not run" {\n    assert 1 == 2\n}\n' >$pk/targe
 [ $? = 0 ] && grep -q "^2 files, 3 tests, 0 failed" $tmp/pk_got && ! grep -q skipped $tmp/pk_got || { echo "FAIL usage: test in a package gives:"; head -12 $tmp/pk_got; uok=0; }
 (cd $pk && EIDER_CACHE=off $newabs run lib.ei) >$tmp/pk_got 2>&1
 [ $? != 0 ] && grep -q "no .main. function" $tmp/pk_got || { echo "FAIL usage: run of a module with no main gives:"; head -3 $tmp/pk_got; uok=0; }
+# `test --jobs N` (#255): the files run at once and are reported in the order of the files, as without it;
+# each has a TMPDIR of its own; a failing file still fails the run
+(cd $pk && EIDER_CACHE=off $newabs test) >$tmp/pk_seq 2>&1
+printf 'import std.env\nimport std.fs\n\ntest "own TMPDIR" {\n    let t = env.get("TMPDIR".bytes()).unwrap()\n    assert fs.is_dir(t)\n    assert !fs.exists(fs.join(t.copy(), "mark".bytes()))\n    let z = fs.write(fs.join(t, "mark".bytes()), "x".bytes())\n}\n' >$pk/tests/tmp_a_test.ei
+cp $pk/tests/tmp_a_test.ei $pk/tests/tmp_b_test.ei
+(cd $pk && EIDER_CACHE=off $newabs test --jobs 3) >$tmp/pk_got 2>&1
+[ $? = 0 ] && grep -q "^4 files, 5 tests, 0 failed" $tmp/pk_got && [ "$(grep '^== ' $tmp/pk_got | tr '\n' ' ')" = "== lib.ei == tests/more_test.ei == tests/tmp_a_test.ei == tests/tmp_b_test.ei " ] || { echo "FAIL usage: test --jobs 3 in a package gives:"; head -20 $tmp/pk_got; uok=0; }
+rm -f $pk/tests/tmp_a_test.ei $pk/tests/tmp_b_test.ei
+(cd $pk && EIDER_CACHE=off $newabs test --jobs 2) >$tmp/pk_got 2>&1
+cmp -s $tmp/pk_seq $tmp/pk_got || { echo "FAIL usage: test --jobs 2 prints something else than test:"; diff $tmp/pk_seq $tmp/pk_got | head -10; uok=0; }
+printf 'test "fails" {\n    assert 1 == 2\n}\n' >$pk/tests/bad_test.ei
+(cd $pk && EIDER_CACHE=off $newabs test --jobs 2) >$tmp/pk_got 2>&1
+[ $? = 1 ] && grep -q "^3 files, 4 tests, 1 failed" $tmp/pk_got || { echo "FAIL usage: test --jobs 2 with a failing file gives:"; head -20 $tmp/pk_got; uok=0; }
+(cd $pk && $newabs test --jobs 0) >/dev/null 2>&1
+[ $? = 2 ] || { echo "FAIL usage: test --jobs 0 is not a usage error"; uok=0; }
+(cd $pk && $newabs check --jobs 2 lib.ei) >/dev/null 2>&1
+[ $? = 2 ] || { echo "FAIL usage: check --jobs is not a usage error"; uok=0; }
 rm -rf $pk
 # --sanitize and --race (#25): the program is built with the sanitizer (its runtime is in the
 # binary), a bad list or a command that can't take them is a usage error

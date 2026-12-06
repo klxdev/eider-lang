@@ -40,6 +40,23 @@ A `str` key marked `@[names_module]` takes the name of an imported module as its
 pub attr serialization { name: str = "", @[names_module] with: str = "" }
 ```
 
+## A key with a set of values, or for one kind of field
+
+`@[key(...)]` on a key says what a use may give it. `values` lists the values of a `str` key;
+`on` says the kind of field a use that gives the key goes on, `number` (the integer and float
+types) or `text` (`String`, `str`). Both are checked where the attribute is used:
+
+```eider,ignore
+pub attr check {
+    @[key(on = "number")] min: i64 = 0,
+    @[key(values = "email, uuid, uri", on = "text")] format: str = "",
+}
+```
+
+`@[check(format = "emial")]` is then E0822 with the fix `email`, and `@[check(min = 1)]` on a
+`String` field is E0822. An `Option`, `Box` or `List` field is the kind of what it holds, a `Map`
+field the kind of its values. A field whose type is an alias or a type parameter is not judged.
+
 ## Using an attribute
 
 `@[` opens a group, a comma-separated list of attributes that ends at `]`; it is the only

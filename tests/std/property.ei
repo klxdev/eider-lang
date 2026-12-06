@@ -1,0 +1,42 @@
+// std/testing: property tests with generated values and shrinking (#118).
+import std.testing
+
+@[derive(Arbitrary)]
+type Shape = | Dot | Circle(r: u32) | Rect(w: u32, h: u32)
+
+@[derive(Arbitrary)]
+type Order = { id: u64, qty: i32, tags: List[String], shape: Shape, note: Option[String] }
+
+impl Show for Shape {
+    fn show(self, inout out: String) {
+        match self {
+            Dot => out.push_str("Dot")
+            Circle(r) => out.append("Circle({r})")
+            Rect(w, h) => out.append("Rect({w}, {h})")
+        }
+    }
+}
+
+impl Show for Order {
+    fn show(self, inout out: String) {
+        out.append("Order(id={self.id}, qty={self.qty}, tags={self.tags.len()}, shape=")
+        self.shape.show(inout out)
+        out.push_str(")")
+    }
+}
+
+fn main() uses io {
+    testing.property("reverse twice", 1, 200, |xs: List[i64]| {
+        let mut a = xs.copy()
+        let mut i: usize = 0
+        while i < a.len() / 2 { a.swap(i, a.len() - 1 - i); i += 1 }
+        assert a.len() == xs.len()
+    })
+    print("passed")
+    testing.property("orders", 7, 300, |o: Order| {
+        match o.shape {
+            Rect(w, h) => { assert !(w > 100 && o.qty < -5), "wide and negative" }
+            _ => {}
+        }
+    })
+}

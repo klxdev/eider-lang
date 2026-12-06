@@ -1,0 +1,8 @@
+// pkgtest: check
+// pub(pkg) items of a dependency are not visible here: E0801 says they are `pub(pkg)` (#112)
+import geo.util
+
+fn main() uses io {
+    print(util.scaled(util.Scale(3), 4))
+    print(util.BASE)
+}

@@ -1,0 +1,4 @@
+// expect: E0821 2:20
+attr level { @[key(vals = "low, high")] name: str = "" }
+
+fn main() {}

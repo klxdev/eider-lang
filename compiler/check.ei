@@ -477,6 +477,18 @@ fn tsc(c: C, ty: u32) -> List[u8] { types.show_caps(c.t, c.p.names, ty) }
 fn kt(c: C, k: u64) -> List[u8] { resolve.key_text(c.p.names, k) }
 fn nm(c: C, sym: u32) -> List[u8] { intern.name(c.p.names, sym) }
 
+/// "unknown type": a built-in or prelude type written through a module (`strings.String`) is
+/// named, with the fix that removes the qualifier (#123).
+fn unknown_ty(c: C, n: ast.Node, k: u64) -> diag.Diag {
+    let mut d = err("E0111", n.line, n.col, q("unknown type `", kt(c, k), "`"))
+    let builtin = has_sym(c.w.ints, n.a) || has_sym(c.w.heap, n.a) || n.a == c.w.option || n.a == c.w.result
+    if n.b > 0 && builtin {
+        d.help = q2("`", nm(c, n.a), "` is a built-in type, never qualified: write `", nm(c, n.a), "`")
+        d.fix = Some(diag.Fix(n.line, n.col, (nm(c, n.b - 1).len() + 1) as u64, List.new()))
+    }
+    d
+}
+
 fn mismatch(c: C, line: u32, col: u32, expected: u32, found: u32) -> diag.Diag {
     let mut d = err("E0401", line, col, q2("expected ", ts(c, expected), ", found ", ts(c, found), ""))
     if expected != NONE && found != NONE && types.fn_caps(c.t, expected) != 0 {
@@ -871,6 +883,41 @@ fn float_literal(inout c: C, n: ast.Node, exp: u32, neg: bool) -> Result[V, diag
 
 fn visible(c: C, md: u32, public: bool) -> bool {
     public || md == resolve.NOMOD || md == c.p.prelude || c.cur_all || md == c.cur_mod
+}
+
+/// Whether item `node` of module md is declared `pub(pkg)` (#112).
+fn pkg_marked(c: C, md: u32, node: u32) -> bool {
+    if md == resolve.NOMOD || node == NONE { return false }
+    let n = ndm(c, md, node)
+    if n.kind == ast.IFn { return ast.has(n.b, ast.FN_PKG) }
+    (n.kind == ast.IType || n.kind == ast.IConst || n.kind == ast.ITrait) && n.b == ast.PKG_ONLY
+}
+
+/// `visible`, or a `pub(pkg)` item used from a module of its own package (#112). Modules in no
+/// package (a program's files without an eider.toml) are one package when they share a directory.
+fn vis(c: C, md: u32, public: bool, node: u32) -> bool {
+    if visible(c, md, public) { return true }
+    if !pkg_marked(c, md, node) { return false }
+    let a = c.p.mods[md as usize]
+    let b = c.p.mods[c.cur_mod as usize]
+    if a.pkg != b.pkg { return false }
+    a.pkg != resolve.NOPKG || bytes.eq(dir_of(a.path), dir_of(b.path))
+}
+
+/// The directory part of a file's path ("" when it has none).
+fn dir_of(path: List[u8]) -> List[u8] {
+    match bytes.rfind_byte(path, 47) {
+        Some(i) => bytes.slice(path, 0, i)
+        None => List.new()
+    }
+}
+
+/// The E0801 `d` for item `node` of module md, saying so when the item is `pub(pkg)`.
+fn priv_err(c: C, d: diag.Diag, md: u32, node: u32) -> diag.Diag {
+    if !pkg_marked(c, md, node) { return d }
+    let mut d2 = d.copy()
+    d2.help = s("it is `pub(pkg)`: visible in the modules of its own package only; mark it `pub` to use it from other packages")
+    d2
 }
 
 fn is_value_form(c: C, e: u32) -> bool {
@@ -1843,7 +1890,7 @@ fn resolve_ty(inout c: C, am: u32, tn: u32) -> Result[u32, diag.Diag] {
             let ai = mget(c.al.keys, k)
             if ai != NONE { return alias_ty(inout c, ai, List.new(), n.line, n.col) }
             let di = mget(c.tmpl, k)
-            if di == NONE { return Err(err("E0111", n.line, n.col, q("unknown type `", kt(c, k), "`"))) }
+            if di == NONE { return Err(unknown_ty(c, n, k)) }
             note_def(inout c, am, n, di)
             let g = c.t.defs[di as usize].generic
             if g > 0 {
@@ -1886,7 +1933,7 @@ fn resolve_ty(inout c: C, am: u32, tn: u32) -> Result[u32, diag.Diag] {
             let ai = mget(c.al.keys, k)
             if ai != NONE { return alias_ty(inout c, ai, args, n.line, n.col) }
             let di = mget(c.tmpl, k)
-            if di == NONE { return Err(err("E0111", n.line, n.col, q("unknown type `", kt(c, k), "`"))) }
+            if di == NONE { return Err(unknown_ty(c, n, k)) }
             note_def(inout c, am, n, di)
             inst_type(inout c, di, args, n.line, n.col)
         }
@@ -1976,9 +2023,9 @@ fn alias_ty(inout c: C, ai: u32, args: List[u32], line: u32, col: u32) -> Result
     let a = c.al.defs[ai as usize].copy()
     let n = ndm(c, a.m, a.node)
     let k = resolve.item_key(c.p, a.m, n.a)
-    if !visible(c, a.m, n.b == 1) {
+    if !vis(c, a.m, n.b == 1, a.node) {
         let path = mod_shown(c, a.m)
-        return Err(errh("E0801", line, col, q2("type `", kt(c, k), "` is private to module `", path, "`"), "mark it `pub` in its own file to use it from other modules"))
+        return Err(priv_err(c, errh("E0801", line, col, q2("type `", kt(c, k), "` is private to module `", path, "`"), "mark it `pub` in its own file to use it from other modules"), a.m, a.node))
     }
     if args.len() as u32 != n.d {
         if args.len() == 0 {
@@ -2105,9 +2152,9 @@ fn eq_without_hash(c: C, ty: u32, inout seen: Map[u32, bool]) -> u32 {
 /// (memoized per instance).
 fn inst_type(inout c: C, di: u32, args: List[u32], line: u32, col: u32) -> Result[u32, diag.Diag] {
     let d = c.t.defs[di as usize].copy()
-    if !visible(c, d.md, d.public) {
+    if !vis(c, d.md, d.public, d.node) {
         let path = mod_shown(c, d.md)
-        return Err(errh("E0801", line, col, q2("type `", kt(c, d.key), "` is private to module `", path, "`"), "mark it `pub` in its own file to use it from other modules"))
+        return Err(priv_err(c, errh("E0801", line, col, q2("type `", kt(c, d.key), "` is private to module `", path, "`"), "mark it `pub` in its own file to use it from other modules"), d.md, d.node))
     }
     if args.len() as u32 != d.generic {
         return Err(err("E0111", line, col, q3("type `", kt(c, d.key), "` takes ", num(d.generic as u64), " type argument(s), but ", num(args.len() as u64), " were given")))
@@ -6071,6 +6118,25 @@ fn lint_hit(inout c: C, name: str, line: u32, col: u32, msg: List[u8], help: str
     lint.note(inout c.lint, name, am, d)
 }
 
+/// The fix of the `needless_copy` finding just noted at `line:col` (the `copy` of `.copy()`): delete
+/// `.copy()`, when the source has exactly that there (#113).
+fn needless_fix(inout c: C, line: u32, col: u32) {
+    if c.mute || line == 0 || col < 2 || c.lint.hits.len() == 0 { return }
+    let src = c.p.mods[c.am as usize].src
+    let mut off: usize = 0
+    let mut ln: u32 = 1
+    while ln < line && off < src.len() {
+        if src[off] == 10 { ln += 1 }
+        off += 1
+    }
+    let at = off + (col - 2) as usize
+    if at + 7 > src.len() || !bytes.eq(bytes.slice(src, at, at + 7), s(".copy()")) { return }
+    let last = c.lint.hits.len() - 1
+    let h = c.lint.hits[last]
+    if h.d.line != line || h.d.col != col || h.d.fix.is_some() { return }
+    c.lint.hits[last].d.fix = Some(diag.Fix(line, col - 1, 7, List.new()))
+}
+
 fn unify(c: C, a: u32, b: u32, line: u32, col: u32) -> Result[u32, diag.Diag] {
     if a == types.NEVER { return Ok(b) }
     if b == types.NEVER || a == b { return Ok(a) }
@@ -6907,7 +6973,7 @@ fn ident_value(inout c: C, n: ast.Node, k: u64, exp: u32) -> Result[V, diag.Diag
     let ci = mget(c.consts, k)
     if ci != NONE {
         let cd = c.cdefs[ci as usize].copy()
-        if !visible(c, cd.md, cd.public) {
+        if !vis(c, cd.md, cd.public, cd.node) {
             // reported, then used as if it were visible
             let rd = err("E0801", n.line, n.col, q2("constant `", kt(c, k), "` is private to module `", mod_shown(c, cd.md), "`"))
             record(inout c, rd)
@@ -7699,9 +7765,9 @@ fn call_in(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         return fail_call(inout c, fd, n.c, n.d)
     }
     let f = c.fdefs[fi as usize]
-    if !visible(c, f.md, f.public) {
+    if !vis(c, f.md, f.public, f.node) {
         // reported, then called as if it were visible
-        let rd = errh("E0801", n.line, n.col, q2("function `", kt(c, k), "` is private to module `", mod_shown(c, f.md), "`"),"mark it `pub` in its own file to use it from other modules")
+        let rd = priv_err(c, errh("E0801", n.line, n.col, q2("function `", kt(c, k), "` is private to module `", mod_shown(c, f.md), "`"),"mark it `pub` in its own file to use it from other modules"), f.md, f.node)
         record(inout c, rd)
     }
     let label = kt(c, k)
@@ -9041,6 +9107,7 @@ fn trait_method(inout c: C, n: ast.Node, pv: PV, tr: u32) -> Result[V, diag.Diag
         // the receiver is a fresh value (a call's result, a literal): the copy is of a temporary
         if pv.op != NONE {
             lint_hit(inout c, "needless_copy", n.line, n.col, s("`.copy()` of a value that is already a fresh copy"), "drop the `.copy()`")
+            needless_fix(inout c, n.line, n.col)
         }
         return Ok(v_of(ty, builtin_op(inout c, ir.B_COPY, one(ro), ty, n.line)))
     }
@@ -10344,7 +10411,9 @@ type AttrUse = { m: u32, owner: u32, def: u32, vals: List[ALit] }
 
 /// A declared attribute: its definition, and per field whether it has a default and which, and
 /// whether the key is a `@[names_module]` key (its value names an imported module, ALit.n its prefix).
-type AttrDef = { def: u32, has: List[bool], vals: List[ALit], mods: List[bool] }
+/// `allowed` and `on` are a key's `@[key(values = "a, b", on = "number")]` (#172): the values a use may give
+/// it (empty: any) and the kind of field it goes on (0: any, 1: a number, 2: text).
+type AttrDef = { def: u32, has: List[bool], vals: List[ALit], mods: List[bool], allowed: List[List[List[u8]]], on: List[u32] }
 
 /// What reflection keeps: declared attributes, the attribute uses, the comptime bindings in
 /// scope ("Reflection" below).
@@ -10433,6 +10502,70 @@ fn is_module_key(c: C, m: u32, fnode: u32) -> bool {
     false
 }
 
+/// What `@[key(...)]` on a key of an attribute declaration says (#172).
+type KeyRule = { allowed: List[List[u8]], on: u32 }
+
+/// The names in `"a, b, c"`: split at commas, spaces around them dropped, empty ones left out.
+fn comma_names(t: List[u8]) -> List[List[u8]] {
+    let mut out: List[List[u8]] = List.new()
+    for part in bytes.split(t, 44) {
+        let w = bytes.trim(part)
+        if w.len() > 0 { out.push(w) }
+    }
+    out
+}
+
+/// `@[key(values = "a, b", on = "number")]` on the key `fnode` (type `ft`) of an attribute declaration in
+/// module m: `values` lists what a use may give a str key, `on` (`number` or `text`) the kind of
+/// field a use that gives the key goes on. Both are checked where the attribute is used (E0822).
+fn key_rule(inout c: C, m: u32, fnode: u32, ft: u32) -> Result[KeyRule, diag.Diag] {
+    let mut kr = KeyRule(List.new(), 0)
+    for at in ast.attrs_of(c.p.mods[m as usize].ast, fnode) {
+        let an = ndm(c, m, at)
+        if an.b != 0 || !is_word(c, an.a, "key") { continue }
+        for j in 0..an.d {
+            let x = ndm(c, m, atm(c, m, an.c, j))
+            let kn = nm(c, x.a)
+            let is_values = bytes.eq(kn, s("values"))
+            if !is_values && !bytes.eq(kn, s("on")) {
+                return Err(errh("E0821", x.line, x.col, q("`key` has no key `", kn, "`"), "its keys: values, on"))
+            }
+            if x.b == 0 { return Err(errh("E0822", x.line, x.col, q("key `", kn, "` needs a value (str)"), "write `values = \"a, b\"` or `on = \"number\"`")) }
+            let v = attr_value(inout c, m, x.b - 1, types.STR)?
+            if is_values {
+                if types.kind(c.t, ft) != types.T_STR { return Err(err("E0822", x.line, x.col, s("`values` lists what a str key may be: this key is not a str"))) }
+                kr.allowed = comma_names(v.s)
+            } else if bytes.eq(v.s, s("number")) {
+                kr.on = 1
+            } else if bytes.eq(v.s, s("text")) {
+                kr.on = 2
+            } else {
+                let vn = ndm(c, m, x.b - 1)
+                return Err(errh("E0822", vn.line, vn.col, q("`on` is `number` or `text`, not `", v.s, "`"), "the kind of field the key goes on"))
+            }
+        }
+    }
+    Ok(kr)
+}
+
+/// The kind of the values a field of type node `tn` (module m) holds, as `@[key(on = ...)]` names them:
+/// 1 a number, 2 text, 0 anything else or not known from how the type is written. `Option`, `Box`
+/// and `List` are what they hold, a `Map` its values (what a rule on such a field is applied to).
+fn field_kind(c: C, m: u32, tn: u32) -> u32 {
+    let n = ndm(c, m, tn)
+    if n.b != 0 { return 0 }
+    if n.kind == ast.TName {
+        if n.a == c.w.s_string || n.a == c.w.s_str { return 2 }
+        if n.a != c.w.s_bool && sym_index(c.w.ints, n.a) != NONE && !is_word(c, n.a, "()") && !is_word(c, n.a, "!") { return 1 }
+        return 0
+    }
+    if n.kind == ast.TGeneric && n.d > 0 {
+        if n.a == c.w.option || n.a == c.w.list || n.a == c.w.boxs { return field_kind(c, m, atm(c, m, n.c, 0)) }
+        if n.a == c.w.map && n.d == 2 { return field_kind(c, m, atm(c, m, n.c, 1)) }
+    }
+    0
+}
+
 /// The value of a `@[names_module]` key: the name of a module imported by module m. `n` is the prefix
 /// its items carry, `s` its name as written.
 fn module_value(c: C, m: u32, e: u32, ty: u32, key: List[u8]) -> Result[ALit, diag.Diag] {
@@ -10456,11 +10589,24 @@ fn check_attr_decl(inout c: C, m: u32, node: u32) -> Result[bool, diag.Diag] {
     let mut has: List[bool] = List.new()
     let mut vals: List[ALit] = List.new()
     let mut mods: List[bool] = List.new()
+    let mut allowed: List[List[List[u8]]] = List.new()
+    let mut on: List[u32] = List.new()
     let mut res: Result[bool, diag.Diag] = Ok(true)
     for i in 0..n.f {
         let fnode = ndm(c, m, atm(c, m, n.e, i))
         let ft = types.field(c.t, d.start, i).ty
         mods.push(is_module_key(c, m, atm(c, m, n.e, i)))
+        match key_rule(inout c, m, atm(c, m, n.e, i), ft) {
+            Ok(kr) => {
+                allowed.push(kr.allowed)
+                on.push(kr.on)
+            }
+            Err(e) => {
+                res = Err(in_file(c, e, m))
+                allowed.push(List.new())
+                on.push(0)
+            }
+        }
         let k = types.kind(c.t, ft)
         if k != types.T_INT && k != types.T_BOOL && k != types.T_STR && !poisoned(c, ft) {
             let tn = ndm(c, m, fnode.b)
@@ -10490,7 +10636,7 @@ fn check_attr_decl(inout c: C, m: u32, node: u32) -> Result[bool, diag.Diag] {
             }
         }
     }
-    c.rx.defs.push(AttrDef(di, has, vals, mods))
+    c.rx.defs.push(AttrDef(di, has, vals, mods, allowed, on))
     res
 }
 
@@ -10621,6 +10767,12 @@ fn check_attr_use(inout c: C, m: u32, owner: u32, an: ast.Node, inout seen: List
         if an.d > 0 { return Err(err("E0821", an.line, an.col, s("`@[names_module]` takes no keys"))) }
         return Ok(true)
     }
+    // `@[key(values = "...", on = "...")]` on a key of an `attr` declaration (#172): `key_rule` reads it
+    if di == NONE && an.b == 0 && bytes.eq(name, s("key")) {
+        let on = ndm(c, m, owner)
+        if on.kind != ast.Field { return Err(err("E0822", an.line, an.col, s("`key` goes on a key of an `attr` declaration"))) }
+        return Ok(true)
+    }
     if di == NONE {
         let mut d = err("E0820", an.line, an.col, q("unknown attribute `", name, "`"))
         let mut best: List[u8] = List.new()
@@ -10636,7 +10788,7 @@ fn check_attr_use(inout c: C, m: u32, owner: u32, an: ast.Node, inout seen: List
     let d = c.t.defs[di as usize].copy()
     c.cur_mod = m
     c.cur_all = false
-    if !visible(c, d.md, d.public) {
+    if !vis(c, d.md, d.public, d.node) {
         return Err(err("E0801", an.line, an.col, q2("attribute `", name, "` is private to module `", mod_shown(c, d.md), "`")))
     }
     if seen.contains(di) { return Err(err("E0822", an.line, an.col, q("attribute `", name, "` is given twice here"))) }
@@ -10681,6 +10833,33 @@ fn check_attr_use(inout c: C, m: u32, owner: u32, an: ast.Node, inout seen: List
                 vals[fi as usize] = module_value(c, m, x.b - 1, ft, kn)?
             } else {
                 vals[fi as usize] = attr_value(inout c, m, x.b - 1, ft)?
+            }
+            // the key's `@[key(values = ...)]`: a value that is none of them (#172)
+            let okv = ad.allowed[fi as usize]
+            let got = vals[fi as usize].s
+            if okv.len() > 0 && !okv.contains(got) {
+                let vn = ndm(c, m, x.b - 1)
+                let mut e = err("E0822", vn.line, vn.col, q2("unknown ", kn, " `", got, "`"))
+                let best = closest(got, okv)
+                if best.len() > 0 && vn.kind == ast.EStr && vn.line == vn.end_line && (vn.end_col - vn.col) as usize == got.len() + 2 {
+                    e.help = q("did you mean `", best, "`?")
+                    e.fix = Some(diag.Fix(vn.line, vn.col + 1, got.len() as u64, best))
+                } else {
+                    e.help = q2("the values of `", kn, "`: ", bytes.join(okv, s(", ")), "")
+                }
+                return Err(e)
+            }
+        }
+        // the key's `@[key(on = ...)]`: a field that holds another kind of value (#172)
+        let want = ad.on[fi as usize]
+        let onn = ndm(c, m, owner)
+        if want != 0 && onn.kind == ast.Field {
+            let have = field_kind(c, m, onn.b)
+            if have != 0 && have != want {
+                let what = if want == 1 { "numbers" } else { "text" }
+                let is = if have == 1 { "a number" } else { "text" }
+                let msg = q3("key `", kn, "` of `", name, "` is for ", sys.lit(what), "; this field holds ")
+                return Err(errh("E0822", x.line, x.col, q("", msg, is), "remove the key, or change the field's type"))
             }
         }
     }
@@ -11273,8 +11452,8 @@ fn ct_module_call(inout c: C, n: ast.Node, exp: u32) -> Result[Option[V], diag.D
         return Ok(Some(fail_call(inout c, fd, n.c, n.d)?))
     }
     let f = c.fdefs[fx as usize]
-    if !visible(c, f.md, f.public) {
-        let rd = errh("E0801", n.line, n.col, q2("function `", nm(c, n.b), "` is private to module `", mod_shown(c, f.md), "`"), "mark it `pub` in its own file to use it from other modules")
+    if !vis(c, f.md, f.public, f.node) {
+        let rd = priv_err(c, errh("E0801", n.line, n.col, q2("function `", nm(c, n.b), "` is private to module `", mod_shown(c, f.md), "`"), "mark it `pub` in its own file to use it from other modules"), f.md, f.node)
         record(inout c, rd)
     }
     let label = kt(c, k)
@@ -11874,7 +12053,7 @@ fn one_text(x: str) -> List[List[u8]] {
 /// The name in a pattern (node n) is constant ci.
 fn const_pat(inout c: C, n: ast.Node, ci: u32, ty: u32, place: u32, inout lw: Lowered) -> Result[u32, diag.Diag] {
     let cd = c.cdefs[ci as usize].copy()
-    if !visible(c, cd.md, cd.public) {
+    if !vis(c, cd.md, cd.public, cd.node) {
         let k = resolve.name_key(c.p, c.am, n.a, n.b, n.line, n.col)
         let pd = err("E0801", n.line, n.col, q2("constant `", kt(c, k), "` is private to module `", mod_shown(c, cd.md), "`"))
         record(inout c, pd)

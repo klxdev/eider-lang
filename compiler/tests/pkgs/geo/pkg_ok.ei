@@ -1,0 +1,8 @@
+// pkgtest: run
+// pub(pkg) items of geo/util.ei, used from another module of the same package (#112)
+import geo.util
+
+fn main() uses io {
+    let s: util.Scale = util.Scale(3)
+    print(util.scaled(s, 4) + util.BASE)
+}

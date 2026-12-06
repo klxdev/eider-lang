@@ -324,6 +324,11 @@ for l in $RUN; do
 done
 T1=$(date +%s)
 echo "legs:$times; $JOBS at a time, $((T1 - T0))s in all"
+# one summary of what did not run and why (#253): every skip line again, with its reason
+if [ $skipped != 0 ]; then
+  echo "not run ($skipped):"
+  { [ -f $R/prefix ] && cat $R/prefix; for l in $RUN; do cat $R/$l.out; done; } | sed -n 's/^skip /  /p'
+fi
 if [ $fail = 0 ]; then
   if [ $skipped = 0 ]; then echo "ALL GREEN"; else echo "ALL GREEN ($skipped leg(s) skipped: install the missing toolchains for a full run)"; fi
   # remember it for this commit (a partial VERIFY_ONLY run is not a verify)

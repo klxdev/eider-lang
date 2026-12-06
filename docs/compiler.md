@@ -5313,3 +5313,32 @@ and the function then reports whichever tracked call came last. A generic functi
 like the declaration; a trait's default method is not. The comptime interpreter ignores the attribute. The attribute is
 built in like `@[derive]`: on anything but a function it is E0822, with a key E0821. `testing.assert_eq`, `assert_ne` and
 `assert_ok` are declared with it.
+
+## C8.97: attribute keys with rules: `@[key(values, on)]` (#172)
+
+`@[check(format = "emial")]` and `@[check(min = 1)]` on a `String` field were reported each time the type was
+read, not when the program was checked. The compiler does not know `check` (it is `std/serialization`'s), so the
+rule is general, next to `@[names_module]`: `@[key(values = "a, b", on = "number")]` on a key of an `attr`
+declaration. `check_attr_decl` reads it (`key_rule`) into `AttrDef.allowed` and `AttrDef.on`; `check_attr_use`
+then refuses a value that is none of `values` (E0822 "unknown format `emial`", with the closest value as a fix
+when the literal is plain: EStr nodes now carry their end) and a key whose `on` is not the kind of the field
+(`field_kind`: read from the type node, `Option`/`Box`/`List` are their element, `Map` its values; an alias, a
+type parameter or a qualified name is unknown and passes). `key` on anything but an attribute key is E0822, an
+unknown key of `key` E0821. `std/serialization` declares `min`, `max` (`number`), `format` (its seven formats,
+`text`) and `one_of` (`text`) so; `min_len` and `max_len` stay unruled. The run-time report remains for what the
+static check cannot see (tests/run/serial_check.ei, `Misuse`, through aliases). Tests:
+tests/checks/fail/e0822_check_format.ei, e0822_check_on_text.ei, e0822_check_on_number.ei, e0822_key_not_attr_key.ei,
+e0821_key_unknown.ei, e0822_key_on_value.ei; tests/std/validate_formats.ei holds the attribute's list to
+`validate.names()`.
+
+## C8.98: `pub(pkg)` (#112)
+
+`parse.ei` reads `(pkg)` after `pub` (anything else in the parentheses: E0001 "expected `pkg`"). The AST keeps it
+without a new field: a function has the flag `ast.FN_PKG` (and not `FN_PUBLIC`), a type, trait, constant or
+attribute has `b = ast.PKG_ONLY` (2; `b == 1` stays "public", so every existing reader sees a `pub(pkg)` item as
+not public: `eider-doc` leaves it out, the checker's `public` booleans are false). The six E0801 checks call
+`vis` instead of `visible`: a `pub(pkg)` item (`pkg_marked`, read from the declaration's node) is also visible
+when the using module's `pkg` is the declaring module's (for `NOPKG`: the same directory). E0801's help then
+says the item is `pub(pkg)` (`priv_err`). The formatter works on tokens and needs nothing. Tests:
+compiler/tests/pkgs/geo/pkg_ok.ei (inside the package), compiler/tests/pkgs/app/pkg_only.ei (from a dependent:
+E0801 for the function, the type and the constant), tests/checks/fail/e0001_pub_level.ei.

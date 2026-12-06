@@ -21,7 +21,9 @@ import std.io
 import std.bytes
 import std.encoding
 import std.env
+import std.fd
 import std.fs
+import std.net
 import std.task
 import std.time
 import std.stream
@@ -587,12 +589,255 @@ pub fn fuzz[N: strings.Text](name: N, seed: u64, corpus: List[List[u8]], f: fn(L
     }
 }
 
+// ---- property tests (#118)
+//
+// `property` runs a check on generated values of a type and, when one makes it trap, looks for a
+// smaller value that still does. A value is built from a sequence of choices (`Gen.draw`); the
+// search edits that sequence (drops parts of it, makes numbers smaller) and builds the value again,
+// so every type that can be generated can be shrunk, with no shrinker of its own.
+
+/// Where generated values come from: `draw` gives the next choice. While a failure is shrunk the
+/// choices are replayed from `tape` (0 once it runs out).
+pub type Gen = { state: u64, tape: List[u64], pos: usize, replay: bool }
+
+impl Gen {
+    /// The next choice: any u64. Smaller choices should give simpler values (0 the simplest):
+    /// that is what shrinking moves towards.
+    fn draw(inout self) -> u64 {
+        if self.replay {
+            let v: u64 = if self.pos < self.tape.len() { self.tape[self.pos] } else { 0 }
+            self.pos += 1
+            return v
+        }
+        let mut st = self.state
+        let v = next_rand(inout st)
+        self.state = st
+        self.tape.push(v)
+        self.pos += 1
+        v
+    }
+
+    /// A choice below `n` (n > 0).
+    fn below(inout self, n: u64) -> u64 { self.draw() % n }
+}
+
+/// A type `property` can generate. `@[derive(Arbitrary)]` writes it for a record (each field
+/// generated in order) and for an enum (a variant chosen, then its fields).
+@[derive]
+pub trait Arbitrary {
+    fn arbitrary(inout g: Gen) -> Self {
+        comptime if is_enum_type[Self] { arbitrary_enum(inout g) } else { arbitrary_record(inout g) }
+    }
+}
+
+fn arbitrary_field[V: Arbitrary](inout g: Gen) -> V { V.arbitrary(inout g) }
+
+pub fn arbitrary_record[T](inout g: Gen) -> T {
+    T(comptime for f in fields(T) { arbitrary_field(inout g) })
+}
+
+pub fn arbitrary_enum[T](inout g: Gen) -> T {
+    let mut count: u64 = 0
+    comptime for v in variants(T) { count += 1 }
+    let pick = g.below(count)
+    let mut i: u64 = 0
+    comptime for v in variants(T) {
+        if i == pick { return v(comptime for f in fields(v) { arbitrary_field(inout g) }) }
+        i += 1
+    }
+    panic("testing: an enum with no variants can't be generated")
+}
+
+/// An integer of up to 64 bits, small ones as likely as large ones: the first choice picks how
+/// many bits, the second the bits. Both 0 give 0.
+fn arbitrary_bits(inout g: Gen, max_bits: u64) -> u64 {
+    let widths: [u64; 8] = [4, 8, 8, 16, 16, 32, 48, 64]
+    let mut bits = widths[g.below(8) as usize]
+    if bits > max_bits { bits = max_bits }
+    let v = g.draw()
+    if bits >= 64 { return v }
+    v % (1 << bits)
+}
+
+/// 0, -1, 1, -2, 2, ...: a signed value from an unsigned one, small for small.
+fn zigzag(v: u64) -> i64 { if v % 2 == 0 { (v / 2) as i64 } else { -((v / 2) as i64) - 1 } }
+
+impl Arbitrary for bool { fn arbitrary(inout g: Gen) -> bool { g.below(2) == 1 } }
+impl Arbitrary for u8 { fn arbitrary(inout g: Gen) -> u8 { arbitrary_bits(inout g, 8) as u8 } }
+impl Arbitrary for u16 { fn arbitrary(inout g: Gen) -> u16 { arbitrary_bits(inout g, 16) as u16 } }
+impl Arbitrary for u32 { fn arbitrary(inout g: Gen) -> u32 { arbitrary_bits(inout g, 32) as u32 } }
+impl Arbitrary for u64 { fn arbitrary(inout g: Gen) -> u64 { arbitrary_bits(inout g, 64) } }
+impl Arbitrary for usize { fn arbitrary(inout g: Gen) -> usize { arbitrary_bits(inout g, 64) as usize } }
+impl Arbitrary for i16 { fn arbitrary(inout g: Gen) -> i16 { zigzag(arbitrary_bits(inout g, 16)) as i16 } }
+impl Arbitrary for i32 { fn arbitrary(inout g: Gen) -> i32 { zigzag(arbitrary_bits(inout g, 32)) as i32 } }
+impl Arbitrary for i64 { fn arbitrary(inout g: Gen) -> i64 { zigzag(arbitrary_bits(inout g, 64)) } }
+
+/// Text of up to 16 characters: `a` for the choice 0, else printable ASCII.
+impl Arbitrary for String {
+    fn arbitrary(inout g: Gen) -> String {
+        let n = g.below(17)
+        let mut b: List[u8] = List.new()
+        let mut i: u64 = 0
+        while i < n {
+            let c = g.below(95)
+            b.push(if c == 0 { 97 } else { (32 + c) as u8 })
+            i += 1
+        }
+        String.from_bytes(b).unwrap_or(String.from(""))
+    }
+}
+
+/// A list of up to 16 items.
+impl[T: Arbitrary] Arbitrary for List[T] {
+    fn arbitrary(inout g: Gen) -> List[T] {
+        let n = g.below(17)
+        let mut out: List[T] = List.new()
+        let mut i: u64 = 0
+        while i < n {
+            out.push(T.arbitrary(inout g))
+            i += 1
+        }
+        out
+    }
+}
+
+impl[T: Arbitrary] Arbitrary for Option[T] {
+    fn arbitrary(inout g: Gen) -> Option[T] { if g.below(4) == 0 { None } else { Some(T.arbitrary(inout g)) } }
+}
+
+/// Whether the value built from `tape` makes `f` trap; `used` is how much of the tape it read.
+fn fails_on[T: Arbitrary](tape: List[u64], f: fn(T), inout used: usize) -> Option[String] {
+    let mut g = Gen(0, tape, 0, true)
+    let v: T = T.arbitrary(inout g)
+    used = g.pos
+    match task.catch(|| -> () { f(v) }) {
+        Ok(_) => None
+        Err(why) => Some(why)
+    }
+}
+
+fn show_of[T: Show](v: T) -> String {
+    let mut out = String.from("")
+    v.show(inout out)
+    out
+}
+
+/// A property: `f` is run on `runs` generated values of `T` (from `seed`: the same seed gives the
+/// same values everywhere; 0 is a fixed seed too). If a value makes `f` trap (an `assert`, a
+/// `panic`, an overflow), a smaller one that still does is looked for, and the test fails after
+/// printing it:
+///
+///     test "sort keeps the length" {
+///         testing.property("sort length", 1, 200, |xs: List[i64]| { assert sort.sorted(xs.copy()).len() == xs.len() })
+///     }
+///
+/// `T` is `Arbitrary`: the integers, `bool`, `String`, `List`, `Option`, and records and enums
+/// with `@[derive(Arbitrary)]`.
+@[track_caller]
+pub fn property[T: Arbitrary + Show, N: strings.Text](name: N, seed: u64, runs: u64, f: fn(T)) uses io {
+    let mut st: u64 = if seed == 0 { 88172645463325252 } else { seed }
+    let mut n: u64 = 0
+    while n < runs {
+        let mut g = Gen(next_rand(inout st), List.new(), 0, false)
+        let v: T = T.arbitrary(inout g)
+        let mut tape = g.tape.copy()
+        let first = task.catch(|| -> () { f(v) })
+        n += 1
+        match first {
+            Ok(_) => { continue }
+            Err(why0) => {
+                // shrink: keep an edit of the tape when the value it builds still fails
+                let mut why = why0.copy()
+                let mut steps: u64 = 0
+                let mut tries: u64 = 0
+                let mut improved = true
+                while improved && tries < 6000 {
+                    improved = false
+                    // drop a run of choices (a list item, a character), longest runs first
+                    let mut span: usize = 8
+                    while span >= 1 {
+                        let mut at: usize = 0
+                        while at + span <= tape.len() && tries < 6000 {
+                            let mut cand = tape.copy()
+                            cand.remove_range(at, at + span)
+                            let mut used: usize = 0
+                            tries += 1
+                            match fails_on(cand.copy(), f, inout used) {
+                                Some(w) => {
+                                    if used < cand.len() { cand.truncate(used) }
+                                    tape = cand
+                                    why = w
+                                    steps += 1
+                                    improved = true
+                                }
+                                None => { at += 1 }
+                            }
+                        }
+                        span = span / 2
+                    }
+                    // make each choice smaller: 0, or less by a power of two, the largest first
+                    let mut i: usize = 0
+                    while i < tape.len() && tries < 6000 {
+                        let mut k: u64 = 65
+                        while k > 0 && tape[i] > 0 && tries < 6000 {
+                            k -= 1
+                            // k == 64 stands for "to 0"
+                            let step: u64 = if k == 64 { tape[i] } else { 1 << k }
+                            if step > tape[i] { continue }
+                            let mut cand = tape.copy()
+                            cand[i] = tape[i] - step
+                            let mut used: usize = 0
+                            tries += 1
+                            match fails_on(cand.copy(), f, inout used) {
+                                Some(w) => {
+                                    tape = cand
+                                    why = w
+                                    steps += 1
+                                    improved = true
+                                    // the same step may apply again
+                                    if k < 64 { k += 1 }
+                                }
+                                None => {}
+                            }
+                        }
+                        i += 1
+                    }
+                }
+                let mut g2 = Gen(0, tape, 0, true)
+                let small: T = T.arbitrary(inout g2)
+                let mut m = String.from("FAIL ")
+                m.append(name.text())
+                m.push_str(": case ")
+                m.append(n.to_string())
+                m.push_str(" of ")
+                m.append(runs.to_string())
+                m.push_str(" (seed ")
+                m.append(seed.to_string())
+                m.push_str(")\n  counterexample: ")
+                m.append(show_of(small))
+                m.push_str("\n  ")
+                m.append(why)
+                m.push_str("\n  (made smaller in ")
+                m.append(steps.to_string())
+                m.push_str(" steps)")
+                io.errln(m.bytes())
+                panic("property failed")
+            }
+        }
+    }
+}
+
 // ---- fixtures
 
-/// A fresh directory under /tmp for a test's files (a fixture); remove it with
-/// `testing.remove_dir(dir)` (a `defer` right after is the usual way).
-pub fn temp_dir[N: strings.Text](prefix: N) -> Result[List[u8], String] uses fs, clock {
-    let mut name = "/tmp/".bytes()
+/// A fresh directory for a test's files (a fixture), under `$TMPDIR` (which `eiderc test --jobs`
+/// sets to a directory of the test file's own) or /tmp; remove it with `testing.remove_dir(dir)`
+/// (a `defer` right after is the usual way).
+pub fn temp_dir[N: strings.Text](prefix: N) -> Result[List[u8], String] uses fs, clock, io {
+    let mut name = match env.get("TMPDIR".bytes()) {
+        Some(t) => if t.len() > 0 { t } else { "/tmp".bytes() }
+        None => "/tmp".bytes()
+    }
+    name.push(47)
     bytes.append(inout name, prefix.text().bytes())
     name.push(45)
     bytes.append(inout name, bytes.from_u64(time.mono_ns() as u64))
@@ -604,4 +849,47 @@ pub fn temp_dir[N: strings.Text](prefix: N) -> Result[List[u8], String] uses fs,
 
 pub fn remove_dir(dir: List[u8]) uses fs {
     let _ = fs.remove_all(dir)
+}
+
+// ---- waiting and ports (#254)
+//
+// A test that sleeps a fixed time, or that listens on a fixed port, fails on a loaded machine
+// or next to another test. Wait for the condition with a deadline (`wait_until`), and let the
+// system choose the port (`listen_local`, or `free_port` for a server that is another process).
+
+/// Calls `f` until it returns true or `dl` passes; whether it did. `f` is tried at once, then
+/// after 1 ms, 2 ms, 4 ms and so on up to every 50 ms, so a condition that is soon true costs
+/// little and one that needs seconds on a loaded machine is still found.
+///
+///     assert testing.wait_until(time.after(time.seconds(10)), || { ready.get() }), "the server did not start"
+pub fn wait_until(dl: time.Deadline, f: fn() -> bool) -> bool uses clock {
+    let mut pause: i64 = 1
+    while true {
+        if f() { return true }
+        if dl.expired() { return false }
+        time.sleep_ms(pause)
+        if pause < 50 { pause = pause * 2 }
+    }
+    false
+}
+
+/// A listening TCP socket on 127.0.0.1 and the port the system gave it.
+pub type Listening = { fd: i32, port: i32 }
+
+/// Listens on 127.0.0.1 at a port the system chooses (port 0), so two tests never ask for the
+/// same one and none is taken from the range of outgoing connections by hand. Close `fd` when
+/// done.
+pub fn listen_local(nonblock: bool) -> Result[Listening, String] uses net {
+    let s = net.listener(net.ipv4(127, 0, 0, 1, 0), nonblock)?
+    let a = net.local_addr(s)?
+    Ok(Listening(s, a.port))
+}
+
+/// A TCP port on 127.0.0.1 that was free a moment ago: for a server the test starts as another
+/// process, which must be told its port. Another process can take the port before the server
+/// does; prefer `listen_local` when the test owns the listener.
+pub fn free_port() -> Result[i32, String] uses net, io {
+    let l = listen_local(false)?
+    let _ = fd.close(l.fd)
+    Ok(l.port)
 }

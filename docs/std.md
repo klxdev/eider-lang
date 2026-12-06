@@ -22,12 +22,12 @@ channels, tasks, the event loop) has its own page, docs/runtime.md.
 | **`encoding`** | hex, base64 (standard and URL-safe, padded or not, strict decoding), little/big-endian integers | none |
 | **`serialization`** | format-neutral serialization over a data model (bool, integers, floats, string, bytes, option, list, map, record, variant, time): the traits `Serialize`, `Deserialize` (for types) and `Serializer`, `Deserializer` (for formats), implementations for the built-in types (including `Option[T]` and `Box[T]`, which is written as its contents, so a recursive record derives), `Bytes`, and `Value`, the data model as a tree with `to_value` and `from_value`; errors name the path (`items[3].qty`) | none |
 | **`error`**, **`checked`**, **`math`**, **`embed`** | `Error`, `Failure` and `.context` ("Errors and std/error"); `checked_*` integer arithmetic returning `Option`; math functions; files packed into the program at compile time ("Embedded files") | none |
-| **`config`** | a service's settings from defaults, a TOML file, the environment and flags (in that order of precedence), read as typed values (`str`, `int`, `bool`, `duration_ms`) | `io` for `env` |
+| **`config`** | a service's settings from defaults, a TOML file, the environment and flags (in that order of precedence), read as typed values (`str`, `int`, `bool`, `duration_ms`) or into a record by reflection (`config.load[T]`, `@[config(name, default, help)]`, the `Setting` trait; #161) | `io` for `env` |
 | **`validate`** | the named formats of `@[check(format = "...")]` (`email`, `uuid`, `uri`, `date`, ...) as plain functions on bytes | none |
 | **`service`** | draining on SIGTERM and SIGINT (`cancel_on`, `cancel_on_term` cancel a `task.Token`) and process exit codes (`exit_code`) | `io, clock, threads` |
 | **`profile`** | the profiler from inside a program built with `--profile`: `start`, `stop`, `reset`, `snapshot`, `capture`, `with_label` (docs/runtime.md "Profiler") | `fs`; `capture`: `fs, io, clock` |
 | **`floatconv`** | decimal text to exactly rounded IEEE 754 bits in integer arithmetic; what the compiler reads float literals with and `strings.parse_f64` wraps | none |
-| **`testing`** | `assert_eq` with a diff, `Suite`, `diff_lines`, `table`, `bench`, `fuzz`, `temp_dir`; test doubles: `FakeClock`, scripted Reader and Writer, an in-memory pipe | `io` to print |
+| **`testing`** | `assert_eq` with a diff, `Suite`, `diff_lines`, `table`, `bench`, `fuzz`, `temp_dir`, `wait_until`, `listen_local`; test doubles: `FakeClock`, scripted Reader and Writer, an in-memory pipe | `io` to print |
 
 The modules in bold are layer/std's first wave (decisions C23 to C29, C36 and C37). Their tests are in
 tests/std (one program and its expected output per module group; tests/std/run.sh, part of
@@ -224,7 +224,7 @@ Option[u32]` ..., for 16 (in a u32), 32 and 64 bits, unsigned and signed, both b
 
 A `str` cannot be made from a `String` (it would be a pointer that could outlive its owner), so a function that only
 reads its text takes `T: strings.Text` and accepts either: `stream.error`, `os_error`, `timed_out`, `write_str`,
-`reader_str`; `serialization.error`, `fail`, `expected`, `member`; `testing.suite`, `table`, `bench`, `fuzz`, `temp_dir`; `fmt.grouped`;
+`reader_str`; `serialization.error`, `fail`, `expected`, `member`; `testing.suite`, `table`, `bench`, `fuzz`, `temp_dir`, `wait_until`, `listen_local`, `free_port`; `fmt.grouped`;
 `validate.known` and `validate.valid`; the `config.Config` methods `default`, `env`, `has`, `source`, `str`, `int`, `bool` and
 `duration_ms`. `std/error` cannot (it is imported by `std/strings`), so `Failure.new` and `context` keep their `str`. Text built
 at run time (an interpolated literal, a field) can be passed as it is. Every call that passed a `str` still compiles
@@ -306,6 +306,15 @@ Decision C10: since I/O goes through interfaces, tests can replace it.
 - `testing.assert_eq(got, want)` traps after printing both values, the first differing byte
   and, for multi-line text, a line diff (`diff_lines`). `testing.suite(name)` collects
   checks (`eq`, `check`) and reports every failure; `done()` is the exit code.
+- `testing.wait_until(deadline, f)` calls `f` until it is true or the deadline passes (#254): the way to wait
+  for a server to start or a counter to reach a value, in place of a fixed sleep. `testing.listen_local(nonblock)`
+  listens on 127.0.0.1 at a port the system chooses (`Listening { fd, port }`); `testing.free_port()` gives such a
+  port to a server that is another process. Test: tests/std/testing_wait.ei.
+- `testing.property(name, seed, runs, f)` runs `f` on generated values of a type (#118) and shrinks a
+  failing one. `Arbitrary` (derivable for records and enums; implemented for the integers, `bool`,
+  `String`, `List`, `Option`) builds a value from `Gen` choices; shrinking edits the recorded choices
+  (drops runs of them, lowers each by powers of two) and rebuilds, within 6,000 tries.
+  Test: tests/std/property.ei.
 
 tests/std/testing.ei tests a small line-protocol service (timeouts mid-line, short reads,
 short writes, a reset connection) and a rate limiter on a fake clock this way.

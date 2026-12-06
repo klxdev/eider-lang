@@ -1,0 +1,37 @@
+// std/testing: wait_until, listen_local and free_port (#254).
+import std.fd
+import std.net
+import std.task
+import std.testing
+import std.time
+
+fn main() uses io, net, clock, threads {
+    // true at once: no sleep
+    let t0 = time.mono_ms()
+    print(testing.wait_until(time.after(time.seconds(5)), || { true }))
+    print(time.mono_ms() - t0 < 1000)
+    // never true: gives up at the deadline
+    print(testing.wait_until(time.after_ms(30), || { false }))
+    // true after a while, set by another task
+    let flag = Mutex.new(false)
+    let t = spawn(|| -> i32 {
+        time.sleep_ms(40)
+        flag.update(|b: bool| -> bool true)
+        0
+    })
+    print(testing.wait_until(time.after(time.seconds(10)), || { flag.get() }))
+    let z = t.join()
+    // two listeners get two ports, both usable, neither 0
+    let a = testing.listen_local(false).unwrap()
+    let b = testing.listen_local(false).unwrap()
+    print(a.port != b.port && a.port > 0 && b.port > 0)
+    let c = net.socket(net.IPV4, net.STREAM, false).unwrap()
+    print(net.connect(c, net.ipv4(127, 0, 0, 1, a.port)).is_ok())
+    let z1 = fd.close(c)
+    let z2 = fd.close(a.fd)
+    let z3 = fd.close(b.fd)
+    // a free port can be bound
+    let p = testing.free_port().unwrap()
+    let l = net.listener(net.ipv4(127, 0, 0, 1, p), false)
+    print(l.is_ok())
+}

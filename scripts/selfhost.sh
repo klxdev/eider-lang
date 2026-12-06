@@ -113,10 +113,12 @@ cmp -s "$out/count.ll" "$out/stage2.ll" || die "the counting stage2 emits differ
 grep -qx 'eider: outstanding allocations: 0' "$out/count.log" || die "allocations left over" "$out/count.log"
 ok
 fi
-step "stage2 passes scripts/test-compiler.sh"
 if sh scripts/verify-stamp.sh check-compiler "$out/stage2"; then
+  step "stage2 passes scripts/test-compiler.sh"
   echo "ok (not rerun: verify.sh passed them on this same binary, for this state)"
 else
+  echo "the compiler tests verify.sh ran are $(sh scripts/verify-stamp.sh why compiler "$out/stage2")"
+  step "stage2 passes scripts/test-compiler.sh"
   EIDERC="$root/$out/stage2" sh scripts/test-compiler.sh > "$out/tests.log" 2>&1 || die "test failures" "$out/tests.log"
   grep -q FAIL "$out/tests.log" && die "test failures" "$out/tests.log"
   ok

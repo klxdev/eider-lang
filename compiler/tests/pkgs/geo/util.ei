@@ -7,3 +7,8 @@ pub fn name() -> str { "geo util" }
 
 // private: E0801 from another package names the module `geo/util` (app/private.ei)
 fn secret() -> i64 { 7 }
+
+// pub(pkg) (#112): geo.ei may use these (geo/pkg_ok.ei checks it); another package may not (app/pkg_only.ei)
+pub(pkg) type Scale = { by: i64 }
+pub(pkg) const BASE: i64 = 10
+pub(pkg) fn scaled(s: Scale, n: i64) -> i64 { s.by * n + BASE }

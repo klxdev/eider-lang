@@ -126,6 +126,22 @@ it `pub` in its own file"). What `pub` makes visible:
 A public function's signature may mention private types of its module, and a public alias
 may name private types.
 
+### `pub(pkg)`: visible inside the package
+
+`pub(pkg)` is the one level between private and `pub`: the item is visible to every module of its own
+package and to no other package. It goes where `pub` goes (`pub(pkg) fn`, `pub(pkg) type`,
+`pub(pkg) const`, `pub(pkg) trait`, `pub(pkg) unsafe fn`, an `attr` declaration). Use it for what the
+modules of a library share but its users must not depend on.
+
+```eider,ignore
+// geo/util.ei
+pub(pkg) fn scaled(n: i64) -> i64 { n * 10 }   // geo.ei may call it; a package that depends on geo may not
+```
+
+From another package the item is E0801, and the help says it is `pub(pkg)`. Files that belong to no
+package (no `eider.toml`) count as one package when they are in the same directory. Generated
+documentation (`eider-doc`) lists `pub` items only. Anything else in the parentheses is E0001.
+
 ```eider,compile_fail=E0801
 import std.strings
 

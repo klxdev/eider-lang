@@ -159,6 +159,10 @@ pub const FN_PUBLIC: u32 = 1
 pub const FN_EXTERN: u32 = 2
 pub const FN_UNSAFE: u32 = 4
 pub const FN_EXPORT: u32 = 8
+/// `pub(pkg) fn`: visible in the modules of its package only (#112). A type, trait, constant or
+/// attribute says the same with b = PKG_ONLY.
+pub const FN_PKG: u32 = 16
+pub const PKG_ONLY: u32 = 2
 
 pub fn op_text(op: u32) -> str {
     match op {

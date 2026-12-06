@@ -1,0 +1,10 @@
+:8080 8 true 9 svc 0.5
+config: workers: many is not an integer (from flag --workers)
+config: name is not set and has no default
+config: ratio is not set and has no default
+config: ratio is not set and has no default
+default
+default
+set
+config: unknown flag --nope
+exit 0

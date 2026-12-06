@@ -102,8 +102,26 @@ fn load(toml: String, args: List[List[u8]]) -> Result[Settings, String] uses io 
 ```
 
 (The TOML read is the part services use: `key = value`, `[table]`, strings, numbers,
-booleans; arrays and inline tables are an error. The eider-toml library parses all of TOML.
-Filling a record by field name waits for reflection to reach std.)
+booleans; arrays and inline tables are an error. The eider-toml library parses all of TOML.)
+
+A record can be filled directly, each field from the key of its name. `@[config(...)]` on a field
+gives its `default`, another key (`name`) and a `help` text. A field with no default must be set by
+some layer, except a `bool` (false) and an `Option` (None). Every problem is reported, one per line.
+
+```eider,ignore
+type Settings = {
+    @[config(default = ":8080")] addr: String,
+    @[config(default = "4")] workers: i64,
+    verbose: bool,                                   // --verbose
+    @[config(name = "http.port")] port: Option[i64], // [http] port = 9, APP_HTTP_PORT, --http.port
+}
+
+let s: Settings = config.load(toml, "APP", env.args())?
+```
+
+`config.schema[T](c)` and `config.read[T](c)` are the two halves, for a program that adds layers of its
+own in between. A field's type is one that implements `config.Setting`: `String`, `bool`, `i64`, `i32`,
+`f64`, an `Option` of those, or your own type.
 
 **`std/service`** drains on SIGTERM and SIGINT: `cancel_on_term(token)` starts a watcher that
 cancels a [`std/task`](concurrency.md) token when one arrives, so everything under it (a task

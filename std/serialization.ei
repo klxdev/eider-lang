@@ -846,12 +846,12 @@ impl Deserializer for ValueDeserializer {
 /// (`lines[2].qty: must be at least 1`). A key that does not fit the field's type (`min` on a
 /// `String`) is itself a violation, so it shows the first time the type is read.
 pub attr check {
-    min: i64 = -9223372036854775807 - 1,
-    max: i64 = 9223372036854775807,
+    @[key(on = "number")] min: i64 = -9223372036854775807 - 1,
+    @[key(on = "number")] max: i64 = 9223372036854775807,
     min_len: i64 = 0,
     max_len: i64 = -1,
-    format: str = "",
-    one_of: str = "",
+    @[key(values = "email, uuid, uri, date, date-time, ipv4, hostname", on = "text")] format: str = "",
+    @[key(on = "text")] one_of: str = "",
     @[names_module] by: str = "",
 }
 

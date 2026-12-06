@@ -22,6 +22,5 @@ lines: must have at least 1 item
 -- long name
 name: must have at most 5 characters
 -- misuse
-mail: unknown format `emial` (the formats: email, uuid, uri, date, date-time, ipv4, hostname)
 word: @[check(min)] does not apply to this type
 n: @[check(format)] does not apply to this type

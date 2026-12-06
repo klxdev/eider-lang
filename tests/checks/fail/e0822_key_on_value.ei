@@ -1,0 +1,4 @@
+// expect: E0822 2:25
+attr level { @[key(on = "list")] name: str = "" }
+
+fn main() {}

@@ -11,6 +11,8 @@ import std.fs
 import std.io
 import std.env
 import std.proc
+import std.child
+import std.time
 import eiderc.cover
 import eiderc.driver
 
@@ -84,8 +86,33 @@ fn summary(out: List[u8]) -> Option[(u64, u64, u64)] {
     None
 }
 
+/// One test file's run: started (`pid` >= 0) or not, finished or not; its output is in files of `tmp`.
+type Job = { pid: i32, done: bool, code: i32, failed_start: List[u8], tmp: List[u8] }
+
+/// The lines of `out` that say a port was taken: what a test that listens on a fixed port prints
+/// when another file's test holds it (`--jobs`).
+fn port_taken(out: List[u8], err: List[u8]) -> bool {
+    for t in [out, err] {
+        if bytes.find(t, s("ddress already in use"), 0).is_some() || bytes.find(t, s("EADDRINUSE"), 0).is_some() { return true }
+    }
+    false
+}
+
+/// Starts `eiderc test <f>` with its output in files of `tmp` and `TMPDIR` a directory of its own there.
+fn start_job(argv: List[List[u8]], tmp: List[u8]) -> Job uses io, fs, net {
+    let own = fs.join(tmp.copy(), s("tmp"))
+    let z = fs.mkdir_all(own.copy())
+    let o = child.options().with_stdin(child.Null).with_stdout(child.File(fs.join(tmp.copy(), s("out")))).with_stderr(child.File(fs.join(tmp.copy(), s("err")))).with_env(s("TMPDIR"), own)
+    match child.start_with(argv, o) {
+        Ok(c) => Job(c.pid, false, 0, List.new(), tmp)
+        Err(e) => Job(-1, true, 1, e.bytes(), tmp)
+    }
+}
+
 /// Runs every test of the package in directory `dir` ("." for the current one); the exit code (0: all passed).
-pub fn run(me: List[u8], flags: List[List[u8]], coverage: bool, lcov: List[u8], dir: List[u8]) -> i32 uses io, fs, net, clock {
+/// `jobs` files run at once (`--jobs`; 1: one after the other, as ever). Each file's output is
+/// printed whole, in the order of the files, whatever order they finish in.
+pub fn run(me: List[u8], flags: List[List[u8]], coverage: bool, lcov: List[u8], dir: List[u8], jobs: u64) -> i32 uses io, fs, net, clock {
     if !fs.exists(fs.join(dir.copy(), s("eider.toml"))) {
         io.errln(s("eiderc: `test` with no file runs a package's tests: there is no eider.toml in the directory"))
         return 2
@@ -100,28 +127,91 @@ pub fn run(me: List[u8], flags: List[List[u8]], coverage: bool, lcov: List[u8], 
     // `--coverage`: each file's run writes its lines to a file here, and one report merges them
     let covdir = if coverage { driver.try_work_dir() } else { List.new() }
     let mut covfiles: List[List[u8]] = List.new()
-    for f in files {
+    // `--jobs N` (N > 1): the files' runs are children with their output in files; up to N at a time
+    let par = jobs > 1 && files.len() > 1
+    let jobdir = if par { driver.try_work_dir() } else { List.new() }
+    let mut running: List[Job] = List.new()
+    let mut next: usize = 0
+    let mut port_note = false
+    for fi in 0..files.len() {
+        let f = files[fi]
         let mut name = f.copy()
         if bytes.starts_with(name, s("./")) { name = bytes.slice(name, 2, name.len()) }
         let mut h = s("== ")
         bytes.append(inout h, name.copy())
-        io.outln(h)
-        let mut argv: List[List[u8]] = List.new()
-        argv.push(me.copy())
-        argv.push(s("test"))
-        for x in flags { argv.push(x) }
-        if covdir.len() > 0 {
-            let cf = fs.join(covdir.copy(), bytes.concat(bytes.from_u64(covfiles.len() as u64), s(".txt")))
-            argv.push(s("--coverage-data"))
-            argv.push(cf.copy())
-            covfiles.push(cf)
+        let mut r: Result[proc.Output, String] = Err(String.from(""))
+        if jobdir.len() > 0 {
+            // keep `jobs` files running, started in order, until file `fi` has finished
+            while true {
+                let mut live: u64 = 0
+                for j in 0..running.len() {
+                    if running[j].done { continue }
+                    match child.try_wait(running[j].pid) {
+                        Ok(Some(x)) => {
+                            running[j].done = true
+                            running[j].code = if x.signal != 0 { 128 + x.signal } else { x.code }
+                        }
+                        Ok(None) => { live += 1 }
+                        Err(_) => {
+                            running[j].done = true
+                            running[j].code = 1
+                        }
+                    }
+                }
+                while live < jobs && next < files.len() {
+                    let mut av: List[List[u8]] = List.new()
+                    av.push(me.copy())
+                    av.push(s("test"))
+                    for x in flags { av.push(x) }
+                    if covdir.len() > 0 {
+                        let cf = fs.join(covdir.copy(), bytes.concat(bytes.from_u64(covfiles.len() as u64), s(".txt")))
+                        av.push(s("--coverage-data"))
+                        av.push(cf.copy())
+                        covfiles.push(cf)
+                    }
+                    av.push(files[next])
+                    let jd = fs.join(jobdir.copy(), bytes.from_u64(next as u64))
+                    let z = fs.mkdir_all(jd.copy())
+                    running.push(start_job(av, jd))
+                    next += 1
+                    live += 1
+                }
+                if running.len() > fi && running[fi].done { break }
+                time.sleep_ms(5)
+            }
+            let j = running[fi]
+            if j.pid < 0 {
+                r = Err(String.from_bytes(j.failed_start).unwrap_or(String.from("could not start the test")))
+            } else {
+                let o = fs.read(fs.join(j.tmp.copy(), s("out"))).unwrap_or(List.new())
+                let e = fs.read(fs.join(j.tmp.copy(), s("err"))).unwrap_or(List.new())
+                r = Ok(proc.Output(j.code, o, e, false))
+            }
+            let z = fs.remove_all(j.tmp)
+        } else {
+            io.outln(h.copy())
+            let mut argv: List[List[u8]] = List.new()
+            argv.push(me.copy())
+            argv.push(s("test"))
+            for x in flags { argv.push(x) }
+            if covdir.len() > 0 {
+                let cf = fs.join(covdir.copy(), bytes.concat(bytes.from_u64(covfiles.len() as u64), s(".txt")))
+                argv.push(s("--coverage-data"))
+                argv.push(cf.copy())
+                covfiles.push(cf)
+            }
+            argv.push(f)
+            r = proc.run_with(argv, proc.captured())
         }
-        argv.push(f)
-        let r = proc.run_with(argv, proc.captured())
+        if jobdir.len() > 0 { io.outln(h) }
         match r {
             Ok(o) => {
                 io.out(o.out)
                 io.err(o.err)
+                if jobdir.len() > 0 && o.code != 0 && port_taken(o.out, o.err) {
+                    port_note = true
+                    io.errln(s("eiderc: note: this file failed with `address already in use` while other test files ran (--jobs): it may listen on a fixed port"))
+                }
                 match summary(o.out) {
                     Some(t) => {
                         total += t.0
@@ -159,6 +249,10 @@ pub fn run(me: List[u8], flags: List[List[u8]], coverage: bool, lcov: List[u8], 
         bytes.append(inout m, s(" files did not run"))
     }
     io.outln(m)
+    if jobdir.len() > 0 { let z = fs.remove_all(jobdir) }
+    if port_note {
+        io.errln(s("eiderc: note: a test that listens on a port it chose collides with other files' tests under --jobs: let the system choose (`testing.listen_local`, `testing.free_port`), or run with --jobs 1"))
+    }
     if covdir.len() > 0 {
         let mut texts: List[List[u8]] = List.new()
         for cf in covfiles {

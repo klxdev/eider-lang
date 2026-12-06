@@ -532,7 +532,8 @@ Items are private to their module (file). `pub` before `fn`, `type`, `const`, `t
 `extern` or `unsafe fn` makes the item visible to modules that import this one; an `export
 fn` is always public. Using a private item of another module is E0801 ("mark it `pub` in its
 own file to use it from other modules"). Methods have the visibility of their type; `pub`
-doesn't apply to `impl` or `test` (E0001).
+doesn't apply to `impl` or `test` (E0001). `pub(pkg)` in the same place makes the item visible to the
+modules of its own package only ([Modules](modules.md#pubpkg-visible-inside-the-package)).
 
 ```eider,compile_fail=E0801
 import std.strings

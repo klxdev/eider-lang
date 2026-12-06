@@ -94,7 +94,15 @@ awk -v v="## $V" '$0 == v { on = 1; next } on && /^## / { exit } on' CHANGELOG.m
 if [ -s target/release-skipped-legs.txt ]; then
   { echo; echo "**Verify legs skipped on the publishing machine** (\`--allow-skipped-legs\`; also in RELEASE.toml as \`skipped_legs\`):"; echo; sed 's/^/- /' target/release-skipped-legs.txt; } >> "$notes"
 fi
-{ echo; echo "**Not yet qualified.** This release passed its unit and functional tests. Proofs and memory-safety testing run separately; no memory-safety claim is made for it until its qualification record is attached."; } >> "$notes"
+if [ -n "$EIDER_QUALIFICATION" ] && grep -q '^qualification = "qualified"' target/release/eider-$V/RELEASE.toml; then
+  # scripts/ship.sh: the record for this commit goes into the release, signed like SHA256SUMS
+  cp "$EIDER_QUALIFICATION" "$A/QUALIFICATION.txt"
+  target/eider-sign sign "$key" "$A/QUALIFICATION.txt" "timestamp:$(date +%s)${tab}file:QUALIFICATION.txt${tab}release:eider $V" "signature from the Eider release key $id" || die "signing the qualification record failed"
+  target/eider-sign verify packages/eider/release.pub "$A/QUALIFICATION.txt" >/dev/null || die "the qualification record's signature does not verify"
+  { echo; echo "**Qualified.** Besides its unit and functional tests, this commit passed qualification (proofs and memory-safety testing, \`scripts/qualify.sh\`): the record is QUALIFICATION.txt, signed with the release key (QUALIFICATION.txt.minisig)."; } >> "$notes"
+else
+  { echo; echo "**Not yet qualified.** This release passed its unit and functional tests. Proofs and memory-safety testing run separately; no memory-safety claim is made for it until its qualification record is attached."; } >> "$notes"
+fi
 { echo; echo "Install: \`sh install.sh\` (needs a GitHub token with access to $REPO), then \`eider toolchain install $V\`. SHA256SUMS is signed with the Eider release key $id (minisign; packages/eider/release.pub)."; } >> "$notes"
 files=$(cd "$A" && ls | sort | sed "s|^|$A/|" | tr '\n' ' ')
 if [ -n "$dry" ]; then

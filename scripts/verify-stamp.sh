@@ -9,6 +9,9 @@
 #                                    <key> is what `key` printed before the tests ran
 #   sh scripts/verify-stamp.sh check-compiler <binary>            exit 0 when <binary> is byte for byte
 #                                    that one, in this state, with the same compiler settings
+#   sh scripts/verify-stamp.sh why verify | selfhost | compiler <binary>
+#                                    one line saying why the record is or is not reused: what was
+#                                    compared and the first part that differs (#253)
 #
 # The state: the eider-lang commit (the tree must be clean: a dirty tree has no state, so
 # nothing is recorded or accepted), the commit of each sibling (EIDER_SIBLINGS, default ..;
@@ -53,8 +56,40 @@ key() {
 }
 # what changes a compiler test run beyond the state
 settings() { echo "sanitizers ${EIDER_SANITIZERS:-1}"; echo "llvm-cc ${EIDER_LLVM_CC:-clang}"; echo "cflags $EIDER_CFLAGS"; }
+# why <record's key file> <the key now>: the reason a record is not reused, or nothing when it matches
+differs() {
+  [ -f "$1" ] || { echo "no earlier run is recorded ($1)"; return; }
+  printf '%s\n' "$2" > target/stamp-now.$$
+  # the first line that differs: the part's name is its first word
+  d=$(diff "$1" target/stamp-now.$$ | sed -n 's/^[<>] //p' | head -2)
+  rm -f target/stamp-now.$$
+  [ -z "$d" ] && return
+  was=$(printf '%s\n' "$d" | sed -n 1p); now=$(printf '%s\n' "$d" | sed -n 2p)
+  echo "${was%% *} differs: recorded \`${was#* }\`, now \`${now#* }\`"
+}
+compared="compared: scope, the eider-lang commit, each sibling's commit, the toolchain versions"
+why() {
+  k=$(key) || { echo "not reused: the tree has uncommitted changes, so it has no state to compare (git status)"; return; }
+  case $1 in
+    verify)
+      r=$(differs target/verify-green.key "$k")
+      if [ -n "$r" ]; then echo "not reused: $r ($compared)"
+      elif ! tail -1 target/verify-green.log 2>/dev/null | grep -q "^ALL GREEN$"; then echo "not reused: the recorded verify log does not end in ALL GREEN (target/verify-green.log)"
+      else echo "reused: the recorded verify is for this state ($compared)"; fi ;;
+    selfhost)
+      r=$(differs target/selfhost-green.key "$k")
+      if [ -n "$r" ]; then echo "not reused: $r ($compared)"; else echo "reused: the recorded selfhost is for this state ($compared)"; fi ;;
+    compiler)
+      r=$(differs target/compiler-green.key "$(printf '%s\n' "$k"; settings)")
+      if [ -n "$r" ]; then echo "not reused: $r ($compared, the compiler settings, the binary)"
+      elif ! cmp -s "$2" target/compiler-green.bin; then echo "not reused: the binary differs from the one verify.sh tested (target/compiler-green.bin)"
+      else echo "reused: verify.sh passed the tests on this same binary, for this state and settings"; fi ;;
+    *) echo "usage: sh scripts/verify-stamp.sh why verify | selfhost | compiler <binary>" >&2; return 2 ;;
+  esac
+}
 mkdir -p target
 case $1 in
+  why) why "$2" "$3" ;;
   write-compiler)
     rm -f target/compiler-green.key target/compiler-green.bin
     k=$(key) && [ "$k" = "$3" ] || exit 0
@@ -77,5 +112,5 @@ case $1 in
   check-selfhost)
     k=$(key) || exit 1
     [ -f target/selfhost-green.key ] && [ "$(cat target/selfhost-green.key)" = "$k" ] ;;
-  *) echo "usage: sh scripts/verify-stamp.sh write <log> | check | key | write-selfhost | check-selfhost | write-compiler <binary> <key> | check-compiler <binary>" >&2; exit 2 ;;
+  *) echo "usage: sh scripts/verify-stamp.sh write <log> | check | key | write-selfhost | check-selfhost | write-compiler <binary> <key> | check-compiler <binary> | why verify|selfhost|compiler <binary>" >&2; exit 2 ;;
 esac

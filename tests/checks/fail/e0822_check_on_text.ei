@@ -1,0 +1,8 @@
+// expect: E0822 5:13
+import std.serialization
+
+type User = {
+    @[check(min = 1)] name: Option[String],
+}
+
+fn main() {}

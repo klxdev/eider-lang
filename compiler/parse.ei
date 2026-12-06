@@ -775,7 +775,21 @@ fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
         return Ok(true)
     }
     let public = eat_kw(inout p, intern.K_PUB)
-    let pf: u32 = if public { 1 } else { 0 }
+    // `pub(pkg)`: visible in the package's own modules only (#112)
+    let mut pkg_only = false
+    if public && is(p, lex.LParen) {
+        adv(inout p)
+        let w = cur(p)
+        if !(w.kind == lex.Ident && bytes.eq(intern.name(p.names, w.val as u32), sys.lit("pkg"))) {
+            return Err(err(p, "expected `pkg`: the visibilities are `pub` and `pub(pkg)`"))
+        }
+        adv(inout p)
+        expect(inout p, lex.RParen)?
+        pkg_only = true
+    }
+    // pf: what a type, trait, constant or attribute keeps (b); ff: a function's flag
+    let pf: u32 = if pkg_only { ast.PKG_ONLY } else if public { 1 } else { 0 }
+    let ff: u32 = if pkg_only { ast.FN_PKG } else if public { ast.FN_PUBLIC } else { 0 }
     if is_kw(p, intern.K_TYPE) {
         let id = type_decl(inout p, pf)?
         items.push(id)
@@ -788,7 +802,7 @@ fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
         }
         if !abi_ok { return Err(err(p, "expected the ABI string: `extern \"c\" fn ...`")) }
         adv(inout p)
-        let id = fn_decl(inout p, true, pf + ast.FN_EXTERN + ast.FN_UNSAFE)?
+        let id = fn_decl(inout p, true, ff + ast.FN_EXTERN + ast.FN_UNSAFE)?
         let f = p.ast.nodes[id as usize]
         if f.h != 0 { return Err(err_at(f.line, f.col, sys.lit("an `extern \"c\"` function is only declared here; it has no body"))) }
         items.push(id)
@@ -797,9 +811,9 @@ fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
         items.push(fn_decl(inout p, false, ast.FN_EXPORT + ast.FN_PUBLIC)?)
     } else if is_kw(p, intern.K_UNSAFE) {
         adv(inout p)
-        items.push(fn_decl(inout p, false, pf + ast.FN_UNSAFE)?)
+        items.push(fn_decl(inout p, false, ff + ast.FN_UNSAFE)?)
     } else if is_kw(p, intern.K_FN) {
-        items.push(fn_decl(inout p, false, pf)?)
+        items.push(fn_decl(inout p, false, ff)?)
     } else if is_kw(p, intern.K_CONST) {
         items.push(const_decl(inout p, pf)?)
     } else if is_kw(p, intern.K_TEST) {
@@ -2039,6 +2053,9 @@ fn primary(inout p: P) -> Result[u32, diag.Diag] {
         adv(inout p)
         let mut n = mk(ast.EStr, t.line, t.col)
         n.a = t.val as u32
+        // where the literal ends, for a fix that rewrites its text (check.ei, #172)
+        n.end_line = t.line
+        n.end_col = t.end_col
         return Ok(add(inout p, n))
     }
     if t.kind == lex.FStart { return interp_string(inout p) }

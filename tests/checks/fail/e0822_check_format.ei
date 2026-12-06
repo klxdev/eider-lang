@@ -1,0 +1,8 @@
+// expect: E0822 5:22
+import std.serialization
+
+type User = {
+    @[check(format = "emial")] email: String,
+}
+
+fn main() {}

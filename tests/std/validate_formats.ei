@@ -1,0 +1,21 @@
+// The formats `@[check(format = ...)]` accepts at compile time (the `values` of the key in
+// std/serialization) are the ones std/validate knows (#172).
+import std.serialization
+import std.validate
+
+type T = {
+    @[check(format = "email")] a: String,
+    @[check(format = "uuid")] b: String,
+    @[check(format = "uri")] c: String,
+    @[check(format = "date")] d: String,
+    @[check(format = "date-time")] e: String,
+    @[check(format = "ipv4")] f: String,
+    @[check(format = "hostname")] g: String,
+}
+
+fn main() uses io {
+    print(validate.names())
+    for f in ["email", "uuid", "uri", "date", "date-time", "ipv4", "hostname"] {
+        if !validate.known(f) { print("unknown") }
+    }
+}

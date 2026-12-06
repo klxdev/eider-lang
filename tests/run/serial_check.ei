@@ -25,8 +25,12 @@ type Order = {
 }
 
 // keys that do not fit the field are violations of their own
+// A rule on the wrong kind of field is a compile error where the field's type is written out
+// (tests/checks/fail/e0822_check_*.ei); behind an alias it is still reported when the type is read.
+type Word = String
+type Count = i64
 @[derive(Serialize, Deserialize)]
-type Misuse = { @[check(format = "emial")] mail: String, @[check(min = 1)] word: String, @[check(format = "email")] n: i64 }
+type Misuse = { @[check(min = 1)] word: Word, @[check(format = "email")] n: Count }
 
 fn text(b: List[u8]) -> String { String.from_bytes(b).unwrap_or(String.from("?")) }
 
@@ -97,7 +101,6 @@ fn main() uses io {
     show("too few lines", order("Ann", "a@b.co", "low", 0, List.new(), List.new(), serialization.VNull, 1.0))
     show("long name", order("Abcdef", "a@b.co", "low", 0, ls(line("ab", 1, 0)), List.new(), serialization.VNull, 1.0))
     let mut ms: List[serialization.Entry] = List.new()
-    ms.push(e("mail", s("a@b.co")))
     ms.push(e("word", s("w")))
     ms.push(e("n", i(1)))
     let mr: Result[Misuse, serialization.Error] = serialization.from_value(serialization.VMap(ms))

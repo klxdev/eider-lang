@@ -1,0 +1,6 @@
+// expect: E0111 4:9
+import std.strings
+
+fn f(x: strings.List[i32]) -> usize { x.len() }
+
+fn main() {}

@@ -25,8 +25,17 @@
 //! booleans. Arrays, inline tables and `[[arrays of tables]]` are an error naming the line.
 //! (A full parser is the eider-toml library.)
 //!
-//! A typed record loaded by field name (instead of the getters above) waits for reflection in
-//! the language.
+//! A record can also be filled directly, each field from the key of its name (`config.load`,
+//! "Typed records" below):
+//!
+//!     type Settings = {
+//!         @[config(default = ":8080")] addr: String,
+//!         @[config(default = "4")] workers: i64,
+//!         verbose: bool,
+//!         @[config(name = "http.port")] port: Option[i64],
+//!     }
+//!
+//!     let s: Settings = config.load(toml, "APP", env.args())?
 
 import std.strings
 import std.env
@@ -359,4 +368,183 @@ impl Config {
             Err(_) => Err(bad(self, k.copy(), s, "a duration (250ms, 10s, 2m, 1h)"))
         }
     }
+}
+
+// ---- typed records (#161)
+//
+// `config.load` fills a record by reflection: a field's key is its name (or `@[config(name = ...)]`),
+// its default `@[config(default = ...)]`. The layers and their order are the ones above. A field
+// with no default must be set by a layer, except a `bool` (false) and an `Option` (None). Every
+// problem is reported, one per line, not only the first.
+
+/// On a field of a record `config.load` fills: `name` is its key (default: the field's name),
+/// `default` its lowest-layer value, `help` a description for whoever documents the settings.
+pub attr config { name: str = "", default: str = "", help: str = "" }
+
+/// A type a setting can have.
+pub trait Setting {
+    /// The value from the setting's text; the Err says what the text is not ("an integer").
+    fn from_setting(text: String) -> Result[Self, String]
+    /// The value of a field no layer set and that has no default: None when it must be set.
+    fn unset() -> Option[Self]
+    /// What a field is given when it has a problem (never seen: `load` returns the problems).
+    fn placeholder() -> Self
+    /// A setting a bare `--flag` turns on (a bool).
+    fn switch() -> bool
+}
+
+impl Setting for String {
+    fn from_setting(text: String) -> Result[String, String] { Ok(text) }
+    fn unset() -> Option[String] { None }
+    fn placeholder() -> String { String.from("") }
+    fn switch() -> bool { false }
+}
+
+impl Setting for bool {
+    fn from_setting(text: String) -> Result[bool, String] {
+        if text == String.from("true") { return Ok(true) }
+        if text == String.from("false") { return Ok(false) }
+        Err(String.from("true or false"))
+    }
+    fn unset() -> Option[bool] { Some(false) }
+    fn placeholder() -> bool { false }
+    fn switch() -> bool { true }
+}
+
+impl Setting for i64 {
+    fn from_setting(text: String) -> Result[i64, String] {
+        match strings.parse_i64(text) {
+            Ok(n) => Ok(n)
+            Err(_) => Err(String.from("an integer"))
+        }
+    }
+    fn unset() -> Option[i64] { None }
+    fn placeholder() -> i64 { 0 }
+    fn switch() -> bool { false }
+}
+
+impl Setting for i32 {
+    fn from_setting(text: String) -> Result[i32, String] {
+        match strings.parse_i32(text) {
+            Ok(n) => Ok(n)
+            Err(_) => Err(String.from("an integer that fits 32 bits"))
+        }
+    }
+    fn unset() -> Option[i32] { None }
+    fn placeholder() -> i32 { 0 }
+    fn switch() -> bool { false }
+}
+
+impl Setting for f64 {
+    fn from_setting(text: String) -> Result[f64, String] {
+        match strings.parse_f64(text) {
+            Ok(n) => Ok(n)
+            Err(_) => Err(String.from("a number"))
+        }
+    }
+    fn unset() -> Option[f64] { None }
+    fn placeholder() -> f64 { 0.0 }
+    fn switch() -> bool { false }
+}
+
+impl[T: Setting] Setting for Option[T] {
+    fn from_setting(text: String) -> Result[Option[T], String] {
+        match T.from_setting(text) {
+            Ok(v) => Ok(Some(v))
+            Err(e) => Err(e)
+        }
+    }
+    fn unset() -> Option[Option[T]] { Some(None) }
+    fn placeholder() -> Option[T] { None }
+    fn switch() -> bool { T.switch() }
+}
+
+/// Where a declared key that no layer has set yet "comes from".
+const UNSET: str = "unset"
+
+fn key_of(field: str, name: str) -> String { if name.len() > 0 { String.from(name) } else { String.from(field) } }
+
+/// Declares one field's key in `c` (with its default, if it has one and the key is not set yet).
+fn declare[V: Setting](inout c: Config, field: str, name: str, default: str) -> V {
+    let k = key_of(field, name)
+    if c.vals.get(k.copy()).is_none() {
+        if default.len() > 0 {
+            c = set(c, k, String.from(default), String.from("default"))
+        } else {
+            // a bool is declared `false` so that a bare `--flag` is read as one
+            let text = if V.switch() { "false" } else { "" }
+            c = set(c, k, String.from(text), String.from(UNSET))
+        }
+    }
+    V.placeholder()
+}
+
+/// Reads one field's value from `c`; a problem goes to `probs`.
+fn field_of[V: Setting](c: Config, inout probs: List[String], field: str, name: str) -> V {
+    let k = key_of(field, name)
+    let from = origin(c, k.copy())
+    if from.len() == 0 || from == String.from(UNSET) {
+        match V.unset() {
+            Some(v) => { return v }
+            None => {
+                let mut m = String.from("config: ")
+                m.append(k)
+                m.push_str(" is not set and has no default")
+                probs.push(m)
+                return V.placeholder()
+            }
+        }
+    }
+    let text = c.vals.get(k.copy()).unwrap_or(String.from(""))
+    match V.from_setting(text.copy()) {
+        Ok(v) => v
+        Err(want) => {
+            let mut m = String.from("config: ")
+            m.append(k)
+            m.push_str(": ")
+            m.append(text)
+            m.push_str(" is not ")
+            m.append(want)
+            m.push_str(" (from ")
+            m.append(from)
+            m.push_str(")")
+            probs.push(m)
+            V.placeholder()
+        }
+    }
+}
+
+/// `c` with a key declared for every field of the record `T` (its `@[config(default)]` as the
+/// default layer): what makes the environment and the flags accept those keys. Keys `c` has
+/// already keep their value.
+pub fn schema[T](c: Config) -> Config {
+    let mut out = c.copy()
+    let _shape: T = T(comptime for f in fields(T) {
+        declare(inout out, f.name, attr[config](f).name, attr[config](f).default)
+    })
+    out
+}
+
+/// The record `T` from the settings in `c`, each field from its key. Every field that is not set
+/// (and may not be left out) or whose text is not of its type is a line of the error.
+pub fn read[T](c: Config) -> Result[T, String] {
+    let mut probs: List[String] = List.new()
+    let v: T = T(comptime for f in fields(T) {
+        field_of(c, inout probs, f.name, attr[config](f).name)
+    })
+    if probs.len() > 0 { return Err(strings.join(probs, "\n")) }
+    Ok(v)
+}
+
+/// The record `T` from every layer: the fields' defaults, the TOML document `toml` ("" for
+/// none), the environment (`<PREFIX>_<KEY>`; "" for none) and the flags in `args` (as
+/// `env.args()` gives them, the program name first). The type comes from where the result
+/// goes: `let s: Settings = config.load(toml, "APP", env.args())?`.
+pub fn load[T, P: strings.Text](toml: String, prefix: P, args: List[List[u8]]) -> Result[T, String] uses io {
+    let mut c = schema[T](new())
+    if toml.len() > 0 { c = c.toml(toml)? }
+    let p = prefix.text()
+    if p.len() > 0 { c = c.env(p)? }
+    c = c.flags(args)?
+    read[T](c)
 }

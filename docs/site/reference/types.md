@@ -22,6 +22,9 @@ Type names are ordinary identifiers, not keywords: `i32`, `String` and `List` ar
 compiler knows. A type with parameters is written with square brackets: `List[i32]`,
 `Map[String, List[u8]]`.
 
+The built-in and prelude types are never written through a module: `strings.String` or
+`collections.List[i32]` is E0111, with a fix that removes the qualifier.
+
 > **Note:** There are no `i8`, `i128`, `u128` or `isize`, no `char` type and no
 > `Decimal` or `BigInt`.
 
