@@ -1,0 +1,48 @@
+// Distinct types (#111, "C8.102"): `type Metres = distinct i64` is a type of its own with i64's representation,
+// literals and operations. It mixes with nothing else without `as`, has its own impls, and prints as its number.
+type Metres = distinct i64
+type Feet = distinct i64
+type UserId = distinct u64
+type Ratio = distinct f64
+
+trait Unit { fn label(self) -> str }
+impl Unit for Metres { fn label(self) -> str { "m" } }
+impl Unit for Feet { fn label(self) -> str { "ft" } }
+
+impl Metres {
+    fn to_feet(self) -> Feet { (self as i64 * 3281 / 1000) as Feet }
+}
+
+fn total[T: Unit + Show](xs: List[T]) -> String {
+    let mut out = String.from("")
+    for x in xs { out.append("{x}{x.label()} ") }
+    out
+}
+
+const LIMIT: Metres = 100
+
+fn main() uses io {
+    let a: Metres = 5
+    let b = a + 7
+    let c = b * a - 1
+    print("{a} {b} {c} {b > a} {a == 5} {c % 7}")
+    let f = a.to_feet()
+    print("{f} {f.label()} {a.label()}")
+    let mut ids: Map[UserId, str] = Map.new()
+    ids.insert(42, "ann")
+    let k: UserId = 42
+    print(ids.contains(k))
+    let r: Ratio = 0.5
+    print(r * 2.0 > 0.9)
+    print(total(List[a, b, LIMIT]))
+    match a {
+        5 => print("five")
+        _ => print("other")
+    }
+    let raw: i64 = 3
+    let m = raw as Metres
+    print(m + a)
+    let mut sum: Metres = 0
+    for x in [a, b, c] { sum += x }
+    print(sum)
+}

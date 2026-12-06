@@ -51,7 +51,7 @@ generics    = "[" gparam { "," gparam } "]"
 gparam      = IDENT [":" path { "+" path }] | "uses" IDENT
 path        = IDENT ["." IDENT]
 
-type_item   = "type" IDENT [generics] "=" ( record_body | variants | type )
+type_item   = "type" IDENT [generics] "=" ( record_body | variants | ["distinct"] type )
 record_body = "{" [ field { fsep field } [fsep] ] "}"     fsep = "," | NL
 field       = attrs IDENT ":" type
 variants    = variant { "|" variant }
@@ -84,7 +84,8 @@ test_item   = "test" string block
   (`type A = X | Y` is E0001 "expected `|`"; `type A = X` is an alias of `X`). Variants may
   be on separate lines.
 - In a `type_item` the generics take no bounds (E0001). The `type` alternative is a type
-  alias; it can't start with `{` or `|`.
+  alias; it can't start with `{` or `|`. With `distinct` it declares a
+  [distinct type](types.md#distinct-types); `distinct` is a word only there.
 - In `impl T for U`, `T` is the trait: a name, or a name with type arguments
   (`From[E]`); `impl` without `for` is inherent. `pub` doesn't apply to `impl` or `test`
   (E0001).

@@ -1,0 +1,19 @@
+// C8.102: a distinct type takes literals, the operators of its base type with itself, `as` to and from
+// other numeric types, and its own methods and trait impls.
+type Cents = distinct i64
+type Port = distinct u16
+
+impl Cents {
+    fn dollars(self) -> i64 { self as i64 / 100 }
+}
+
+fn fee(amount: Cents) -> Cents { amount / 50 + 30 }
+
+fn main() uses io {
+    let price: Cents = 1999
+    let total = price + fee(price)
+    print("{total} {total.dollars()} {total > price}")
+    let p: Port = 8080
+    let next = (p as u32 + 1) as Port
+    print("{p} {next} {p == 8080}")
+}

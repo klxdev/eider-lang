@@ -866,7 +866,7 @@ fn float_literal(inout c: C, n: ast.Node, exp: u32, neg: bool) -> Result[V, diag
     } else if t.val == 0 && exp != NONE && types.is_float(c.t, exp) {
         fty = exp
     }
-    let single = fty == types.F32
+    let single = types.get(c.t, fty).a == 0
     let mut end = t.end as usize
     if t.val != 0 { end -= 3 }
     let mut bits = floatconv.literal_bits(c.p.mods[c.am as usize].src, t.start as usize, end, single)
@@ -2061,9 +2061,25 @@ fn alias_ty(inout c: C, ai: u32, args: List[u32], line: u32, col: u32) -> Result
     let r = resolve_with(inout c, a.m, n.g - 1, sb)
     c.al.stack.pop()
     match r {
-        Ok(t) => Ok(t)
+        Ok(t) => {
+            if n.i == 0 || poisoned(c, t) { return Ok(t) }
+            // `distinct` ("C8.102"): a type of its own with the base's representation and operations
+            let bk = types.kind(c.t, t)
+            if n.d > 0 || (bk != types.T_INT && bk != types.T_FLOAT) {
+                let tn = ndm(c, a.m, n.g - 1)
+                let why = if n.d > 0 { s("a `distinct` type can't have type parameters") } else { q("a `distinct` type is over an integer or float type, not ", ts(c, t), "") }
+                return Err(in_file(c, errh("E0111", tn.line, tn.col, why, r"wrap any other type in a record of one field: `type Email = { text: String }`"), a.m))
+            }
+            Ok(types.distinct_of(inout c.t, types.base_of(c.t, t), k))
+        }
         Err(d) => Err(in_file(c, d, a.m))
     }
+}
+
+/// Whether alias ai is a `distinct` declaration ("C8.102"): a type of its own, so an impl target.
+fn alias_distinct(c: C, ai: u32) -> bool {
+    let a = c.al.defs[ai as usize]
+    ndm(c, a.m, a.node).i == 1
 }
 
 /// The alias a type name of module m names (n: TName or TGeneric), or NONE.
@@ -2079,6 +2095,12 @@ fn unify_alias(c: C, m: u32, n: ast.Node, ai: u32, actual: u32, inout sb: Subst,
     let an = ndm(c, a.m, a.node)
     // a use with the wrong number of arguments is reported when it is resolved
     if c.al.stack.len() > 32 || (n.kind == ast.TName && an.d > 0) || (n.kind == ast.TGeneric && an.d != n.d) { return true }
+    if an.i == 1 {
+        // a distinct type is itself only
+        let at = types.get(c.t, actual)
+        if at.b == 0 || (at.kind != types.T_INT && at.kind != types.T_FLOAT) { return false }
+        return c.t.dist[(at.b - 1) as usize] == resolve.item_key(c.p, a.m, an.a)
+    }
     let ags = gparams(c, a.m, an.c, an.d)
     let mut s2 = no_subst()
     if !unify_ast(c, a.m, an.g - 1, actual, inout s2, ags) { return false }
@@ -2651,8 +2673,8 @@ fn head_key(c: C, m: u32, tn: u32, gens: List[u32]) -> u64 {
 fn head_of(c: C, ty: u32) -> u64 {
     let t = types.get(c.t, ty)
     match t.kind {
-        0 => resolve.key(0, c.w.ints[t.a as usize])
-        23 => resolve.key(0, c.w.ints[(13 + t.a) as usize])
+        0 => if t.b > 0 { c.t.dist[(t.b - 1) as usize] } else { resolve.key(0, c.w.ints[t.a as usize]) }
+        23 => if t.b > 0 { c.t.dist[(t.b - 1) as usize] } else { resolve.key(0, c.w.ints[(13 + t.a) as usize]) }
         1 => resolve.key(0, c.w.s_bool)
         2 => resolve.key(0, c.w.s_str)
         3 => H_UNIT
@@ -4784,7 +4806,7 @@ fn register_impl(inout c: C, m: u32, id: u32, inout concrete: List[u32]) -> Resu
     let im = ndm(c, m, id)
     let igens = gparams(c, m, im.c, im.d)
     let tgt = ndm(c, m, im.b)
-    if (tgt.kind == ast.TName || tgt.kind == ast.TGeneric) && alias_of(c, m, tgt) != NONE {
+    if (tgt.kind == ast.TName || tgt.kind == ast.TGeneric) && alias_of(c, m, tgt) != NONE && !alias_distinct(c, alias_of(c, m, tgt)) {
         // methods belong to a type, which an alias only names (docs/compiler.md, "C8.18")
         let rd = errh("E0111", tgt.line, tgt.col, q("`", show_ast(c, m, im.b, igens), "` is a type alias; an impl names the type itself"), "write the impl for the type the alias stands for")
         record(inout c, rd)
@@ -7044,7 +7066,12 @@ fn expr_raw(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
         ast.EFloat => float_literal(inout c, n, exp, false)
         ast.EInt => {
             let mut ik = types.IK_I32
-            if exp != NONE && types.is_int(c.t, exp) { ik = types.ik(c.t, exp) }
+            // (the literal's type: the expected integer type, which may be a distinct one, "C8.102")
+            let mut lty = types.I32
+            if exp != NONE && types.is_int(c.t, exp) {
+                ik = types.ik(c.t, exp)
+                lty = exp
+            }
             if exp != NONE && types.is_float(c.t, exp) {
                 return Err(errh("E0401", n.line, n.col, q("expected ", ts(c, exp), ", found an integer literal"), "integers and floats don't mix implicitly; write a float literal like `1.0`, or convert with `as`"))
             }
@@ -7052,7 +7079,7 @@ fn expr_raw(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
             if fold.gt(w, imax(ik)) {
                 return Err(err("E0501", n.line, n.col, q3("literal ", fold.text(w), " doesn't fit in ", s(types.int_name(ik)), " (max ", fold.text(imax(ik)), ")")))
             }
-            Ok(const_v(inout c, ik, w))
+            Ok(const_v(inout c, lty, w))
         }
         ast.EBool => {
             let o = ir.op_bool(inout c.ir, n.a == 1)
@@ -7377,7 +7404,11 @@ fn negate(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     if x.kind == ast.EFloat { return float_literal(inout c, x, exp, true) }
     if x.kind == ast.EInt {
         let mut ik = types.IK_I32
-        if exp != NONE && types.is_int(c.t, exp) { ik = types.ik(c.t, exp) }
+        let mut lty = types.I32
+        if exp != NONE && types.is_int(c.t, exp) {
+            ik = types.ik(c.t, exp)
+            lty = exp
+        }
         if !types.signed(ik) {
             return Err(err("E0401", n.line, n.col, q("cannot negate an unsigned integer (", s(types.int_name(ik)), ")")))
         }
@@ -7385,7 +7416,7 @@ fn negate(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         if fold.lt(fold.neg(w), imin(ik)) {
             return Err(err("E0501", n.line, n.col, q2("literal -", fold.text(w), " doesn't fit in ", s(types.int_name(ik)), "")))
         }
-        return Ok(const_v(inout c, ik, fold.neg(w)))
+        return Ok(const_v(inout c, lty, fold.neg(w)))
     }
     let v = expr(inout c, n.b, exp)?
     if poisoned(c, v.ty) { return Ok(v) }
@@ -7400,7 +7431,7 @@ fn negate(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         if fold.gt(fold.neg(v.k), imax(ik)) {
             return Err(err("E0501", n.line, n.col, q2("negating ", fold.text(v.k), " overflows ", s(types.int_name(ik)), "")))
         }
-        return Ok(const_v(inout c, ik, fold.neg(v.k)))
+        return Ok(const_v(inout c, v.ty, fold.neg(v.k)))
     }
     Ok(v_of(v.ty, emit_val(inout c, ir.S_UNARY, ir.U_NEG, v.op, 0, v.ty, v.ty, n.line)))
 }

@@ -887,6 +887,12 @@ fn type_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
     if !is(p, lex.LBrace) && !is(p, lex.Pipe) {
         // a type alias (docs/compiler.md, "C8.18"): `type Handler = fn(Request) -> Response`
         let at = cur(p)
+        // `type Metres = distinct i64` ("C8.102"): `distinct` is a word only here, before a type name
+        let mut distinct: u32 = 0
+        if at.kind == lex.Ident && at.val > intern.LAST_KEYWORD as u64 && name_at(p, p.i + 1) && p.toks[p.i + 1].line == at.line && bytes.eq(intern.name(p.names, at.val as u32), sys.lit("distinct")) {
+            adv(inout p)
+            distinct = 1
+        }
         let target = ty(inout p)?
         // `type A = X | Y` is an enum missing its leading `|`, as before aliases
         if is(p, lex.Pipe) && p.ast.nodes[target as usize].kind == ast.TName { return Err(err_at(at.line, at.col, sys.lit("expected `|`"))) }
@@ -897,6 +903,7 @@ fn type_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
         n.d = gs.len() as u32
         n.e = list(inout p, members)
         n.g = target + 1
+        n.i = distinct
         return Ok(add(inout p, n))
     }
     if is(p, lex.LBrace) {

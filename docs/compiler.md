@@ -5396,3 +5396,18 @@ e0203_uses_method.ei, e0203_uses_unbounded.ei.
 `resolve_ty` puts an E0801 that comes from a type node of another module (a signature or field read for a use in
 the current one) into that module's file, with a help naming the using module: the position was that node's all
 along, shown against the wrong file.
+
+## C8.102: distinct types (#111)
+
+`type N = distinct T` parses as a type alias with `i = 1` (`distinct` is a word only there, before a type name on
+the same line). `alias_ty` resolves the base as for an alias, requires an integer or float type and no type
+parameters (E0111), and answers `types.distinct_of(base, key)`: a `Ty` of the base's kind and `a` with `b` = a tag,
+the index + 1 of the declaration's name key in `Types.dist` (interned in `comps` under kind + 64, so the type id is
+stable). Everything that reads the kind and `a` (arithmetic, comparisons, casts, patterns, layout, the backends,
+the interpreter) treats it as the base; everything that compares type ids keeps it apart. The places that built a
+type id from an integer kind use the expected type instead (integer literals, negated literals, a float literal's
+width). `types.show` prints the declaration's name; `head_of` answers that name's key, so the type has its own
+method table and impls for the base do not apply (`register_impl` accepts a distinct alias as a target, and
+`unify_alias` matches it only against itself). `types.base_of` / `is_distinct` give the plain type. Tests:
+compiler/tests/run/distinct.ei, tests/checks/pass/pass_distinct.ei, tests/checks/fail/e0401_distinct_mix.ei,
+tests/checks/fail/e0111_distinct_base.ei.

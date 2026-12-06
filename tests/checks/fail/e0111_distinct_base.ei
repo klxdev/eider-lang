@@ -1,0 +1,8 @@
+// expect: E0111 3:23
+// A distinct type is over an integer or float type; any other type is wrapped in a record.
+type Email = distinct String
+
+fn main() uses io {
+    let e: Email = String.from("a@b.c")
+    print(1)
+}

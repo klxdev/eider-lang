@@ -754,6 +754,61 @@ fn main() uses io {
 42
 ```
 
+## Distinct types
+
+`type Name = distinct T` declares a new type with the representation and operations of an
+integer or float type `T`, which mixes with nothing else. Use it for units, identifiers and
+money: values that are numbers underneath but must not be confused.
+
+```eider
+type Metres = distinct i64
+type Feet = distinct i64
+
+impl Metres {
+    fn to_feet(self) -> Feet { (self as i64 * 3281 / 1000) as Feet }
+}
+
+fn area(w: Metres, h: Metres) -> Metres { w * h }
+
+fn main() uses io {
+    let w: Metres = 4          // a literal takes the type
+    let h = w + 2              // the base type's operators, with itself
+    print(area(w, h))
+    print(w.to_feet())
+    print(h > w)
+}
+```
+
+```output
+24
+13
+true
+```
+
+- **It is its own type.** `Metres` is not `i64` and not `Feet`: passing one for the other,
+  or adding the two, is E0401. Convert with `as`, which works between a distinct type and any
+  numeric type exactly as between the base types.
+- **It keeps the base type's behaviour**: literals, arithmetic and comparison with itself,
+  overflow and division checks, `==`, ordering, hashing (so it is a `Map` key), copying, and
+  printing as its number.
+- **It has its own methods and trait impls.** `impl Metres { ... }` and
+  `impl Unit for Metres { ... }` are allowed, in the package that declares the type. An impl
+  for the base type does not apply to it: implement the trait for the distinct type (for
+  `Serialize`, one line that converts with `as`).
+- **Only numbers.** The base is an integer or float type (E0111 otherwise), and a distinct
+  type has no type parameters. Wrap any other type in a record of one field.
+
+```eider,compile_fail=E0401
+type Metres = distinct i64
+type Feet = distinct i64
+
+fn main() uses io {
+    let m: Metres = 3
+    let f: Feet = m
+    print(f)
+}
+```
+
 ## Conversions: `as`
 
 `e as T` converts a number to another numeric type: integers, `f32` and `f64`. It is the

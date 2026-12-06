@@ -1,0 +1,10 @@
+// expect: E0401 8:19
+// Two distinct types over the same base don't mix, and neither mixes with the base: convert with `as`.
+type Metres = distinct i64
+type Feet = distinct i64
+
+fn main() uses io {
+    let m: Metres = 3
+    let f: Feet = m
+    print(f)
+}
