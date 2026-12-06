@@ -24,24 +24,41 @@ The paths below are placeholders: `/path/to/eider-lang`, `/path/to/eider-analyze
 | hover | the symbol's signature or type, and the type at the cursor |
 | folding ranges | multi-line items and runs of imports |
 | formatting | `eiderc fmt`'s layout for the whole buffer (format on save, `vim.lsp.buf.format()`); `eiderc fmt --write .` does the same from a shell |
-| rename | any function, method, type, variant, field, constant, trait, parameter, local or label, from its declaration or a use, across files; refused with the reason for a module, a keyword or taken name, a toolchain symbol, and when the renamed program would not compile (the server analyses it again with the edits applied) |
+| rename | any function, method, type, variant, field, constant, trait, parameter, local or label, from its declaration or a use, across files; refused with the reason for a module (rename its file instead), a keyword or taken name, a toolchain symbol, and when the renamed program would not compile (the server analyses it again with the edits applied) |
+| renaming a file | when a `.ei` file is renamed or moved in the editor, the imports of that module in the other files follow (`import app.util`, `import app.util as u`, members of a group), and so do the uses `util.name` when the last segment changes and the import has no `as`, and `entry`/`main` in eider.toml. The edit is all or nothing: if an importer cannot be rewritten with certainty (a quoted import, a name that is not an identifier, a move out of the package) nothing is changed and the server's log says why. The editor must support `workspace/willRenameFiles` |
 | signature help | the signature of the function, method, variant or record constructor being called, with the parameter the cursor is in (by position, or the one a named argument names) |
-| inlay hints | the type of a `let`/`let mut` binding written without one, and the parameter name before each positional argument (`by:`) |
-| workspace symbols | types, variants, functions, methods, constants and traits of the open documents and the modules they import (not the toolchain's) |
-| code lenses | `Run test` on each `test` block (the command `eider.runTest`, which the client runs: `eiderc test <file>`) |
-| quick fix | besides the compiler's fixes, "Add the missing arm" for a non-exhaustive `match` (one arm per application) |
+| inlay hints | the type of a `let`/`let mut` binding written without one, the parameter name before each positional argument (`by:`), and the capabilities a call needs from its caller, after the call (` uses io, net`); `initializationOptions.capabilityHints: false` turns the capability hints off |
+| workspace symbols | types, variants, functions, methods, constants and traits of every `.ei` file under the workspace folders, open or not (not the toolchain's). Files that are not open are scanned lexically, once, and again when they change |
+| code lenses | on each `test` block, `Run test` (the command `eider.runTest`, which the client runs: `eiderc test <file> --filter <name>`) and `Debug test`; on `fn main`, `Debug` (the command `eider.debug`, see below) |
+| quick fix | besides the compiler's fixes, for a non-exhaustive `match`: "Add the missing arm" for the value the error names, and "Add all N missing arms" for every value the compiler lists (at most 13 at a time) |
 | semantic tokens | namespaces, types, variants, fields, functions, methods, parameters, variables, constants, traits |
 | completion | names in scope; after `.`, a module's public items or the fields and methods of the receiver's type |
 
-Not provided, because the compiler's ide API cannot answer them correctly yet: debug lenses (no debug
-adapter), inlay hints for capabilities, filling all missing arms at once (the checker reports one unhandled
-value), renaming a module or file, and a workspace-wide symbol index (only open documents and their imports
-are searched). eider-analyzer's README lists them.
+Not provided: renaming an import alias or a directory of modules, renaming a symbol across packages
+that are not analysed together, and a hint for a function's own `uses` on its declaration.
+eider-analyzer's README lists them.
 
 Unsaved buffers are analysed from memory (the compiler's overlays). Edits are debounced, so
 a burst of typing costs one analysis. When a buffer doesn't parse, a lexical fallback
-keeps the outline, completion and navigation working. A file's workspace root is the
+keeps the outline, completion and navigation working. A file's package root is the
 nearest directory with an `eider.toml`.
+
+### Debugging from the editor
+
+There is no Eider debug adapter and none is needed: a program built with `-g` carries DWARF debug
+information for the `.ei` files, which lldb and gdb read directly ([Debugging](../guide/debugging.md)).
+The server tells the editor what to build and how to launch it.
+
+A debug lens is the client command `eider.debug` with one argument, an object: `kind` (`test` or
+`program`), `uri`, `file`, `test` (the test's name), `cwd` (the package root), `dir`, `build` (the
+command line: `eiderc build [--test] -g --no-opt <file> -o <program>`), `program`, `args` and `env`
+(for a test, `EIDER_TEST_FILTER`). The client creates `dir`, runs `build`, then sends
+`workspace/executeCommand` with the command `eider.debugConfig` and the same object. The answer is
+a launch configuration for `lldb-dap` (`type`, `request`, `program`, `args`, `cwd`, `env`, and
+`preRunCommands` that load the toolchain's `debug/eider_lldb.py`), which the client starts: VS Code
+with `vscode.debug.startDebugging(folder, config)`, Neovim with `require("dap").run(config)`.
+eider-analyzer's README has both handlers written out. The test binary runs every test whose name
+contains the filter. The launch configuration has not been tried against lldb-dap yet.
 
 ### Build it
 
@@ -50,15 +67,13 @@ programs through LLVM IR), nothing else:
 
 ```sh
 cd /path/to/eider-analyzer
-EIDER_LANG=/path/to/eider-lang sh scripts/build.sh
+EIDER_TOOLCHAIN=/path/to/eider-lang sh scripts/build.sh
 ```
 
-`EIDER_LANG` defaults to `../eider-lang`, a checkout next to the analyzer. The script runs
-`eider-pkg fetch` if `eider.lock` is missing, builds a compiler from the checkout's
-`compiler/` sources (the analyzer imports the compiler as a package, which needs a
-compiler newer than the committed seed), and writes `target/bin/eider-analyzer`. The
-analyzer's `eider.toml` refers to the checkout by relative path (`../eider-lang/...`); with
-the checkout elsewhere, edit those two paths and run `eider-pkg fetch` again.
+Without `EIDER_TOOLCHAIN` the script uses the toolchain the `eider` command on `PATH` belongs to.
+It links the toolchain as `target/toolchain` (the analyzer imports the compiler as a package,
+`target/toolchain/compiler`), fetches the json package if `eider.lock` is missing, and writes
+`target/bin/eider-analyzer`.
 
 ```text
 eider-analyzer [--sync] [--verbose]   serve LSP on stdin/stdout (logs on stderr)

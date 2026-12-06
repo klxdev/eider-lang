@@ -77,7 +77,7 @@ print `eiderc <version>` (for example `eiderc 0.8.1`) and exit 0: the toolchain'
 | `--lib` | `check`, `emit-llvm`, `build`, `run` | treat the file as a library: no `main`, at least one `export fn` |
 | `--wasm` | `check`, `emit-header`, `build`, `run`, `emit-llvm` | treat the file as a WebAssembly module (implies `--lib`; exports take and return integers and `bool`; no threads) |
 | `--wasm-core` | `build`, `check`, `emit-llvm` | build the program as a WebAssembly core module (see `build --wasm-core`) |
-| `--test` | `emit-llvm` | include the test driver |
+| `--test` | `build`, `emit-llvm` | include the test driver: `build --test` writes the program `eiderc test` would run (it takes `EIDER_TEST_FILTER`), for a debugger |
 | `--compile-fail` | `test` | run a compile-fail suite (`<dir>` instead of a file) |
 | `--coverage`, `--lcov FILE` | `test` | report line coverage; write an lcov tracefile (see [Testing](../guide/testing.md#coverage)). `--coverage-data FILE` is what a package run gives each file's run: it writes the file's lines there instead of printing |
 | `--watch` | `run`, `test` | rebuild and run again when a file changes (see [Watching](#watching)) |

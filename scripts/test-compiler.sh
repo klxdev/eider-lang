@@ -1029,6 +1029,11 @@ $newabs migrate $mg >/dev/null 2>&1
 [ $? = 2 ] || { echo "FAIL usage: migrate <dir> without --write or --check is not a usage error"; uok=0; }
 rm -rf $mg
 rm -rf $pk
+# build -o into a directory that does not exist yet: it is created
+printf 'fn main() uses io {\n    print("made")\n}\n' >$tmp/outdir.ei
+rm -rf $tmp/outdir_d
+$newabs build $tmp/outdir.ei -o $tmp/outdir_d/a/b/prog >$tmp/outdir_out 2>&1 && [ "$($tmp/outdir_d/a/b/prog)" = made ] || { echo "FAIL usage: build -o <new dir>/prog gives:"; cat $tmp/outdir_out; uok=0; }
+rm -rf $tmp/outdir_d
 # interpret (#117): `main` run by the IR interpreter, no C compiler; a trap is exit 101
 printf 'type Shape = | Circle(r: i64) | Rect(w: i64, h: i64)\nfn area(s: Shape) -> i64 {\n    match s {\n        Circle(r) => 3 * r * r\n        Rect(w, h) => w * h\n    }\n}\nfn main() uses io {\n    let xs: List[Shape] = List[Circle(2), Rect(3, 4)]\n    for x in xs { print(area(x)) }\n    print("n={xs.len()}")\n    let ys: List[i64] = List[1, 2]\n    print(ys[5])\n}\n' >$tmp/interp.ei
 CC=/nonexistent $newabs interpret $tmp/interp.ei >$tmp/interp_out 2>$tmp/interp_err

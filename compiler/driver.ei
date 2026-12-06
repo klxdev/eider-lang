@@ -950,6 +950,8 @@ fn lcc_argv(lcc: List[u8]) -> List[List[u8]] {
 pub fn build_llvm(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], out: List[u8], libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, release: bool, tgt: List[u8]) uses io, fs, net, clock {
     let mut dest = out.copy()
     if dest.len() == 0 { dest = stem(file) }
+    // `-o target/debug/app` in a fresh checkout: the directory is made, as `cargo` and `go build -o` do
+    let _ = fs.mkdir_all(fs.dirname(dest))
     let dir = work_dir()
     if cache_dir().len() == 0 {
         compile_llvm(lnames, lls, dir, dest, release, libs, debug, prof, jobs, false, tgt)
