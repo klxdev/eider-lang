@@ -1,0 +1,437 @@
+//! vet: `eider-pkg vet` checks that every locked dependency has an audit record, and
+//! `eider-pkg vet certify` writes one (in the manner of cargo-vet).
+//!
+//! The records are in the project, in `supply-chain/audits.toml`:
+//!
+//!   [[audits.json]]
+//!   version = "1.2.0"
+//!   hash = "sha256-<hex>"          # the content hash of that version (eider.lock)
+//!   criteria = "safe-to-deploy"    # free text
+//!   uses = ["io"]                  # what the package was granted when it was audited
+//!   who = "Ada <ada@example.com>"
+//!   notes = "read the parser"      # optional
+//!
+//!   [imports.acme]
+//!   path = "../../acme/supply-chain/audits.toml"   # another project's records
+//!
+//! A locked package is vetted when a record has its name, version and hash, and the
+//! capabilities it is granted now are all in the record's `uses`: a grant that grew since
+//! the audit needs a new audit. The grant of a direct dependency is the `uses` of its
+//! `[deps.<name>]` in eider.toml; of a dependency's dependency, the `grants` of eider.lock.
+//! The hash of a git package is the one in eider.lock; a path or toolchain package has none
+//! there, so its directory is hashed (store.tree_hash) when it is certified and when it is
+//! checked. An import's path is relative to the directory of the file that names it; its
+//! records count like the project's own, and imports inside an imported file are not read.
+//!
+//! Exit 0: every dependency is vetted. Exit 1: one is not. Exit 2: usage, a file that does
+//! not parse (main.ei maps the Err).
+
+import core.sys
+import std.bytes
+import std.env
+import std.fs
+import std.io
+import toml
+import pkg.manifest
+import pkg.lockfile
+import pkg.store
+import pkg.grants
+
+/// One audit record. `from` is the import it came through; empty for the project's own.
+pub type Record = {
+    package: List[u8],
+    version: List[u8],
+    hash: List[u8],
+    criteria: List[u8],
+    caps: List[List[u8]],
+    who: List[u8],
+    notes: List[u8],
+    from: List[u8],
+}
+
+/// What `check` says of one locked package: vetted (through import `from`, or the project's
+/// own records), or the reason it is not.
+pub type Verdict = { package: List[u8], version: List[u8], vetted: bool, from: List[u8], reason: List[u8] }
+
+fn is(a: List[u8], s: str) -> bool { bytes.eq(a, sys.lit(s)) }
+
+fn add(inout l: List[u8], s: str) { bytes.append(inout l, sys.lit(s)) }
+
+pub fn usage() -> String {
+    String.from("usage: eider-pkg [-C dir] vet | vet certify <package> --who <text> [--criteria <text>] [--notes <text>]")
+}
+
+pub fn file_in(dir: List[u8]) -> List[u8] { fs.join(dir, sys.lit("supply-chain/audits.toml")) }
+
+fn key(parts: List[List[u8]]) -> List[u8] { bytes.join(parts, sys.lit(".")) }
+
+fn str_at(doc: List[toml.Entry], k: List[u8]) -> List[u8] {
+    match toml.get(doc, k) {
+        Some(e) => match e.val {
+            toml.Str(s) => s
+            _ => List.new()
+        }
+        None => List.new()
+    }
+}
+
+fn strs_at(doc: List[toml.Entry], k: List[u8]) -> List[List[u8]] {
+    match toml.get(doc, k) {
+        Some(e) => match e.val {
+            toml.Strs(items) => items
+            _ => List.new()
+        }
+        None => List.new()
+    }
+}
+
+fn parse_doc(file: List[u8]) -> Result[List[toml.Entry], String] uses fs {
+    match toml.parse(fs.read(file)?) {
+        Ok(d) => Ok(d)
+        Err(e) => Err(manifest.at(file, e.line, e.col, e.msg))
+    }
+}
+
+fn missing(file: List[u8], pkg: List[u8], n: u64, what: str) -> String {
+    let mut m = sys.to_string(file)
+    m.push_str(": record ")
+    m.append(sys.to_string(bytes.from_u64(n + 1)))
+    m.push_str(" of [[audits.")
+    m.append(sys.to_string(pkg))
+    m.push_str("]] has no `")
+    m.push_str(what)
+    m.push_str("`")
+    m
+}
+
+/// The `[[audits.<package>]]` records of a parsed file, labelled `from`.
+fn records(doc: List[toml.Entry], file: List[u8], from: List[u8]) -> Result[List[Record], String] {
+    let mut out: List[Record] = List.new()
+    for pkg in toml.children(doc, sys.lit("audits")) {
+        let mut n: u64 = 0
+        while true {
+            let mut pre: List[List[u8]] = List.new()
+            pre.push(sys.lit("audits"))
+            pre.push(pkg)
+            pre.push(bytes.from_u64(n))
+            let mut p = key(pre)
+            p.push(46)
+            if toml.children(doc, bytes.slice(p, 0, p.len() - 1)).len() == 0 { break }
+            let version = str_at(doc, bytes.concat(p, sys.lit("version")))
+            let hash = str_at(doc, bytes.concat(p, sys.lit("hash")))
+            let who = str_at(doc, bytes.concat(p, sys.lit("who")))
+            if version.len() == 0 { return Err(missing(file, pkg, n, "version")) }
+            if hash.len() == 0 { return Err(missing(file, pkg, n, "hash")) }
+            if who.len() == 0 { return Err(missing(file, pkg, n, "who")) }
+            out.push(Record(pkg, version, hash, str_at(doc, bytes.concat(p, sys.lit("criteria"))),
+                strs_at(doc, bytes.concat(p, sys.lit("uses"))), who, str_at(doc, bytes.concat(p, sys.lit("notes"))), from))
+            n += 1
+        }
+    }
+    Ok(out)
+}
+
+/// Every record that counts in project `dir`: its own, then those of each import, in order.
+/// No `supply-chain/audits.toml` means no records.
+pub fn load(dir: List[u8]) -> Result[List[Record], String] uses fs {
+    let file = file_in(dir)
+    let none: List[Record] = List.new()
+    if !fs.exists(file) { return Ok(none) }
+    let doc = parse_doc(file)?
+    let mut out = records(doc, file, List.new())?
+    for name in toml.children(doc, sys.lit("imports")) {
+        let mut pre = sys.lit("imports.")
+        bytes.append(inout pre, name)
+        let path = str_at(doc, bytes.concat(pre, sys.lit(".path")))
+        if path.len() == 0 {
+            let mut m = sys.to_string(file)
+            m.push_str(": [imports.")
+            m.append(sys.to_string(name))
+            m.push_str("] needs `path = \"<file>\"` (another audits.toml on this machine; an import by URL is not provided yet)")
+            return Err(m)
+        }
+        let other = if path[0] == 47 { fs.normalize(path) } else { fs.normalize(fs.join(fs.dirname(file), path)) }
+        if !fs.exists(other) {
+            let mut m = sys.to_string(file)
+            m.push_str(": [imports.")
+            m.append(sys.to_string(name))
+            m.push_str("]: no file at ")
+            m.append(sys.to_string(other))
+            return Err(m)
+        }
+        for r in records(parse_doc(other)?, other, name)? { out.push(r) }
+    }
+    Ok(out)
+}
+
+/// The content hash a record of `p` must carry: eider.lock's for a git package, else the
+/// hash of its directory (a toolchain package's is under $EIDER_ROOT).
+pub fn hash_of(p: lockfile.Pkg) -> Result[List[u8], String] uses io, fs {
+    if p.git { return Ok(p.hash) }
+    if !p.tool { return store.tree_hash(p.dir) }
+    match env.get(sys.lit("EIDER_ROOT")) {
+        Some(r) => store.tree_hash(fs.join(fs.absolute(r)?, p.loc))
+        None => {
+            let mut m = String.from("EIDER_ROOT is not set, so the toolchain package `")
+            m.append(sys.to_string(p.name))
+            m.push_str("` cannot be hashed")
+            Err(m)
+        }
+    }
+}
+
+/// What `p` is granted now: by eider.toml when it is a direct dependency, else by eider.lock.
+pub fn granted(root: manifest.Manifest, p: lockfile.Pkg) -> List[List[u8]] {
+    for d in root.deps {
+        if bytes.eq(d.name, p.name) { return grants.sorted(d.grants) }
+    }
+    grants.sorted(p.grants)
+}
+
+fn label(from: List[u8]) -> List[u8] {
+    let mut l: List[u8] = List.new()
+    if from.len() > 0 {
+        add(inout l, " (import ")
+        bytes.append(inout l, from)
+        l.push(41)
+    }
+    l
+}
+
+/// Whether package `name` at `version` with content `hash`, granted `caps`, is vetted by
+/// `recs`. The reason names the nearest record: the right version with another hash, or the
+/// right hash with a smaller `uses`.
+pub fn check(recs: List[Record], name: List[u8], version: List[u8], hash: List[u8], caps: List[List[u8]]) -> Verdict {
+    let mut any = false
+    let mut others: List[List[u8]] = List.new()
+    let mut wrong_hash: Option[Record] = None
+    let mut narrow: Option[Record] = None
+    for r in recs {
+        if !bytes.eq(r.package, name) { continue }
+        any = true
+        if !bytes.eq(r.version, version) {
+            let mut v = r.version.copy()
+            bytes.append(inout v, label(r.from))
+            if !grants.contains(others, v) { others.push(v) }
+            continue
+        }
+        if !bytes.eq(r.hash, hash) {
+            if wrong_hash.is_none() { wrong_hash = Some(r) }
+            continue
+        }
+        if grants.minus(caps, r.caps).len() == 0 { return Verdict(name, version, true, r.from, List.new()) }
+        if narrow.is_none() { narrow = Some(r) }
+    }
+    let mut why: List[u8] = List.new()
+    match narrow {
+        Some(r) => {
+            let extra = grants.minus(caps, r.caps)
+            add(inout why, if extra.len() == 1 { "granted capability " } else { "granted capabilities " })
+            bytes.append(inout why, bytes.join(extra, sys.lit(", ")))
+            add(inout why, if extra.len() == 1 { " was not part of the audit" } else { " were not part of the audit" })
+            bytes.append(inout why, label(r.from))
+            add(inout why, ", which covers: ")
+            bytes.append(inout why, grants.list(grants.sorted(r.caps)).bytes())
+            return Verdict(name, version, false, List.new(), why)
+        }
+        None => {}
+    }
+    match wrong_hash {
+        Some(r) => {
+            add(inout why, "hash differs from the audited one")
+            bytes.append(inout why, label(r.from))
+            add(inout why, ": audited ")
+            bytes.append(inout why, r.hash)
+            add(inout why, ", locked ")
+            bytes.append(inout why, hash)
+            return Verdict(name, version, false, List.new(), why)
+        }
+        None => {}
+    }
+    if any {
+        add(inout why, "other version audited: ")
+        bytes.append(inout why, bytes.join(others, sys.lit(", ")))
+    } else {
+        add(inout why, "no audit record")
+    }
+    Verdict(name, version, false, List.new(), why)
+}
+
+fn count(inout l: List[u8], n: u64, what: str) {
+    bytes.append(inout l, bytes.from_u64(n))
+    l.push(32)
+    add(inout l, what)
+}
+
+/// `vet`: one line per unvetted package, then the summary. The exit code (0 or 1).
+fn vet(dir: List[u8]) -> Result[i32, String] uses io, fs {
+    let root = manifest.load(dir)?
+    if !fs.exists(lockfile.file_in(dir)) {
+        return Err(String.from("no eider.lock here: run `eider-pkg fetch` first (vet checks the locked versions)"))
+    }
+    let pkgs = lockfile.load(dir)?
+    let recs = load(dir)?
+    let mut bad: u64 = 0
+    let mut own: u64 = 0
+    // imports that vetted something, with how many
+    let mut names: List[List[u8]] = List.new()
+    let mut counts: List[u64] = List.new()
+    for p in pkgs {
+        let v = check(recs, p.name, p.version, hash_of(p)?, granted(root, p))
+        if !v.vetted {
+            bad += 1
+            let mut l = sys.lit("unvetted: ")
+            bytes.append(inout l, v.package)
+            l.push(32)
+            bytes.append(inout l, v.version)
+            add(inout l, ": ")
+            bytes.append(inout l, v.reason)
+            io.outln(l)
+        } else if v.from.len() == 0 {
+            own += 1
+        } else {
+            let mut at = names.len()
+            for i in 0..names.len() {
+                if bytes.eq(names[i], v.from) { at = i }
+            }
+            if at == names.len() {
+                names.push(v.from)
+                counts.push(0)
+            }
+            counts[at] = counts[at] + 1
+        }
+    }
+    let total = pkgs.len() as u64
+    let mut l = sys.lit("vetted ")
+    if bad > 0 {
+        bytes.append(inout l, bytes.from_u64(total - bad))
+        add(inout l, " of ")
+    }
+    count(inout l, total, "package(s)")
+    if names.len() > 0 {
+        add(inout l, " (")
+        count(inout l, own, "by this project's audits")
+        for i in 0..names.len() {
+            add(inout l, ", ")
+            count(inout l, counts[i], "by import ")
+            bytes.append(inout l, names[i])
+        }
+        l.push(41)
+    }
+    if bad > 0 {
+        add(inout l, "; ")
+        count(inout l, bad, "unvetted (after an audit: eider-pkg vet certify <package> --who <name>)")
+    }
+    io.outln(l)
+    Ok(if bad > 0 { 1 } else { 0 })
+}
+
+fn line(inout out: List[u8], k: str, v: List[u8]) {
+    add(inout out, k)
+    add(inout out, " = ")
+    bytes.append(inout out, v)
+    out.push(10)
+}
+
+/// `vet certify <package> --who <text> [--criteria <text>] [--notes <text>]`: append a record
+/// for the locked version, its hash and its grant now.
+fn certify(dir: List[u8], args: List[List[u8]]) -> Result[i32, String] uses io, fs {
+    let mut name: List[u8] = List.new()
+    let mut who: List[u8] = List.new()
+    let mut criteria = sys.lit("safe-to-deploy")
+    let mut notes: List[u8] = List.new()
+    let mut i: usize = 0
+    while i < args.len() {
+        let a = args[i]
+        if a.len() > 0 && a[0] == 45 {
+            if i + 1 >= args.len() { return Err(usage()) }
+            let v = args[i + 1]
+            if is(a, "--who") {
+                who = v
+            } else if is(a, "--criteria") {
+                criteria = v
+            } else if is(a, "--notes") {
+                notes = v
+            } else {
+                return Err(usage())
+            }
+            i += 2
+        } else {
+            if name.len() > 0 { return Err(usage()) }
+            name = a
+            i += 1
+        }
+    }
+    if name.len() == 0 { return Err(usage()) }
+    if bytes.trim(who).len() == 0 { return Err(String.from("certify needs --who <text>: the person or team that audited the package")) }
+    let root = manifest.load(dir)?
+    let pkgs = lockfile.load(dir)?
+    let p = match lockfile.find(pkgs, name) {
+        Some(x) => x
+        None => {
+            let mut m = String.from("`")
+            m.append(sys.to_string(name))
+            m.push_str("` is not in eider.lock (run `eider-pkg fetch`, or check the name with `eider-pkg tree`)")
+            return Err(m)
+        }
+    }
+    let hash = hash_of(p)?
+    let caps = granted(root, p)
+    let file = file_in(dir)
+    let mut own: List[Record] = List.new()
+    let mut text: List[u8] = List.new()
+    if fs.exists(file) {
+        text = fs.read(file)?
+        own = records(parse_doc(file)?, file, List.new())?
+    } else {
+        text = sys.lit("# Audit records for this project's dependencies: `eider-pkg vet` checks them,\n# `eider-pkg vet certify` adds one.\n")
+    }
+    let mut what = name.copy()
+    what.push(32)
+    bytes.append(inout what, p.version)
+    if check(own, name, p.version, hash, caps).vetted {
+        add(inout what, " is already certified in supply-chain/audits.toml")
+        io.outln(what)
+        return Ok(0)
+    }
+    if text.len() > 0 && text[text.len() - 1] != 10 { text.push(10) }
+    add(inout text, "\n[[audits.")
+    bytes.append(inout text, name)
+    add(inout text, "]]\n")
+    line(inout text, "version", toml.quote(p.version))
+    line(inout text, "hash", toml.quote(hash))
+    line(inout text, "criteria", toml.quote(criteria))
+    let mut u = sys.lit("[")
+    bytes.append(inout u, grants.quoted_list(caps))
+    u.push(93)
+    line(inout text, "uses", u)
+    line(inout text, "who", toml.quote(who))
+    if notes.len() > 0 { line(inout text, "notes", toml.quote(notes)) }
+    // what is written must read back as records
+    match toml.parse(text) {
+        Ok(d) => { records(d, file, List.new())? }
+        Err(e) => { return Err(manifest.at(file, e.line, e.col, e.msg)) }
+    }
+    fs.mkdir_all(fs.dirname(file))?
+    fs.write(file, text)?
+    let mut l = sys.lit("certified ")
+    bytes.append(inout l, what)
+    add(inout l, " (")
+    bytes.append(inout l, criteria)
+    add(inout l, "; uses: ")
+    bytes.append(inout l, grants.list(caps).bytes())
+    add(inout l, ") in supply-chain/audits.toml")
+    io.outln(l)
+    Ok(0)
+}
+
+/// `vet` or `vet certify ...` in project `dir`: the exit code (0 or 1).
+pub fn run(dir: List[u8], args: List[List[u8]]) -> Result[i32, String] uses io, fs {
+    if args.len() == 0 { return vet(dir) }
+    if is(args[0], "certify") {
+        let mut rest: List[List[u8]] = List.new()
+        for i in 1..args.len() { rest.push(args[i]) }
+        return certify(dir, rest)
+    }
+    Err(usage())
+}

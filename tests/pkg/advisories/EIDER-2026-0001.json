@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.6.0",
+  "id": "EIDER-2026-0001",
+  "modified": "2026-11-02T10:00:00Z",
+  "summary": "jsonx.parse overflows the stack on deeply nested arrays",
+  "affected": [
+    {
+      "package": { "ecosystem": "Eider", "name": "jsonx" },
+      "ranges": [
+        { "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.2.4" }] }
+      ],
+      "ecosystem_specific": { "functions": ["jsonx.parse"] }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.6.0",
+  "id": "EIDER-2026-0005",
+  "modified": "2026-11-06T10:00:00Z",
+  "withdrawn": "2026-11-07T10:00:00Z",
+  "summary": "withdrawn: a report against jsonx that was a mistake",
+  "affected": [
+    {
+      "package": { "ecosystem": "Eider", "name": "jsonx" },
+      "ranges": [
+        { "type": "SEMVER", "events": [{ "introduced": "0" }] }
+      ]
+    }
+  ]
+}

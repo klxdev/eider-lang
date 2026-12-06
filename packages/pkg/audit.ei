@@ -1,0 +1,318 @@
+//! audit: `eider-pkg audit [--db <dir>] [--json]` matches the packages of eider.lock against
+//! a local database of advisories (osv.ei: OSV JSON, one advisory per `.json` file).
+//!
+//! The database is a directory: `--db <dir>`, else $EIDER_ADVISORIES, else
+//! $EIDER_HOME/advisories. Nothing is fetched: the command reads files and, when an advisory
+//! names functions, asks the compiler once what the program reaches (`eiderc reach` on the
+//! package's `main`, else its entry module; compiler/reach.ei).
+//!
+//! An advisory that matches a locked package (name and version) is `reachable` when it names
+//! no functions, or when the program reaches one of them; otherwise it is `present, not
+//! reachable`: listed, but it does not fail the command. When the compiler cannot say what
+//! the program reaches (no program, it does not compile, a compiler without `reach`), every
+//! match counts as reachable, with a note on stderr.
+//!
+//! Exit 0: nothing reachable. Exit 1: a reachable advisory. Exit 2: usage, no database, a
+//! file that is not an advisory (main.ei maps the Err).
+
+import core.sys
+import std.bytes
+import std.env
+import std.fs
+import std.io
+import std.proc
+import pkg.manifest
+import pkg.lockfile
+import pkg.store
+import pkg.caps
+import pkg.osv
+
+/// One advisory that matches a locked package. `functions` are the ones the advisory names,
+/// `reached` those of them the program reaches.
+pub type Finding = {
+    id: List[u8],
+    package: List[u8],
+    version: List[u8],
+    summary: List[u8],
+    fixed: List[u8],
+    reachable: bool,
+    functions: List[List[u8]],
+    reached: List[List[u8]],
+}
+
+fn is(a: List[u8], s: str) -> bool { bytes.eq(a, sys.lit(s)) }
+
+fn add(inout l: List[u8], s: str) { bytes.append(inout l, sys.lit(s)) }
+
+fn err2(a: str, b: List[u8], c: str) -> String {
+    let mut m = String.from(a)
+    m.append(sys.to_string(b))
+    m.push_str(c)
+    m
+}
+
+pub fn usage() -> String { String.from("usage: eider-pkg [-C dir] audit [--db <dir>] [--json]") }
+
+/// The database directory and how it was named, for the error when it is not there.
+fn database(dir: List[u8], flag: List[u8]) -> Result[List[u8], String] uses io, fs {
+    if flag.len() > 0 {
+        let d = if flag[0] == 47 { fs.normalize(flag) } else { fs.normalize(fs.join(dir, flag)) }
+        if !fs.is_dir(d) { return Err(err2("no advisory database at ", d, " (--db names a directory of OSV .json files)")) }
+        return Ok(d)
+    }
+    match env.get(sys.lit("EIDER_ADVISORIES")) {
+        Some(e) => {
+            if e.len() > 0 {
+                let d = fs.absolute(e)?
+                if !fs.is_dir(d) { return Err(err2("no advisory database at ", d, " (EIDER_ADVISORIES names a directory of OSV .json files)")) }
+                return Ok(d)
+            }
+        }
+        None => {}
+    }
+    let d = fs.join(store.home()?, sys.lit("advisories"))
+    if !fs.is_dir(d) {
+        return Err(err2("no advisory database at ", d, " (put OSV .json files there, or pass --db <dir>, or set EIDER_ADVISORIES; nothing is downloaded)"))
+    }
+    Ok(d)
+}
+
+/// Every advisory under `db` (files ending in `.json`, in path order), withdrawn ones left out.
+pub fn load(db: List[u8]) -> Result[List[osv.Advisory], String] uses fs {
+    let mut out: List[osv.Advisory] = List.new()
+    let none: List[List[u8]] = List.new()
+    for rel in fs.sort(fs.walk(db, none)?) {
+        if !bytes.ends_with(rel, sys.lit(".json")) { continue }
+        let file = fs.join(db, rel)
+        match osv.parse(fs.read(file)?) {
+            Ok(a) => { if !a.withdrawn { out.push(a) } }
+            Err(e) => {
+                let mut m = sys.to_string(file)
+                m.push_str(": not an OSV advisory: ")
+                m.append(e)
+                return Err(m)
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A name `eiderc reach` prints, without type arguments: `lib.first[i32]` is `lib.first`.
+pub fn plain(name: List[u8]) -> List[u8] {
+    let mut out: List[u8] = List.new()
+    let mut depth: u32 = 0
+    for c in name {
+        if c == 91 {
+            depth += 1
+        } else if c == 93 {
+            if depth > 0 { depth -= 1 }
+        } else if depth == 0 {
+            out.push(c)
+        }
+    }
+    out
+}
+
+/// The functions the program of the package in `dir` reaches, as the compiler reports them.
+fn reach(dir: List[u8]) -> Result[List[List[u8]], String] uses io, fs, net {
+    let m = manifest.load(dir)?
+    let rel = if m.main.len() > 0 { m.main } else { m.entry }
+    let file = fs.join(dir, rel)
+    if !fs.exists(file) { return Err(err2("the package has no ", rel, "")) }
+    let tc = match env.get(sys.lit("EIDER_ROOT")) {
+        Some(r) => fs.absolute(r)?
+        None => List.new()
+    }
+    let eiderc = caps.compiler(tc)
+    let mut argv: List[List[u8]] = List.new()
+    argv.push(eiderc)
+    argv.push(sys.lit("reach"))
+    argv.push(file)
+    let r = proc.run_with(argv, proc.captured())?
+    if r.code != 0 {
+        let mut first = bytes.trim(r.err)
+        match bytes.find_byte(first, 10, 0) {
+            Some(i) => { first = bytes.slice(first, 0, i) }
+            None => {}
+        }
+        let mut e = String.from("`")
+        e.append(sys.to_string(eiderc))
+        e.push_str(" reach ")
+        e.append(sys.to_string(rel))
+        e.push_str("` failed: ")
+        e.append(sys.to_string(first))
+        return Err(e)
+    }
+    let mut out: List[List[u8]] = List.new()
+    for l in bytes.lines(r.out) {
+        let t = plain(bytes.trim(l))
+        if t.len() > 0 { out.push(t) }
+    }
+    Ok(out)
+}
+
+fn has(xs: List[List[u8]], x: List[u8]) -> bool {
+    for y in xs {
+        if bytes.eq(x, y) { return true }
+    }
+    false
+}
+
+/// The advisories that match the locked packages, in database order; reachability not yet
+/// decided (`reachable` is true only for the ones that name no functions).
+pub fn matches(pkgs: List[lockfile.Pkg], db: List[osv.Advisory]) -> List[Finding] {
+    let mut out: List[Finding] = List.new()
+    for a in db {
+        for p in pkgs {
+            let mut hit = false
+            let mut fixed: List[u8] = List.new()
+            let mut all = true
+            let mut functions: List[List[u8]] = List.new()
+            for af in a.affected {
+                if !bytes.eq(af.name, p.name) || !osv.affects(af, p.version) { continue }
+                hit = true
+                if fixed.len() == 0 { fixed = osv.fixed_in(af, p.version) }
+                // an entry that names no functions covers the whole package
+                if af.functions.len() == 0 { all = false }
+                for f in af.functions {
+                    if !has(functions, f) { functions.push(f) }
+                }
+            }
+            if !hit { continue }
+            if !all { functions = List.new() }
+            out.push(Finding(a.id, p.name, p.version, a.summary, fixed, functions.len() == 0, functions, List.new()))
+        }
+    }
+    out
+}
+
+fn human(f: Finding) -> List[u8] {
+    let mut l = f.id.copy()
+    l.push(32)
+    bytes.append(inout l, f.package)
+    l.push(32)
+    bytes.append(inout l, f.version)
+    add(inout l, if f.reachable { ": reachable" } else { ": present, not reachable" })
+    if f.summary.len() > 0 {
+        add(inout l, "\n  summary: ")
+        bytes.append(inout l, f.summary)
+    }
+    add(inout l, "\n  fixed in: ")
+    if f.fixed.len() > 0 { bytes.append(inout l, f.fixed) } else { add(inout l, "no fixed version listed") }
+    if f.reached.len() > 0 {
+        add(inout l, "\n  the program reaches: ")
+        bytes.append(inout l, bytes.join(f.reached, sys.lit(", ")))
+    } else if f.functions.len() > 0 {
+        add(inout l, if f.reachable { "\n  affected functions: " } else { "\n  the program does not reach: " })
+        bytes.append(inout l, bytes.join(f.functions, sys.lit(", ")))
+    } else {
+        add(inout l, "\n  the advisory names no functions, so it counts as reachable")
+    }
+    l
+}
+
+fn strings(xs: List[List[u8]]) -> List[u8] {
+    let mut l = sys.lit("[")
+    for i in 0..xs.len() {
+        if i > 0 { l.push(44) }
+        bytes.append(inout l, osv.quote(xs[i]))
+    }
+    l.push(93)
+    l
+}
+
+fn json(f: Finding) -> List[u8] {
+    let mut l = sys.lit("\x7b\"id\":")
+    bytes.append(inout l, osv.quote(f.id))
+    add(inout l, ",\"package\":")
+    bytes.append(inout l, osv.quote(f.package))
+    add(inout l, ",\"version\":")
+    bytes.append(inout l, osv.quote(f.version))
+    add(inout l, ",\"summary\":")
+    bytes.append(inout l, osv.quote(f.summary))
+    add(inout l, ",\"fixed\":")
+    if f.fixed.len() > 0 { bytes.append(inout l, osv.quote(f.fixed)) } else { add(inout l, "null") }
+    add(inout l, if f.reachable { ",\"reachable\":true" } else { ",\"reachable\":false" })
+    add(inout l, ",\"functions\":")
+    bytes.append(inout l, strings(f.functions))
+    add(inout l, ",\"reached\":")
+    bytes.append(inout l, strings(f.reached))
+    l.push(125)
+    l
+}
+
+/// `audit [--db <dir>] [--json]` in project `dir`: the exit code (0 or 1).
+pub fn run(dir: List[u8], args: List[List[u8]]) -> Result[i32, String] uses io, fs, net {
+    let mut flag: List[u8] = List.new()
+    let mut as_json = false
+    let mut i: usize = 0
+    while i < args.len() {
+        if is(args[i], "--json") {
+            as_json = true
+            i += 1
+        } else if is(args[i], "--db") && i + 1 < args.len() && args[i + 1].len() > 0 {
+            flag = args[i + 1]
+            i += 2
+        } else {
+            return Err(usage())
+        }
+    }
+    let db = database(dir, flag)?
+    if !fs.exists(lockfile.file_in(dir)) {
+        return Err(String.from("no eider.lock here: run `eider-pkg fetch` first (audit checks the locked versions)"))
+    }
+    let pkgs = lockfile.load(dir)?
+    let advisories = load(db)?
+    let mut found = matches(pkgs, advisories)
+    let mut need = false
+    for f in found {
+        if f.functions.len() > 0 { need = true }
+    }
+    if need {
+        match reach(dir) {
+            Ok(names) => {
+                for k in 0..found.len() {
+                    let mut f = found[k].copy()
+                    for fun in f.functions {
+                        if has(names, fun) { f.reached.push(fun) }
+                    }
+                    f.reachable = f.functions.len() == 0 || f.reached.len() > 0
+                    found[k] = f
+                }
+            }
+            Err(e) => {
+                let mut m = String.from("eider-pkg: note: cannot tell what the program reaches (")
+                m.append(e)
+                m.push_str("); every matching advisory counts as reachable")
+                io.errln(m.bytes())
+                for k in 0..found.len() {
+                    let mut f = found[k].copy()
+                    f.reachable = true
+                    found[k] = f
+                }
+            }
+        }
+    }
+    let mut n_reach: u64 = 0
+    for f in found {
+        if f.reachable { n_reach += 1 }
+        io.outln(if as_json { json(f) } else { human(f) })
+    }
+    if !as_json {
+        let mut l = sys.lit("audited ")
+        bytes.append(inout l, bytes.from_u64(pkgs.len() as u64))
+        add(inout l, " package(s) against ")
+        bytes.append(inout l, bytes.from_u64(advisories.len() as u64))
+        add(inout l, " advisories: ")
+        if found.len() == 0 {
+            add(inout l, "nothing found")
+        } else {
+            bytes.append(inout l, bytes.from_u64(n_reach))
+            add(inout l, " reachable, ")
+            bytes.append(inout l, bytes.from_u64(found.len() as u64 - n_reach))
+            add(inout l, " present but not reachable")
+        }
+        io.outln(l)
+    }
+    Ok(if n_reach > 0 { 1 } else { 0 })
+}

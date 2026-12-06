@@ -13,7 +13,14 @@
 //!                      eider.lock's pins
 //!   eider-pkg [-C dir] vendor                 copy git packages into .vendor/ (offline builds)
 //!   eider-pkg [-C dir] tree                   print the locked graph
+//!   eider-pkg [-C dir] audit [--db <dir>] [--json]   match eider.lock against a local
+//!                      database of OSV advisories; exit 1 when one is reachable (audit.ei)
+//!   eider-pkg [-C dir] vet                    check that every locked dependency has an audit
+//!                      record in supply-chain/audits.toml; exit 1 when one has none (vet.ei)
+//!   eider-pkg [-C dir] vet certify <package> --who <text> [--criteria <text>] [--notes <text>]
+//!                      record an audit of the locked version, its hash and its grant
 //!   eider-pkg hash <dir>                      content hash of a directory
+//!   eider-pkg --help                          this list
 //!   eider-pkg --version                       `eider-pkg <version>` (the toolchain's, VERSION)
 //!
 //! Only fetch/update/add/remove/vendor may touch the network: fetch and friends only when a
@@ -42,6 +49,8 @@ import pkg.caps
 import pkg.override
 import pkg.grants
 import pkg.templates
+import pkg.audit
+import pkg.vet
 
 type Cli = { dir: List[u8], cmd: List[u8], args: List[List[u8]], offline: bool }
 
@@ -50,7 +59,46 @@ fn is(a: List[u8], s: str) -> bool { bytes.eq(a, sys.lit(s)) }
 fn say(s: str) uses io { io.outln(sys.lit(s)) }
 
 fn usage() -> String {
-    String.from("usage: eider-pkg [-C dir] (init [name] [--template cli|lib|service|wasm] | add <name> --path P | add <name> --toolchain | add <name> --git URL --version V|--rev R [--uses a,b | --confirm | --no-grant] | remove <name> | grant|revoke <name> <cap,...> | fetch|update [--offline] [--grant a,b | --grant-all] | vendor | tree | hash <dir> | --version)")
+    String.from("usage: eider-pkg [-C dir] (init [name] [--template cli|lib|service|wasm] | add <name> --path P | add <name> --toolchain | add <name> --git URL --version V|--rev R [--uses a,b | --confirm | --no-grant] | remove <name> | grant|revoke <name> <cap,...> | fetch|update [--offline] [--grant a,b | --grant-all] | vendor | tree | audit [--db <dir>] [--json] | vet | vet certify <package> --who <text> [--criteria <text>] [--notes <text>] | hash <dir> | --version | --help)")
+}
+
+/// `eider-pkg --help`: every command, one or two lines each.
+fn help() -> List[u8] {
+    let lines = [
+        "eider-pkg: the Eider package manager",
+        "",
+        "usage: eider-pkg [-C dir] <command>",
+        "",
+        "  init [name] [--template cli|lib|service|wasm]   start a package in the directory",
+        "  add <name> --path P | --toolchain | --git URL (--version V | --rev R)",
+        "      [--uses a,b | --confirm | --no-grant]       add a dependency and grant it what it uses",
+        "  remove <name>                                   drop a dependency",
+        "  grant <name> <cap,...>                          add to what a dependency may use",
+        "  revoke <name> <cap,...>                         take from it",
+        "  fetch [--offline] [--grant a,b | --grant-all]   resolve, keeping eider.lock's pins, and write eider.lock",
+        "  update [--offline] [--grant a,b | --grant-all]  the same, ignoring the pins",
+        "  vendor                                          copy git packages into .vendor/",
+        "  tree                                            print the locked graph",
+        "  audit [--db <dir>] [--json]                     match eider.lock against a local directory of OSV advisories",
+        "                                                  (--db, else $EIDER_ADVISORIES, else $EIDER_HOME/advisories);",
+        "                                                  exit 1 when the program can reach an affected function",
+        "  vet                                             check that each locked dependency has an audit record in",
+        "                                                  supply-chain/audits.toml for its version, hash and grant",
+        "  vet certify <package> --who <text> [--criteria <text>] [--notes <text>]",
+        "                                                  record an audit of the locked version",
+        "  hash <dir>                                      content hash of a directory",
+        "  --version                                       the version",
+        "  --help                                          this list",
+        "",
+        "-C dir: run in that directory. audit and vet exit 0 when clean, 1 on a finding, 2 on an error;",
+        "every other command exits 1 on an error.",
+    ]
+    let mut out: List[u8] = List.new()
+    for l in lines {
+        if out.len() > 0 { out.push(10) }
+        bytes.append(inout out, sys.lit(l))
+    }
+    out
 }
 
 fn parse_cli() -> Result[Cli, String] uses io, fs {
@@ -72,6 +120,10 @@ fn parse_cli() -> Result[Cli, String] uses io, fs {
             let mut l = sys.lit("eider-pkg ")
             bytes.append(inout l, sys.lit(version.VERSION))
             io.outln(l)
+            env.exit(0)
+        }
+        if (is(a, "--help") || is(a, "help")) && cmd.len() == 0 {
+            io.outln(help())
             env.exit(0)
         }
         if is(a, "--offline") {
@@ -685,9 +737,27 @@ fn run(c: Cli) -> Result[bool, String] uses io, fs, net {
     Err(usage())
 }
 
+/// `audit` and `vet` report with the exit code: 0 clean, 1 a finding, 2 an error (usage, a
+/// missing database, a file that does not parse), so a script can tell the last two apart.
+fn finish(r: Result[i32, String]) uses io {
+    match r {
+        Ok(code) => env.exit(code)
+        Err(e) => {
+            let mut m = String.from("eider-pkg: ")
+            m.append(e)
+            io.errln(m.bytes())
+            env.exit(2)
+        }
+    }
+}
+
 fn main() uses io, fs, net {
     let r: Result[bool, String] = match parse_cli() {
-        Ok(c) => run(c)
+        Ok(c) => {
+            if is(c.cmd, "audit") { finish(audit.run(c.dir, c.args)) }
+            if is(c.cmd, "vet") { finish(vet.run(c.dir, c.args)) }
+            run(c)
+        }
         Err(e) => Err(e)
     }
     match r {

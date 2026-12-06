@@ -1,0 +1,473 @@
+//! osv: advisories in the OSV format (https://ossf.github.io/osv-schema/), as `eider-pkg
+//! audit` reads them, and the small JSON reader they need (eider-pkg depends on eider-toml
+//! only, so it does not load a JSON library).
+//!
+//! What is read of an advisory: `id`, `summary`, `withdrawn`, and of each `affected` entry
+//! whose `package.ecosystem` is `Eider`: `package.name`, the `ranges` of type `SEMVER` (their
+//! `events`: `introduced`, `fixed`, `last_affected`), the `versions` list, and
+//! `ecosystem_specific.functions` (strings such as `http.server.listen`: the package, the
+//! module's path inside it, the function). Everything else is skipped.
+//!
+//!   {
+//!     "id": "EIDER-2026-0001",
+//!     "summary": "json.parse overflows the stack on deeply nested arrays",
+//!     "affected": [{
+//!       "package": { "ecosystem": "Eider", "name": "json" },
+//!       "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.2.4" }] }],
+//!       "ecosystem_specific": { "functions": ["json.parse"] }
+//!     }]
+//!   }
+
+import core.sys
+import std.bytes
+import pkg.semver
+
+// ---- JSON
+
+/// A JSON value. A number keeps its text. An object keeps its members in order.
+pub type Json = | Null | Bool(b: bool) | Num(text: List[u8]) | Str(s: List[u8]) | Arr(items: List[Json]) | Obj(keys: List[List[u8]], vals: List[Json])
+
+type P = { src: List[u8], pos: usize }
+
+/// Nesting deeper than this is an error, so a hostile file cannot overflow the stack.
+const MAX_DEPTH: u32 = 64
+
+fn fail(p: P, what: str) -> String {
+    let mut line: u64 = 1
+    let mut i: usize = 0
+    while i < p.pos && i < p.src.len() {
+        if p.src[i] == 10 { line += 1 }
+        i += 1
+    }
+    let mut m = String.from("line ")
+    m.append(sys.to_string(bytes.from_u64(line)))
+    m.push_str(": ")
+    m.push_str(what)
+    m
+}
+
+fn space(inout p: P) {
+    while p.pos < p.src.len() && bytes.is_space(p.src[p.pos]) { p.pos += 1 }
+}
+
+fn peek(p: P) -> u8 {
+    if p.pos < p.src.len() { p.src[p.pos] } else { 0 }
+}
+
+fn word(inout p: P, w: str) -> bool {
+    let b = sys.lit(w)
+    if p.pos + b.len() > p.src.len() { return false }
+    for i in 0..b.len() {
+        if p.src[p.pos + i] != b[i] { return false }
+    }
+    p.pos += b.len()
+    true
+}
+
+fn hex4(inout p: P) -> Result[u32, String] {
+    if p.pos + 4 > p.src.len() { return Err(fail(p, "a \\u escape needs four hex digits")) }
+    let mut v: u32 = 0
+    for i in 0..4 {
+        let c = p.src[p.pos + i as usize]
+        let d: u32 = if c >= 48 && c <= 57 {
+            (c - 48) as u32
+        } else if c >= 97 && c <= 102 {
+            (c - 87) as u32
+        } else if c >= 65 && c <= 70 {
+            (c - 55) as u32
+        } else {
+            return Err(fail(p, "a \\u escape needs four hex digits"))
+        }
+        v = v * 16 + d
+    }
+    p.pos += 4
+    Ok(v)
+}
+
+fn utf8(inout out: List[u8], cp: u32) {
+    if cp < 128 {
+        out.push(cp as u8)
+    } else if cp < 2048 {
+        out.push((192 + cp / 64) as u8)
+        out.push((128 + cp % 64) as u8)
+    } else if cp < 65536 {
+        out.push((224 + cp / 4096) as u8)
+        out.push((128 + (cp / 64) % 64) as u8)
+        out.push((128 + cp % 64) as u8)
+    } else {
+        out.push((240 + cp / 262144) as u8)
+        out.push((128 + (cp / 4096) % 64) as u8)
+        out.push((128 + (cp / 64) % 64) as u8)
+        out.push((128 + cp % 64) as u8)
+    }
+}
+
+fn string(inout p: P) -> Result[List[u8], String] {
+    let mut out: List[u8] = List.new()
+    p.pos += 1
+    while true {
+        if p.pos >= p.src.len() { return Err(fail(p, "a string is not closed")) }
+        let c = p.src[p.pos]
+        p.pos += 1
+        if c == 34 { break }
+        if c < 32 { return Err(fail(p, "a control character in a string")) }
+        if c != 92 {
+            out.push(c)
+            continue
+        }
+        if p.pos >= p.src.len() { return Err(fail(p, "a string is not closed")) }
+        let e = p.src[p.pos]
+        p.pos += 1
+        if e == 34 || e == 92 || e == 47 {
+            out.push(e)
+        } else if e == 98 {
+            out.push(8)
+        } else if e == 102 {
+            out.push(12)
+        } else if e == 110 {
+            out.push(10)
+        } else if e == 114 {
+            out.push(13)
+        } else if e == 116 {
+            out.push(9)
+        } else if e == 117 {
+            let mut cp = hex4(inout p)?
+            // a surrogate pair is one character
+            if cp >= 55296 && cp < 56320 && p.pos + 1 < p.src.len() && p.src[p.pos] == 92 && p.src[p.pos + 1] == 117 {
+                p.pos += 2
+                let lo = hex4(inout p)?
+                if lo < 56320 || lo > 57343 { return Err(fail(p, "half of a surrogate pair in a \\u escape")) }
+                cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+            } else if cp >= 55296 && cp <= 57343 {
+                return Err(fail(p, "half of a surrogate pair in a \\u escape"))
+            }
+            utf8(inout out, cp)
+        } else {
+            return Err(fail(p, "unknown escape in a string"))
+        }
+    }
+    Ok(out)
+}
+
+fn digits(inout p: P) -> usize {
+    let start = p.pos.copy()
+    while p.pos < p.src.len() && bytes.is_digit(p.src[p.pos]) { p.pos += 1 }
+    p.pos - start
+}
+
+fn number(inout p: P) -> Result[Json, String] {
+    let start = p.pos.copy()
+    if peek(p) == 45 { p.pos += 1 }
+    if digits(inout p) == 0 { return Err(fail(p, "expected a value")) }
+    if peek(p) == 46 {
+        p.pos += 1
+        if digits(inout p) == 0 { return Err(fail(p, "a number needs digits after the point")) }
+    }
+    if peek(p) == 101 || peek(p) == 69 {
+        p.pos += 1
+        if peek(p) == 43 || peek(p) == 45 { p.pos += 1 }
+        if digits(inout p) == 0 { return Err(fail(p, "a number needs digits in its exponent")) }
+    }
+    Ok(Num(bytes.slice(p.src, start, p.pos)))
+}
+
+fn value(inout p: P, depth: u32) -> Result[Json, String] {
+    if depth > MAX_DEPTH { return Err(fail(p, "nested too deeply")) }
+    space(inout p)
+    let c = peek(p)
+    if c == 34 { return Ok(Str(string(inout p)?)) }
+    if c == 123 {
+        p.pos += 1
+        let mut keys: List[List[u8]] = List.new()
+        let mut vals: List[Json] = List.new()
+        space(inout p)
+        if peek(p) == 125 {
+            p.pos += 1
+            return Ok(Obj(keys, vals))
+        }
+        while true {
+            space(inout p)
+            if peek(p) != 34 { return Err(fail(p, "expected a member name in quotes")) }
+            let k = string(inout p)?
+            space(inout p)
+            if peek(p) != 58 { return Err(fail(p, "expected `:` after a member name")) }
+            p.pos += 1
+            let v = value(inout p, depth + 1)?
+            keys.push(k)
+            vals.push(v)
+            space(inout p)
+            if peek(p) == 44 {
+                p.pos += 1
+                continue
+            }
+            if peek(p) == 125 {
+                p.pos += 1
+                break
+            }
+            return Err(fail(p, r"expected `,` or `}` in an object"))
+        }
+        return Ok(Obj(keys, vals))
+    }
+    if c == 91 {
+        p.pos += 1
+        let mut items: List[Json] = List.new()
+        space(inout p)
+        if peek(p) == 93 {
+            p.pos += 1
+            return Ok(Arr(items))
+        }
+        while true {
+            let v = value(inout p, depth + 1)?
+            items.push(v)
+            space(inout p)
+            if peek(p) == 44 {
+                p.pos += 1
+                continue
+            }
+            if peek(p) == 93 {
+                p.pos += 1
+                break
+            }
+            return Err(fail(p, "expected `,` or `]` in an array"))
+        }
+        return Ok(Arr(items))
+    }
+    if word(inout p, "true") { return Ok(Bool(true)) }
+    if word(inout p, "false") { return Ok(Bool(false)) }
+    if word(inout p, "null") { return Ok(Null) }
+    number(inout p)
+}
+
+/// One JSON document; anything but white space after it is an error.
+pub fn parse_json(src: List[u8]) -> Result[Json, String] {
+    let mut p = P(src, 0)
+    let v = value(inout p, 0)?
+    space(inout p)
+    if p.pos < p.src.len() { return Err(fail(p, "text after the end of the document")) }
+    Ok(v)
+}
+
+/// Member `k` of an object; Null for a missing member or a value that is not an object.
+pub fn member(v: Json, k: str) -> Json {
+    match v {
+        Obj(keys, vals) => {
+            for i in 0..keys.len() {
+                if bytes.eq(keys[i], sys.lit(k)) { return vals[i] }
+            }
+            Null
+        }
+        _ => Null
+    }
+}
+
+/// The text of a string; empty for anything else.
+pub fn text_of(v: Json) -> List[u8] {
+    match v {
+        Str(s) => s
+        _ => List.new()
+    }
+}
+
+/// The items of an array; none for anything else.
+pub fn items_of(v: Json) -> List[Json] {
+    match v {
+        Arr(items) => items
+        _ => List.new()
+    }
+}
+
+/// `s` as a JSON string, quoted and escaped.
+pub fn quote(s: List[u8]) -> List[u8] {
+    let hex = sys.lit("0123456789abcdef")
+    let mut out: List[u8] = List.new()
+    out.push(34)
+    for c in s {
+        if c == 34 || c == 92 {
+            out.push(92)
+            out.push(c)
+        } else if c == 10 {
+            bytes.append(inout out, sys.lit("\\n"))
+        } else if c == 13 {
+            bytes.append(inout out, sys.lit("\\r"))
+        } else if c == 9 {
+            bytes.append(inout out, sys.lit("\\t"))
+        } else if c < 32 {
+            bytes.append(inout out, sys.lit("\\u00"))
+            out.push(hex[(c / 16) as usize])
+            out.push(hex[(c % 16) as usize])
+        } else {
+            out.push(c)
+        }
+    }
+    out.push(34)
+    out
+}
+
+// ---- advisories
+
+pub const INTRODUCED: u32 = 0
+pub const FIXED: u32 = 1
+pub const LAST_AFFECTED: u32 = 2
+
+/// One event of a SEMVER range. `introduced: "0"` is version 0.0.0.
+pub type Event = { kind: u32, at: semver.Version }
+
+/// One `affected` entry for an Eider package: each range is its events, sorted by version.
+pub type Affected = { name: List[u8], ranges: List[List[Event]], versions: List[List[u8]], functions: List[List[u8]] }
+
+pub type Advisory = { id: List[u8], summary: List[u8], withdrawn: bool, affected: List[Affected] }
+
+fn bad(what: str, got: List[u8]) -> String {
+    let mut m = String.from(what)
+    m.push_str(" `")
+    m.append(sys.to_string(got))
+    m.push_str("`")
+    m
+}
+
+fn event(e: Json) -> Result[Option[Event], String] {
+    let names = ["introduced", "fixed", "last_affected"]
+    for k in 0..3 {
+        let v = member(e, names[k as usize])
+        let t = match v {
+            Str(s) => s
+            _ => { continue }
+        }
+        if k == 0 && bytes.eq(t, sys.lit("0")) { return Ok(Some(Event(INTRODUCED, semver.Version(0, 0, 0)))) }
+        match semver.parse(t) {
+            Some(at) => { return Ok(Some(Event(k as u32, at))) }
+            None => { return Err(bad("a SEMVER event needs a MAJOR.MINOR.PATCH version, not", t)) }
+        }
+    }
+    // `limit` and events of later schema versions
+    Ok(None)
+}
+
+/// Sorted by version; at the same version `fixed` and `last_affected` come before
+/// `introduced`, so a range that starts where another ends is kept.
+fn sort_events(evs: List[Event]) -> List[Event] {
+    let mut out: List[Event] = List.new()
+    for e in evs {
+        out.push(e)
+        let mut i = out.len() - 1
+        while i > 0 {
+            let c = semver.compare(out[i - 1].at, out[i].at)
+            let later = c > 0 || (c == 0 && out[i - 1].kind == INTRODUCED && out[i].kind != INTRODUCED)
+            if !later { break }
+            let t = out[i - 1].copy()
+            out[i - 1] = out[i]
+            out[i] = t
+            i -= 1
+        }
+    }
+    out
+}
+
+fn affected(a: Json) -> Result[Option[Affected], String] {
+    let pkg = member(a, "package")
+    if !bytes.eq(text_of(member(pkg, "ecosystem")), sys.lit("Eider")) { return Ok(None) }
+    let name = text_of(member(pkg, "name"))
+    if name.len() == 0 { return Err(String.from("an affected entry has no package.name")) }
+    let mut ranges: List[List[Event]] = List.new()
+    for r in items_of(member(a, "ranges")) {
+        if !bytes.eq(text_of(member(r, "type")), sys.lit("SEMVER")) { continue }
+        let mut evs: List[Event] = List.new()
+        for e in items_of(member(r, "events")) {
+            match event(e)? {
+                Some(ev) => evs.push(ev)
+                None => {}
+            }
+        }
+        ranges.push(sort_events(evs))
+    }
+    let mut versions: List[List[u8]] = List.new()
+    for v in items_of(member(a, "versions")) {
+        let t = text_of(v)
+        if t.len() > 0 { versions.push(t) }
+    }
+    let mut functions: List[List[u8]] = List.new()
+    for f in items_of(member(member(a, "ecosystem_specific"), "functions")) {
+        let t = text_of(f)
+        if t.len() > 0 { functions.push(t) }
+    }
+    Ok(Some(Affected(name, ranges, versions, functions)))
+}
+
+/// The advisory in the text of one OSV file.
+pub fn parse(src: List[u8]) -> Result[Advisory, String] {
+    let doc = parse_json(src)?
+    match doc {
+        Obj(_, _) => {}
+        _ => { return Err(String.from("an advisory is a JSON object")) }
+    }
+    let id = text_of(member(doc, "id"))
+    if id.len() == 0 { return Err(String.from("the advisory has no `id`")) }
+    let withdrawn = match member(doc, "withdrawn") {
+        Str(_) => true
+        _ => false
+    }
+    let mut out: List[Affected] = List.new()
+    for a in items_of(member(doc, "affected")) {
+        match affected(a)? {
+            Some(x) => out.push(x)
+            None => {}
+        }
+    }
+    Ok(Advisory(id, text_of(member(doc, "summary")), withdrawn, out))
+}
+
+/// Whether the events of one range (sorted) cover version `v`: the OSV evaluation.
+pub fn in_range(evs: List[Event], v: semver.Version) -> bool {
+    let mut hit = false
+    for e in evs {
+        let c = semver.compare(v, e.at)
+        if e.kind == INTRODUCED {
+            if c >= 0 { hit = true }
+        } else if e.kind == FIXED {
+            if c >= 0 { hit = false }
+        } else if c > 0 {
+            hit = false
+        }
+    }
+    hit
+}
+
+/// Whether `a` affects `version` of its package: listed in `versions`, or inside a range.
+/// A version that is not MAJOR.MINOR.PATCH matches through `versions` only.
+pub fn affects(a: Affected, version: List[u8]) -> bool {
+    for v in a.versions {
+        if bytes.eq(v, version) { return true }
+    }
+    match semver.parse(version) {
+        Some(v) => {
+            for r in a.ranges {
+                if in_range(r, v) { return true }
+            }
+            false
+        }
+        None => false
+    }
+}
+
+/// The lowest `fixed` version above `version` in the ranges of `a`; empty when there is none.
+pub fn fixed_in(a: Affected, version: List[u8]) -> List[u8] {
+    let v = match semver.parse(version) {
+        Some(x) => x
+        None => { return List.new() }
+    }
+    let mut best: Option[semver.Version] = None
+    for r in a.ranges {
+        for e in r {
+            if e.kind != FIXED || semver.compare(e.at, v) <= 0 { continue }
+            let better = match best {
+                Some(b) => semver.compare(e.at, b) < 0
+                None => true
+            }
+            if better { best = Some(e.at) }
+        }
+    }
+    match best {
+        Some(b) => semver.text(b)
+        None => List.new()
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.6.0",
+  "id": "EIDER-2026-0004",
+  "modified": "2026-11-05T10:00:00Z",
+  "summary": "jsonx before 1.2.0 reads past the end of a truncated string",
+  "affected": [
+    {
+      "package": { "ecosystem": "Eider", "name": "jsonx" },
+      "ranges": [
+        { "type": "SEMVER", "events": [{ "introduced": "1.0.0" }, { "fixed": "1.2.0" }] }
+      ]
+    },
+    {
+      "package": { "ecosystem": "crates.io", "name": "httpx" },
+      "ranges": [
+        { "type": "SEMVER", "events": [{ "introduced": "0" }] }
+      ]
+    }
+  ]
+}
