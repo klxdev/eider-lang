@@ -1,0 +1,9 @@
+// pkgtest: lint --deps
+// `lint --deps`: the findings in the dependencies too (docs/compiler.md, "C8.104"), after this package's own
+import geo
+
+fn area() -> i64 uses io { geo.area(2, 3) }
+
+fn main() uses io {
+    print(area())
+}

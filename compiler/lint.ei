@@ -364,10 +364,19 @@ fn before(a: Hit, b: Hit) -> bool {
 /// The findings for the modules of package `pkg` (NOPKG: the files in no package) in program
 /// `p`: the checker's hits and the unused `uses`, each with its level under `settings`
 /// (`pk_settings` per package, then `cli`), `@allow` applied, allowed ones left out.
-pub fn findings(p: resolve.Program, col: Collected, pkg: u32, cli: List[Setting], inout errs: List[List[u8]]) -> List[Finding] {
+///
+/// `dep`: `pkg` is a dependency of the package being linted (`lint --deps`). Its own `[lints]` still decide what is
+/// allowed, but a `deny` written there is the dependency's rule for itself and is reported as a warning; the command
+/// line is applied after it, so only the command line can deny in a dependency.
+pub fn findings(p: resolve.Program, col: Collected, pkg: u32, cli: List[Setting], dep: bool, inout errs: List[List[u8]]) -> List[Finding] {
     let mut settings: List[Setting] = List.new()
-    if pkg != resolve.NOPKG { settings = package_settings(p.pkgs[pkg as usize], inout errs) }
-    for s in cli { settings.push(s) }
+    if pkg != resolve.NOPKG {
+        let mut own: List[List[u8]] = List.new()
+        settings = package_settings(p.pkgs[pkg as usize], inout own)
+        // a mistake in a dependency's [lints] is not this package's to fix
+        if !dep { for e in own { errs.push(e) } }
+    }
+    if !dep { for s in cli { settings.push(s) } }
     let mut all: List[Hit] = col.hits.copy()
     for h in unused_uses(p, col) { all.push(h) }
     for h in undeclared_ffi(p) { all.push(h) }
@@ -385,7 +394,11 @@ pub fn findings(p: resolve.Program, col: Collected, pkg: u32, cli: List[Setting]
             Some(x) => x
             None => { continue }
         }
-        let level = level_of(d, settings)
+        let mut level = level_of(d, settings)
+        if dep {
+            if level == DENY { level = WARN }
+            level = level_of(Def(d.name, d.group, level, d.doc), cli)
+        }
         if level == ALLOW || silenced(p, h.m, h.item, d) { continue }
         let mut dd = h.d.copy()
         dd.file = p.mods[h.m as usize].path

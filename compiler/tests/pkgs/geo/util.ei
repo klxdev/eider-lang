@@ -12,3 +12,10 @@ fn secret() -> i64 { 7 }
 pub(pkg) type Scale = { by: i64 }
 pub(pkg) const BASE: i64 = 10
 pub(pkg) fn scaled(s: Scale, n: i64) -> i64 { s.by * n + BASE }
+
+// a lint finding in a dependency (app/lint_deps.ei: `lint --deps`)
+fn half(n: i64) -> Result[i64, i64] { if n % 2 == 0 { Ok(n / 2) } else { Err(n) } }
+pub fn careless(n: i64) -> i64 {
+    half(n)
+    n
+}

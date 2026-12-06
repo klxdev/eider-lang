@@ -90,6 +90,8 @@ type Args = {
     target: List[u8],
     /// `test --jobs N`: a package run starts up to N test files at once (pkgtest.ei; #255)
     test_jobs: u64,
+    /// `lint --deps`: the findings in the package's dependencies too
+    lint_deps: bool,
 }
 
 /// Comparisons go through a function so no owned temporary sits in an `else if` condition
@@ -140,7 +142,7 @@ fn usage_text() -> List[u8] {
         "                                             then the AST with its error nodes)",
         "  eiderc ir <file.ei>                        dump the typed IR",
         "  eiderc emit-llvm <file.ei> [--test] [--lib] [--wasm]  print the LLVM IR (--test: with the test driver)",
-        "  eiderc lint [<file.ei>] [--json] [--deny|--warn|--allow <lint|group|all>]...  the lints (lint.ei) of a package's",
+        "  eiderc lint [<file.ei>] [--json] [--deps] [--deny|--warn|--allow <lint|group|all>]...  the lints (lint.ei) of a package's",
         "                                             modules; no file: the package here; `--list` lists them; levels also come from",
         "                                             [lints] in eider.toml; exit 1 if a denied lint is hit",
         "  eiderc expand <file.ei> [<name>] [--ir]    the specialized bodies that use comptime reflection (for example `@[derive]`d",
@@ -328,6 +330,7 @@ fn parse_args() -> Args uses io, fs {
     let mut jobs: u64 = 0
     let mut crypto: List[u8] = List.new()
     let mut lints: List[lint.Setting] = List.new()
+    let mut lint_deps = false
     let mut list = false
     let mut write = false
     let mut check = false
@@ -423,6 +426,8 @@ fn parse_args() -> Args uses io, fs {
             let lv = if is(a, "--deny") { lint.DENY } else if is(a, "--warn") { lint.WARN } else { lint.ALLOW }
             lints.push(lint.Setting(argv[i], lv))
             i += 1
+        } else if is(a, "--deps") {
+            lint_deps = true
         } else if is(a, "--list") {
             list = true
         } else if is(a, "--write") {
@@ -529,7 +534,7 @@ fn parse_args() -> Args uses io, fs {
     if test_jobs != 1 && !is(cmd, "test") { usage_error(sys.lit("`--jobs` goes with `test` (for compile jobs: `-j`)")) }
     if (bench || fuzz > 0) && !is(cmd, "test") { usage_error(sys.lit("`--bench` and `--fuzz` go with `test`")) }
     if filter.len() > 0 && !(is(cmd, "test") || is(cmd, "expand")) { usage_error(sys.lit("`--filter` goes with `test`")) }
-    if (lints.len() > 0 || list) && !is(cmd, "lint") { usage_error(sys.lit("`--deny`, `--warn`, `--allow` and `--list` go with `lint`")) }
+    if (lints.len() > 0 || list || lint_deps) && !is(cmd, "lint") { usage_error(sys.lit("`--deny`, `--warn`, `--allow`, `--deps` and `--list` go with `lint`")) }
     if (write || check) && !(is(cmd, "fmt") || is(cmd, "migrate")) { usage_error(sys.lit("`--write` and `--check` go with `fmt` and `migrate`")) }
     if ir_text && !is(cmd, "expand") { usage_error(sys.lit("`--ir` goes with `expand`")) }
     if watch && !(is(cmd, "run") || is(cmd, "test")) { usage_error(sys.lit("`--watch` goes with `run` and `test`")) }
@@ -540,7 +545,7 @@ fn parse_args() -> Args uses io, fs {
     if coverage && !is(cmd, "test") { usage_error(sys.lit("`--coverage`, `--lcov` and `--coverage-data` go with `test`")) }
     if coverage && compile_fail { usage_error(sys.lit("`--coverage` measures `test` blocks, not a compile-fail suite")) }
     if coverage && (profile > 0) { usage_error(sys.lit("`--coverage` and `--profile` don't go together")) }
-    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, watch, no_opt, target, test_jobs)
+    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, watch, no_opt, target, test_jobs, lint_deps)
 }
 
 /// Print `d` as tests/oracle records: JSON on stdout, or the rendered form (against the source of
@@ -769,7 +774,15 @@ fn run_expand(c: check.C, a: Args) uses io {
 fn run_lint(c: check.C, a: Args) uses io {
     let mut errs: List[List[u8]] = List.new()
     let pkg = c.p.mods[0].pkg
-    let fs2 = lint.findings(c.p, c.lint, pkg, a.lints, inout errs)
+    let mut fs2 = lint.findings(c.p, c.lint, pkg, a.lints, false, inout errs)
+    if a.lint_deps {
+        // the other packages of the program, in the order they were loaded (not core and std: the toolchain's)
+        for k in 0..c.p.pkgs.len() {
+            let pk = k as u32
+            if pk == pkg || resolve.toolchain_pkg(c.p, pk) { continue }
+            for f in lint.findings(c.p, c.lint, pk, a.lints, true, inout errs) { fs2.push(f) }
+        }
+    }
     if errs.len() > 0 {
         for e in errs {
             io.errln(bytes.concat(sys.lit("eiderc: "), e))

@@ -5420,3 +5420,13 @@ unchanged. Without a flag the result is printed (one file only); `--write` write
 `migrated <path>`; `--check` prints the paths that would change and exits 1 if there are any. `migrate-strings` is
 not included: it rewrites every literal with braces, so a second run would escape interpolations. The policy the
 command serves is docs/site/tooling/compatibility.md. Test: the usage checks of scripts/test-compiler.sh.
+
+## C8.104: `lint --deps` (#113)
+
+`lint.findings` takes `dep`: the package is a dependency of the one being linted. main.ei `run_lint` appends, after
+the entry package's findings, those of every other package of the program in load order (not `core` and `std`). For
+a dependency the level is computed in two steps instead of one list of settings: its own `[lints]` over the
+defaults, a resulting `deny` lowered to `warn`, then the command line over that; a mistake in its `[lints]` is not
+reported. So `allow` written by the dependency's author is respected, its `deny` cannot fail someone else's build, and
+`--deny` on the command line can. The hits were already recorded for every module the checker saw; only the report
+was limited to the entry package. Test: compiler/tests/pkgs/app/lint_deps.ei (a dropped `Result` in geo/util.ei).

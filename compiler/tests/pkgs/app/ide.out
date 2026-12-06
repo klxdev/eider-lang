@@ -18,7 +18,7 @@ symbols
   9 variant Low <root>/compiler/tests/pkgs/base/base.ei:2:19-2:22 full 2:19-2:22 in 8 :: Low
   10 variant High <root>/compiler/tests/pkgs/base/base.ei:2:25-2:29 full 2:25-2:29 in 8 :: High
   11 fn level <root>/compiler/tests/pkgs/base/base.ei:4:8-4:13 full 4:1-4:28 :: pub fn level() -> i64
-  12 module util <root>/compiler/tests/pkgs/geo/util.ei:1:1-1:1 full 1:1-15:1 :: <root>/compiler/tests/pkgs/geo/util.ei
+  12 module util <root>/compiler/tests/pkgs/geo/util.ei:1:1-1:1 full 1:1-22:1 :: <root>/compiler/tests/pkgs/geo/util.ei
   13 type Unit <root>/compiler/tests/pkgs/geo/util.ei:2:10-2:14 full 2:1-2:31 :: pub type Unit
   14 variant Metre <root>/compiler/tests/pkgs/geo/util.ei:2:19-2:24 full 2:19-2:24 in 13 :: Metre
   15 variant Foot <root>/compiler/tests/pkgs/geo/util.ei:2:27-2:31 full 2:27-2:31 in 13 :: Foot
@@ -33,6 +33,10 @@ symbols
   24 fn scaled <root>/compiler/tests/pkgs/geo/util.ei:14:13-14:19 full 14:1-14:64 :: pub(pkg) fn scaled(s: Scale, n: i64) -> i64
   25 param s <root>/compiler/tests/pkgs/geo/util.ei:14:20-14:21 full 14:20-14:28 in 24 :: s: Scale
   26 param n <root>/compiler/tests/pkgs/geo/util.ei:14:30-14:31 full 14:30-14:36 in 24 :: n: i64
+  27 fn half <root>/compiler/tests/pkgs/geo/util.ei:17:4-17:8 full 17:1-17:84 :: fn half(n: i64) -> Result[i64, i64]
+  28 param n <root>/compiler/tests/pkgs/geo/util.ei:17:9-17:10 full 17:9-17:15 in 27 :: n: i64
+  29 fn careless <root>/compiler/tests/pkgs/geo/util.ei:18:8-18:16 full 18:1-21:2 :: pub fn careless(n: i64) -> i64
+  30 param n <root>/compiler/tests/pkgs/geo/util.ei:18:17-18:18 full 18:17-18:23 in 29 :: n: i64
   (105 symbols in <prelude>)
 refs
   compiler/tests/pkgs/app/ide.ei:3:8-3:11 -> 2 module geo
@@ -61,6 +65,15 @@ refs
   <root>/compiler/tests/pkgs/geo/util.ei:14:49-14:51 -> 22 field by
   <root>/compiler/tests/pkgs/geo/util.ei:14:54-14:55 -> 26 param n
   <root>/compiler/tests/pkgs/geo/util.ei:14:58-14:62 -> 23 const BASE
+  <root>/compiler/tests/pkgs/geo/util.ei:17:20-17:26 -> <prelude> type Result
+  <root>/compiler/tests/pkgs/geo/util.ei:17:42-17:43 -> 28 param n
+  <root>/compiler/tests/pkgs/geo/util.ei:17:55-17:57 -> <prelude> variant Ok
+  <root>/compiler/tests/pkgs/geo/util.ei:17:58-17:59 -> 28 param n
+  <root>/compiler/tests/pkgs/geo/util.ei:17:74-17:77 -> <prelude> variant Err
+  <root>/compiler/tests/pkgs/geo/util.ei:17:78-17:79 -> 28 param n
+  <root>/compiler/tests/pkgs/geo/util.ei:19:5-19:9 -> 27 fn half
+  <root>/compiler/tests/pkgs/geo/util.ei:19:10-19:11 -> 30 param n
+  <root>/compiler/tests/pkgs/geo/util.ei:20:5-20:6 -> 30 param n
 types
   compiler/tests/pkgs/app/ide.ei:7:5-7:10 : ()
   compiler/tests/pkgs/app/ide.ei:7:15-7:19 : i64
@@ -83,3 +96,13 @@ types
   <root>/compiler/tests/pkgs/geo/util.ei:14:49-14:51 : i64
   <root>/compiler/tests/pkgs/geo/util.ei:14:54-14:55 : i64
   <root>/compiler/tests/pkgs/geo/util.ei:14:58-14:62 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:17:9-17:10 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:17:42-17:43 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:17:55-17:57 : Result[i64, i64]
+  <root>/compiler/tests/pkgs/geo/util.ei:17:58-17:59 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:17:74-17:77 : Result[i64, i64]
+  <root>/compiler/tests/pkgs/geo/util.ei:17:78-17:79 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:18:17-18:18 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:19:5-19:9 : Result[i64, i64]
+  <root>/compiler/tests/pkgs/geo/util.ei:19:10-19:11 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:20:5-20:6 : i64

@@ -48,13 +48,14 @@ and exit code 2. With no arguments at all, eiderc prints its usage to stderr and
 | `caps <file>` | Each package's capability use, one JSON line per (package, capability), with the first function that uses it: `{"package":..., "dir":..., "cap":"fs", "kind":"uses", "fn":"save", "file":"notes.ei", "line":4, "col":70}`; `kind` is `uses`, `extern` or `unsafe`. Imports that can't be loaded are left out silently. See [Capabilities](../guide/capabilities.md). |
 | `expand <file> [<name>] [--ir]` | The function instances whose body used comptime reflection (`comptime for`, `comptime if`) as Eider source: for a `@[derive]`d method, what it became for each type, with the loops over the fields unrolled, under a comment naming the call that asked for the instance. With `<name>`, every function whose name contains it (`expand file.ei Point.enc`). `--ir` prints the typed IR instead. Exits 1 when nothing matches. An error inside such a specialization names the iteration, the specialization and the call that asked for it (`help: in the comptime for iteration over field y of Point; while specializing Point.enc; requested by the call at app.ei:15:5`). See [Reflection](../reference/reflection.md#reading-a-specialization). |
 | `fmt [--write\|--check] <file\|dir>` | The file in the canonical layout; `--write` rewrites in place, `--check` lists the files that would change. See [Formatting](#formatting). |
-| `lint [<file>] [--json] [--deny\|--warn\|--allow <lint\|group\|all>]... [--list]` | The lints of the file's package, in the form of diagnostics (`warning[unused_uses]: ...`, `error[...]` for a denied lint), with machine-applicable fixes where there is one; `--json` prints one JSON object per finding (`lint`, `level`, `span`, `message`, `help`, `fix`). With no file it lints the package in the current directory (its entry module); a library module or package with no `main` is linted like a program. Levels come from `[lints]` in the package's `eider.toml` and the options, which are applied after it; `--list` prints every lint with its group and default level. Exits 1 if a denied lint was hit, 2 for an unusable `[lints]`. The code must check first. See [Lints](#lints). |
+| `lint [<file>] [--json] [--deps] [--deny\|--warn\|--allow <lint\|group\|all>]... [--list]` | The lints of the file's package, in the form of diagnostics (`warning[unused_uses]: ...`, `error[...]` for a denied lint), with machine-applicable fixes where there is one; `--json` prints one JSON object per finding (`lint`, `level`, `span`, `message`, `help`, `fix`). With no file it lints the package in the current directory (its entry module); a library module or package with no `main` is linted like a program. Levels come from `[lints]` in the package's `eider.toml` and the options, which are applied after it; `--list` prints every lint with its group and default level. Exits 1 if a denied lint was hit, 2 for an unusable `[lints]`. The code must check first. See [Lints](#lints). |
 | `ide <file> [--overlay <path> <text>]...` | The analysis an editor uses (`compiler/ide.ei`): files, diagnostics, symbols with their spans and types, references, and the type at each expression. `--overlay <path> <text>` (repeatable) analyses `<path>` as if it contained the contents of the file `<text>`, for unsaved buffers. |
 
 ### Migrating code
 
 | Command | What it does |
 |---|---|
+| `migrate [--write\|--check] <file\|dir>` | Every rewrite that is safe to repeat (quoted imports, bare `@name(...)` attributes), printed, written in place, or listed. See [Compatibility and migration](compatibility.md). |
 | `migrate-strings <file> [--json] [--portable]` | Print the file (`.ei`, or a `.md`'s eider code blocks) with each string literal that has a brace rewritten to mean what it meant before literals interpolated: a raw string when it has no backslash, else with its braces doubled; `--json` prints the fixes, `--portable` writes the braces as `\x7b`/`\x7d`. `scripts/migrate-strings.sh` runs it over files and directories |
 
 ### Help and version
@@ -119,7 +120,11 @@ needless_copy = "allow"
 
 `@[allow(unused_uses)]` before a function, an `impl` or a `trait` silences a lint (or a group,
 or `all`) inside it; an unknown name is E0821. Only the modules of the entry file's package
-are reported, not its dependencies. The compiler's own package denies `unused_uses`
+are reported, unless `--deps` is given: then the findings in its dependencies follow (not `core`
+and `std`). A dependency's own `[lints]` decide what is allowed there, but a `deny` in it is its
+author's rule for their own builds and is reported here as a warning; the levels on the command
+line apply after it, so `eiderc lint --deps --deny correctness` fails on a dropped `Result` in any
+package of the program. The compiler's own package denies `unused_uses`
 (`compiler/eider.toml`), and `scripts/verify.sh` runs it. The analyzer shows the findings as
 hints through the `lints` of `eiderc ide`, with the same fixes.
 

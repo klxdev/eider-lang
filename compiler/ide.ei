@@ -149,7 +149,7 @@ pub fn analyze(entry: List[u8], overlay_paths: List[List[u8]], overlay_texts: Li
     // (not while the program has errors: a callee's declared capabilities, or a skipped
     // statement, can make a body look like it needs less than it does)
     let mut lf: List[lint.Finding] = List.new()
-    if found.len() == 0 { lf = lint.findings(rc.c.p, rc.c.lint, rc.c.p.mods[0].pkg, cli, inout lerrs) }
+    if found.len() == 0 { lf = lint.findings(rc.c.p, rc.c.lint, rc.c.p.mods[0].pkg, cli, false, inout lerrs) }
     let mut exps: List[Expansion] = List.new()
     let mut want: List[u32] = List.new()
     let mut notes: List[List[u8]] = List.new()
