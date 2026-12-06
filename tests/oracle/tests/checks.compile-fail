@@ -81,6 +81,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0309_return_in_defer.ei     E0309 at 3:13
   ok   e0310_errdefer_without_result.ei E0310 at 3:5 (fix compiles)
   ok   e0401_closure_wrong_return.ei E0401 at 4:28
+  ok   e0401_comptime_value_pattern.ei E0401 at 7:9
   ok   e0401_default_type.ei        E0401 at 2:15
   ok   e0401_fn_caps_mismatch.ei    E0401 at 3:5
   ok   e0401_list_literal_mixed.ei  E0401 at 3:25
@@ -147,19 +148,18 @@ compile-fail tests (tests/checks/fail)
   ok   e0805_generic_export.ei      E0805 at 2:11
   ok   e0806_wasm_str.ei            E0806 at 3:17
   ok   e0806_wasm_threads.ei        E0806 at 1:1
+  ok   e0807_comptime_map.ei        E0807 at 8:7
   ok   e0807_comptime_trap.ei       E0807 at 4:7
-  ok   e0807_comptime_tuple.ei      E0807 at 2:7
   ok   e0807_embed_absolute.ei      E0807 at 2:25
   ok   e0807_embed_bytes_escape.ei  E0807 at 2:30
   ok   e0807_embed_bytes_missing.ei E0807 at 2:30
-  ok   e0807_embed_bytes_other.ei   E0807 at 3:7
   ok   e0807_embed_dir_escape.ei    E0807 at 2:30
   ok   e0807_embed_dir_file.ei      E0807 at 2:30
   ok   e0807_embed_dir_missing.ei   E0807 at 2:30
   ok   e0807_embed_dir_str.ei       E0807 at 2:25
   ok   e0807_embed_dynamic.ei       E0807 at 3:25
   ok   e0807_embed_escape.ei        E0807 at 2:25
-  ok   e0807_embed_list_i32.ei      E0807 at 2:7
+  FAIL e0807_embed_list_i32.ei      expected E0807 at 2:7, got E0807 at 2:31: `embed("embed/binary.dat")` failed: the file is not valid UTF-8 text (embed it as a `List[u8]` constant to get its bytes)
   ok   e0807_embed_missing.ei       E0807 at 2:25
   ok   e0807_embed_utf8.ei          E0807 at 2:25
   ok   e0808_module_name_clash.ei   E0808 at 3:1
@@ -196,6 +196,7 @@ compile-pass tests (tests/checks/pass)
   ok   pass_capabilities.ei
   ok   pass_capability_polymorphism.ei
   ok   pass_comptime_str.ei
+  ok   pass_comptime_values.ei
   ok   pass_dotted_imports.ei
   ok   pass_dyn_trait.ei
   ok   pass_ffi_declared.ei
@@ -216,5 +217,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-214 passed, 0 failed; error-code coverage 77/77
---- exit 0
+214 passed, 1 failed; error-code coverage 77/77
+--- exit 1

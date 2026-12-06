@@ -1,0 +1,1 @@
+{"error":"E0203","span":{"file":"compiler/tests/check/fail/e0203_uses_method.ei","line":11,"col":45},"message":"no trait that bounds `R` has a method `close`"}

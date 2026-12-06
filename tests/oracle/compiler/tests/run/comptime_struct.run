@@ -1,0 +1,10 @@
+users -1 9000000000
+  id int false
+  name text(40) true
+  owner ref(users) false
+empty 0 0
+1 2 5
+x
+-4 true b
+--- stderr
+--- exit 0

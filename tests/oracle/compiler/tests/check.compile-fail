@@ -216,8 +216,11 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0201_thr_spawn_in_closure.ei E0201 at 4:17 (fix compiles)
   ok   e0201_thr_spawn_in_method.ei E0201 at 5:17 (fix compiles)
   ok   e0201_thr_spawn_uses_io.ei   E0201 at 4:9 (fix compiles)
+  ok   e0201_uses_impl.ei           E0201 at 19:5 (fix compiles)
   ok   e0203_ffi_extern_unknown_cap.ei E0203 at 2:24
   ok   e0203_second_unknown.ei      E0203 at 2:17
+  ok   e0203_uses_method.ei         E0203 at 11:45
+  ok   e0203_uses_unbounded.ei      E0203 at 3:28
   ok   e0204_method_fs.ei           E0204 at 2:1
   ok   e0204_unsafe_fn.ei           E0204 at 2:1
   ok   e0301_alias_read.ei          E0301 at 7:18 (fix compiles)
@@ -660,7 +663,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0801_mod_private_fn.ei      E0801 at 3:21
   ok   e0801_mod_private_fn_via_alias.ei E0801 at 4:13
   ok   e0801_mod_private_type_annotation.ei E0801 at 4:12
-  FAIL e0801_mod_private_type_in_public_field.ei compiled, expected E0801 at 3:27
+  ok   e0801_mod_private_type_in_public_field.ei E0801 at 3:27
   ok   e0801_std_private_fn.ei      E0801 at 3:21
   ok   e0802_ffi_in_if_cond.ei      E0802 at 4:8
   ok   e0802_ffi_in_test_block.ei   E0802 at 5:13
@@ -690,7 +693,6 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0805_ffi_generic_export_bounded.ei E0805 at 3:11
   ok   e0805_ffi_generic_export_mod.ei E0805 at 2:11
   ok   e0807_comptime_add_u8.ei     E0807 at 7:7
-  ok   e0807_comptime_array.ei      E0807 at 2:7
   ok   e0807_comptime_assert.ei     E0807 at 6:7
   ok   e0807_comptime_cast.ei       E0807 at 3:7
   ok   e0807_comptime_div_zero.ei   E0807 at 3:7
@@ -698,15 +700,11 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0807_comptime_index.ei      E0807 at 6:7
   ok   e0807_comptime_mod_trap.ei   E0807 at 3:11
   ok   e0807_comptime_mul_i64.ei    E0807 at 3:7
-  ok   e0807_comptime_option.ei     E0807 at 2:7
   ok   e0807_comptime_panic.ei      E0807 at 3:7
-  ok   e0807_comptime_record.ei     E0807 at 3:7
   ok   e0807_comptime_recursion.ei  E0807 at 3:7
   ok   e0807_comptime_rem_zero.ei   E0807 at 3:7
   ok   e0807_comptime_second_fails.ei E0807 at 4:7
-  ok   e0807_comptime_string.ei     E0807 at 2:7
   ok   e0807_comptime_sub_u32.ei    E0807 at 3:7
-  ok   e0807_comptime_type_first.ei E0807 at 2:7
   ok   e0807_comptime_unwrap.ei     E0807 at 10:7
   ok   e0807_float_comptime.ei      E0807 at 6:7
   ok   e0809_not_a_dependency.ei    E0809 at 3:1
@@ -820,6 +818,6 @@ compile-pass tests (compiler/tests/check/pass)
   ok   v0_modules.ei
   ok   var_is_a_name.ei
 
-817 passed, 1 failed; error-code coverage 63/77
+816 passed, 0 failed; error-code coverage 63/77
 codes without a compile-fail test: E0118 E0120 E0121 E0122 E0302 E0310 E0402 E0607 E0608 E0806 E0808 E0812 E0813 E0814
---- exit 1
+--- exit 0

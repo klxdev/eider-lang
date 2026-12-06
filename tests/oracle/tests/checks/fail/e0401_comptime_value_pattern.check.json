@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"tests/checks/fail/e0401_comptime_value_pattern.ei","line":7,"col":9},"message":"the constant `ORIGIN` is a built value, which can't be a pattern","help":"compare with `==` in a guard instead"}

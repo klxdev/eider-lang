@@ -6,11 +6,11 @@ error[E0801]: function `util.scaled` is private to module `geo.util`
   |           ^
   help: it is `pub(pkg)`: visible in the modules of its own package only; mark it `pub` to use it from other packages
 error[E0801]: type `util.Scale` is private to module `geo.util`
-  --> compiler/tests/pkgs/app/pkg_only.ei:6:23
-  |
-6 |     print(util.scaled(util.Scale(3), 4))
-  |                       ^
-  help: it is `pub(pkg)`: visible in the modules of its own package only; mark it `pub` to use it from other packages
+  --> <root>/compiler/tests/pkgs/geo/util.ei:14:23
+   |
+14 | pub(pkg) fn scaled(s: Scale, n: i64) -> i64 { s.by * n + BASE }
+   |                       ^
+  help: this declaration is used from module `compiler/tests/pkgs/app/pkg_only.ei`, which can't see the type: mark the type `pub`, or keep the declaration private too
 error[E0801]: constant `util.BASE` is private to module `geo.util`
   --> compiler/tests/pkgs/app/pkg_only.ei:7:11
   |

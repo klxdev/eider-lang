@@ -4509,7 +4509,8 @@ fn ct_build(inout c: C, ty: u32, blob: List[u8], inout pos: usize, line: u32) ->
         let mut ops: List[u32] = List.new()
         for i in 0..n {
             let x = ct_build(inout c, t.a, blob, inout pos, line)
-            ops.push(take(inout c, v_of(t.a, x), line))
+            let xv = mk_fresh(inout c, v_of(t.a, x), line)
+            ops.push(take(inout c, xv, line))
         }
         let out = builtin_op(inout c, ir.B_LIST_NEW, List.new(), ty, line)
         if ops.len() > 0 {
@@ -4522,7 +4523,9 @@ fn ct_build(inout c: C, ty: u32, blob: List[u8], inout pos: usize, line: u32) ->
     let mut ops: List[u32] = List.new()
     for x in ps.tys {
         let o = ct_build(inout c, x, blob, inout pos, line)
-        ops.push(take(inout c, v_of(x, o), line))
+        // (owned by a temporary until it is moved into the aggregate, as an expression's value is)
+        let ov = mk_fresh(inout c, v_of(x, o), line)
+        ops.push(take(inout c, ov, line))
     }
     let len = ops.len() as u32
     if t.kind == types.T_BOX { return builtin_op(inout c, ir.B_BOX_NEW, ops, ty, line) }

@@ -1,0 +1,1 @@
+{"error":"E0201","span":{"file":"compiler/tests/check/fail/e0201_uses_impl.ei","line":19,"col":5},"message":"call to `drain` requires capability `clock`","fix":{"at":{"line":15,"col":18},"delete":0,"insert":", clock"}}

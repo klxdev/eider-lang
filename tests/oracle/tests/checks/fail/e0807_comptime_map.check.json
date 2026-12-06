@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_map.ei","line":8,"col":7},"message":"the value of `T` can't be a constant: it holds a Map, a function, or a Ref, Mutex or Chan"}
