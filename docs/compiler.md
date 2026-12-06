@@ -5544,7 +5544,7 @@ one call no longer shares and copies it. Test: compiler/tests/run/arg_snapshot.e
 
 `eiderc interpret <file.ei>` checks the program and runs its `main` in interp.ei, the IR interpreter that evaluates
 comptime constants. Nothing is compiled to C and no linker runs, so the command works where the compiler itself is a
-WebAssembly module with no C compiler beside it: the playground (eider-play) runs programs this way in the browser.
+WebAssembly module with no C compiler beside it: the playground (eider-playground) runs programs this way in the browser.
 
 main.ei `run_interpreted` finds the function named `main` among the lowered functions, runs it with `interp.run`, and
 writes what the program printed (`st.out`) to stdout when it ends. A trap is reported on stderr in the runtime's form
