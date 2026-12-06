@@ -21,6 +21,7 @@ usage:
   eiderc test [<file.ei>] --coverage [--lcov FILE]  also report which lines of the package's modules the tests ran
   eiderc test [<dir>]                        run the tests of every module of the package in this directory (or <dir>)
   eiderc test ... --strict                   a skipped test (`skip(reason)`) is a failure: for CI
+  eiderc test [<dir>] --jobs N               run up to N test files of the package at once, each with a TMPDIR of its own
   eiderc build|run|test ... -j N             compile at most N units at once (default $EIDER_JOBS, else one per CPU)
   eiderc cache size|clean|trim               the cache's use; remove every entry; apply EIDER_CACHE_MAX now
   eiderc test --compile-fail [<dir>]         run the compile-fail suite (<dir>/fail, <dir>/pass; default tests/checks)

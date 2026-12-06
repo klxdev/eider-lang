@@ -1867,6 +1867,16 @@ fn gparams(c: C, m: u32, start: u32, len: u32) -> List[u32] {
 /// Resolve type node `tn` of module `am` (names resolve in that module, visibility from the
 /// module being checked, type parameters from `tsubst`).
 fn resolve_ty(inout c: C, am: u32, tn: u32) -> Result[u32, diag.Diag] {
+    // a type is used by the module it is written in: a signature of another module read for a call
+    // here names that module's private types freely
+    let user = c.cur_mod
+    if am != resolve.NOMOD { c.cur_mod = am }
+    let r = resolve_ty_in(inout c, am, tn)
+    c.cur_mod = user
+    r
+}
+
+fn resolve_ty_in(inout c: C, am: u32, tn: u32) -> Result[u32, diag.Diag] {
     let n = ndm(c, am, tn)
     match n.kind {
         ast.TUnit => Ok(types.UNIT)

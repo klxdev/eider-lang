@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./tests/checks/fail/e0001_pub_level.ei","line":2,"col":5},"message":"expected `pkg`: the visibilities are `pub` and `pub(pkg)`"}

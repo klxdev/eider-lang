@@ -1,0 +1,1 @@
+{"error":"E0822","span":{"file":"tests/checks/fail/e0822_check_on_text.ei","line":5,"col":13},"message":"key `min` of `check` is for numbers; this field holds text","help":"remove the key, or change the field's type"}

@@ -1,0 +1,1 @@
+{"error":"E0821","span":{"file":"tests/checks/fail/e0821_key_unknown.ei","line":2,"col":20},"message":"`key` has no key `vals`","help":"its keys: values, on"}

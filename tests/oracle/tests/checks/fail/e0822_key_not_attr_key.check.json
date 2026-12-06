@@ -1,0 +1,1 @@
+{"error":"E0822","span":{"file":"tests/checks/fail/e0822_key_not_attr_key.ei","line":2,"col":3},"message":"`key` goes on a key of an `attr` declaration"}

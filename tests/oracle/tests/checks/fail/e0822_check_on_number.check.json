@@ -1,0 +1,1 @@
+{"error":"E0822","span":{"file":"tests/checks/fail/e0822_check_on_number.ei","line":5,"col":13},"message":"key `one_of` of `check` is for text; this field holds a number","help":"remove the key, or change the field's type"}

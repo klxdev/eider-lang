@@ -1,0 +1,1 @@
+{"error":"E0111","span":{"file":"tests/checks/fail/e0111_qualified_builtin.ei","line":4,"col":9},"message":"unknown type `strings.List`","help":"`List` is a built-in type, never qualified: write `List`","fix":{"at":{"line":4,"col":9},"delete":8,"insert":""}}

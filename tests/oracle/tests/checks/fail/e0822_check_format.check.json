@@ -1,0 +1,1 @@
+{"error":"E0822","span":{"file":"tests/checks/fail/e0822_check_format.ei","line":5,"col":22},"message":"unknown format `emial`","help":"did you mean `email`?","fix":{"at":{"line":5,"col":23},"delete":5,"insert":"email"}}

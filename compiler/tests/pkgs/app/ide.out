@@ -18,7 +18,7 @@ symbols
   9 variant Low <root>/compiler/tests/pkgs/base/base.ei:2:19-2:22 full 2:19-2:22 in 8 :: Low
   10 variant High <root>/compiler/tests/pkgs/base/base.ei:2:25-2:29 full 2:25-2:29 in 8 :: High
   11 fn level <root>/compiler/tests/pkgs/base/base.ei:4:8-4:13 full 4:1-4:28 :: pub fn level() -> i64
-  12 module util <root>/compiler/tests/pkgs/geo/util.ei:1:1-1:1 full 1:1-10:1 :: <root>/compiler/tests/pkgs/geo/util.ei
+  12 module util <root>/compiler/tests/pkgs/geo/util.ei:1:1-1:1 full 1:1-15:1 :: <root>/compiler/tests/pkgs/geo/util.ei
   13 type Unit <root>/compiler/tests/pkgs/geo/util.ei:2:10-2:14 full 2:1-2:31 :: pub type Unit
   14 variant Metre <root>/compiler/tests/pkgs/geo/util.ei:2:19-2:24 full 2:19-2:24 in 13 :: Metre
   15 variant Foot <root>/compiler/tests/pkgs/geo/util.ei:2:27-2:31 full 2:27-2:31 in 13 :: Foot
@@ -27,6 +27,12 @@ symbols
   18 param b <root>/compiler/tests/pkgs/geo/util.ei:4:20-4:21 full 4:20-4:26 in 16 :: b: i64
   19 fn name <root>/compiler/tests/pkgs/geo/util.ei:6:8-6:12 full 6:1-6:36 :: pub fn name() -> str
   20 fn secret <root>/compiler/tests/pkgs/geo/util.ei:9:4-9:10 full 9:1-9:25 :: fn secret() -> i64
+  21 type Scale <root>/compiler/tests/pkgs/geo/util.ei:12:15-12:20 full 12:1-12:34 :: pub(pkg) type Scale
+  22 field by <root>/compiler/tests/pkgs/geo/util.ei:12:25-12:27 full 12:25-12:32 in 21 :: by: i64
+  23 const BASE <root>/compiler/tests/pkgs/geo/util.ei:13:16-13:20 full 13:1-13:30 :: pub(pkg) const BASE: i64 = 10
+  24 fn scaled <root>/compiler/tests/pkgs/geo/util.ei:14:13-14:19 full 14:1-14:64 :: pub(pkg) fn scaled(s: Scale, n: i64) -> i64
+  25 param s <root>/compiler/tests/pkgs/geo/util.ei:14:20-14:21 full 14:20-14:28 in 24 :: s: Scale
+  26 param n <root>/compiler/tests/pkgs/geo/util.ei:14:30-14:31 full 14:30-14:36 in 24 :: n: i64
   (105 symbols in <prelude>)
 refs
   compiler/tests/pkgs/app/ide.ei:3:8-3:11 -> 2 module geo
@@ -50,6 +56,11 @@ refs
   <root>/compiler/tests/pkgs/geo/geo.ei:7:35-7:39 -> 10 variant High
   <root>/compiler/tests/pkgs/geo/util.ei:4:37-4:38 -> 17 param a
   <root>/compiler/tests/pkgs/geo/util.ei:4:41-4:42 -> 18 param b
+  <root>/compiler/tests/pkgs/geo/util.ei:14:23-14:28 -> 21 type Scale
+  <root>/compiler/tests/pkgs/geo/util.ei:14:47-14:48 -> 25 param s
+  <root>/compiler/tests/pkgs/geo/util.ei:14:49-14:51 -> 22 field by
+  <root>/compiler/tests/pkgs/geo/util.ei:14:54-14:55 -> 26 param n
+  <root>/compiler/tests/pkgs/geo/util.ei:14:58-14:62 -> 23 const BASE
 types
   compiler/tests/pkgs/app/ide.ei:7:5-7:10 : ()
   compiler/tests/pkgs/app/ide.ei:7:15-7:19 : i64
@@ -66,3 +77,9 @@ types
   <root>/compiler/tests/pkgs/geo/util.ei:4:20-4:21 : i64
   <root>/compiler/tests/pkgs/geo/util.ei:4:37-4:38 : i64
   <root>/compiler/tests/pkgs/geo/util.ei:4:41-4:42 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:14:20-14:21 : util.Scale
+  <root>/compiler/tests/pkgs/geo/util.ei:14:30-14:31 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:14:47-14:48 : util.Scale
+  <root>/compiler/tests/pkgs/geo/util.ei:14:49-14:51 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:14:54-14:55 : i64
+  <root>/compiler/tests/pkgs/geo/util.ei:14:58-14:62 : i64
