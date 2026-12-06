@@ -4,6 +4,7 @@ usage:
   eiderc check <file.ei> [--json] [--lib] [--wasm]  type-check only: `ok` or the errors
   eiderc emit-header <file.ei>               print the C header for the `export fn`s
   eiderc build <file.ei> [-o out] [-l lib] [-g]  compile to a native binary (-O2) via clang ($EIDER_LLVM_CC) and $CC
+                                             (-o: its directory is created; --test: the test program `eiderc test` runs)
   eiderc build --lib <file.ei> [-o name]     build lib<name>.a, lib<name>.so and <name>.h from `export fn`s
   eiderc build --wasm <file.ei> [-o name]    build <name>.wasm, <name>.d.ts and <name>.js (needs clang for wasm32 and wasm-ld)
   eiderc build --wasm-core <file.ei> [-o out.wasm]  build the program as a WebAssembly module that imports
@@ -38,6 +39,9 @@ usage:
                                              methods) as Eider source, with the call that asked for each (--ir: as typed IR);
                                              <name>: every function whose name contains it
   eiderc caps <file.ei>                      each package's capability use, one JSON line per capability
+  eiderc interpret <file.ei>                 run `main` in the compiler's interpreter: no C compiler and no linker, so it
+                                             works where the compiler runs as WebAssembly; `print` only (no other
+                                             capability, no floats, no `Drop`)
   eiderc reach <file.ei>                     every function the program can reach from `main`, one per line
   eiderc migrate <file.ei>                   print the file brought up to this toolchain: every rewrite that is safe to
                                              repeat (quoted imports, bare `@name(...)` attributes; docs/site/tooling/compatibility.md)
