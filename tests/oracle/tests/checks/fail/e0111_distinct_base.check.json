@@ -1,0 +1,1 @@
+{"error":"E0111","span":{"file":"tests/checks/fail/e0111_distinct_base.ei","line":3,"col":23},"message":"a `distinct` type is over an integer or float type, not String","help":"wrap any other type in a record of one field: `type Email = { text: String }`"}

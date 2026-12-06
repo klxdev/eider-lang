@@ -14,6 +14,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0107_duplicate_fn.ei        E0107 at 3:4
   ok   e0108_recursive_type.ei      E0108 at 2:6
   ok   e0110_unknown_name.ei        E0110 at 3:9
+  ok   e0111_distinct_base.ei       E0111 at 3:23
   ok   e0111_qualified_builtin.ei   E0111 at 4:9 (fix compiles)
   ok   e0111_unknown_type.ei        E0111 at 2:9
   ok   e0112_call_non_function.ei   E0112 at 4:13
@@ -83,6 +84,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0401_closure_wrong_return.ei E0401 at 4:28
   ok   e0401_comptime_value_pattern.ei E0401 at 7:9
   ok   e0401_default_type.ei        E0401 at 2:15
+  ok   e0401_distinct_mix.ei        E0401 at 8:19
   ok   e0401_fn_caps_mismatch.ei    E0401 at 3:5
   ok   e0401_list_literal_mixed.ei  E0401 at 3:25
   ok   e0401_map_equality.ei        E0401 at 5:18
@@ -159,7 +161,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0807_embed_dir_str.ei       E0807 at 2:25
   ok   e0807_embed_dynamic.ei       E0807 at 3:25
   ok   e0807_embed_escape.ei        E0807 at 2:25
-  FAIL e0807_embed_list_i32.ei      expected E0807 at 2:7, got E0807 at 2:31: `embed("embed/binary.dat")` failed: the file is not valid UTF-8 text (embed it as a `List[u8]` constant to get its bytes)
+  ok   e0807_embed_list_i32.ei      E0807 at 2:31
   ok   e0807_embed_missing.ei       E0807 at 2:25
   ok   e0807_embed_utf8.ei          E0807 at 2:25
   ok   e0808_module_name_clash.ei   E0808 at 3:1
@@ -197,6 +199,7 @@ compile-pass tests (tests/checks/pass)
   ok   pass_capability_polymorphism.ei
   ok   pass_comptime_str.ei
   ok   pass_comptime_values.ei
+  ok   pass_distinct.ei
   ok   pass_dotted_imports.ei
   ok   pass_dyn_trait.ei
   ok   pass_ffi_declared.ei
@@ -217,5 +220,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-214 passed, 1 failed; error-code coverage 77/77
---- exit 1
+218 passed, 0 failed; error-code coverage 77/77
+--- exit 0

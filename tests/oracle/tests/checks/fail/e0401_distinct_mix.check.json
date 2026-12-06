@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"tests/checks/fail/e0401_distinct_mix.ei","line":8,"col":19},"message":"expected Feet, found Metres","help":"there are no implicit conversions; use an explicit cast: `value as Feet`"}
