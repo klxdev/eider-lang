@@ -150,8 +150,14 @@ npx tree-sitter test         # the corpus in test/corpus
 npx tree-sitter parse FILE.ei
 ```
 
-`scripts/check-repo.sh /path/to/eider-lang` parses every `.ei` file in a checkout and
-reports any that don't parse cleanly.
+The grammar's rules are not generated from the compiler: the compiler's parser is hand-written
+recursive descent, so there is no declarative grammar to generate them from, and only the
+keywords and primitive types are generated (`scripts/gen-lexicon.sh`). A conformance check
+guards against drift instead. `scripts/check-repo.sh /path/to/eider-lang` parses every `.ei`
+file of the checkout that the compiler's own parser accepts (`eiderc parse` exits 0) and exits
+1 if tree-sitter reports an `ERROR` or `MISSING` node in any of them. Files meant not to parse
+are left out. `npm test` runs it when `EIDER_LANG` or `../eider-lang` points to a checkout, so
+new syntax with a test file in eider-lang fails the grammar's tests until the grammar parses it.
 
 ### Neovim
 
