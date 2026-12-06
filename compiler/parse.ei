@@ -1189,6 +1189,8 @@ fn fn_decl(inout p: P, allow_no_body: bool, flags: u32) -> Result[u32, diag.Diag
             let c = ident(inout p)?
             let mut cn = mk(ast.Cap, c.line, c.col)
             cn.a = c.sym
+            // `uses R.read`: what one method of a type parameter's implementation needs ("C8.101")
+            if eat(inout p, lex.Dot) { cn.b = ident(inout p)?.sym + 1 }
             caps.push(add(inout p, cn))
             if !eat(inout p, lex.Comma) { break }
         }

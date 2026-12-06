@@ -110,8 +110,9 @@ Some more details:
 - **Methods and trait methods** declare `uses` like functions. A generic body is checked
   for every type it is instantiated with, so a generic function over a trait must declare
   the capabilities of the most demanding implementation (std's stream functions declare
-  `io` for that reason). Capabilities that follow a callback follow a capability parameter
-  (`uses E`, above); the ones that follow a type parameter's methods do not.
+  `io` for that reason), or name the type parameter in its `uses`: `fn drain[R: Reader](inout r: R)
+  uses R.read` needs what that `R`'s `read` needs, and nothing for a reader in memory. See
+  [the reference](../reference/capabilities.md#capabilities-of-a-type-parameters-implementation).
 - **`test` blocks** run with every capability.
 - **`comptime` evaluation** has none, so a constant can't depend on the environment.
 - **`Drop` and `From` impls** can't declare capabilities (E0606, E0602): they run wherever a
@@ -254,6 +255,6 @@ is what the compiler sees, not a text search.
 - A grant is per package, not per imported module: a program that imports only http's pure
   parser still grants http everything its server uses, since eider-pkg computes the set over
   all of http's modules.
-- Capabilities follow callbacks (`uses E`) but not the methods of a type parameter (see "Inside a program" above).
+- Capabilities follow callbacks (`uses E`) and, when the declaration names the type parameter (`uses R.read`), the methods of a type parameter (see "Inside a program" above).
 - Capabilities say *which kind* of effect, not *which* file or host. Narrower grants
   (paths, hosts) are not designed yet.

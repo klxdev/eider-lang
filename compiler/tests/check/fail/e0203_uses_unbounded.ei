@@ -1,0 +1,7 @@
+// expect: E0203 3:28
+// `uses T` needs a bound on T: without one there is no implementation to read the capabilities from.
+fn show[T](x: T) -> T uses T { x }
+
+fn main() {
+    let x = show(1)
+}

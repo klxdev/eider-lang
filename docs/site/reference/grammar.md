@@ -62,7 +62,8 @@ vfield      = [IDENT ":"] type
 
 fn_item      = fn_signature block
 fn_signature = "fn" IDENT [generics] "(" [ param { "," param } [","] ] ")"
-               ["->" type] ["uses" IDENT { "," IDENT }]
+               ["->" type] ["uses" cap { "," cap }]
+cap         = IDENT ["." IDENT]
 param        = attrs ["inout"] "self" | attrs ["inout"] IDENT ":" type ["=" expr]
 
 const_item  = "const" IDENT ":" type "=" ["comptime"] expr
@@ -113,6 +114,8 @@ type     = "fn" "(" [ ["inout"] type { "," ["inout"] type } [","] ] ")" ["->" ty
 - At most 31 parameters of a fn type can be `inout`.
 - A `uses` after a fn type lists the capabilities it carries, joined with `+`. In the result
   type of a `fn` declaration the `uses` belongs to the declaration, not to that fn type.
+  In a declaration's `uses`, the name of a bounded type parameter (`uses R`, `uses R.read`)
+  stands for what its implementation needs.
   `uses E` among the generics is a capability parameter; see
   [Capabilities](capabilities.md#function-types-and-capability-parameters).
 

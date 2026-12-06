@@ -1,0 +1,70 @@
+// `uses R` and `uses R.read` (#224, "C8.101"): a generic function needs what the implementation of its type
+// parameter needs, so one `drain` serves a reader that needs nothing, one that prints and one that reads the clock.
+// `uses Self.read` does the same for a trait's default method.
+trait Reader {
+    fn read(inout self) -> i64 uses io
+    fn read_by(inout self, ms: u64) -> i64 uses io, clock
+    fn twice(inout self) -> i64 uses Self.read { self.read() + self.read() }
+}
+
+type Memory = { n: i64 }
+type Console = { n: i64 }
+type Timed = { n: i64 }
+
+impl Reader for Memory {
+    fn read(inout self) -> i64 {
+        self.n += 1
+        self.n
+    }
+    fn read_by(inout self, ms: u64) -> i64 { self.read() }
+}
+
+impl Reader for Console {
+    fn read(inout self) -> i64 uses io {
+        print("console read")
+        self.n
+    }
+    fn read_by(inout self, ms: u64) -> i64 uses io, clock { self.read() + (now_ms() - now_ms()) as i64 }
+}
+
+impl Reader for Timed {
+    fn read(inout self) -> i64 uses io, clock {
+        print("timed read")
+        self.n + (now_ms() - now_ms()) as i64
+    }
+    fn read_by(inout self, ms: u64) -> i64 uses io, clock { self.read() }
+}
+
+fn drain[R: Reader](inout r: R) -> i64 uses R.read { r.read() + r.read() }
+
+fn drain_by[R: Reader](inout r: R) -> i64 uses R { r.read() + r.read_by(5) }
+
+type Wrap[R] = { inner: R }
+
+impl[R: Reader] Wrap[R] {
+    fn all(inout self) -> i64 uses R.read { drain(inout self.inner) + self.inner.twice() }
+}
+
+// no capability at all: Memory's `read` needs none
+fn pure() -> i64 {
+    let mut m = Memory(0)
+    let mut w = Wrap(Memory(10))
+    drain(inout m) + drain_by(inout m) + m.twice() + w.all()
+}
+
+// io only: Console's `read` prints, and `read_by` (clock) is not part of `R.read`
+fn printing() -> i64 uses io {
+    let mut c = Console(2)
+    drain(inout c) + c.twice()
+}
+
+fn main() uses io, clock {
+    print(pure())
+    print(printing())
+    let mut t = Timed(3)
+    print(drain(inout t))
+    let mut w = Wrap(Timed(4))
+    print(w.all())
+    let mut c = Console(5)
+    print(drain_by(inout c))
+}

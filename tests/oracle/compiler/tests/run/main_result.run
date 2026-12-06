@@ -1,4 +1,5 @@
 7
 --- stderr
 error: not a number: x
+  passed `?` at compiler/tests/run/main_result.ei:14
 --- exit 1

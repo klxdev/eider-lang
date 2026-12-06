@@ -179,6 +179,66 @@ fn run(f: fn() uses io) {
 fn main() {}
 ```
 
+## Capabilities of a type parameter's implementation
+
+A generic function over a trait calls whatever implementation its type parameter stands for,
+and implementations differ: one reader is a buffer in memory, another prints, a third reads
+the clock for a deadline. An implementation may declare more capabilities than the trait's
+method does, or fewer. A declaration says "what this implementation needs" by naming the type
+parameter in its `uses`:
+
+- `uses R.read`: the capabilities of the method `read` in `R`'s implementation of its bounds;
+- `uses R`: those of every method of those implementations;
+- `uses Self.read` and `uses Self`, in a trait's default method: the same for the implementing type.
+
+```eider
+trait Reader {
+    fn read(inout self) -> i64
+    fn twice(inout self) -> i64 uses Self.read { self.read() + self.read() }
+}
+
+type Memory = { n: i64 }
+type Console = { n: i64 }
+
+impl Reader for Memory {
+    fn read(inout self) -> i64 { self.n }
+}
+
+impl Reader for Console {
+    fn read(inout self) -> i64 uses io {
+        print("reading")
+        self.n
+    }
+}
+
+fn drain[R: Reader](inout r: R) -> i64 uses R.read { r.read() + r.twice() }
+
+fn quiet() -> i64 {
+    let mut m = Memory(2)
+    drain(inout m)          // needs nothing: Memory's `read` needs nothing
+}
+
+fn main() uses io {
+    let mut c = Console(1)
+    print(drain(inout c))   // needs io: Console's `read` does
+    print(quiet())
+}
+```
+
+```output
+reading
+reading
+reading
+3
+6
+```
+
+The name is expanded for each instance, like a capability parameter: `drain` with a `Memory`
+needs nothing, and with a `Console` needs `io`, at the call and inside its body. A type
+parameter without a bound, or a method name no bounding trait has, is E0203. For a `dyn Trait`
+argument the name stands for what the trait's declarations list. A method with type
+parameters of its own contributes nothing: declare what it needs directly.
+
 A trait method's implementation may declare capabilities its trait declaration doesn't;
 the capabilities are checked at each call with the concrete type (see
 [Traits](traits.md)). A `Drop` or `From` implementation can't declare any (E0606, E0602),

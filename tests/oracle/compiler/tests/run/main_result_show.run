@@ -1,4 +1,5 @@
 1
 --- stderr
 error: refused (3/9)
+  passed `?` at compiler/tests/run/main_result_show.ei:24
 --- exit 1

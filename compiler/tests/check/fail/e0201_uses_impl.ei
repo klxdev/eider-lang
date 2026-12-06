@@ -1,0 +1,21 @@
+// expect: E0201 19:5
+// `uses R.read` (#224): the call needs what this type's `read` needs, here the clock.
+trait Reader {
+    fn read(inout self) -> i64
+}
+
+type Timed = { n: i64 }
+
+impl Reader for Timed {
+    fn read(inout self) -> i64 uses clock { self.n + (now_ms() - now_ms()) as i64 }
+}
+
+fn drain[R: Reader](inout r: R) -> i64 uses R.read { r.read() }
+
+fn main() uses io {
+    let mut t = Timed(1)
+    print(1)
+    let x =
+    drain(inout t)
+    print(x)
+}

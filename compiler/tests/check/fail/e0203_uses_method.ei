@@ -1,0 +1,16 @@
+// expect: E0203 11:45
+// `uses R.name`: `name` must be a method of a trait that bounds R.
+trait Reader {
+    fn read(inout self) -> i64
+}
+
+type One = { n: i64 }
+
+impl Reader for One { fn read(inout self) -> i64 { self.n } }
+
+fn drain[R: Reader](inout r: R) -> i64 uses R.close { r.read() }
+
+fn main() {
+    let mut o = One(1)
+    let x = drain(inout o)
+}

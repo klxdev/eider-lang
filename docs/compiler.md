@@ -5377,3 +5377,22 @@ a String, `S_RECORD` / `S_TUPLE` / `S_ARRAY` / `S_VARIANT` for the parts (`ct_pa
 later comptime evaluation interprets the same statements. Tests: compiler/tests/run/comptime_struct.ei,
 tests/checks/pass/pass_comptime_values.ei, tests/checks/fail/e0807_comptime_map.ei,
 tests/checks/fail/e0401_comptime_value_pattern.ei.
+
+## C8.101: `uses R` and `uses R.m` (#224)
+
+The parser reads `name.method` in the `uses` of a `fn` declaration (Cap `b` = method symbol + 1). `signature`
+expands such a name after capabilities and capability parameters: `cap_traits` gives the traits it stands for (the
+bounds of the type parameter of that name, impl's first; for `Self` in a default method, the trait that declares
+the method), and `impl_caps` the capabilities: for each of those traits and each method (or the named one,
+`trait_has` else E0203), the instance a method call on the bound type would run (`dyn_instance`: own impl,
+inherited default, derived default) and its declared capabilities; a `dyn` type gives what the trait declares, a
+type that is still a parameter nothing, a method with type parameters of its own nothing. So the instance's `capl`
+is concrete, the body is checked with it, and a function value of it has it in its type. `call_decl` computes the
+same for the callee from the call's substitution. A name that is neither a capability, a capability parameter nor a
+bounded type parameter stays E0203 (in an instance, as before: a generic declaration that is never instantiated
+has no signature). Tests: compiler/tests/run/uses_impl.ei, compiler/tests/check/fail/e0201_uses_impl.ei,
+e0203_uses_method.ei, e0203_uses_unbounded.ei.
+
+`resolve_ty` puts an E0801 that comes from a type node of another module (a signature or field read for a use in
+the current one) into that module's file, with a help naming the using module: the position was that node's all
+along, shown against the wrong file.

@@ -40,7 +40,7 @@
 //            Field a=sym b=type             GParam a=sym [c/d]=bounds (TName) e=1: `uses E`
 //            IFn a=sym b=flags (FN_*) [c/d]=GParam [e/f]=Param g=ret+1 h=body+1 [i/j]=Cap,
 //                end span = end of the signature (where `uses` goes)
-//            Param a=sym b=type c=inout d=default+1 (`retries: i32 = 3`; 0: none)   Cap a=sym
+//            Param a=sym b=type c=inout d=default+1 (`retries: i32 = 3`; 0: none)   Cap a=sym b=method+1 (`uses R.read`; 0: none)
 //            ITrait a=sym b=public [c/d]=IFn   IImpl a=trait TName+1 b=target type [c/d]=GParam [e/f]=IFn
 //                (the trait is a TGeneric for `impl From[E] for T`)
 //            IConst a=sym b=public c=type d=value e=comptime

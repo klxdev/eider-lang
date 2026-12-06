@@ -13,6 +13,7 @@ fn half -> Result[u32, bool]
     %2 = %1 % 2u32  @23
     %3 = %2 == 1u32
     if %3 {
+      trace_reset()
       %4 = Result[u32, bool].<1>(true)
       return %4
     } else {
@@ -40,6 +41,7 @@ fn quarter -> Result[u32, bool]
     %3 = tag %2 is <1>
     if %3 {
       %4 = move %2.<1>.0
+      trace_add()
       %5 = Result[u32, bool].<1>(%4)
       return %5
     } else {

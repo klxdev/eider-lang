@@ -1868,13 +1868,17 @@ fn gparams(c: C, m: u32, start: u32, len: u32) -> List[u32] {
 /// Resolve type node `tn` of module `am` (names resolve in that module, visibility from the
 /// module being checked, type parameters from `tsubst`).
 fn resolve_ty(inout c: C, am: u32, tn: u32) -> Result[u32, diag.Diag] {
-    // a type is used by the module it is written in: a signature of another module read for a call
-    // here names that module's private types freely
-    let user = c.cur_mod
-    if am != resolve.NOMOD { c.cur_mod = am }
-    let r = resolve_ty_in(inout c, am, tn)
-    c.cur_mod = user
-    r
+    match resolve_ty_in(inout c, am, tn) {
+        Ok(t) => Ok(t)
+        Err(d) => {
+            // a signature or field of another module, read for a use here, names a type this module can't see:
+            // the position is in that module's file
+            if am == c.cur_mod || am == resolve.NOMOD || d.file.len() > 0 || !bytes.eq(s(d.code), s("E0801")) { return Err(d) }
+            let mut d2 = in_file(c, d, am)
+            d2.help = q("this declaration is used from module `", mod_shown(c, c.cur_mod), "`, which can't see the type: mark the type `pub`, or keep the declaration private too")
+            Err(d2)
+        }
+    }
 }
 
 fn resolve_ty_in(inout c: C, am: u32, tn: u32) -> Result[u32, diag.Diag] {
@@ -5111,6 +5115,87 @@ fn instantiate(inout c: C, fi: u32, sb: Subst) -> Result[u32, diag.Diag] {
     Ok(ii)
 }
 
+/// The traits whose implementations `uses X` of declaration fi stands for ("C8.101"): the bounds of its type
+/// parameter X, or for `Self` in a trait's default method that trait. Empty: X is neither.
+fn cap_traits(c: C, fi: u32, sym: u32) -> List[u64] {
+    let f = c.fdefs[fi as usize]
+    let mut out: List[u64] = List.new()
+    if sym == intern.S_SELF_TYPE {
+        if !f.dflt { return out }
+        for t in c.trs {
+            if t.m != f.md { continue }
+            let trn = ndm(c, t.m, t.node)
+            for i in 0..trn.d {
+                if atm(c, t.m, trn.c, i) == f.node { out.push(resolve.item_key(c.p, t.m, trn.a)) }
+            }
+        }
+        return out
+    }
+    for g in all_gparam_nodes(c, fi) {
+        let gn = ndm(c, f.md, g)
+        if gn.a != sym || gn.e != 0 { continue }
+        for j in 0..gn.d {
+            let b = ndm(c, f.md, atm(c, f.md, gn.c, j))
+            out.push(resolve.name_key(c.p, f.md, b.a, b.b, b.line, b.col))
+        }
+    }
+    out
+}
+
+/// `uses R` and `uses R.m` ("C8.101"): the capabilities that the methods (`meth`: only the one of that name;
+/// NONE: all) of the type `ty` R stands for declare in its implementations of `traits`. A `dyn` type needs what
+/// the trait's declarations list. Nothing while R is not a known type (the body is being checked for every type).
+fn impl_caps(inout c: C, traits: List[u64], ty: u32, meth: u32) -> List[u32] {
+    let mut out: List[u32] = List.new()
+    if ty == NONE || poisoned(c, ty) { return out }
+    let k = types.kind(c.t, ty)
+    if k == types.T_PARAM || k == types.T_CAPS { return out }
+    for key in traits {
+        let ti = mget(c.traits, key)
+        if ti == NONE { continue }
+        let tr = c.trs[ti as usize].copy()
+        let trn = ndm(c, tr.m, tr.node)
+        for i in 0..trn.d {
+            let tm = ndm(c, tr.m, atm(c, tr.m, trn.c, i))
+            if meth != NONE && tm.a != meth { continue }
+            if k == types.T_DYN {
+                for q in 0..tm.j {
+                    let cs = ndm(c, tr.m, atm(c, tr.m, tm.i, q)).a
+                    if has_sym(c.w.caps, cs) && !has_sym(out, cs) { out.push(cs) }
+                }
+                continue
+            }
+            // (a method with type parameters of its own has no single instance)
+            if tm.d > 0 { continue }
+            match dyn_instance(inout c, ty, tm.a, key) {
+                Ok(ii) => {
+                    let inst = c.insts[ii as usize].copy()
+                    for q in 0..inst.clen {
+                        let cs = c.capl[(inst.cstart + q) as usize]
+                        if !has_sym(out, cs) { out.push(cs) }
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    out
+}
+
+/// Whether one of `traits` has a method named `meth`.
+fn trait_has(c: C, traits: List[u64], meth: u32) -> bool {
+    for key in traits {
+        let ti = mget(c.traits, key)
+        if ti == NONE { continue }
+        let tr = c.trs[ti as usize].copy()
+        let trn = ndm(c, tr.m, tr.node)
+        for i in 0..trn.d {
+            if ndm(c, tr.m, atm(c, tr.m, trn.c, i)).a == meth { return true }
+        }
+    }
+    false
+}
+
 /// The parts of a signature that fail are recorded (naming the file as instantiate does) and
 /// are the error type, or left out (a capability), so the instance always exists.
 fn signature(inout c: C, fi: u32) -> Result[Inst, diag.Diag] {
@@ -5142,7 +5227,22 @@ fn signature(inout c: C, fi: u32) -> Result[Inst, diag.Diag] {
                 }
                 continue
             }
-            let rd = in_file(c, errh("E0203", cn.line, cn.col, q("unknown capability `", nm(c, cn.a), "`"), "known capabilities: io, clock, fs, net, threads, ffi, python, js, wasm"), m)
+            // `uses R`, R a type parameter: what R's implementations of its bounds need ("C8.101")
+            let cts = cap_traits(c, fi, cn.a)
+            if cts.len() > 0 {
+                if cn.b > 0 && !trait_has(c, cts, cn.b - 1) {
+                    let rd = in_file(c, err("E0203", cn.line, cn.col, q2("no trait that bounds `", nm(c, cn.a), "` has a method `", nm(c, cn.b - 1), "`")), m)
+                    record(inout c, rd)
+                    continue
+                }
+                let bt = subst_get(c.tsubst, cn.a)
+                let meth = if cn.b > 0 { cn.b - 1 } else { NONE }
+                for x in impl_caps(inout c, cts, bt, meth) {
+                    if !has_sym(caps, x) { caps.push(x) }
+                }
+                continue
+            }
+            let rd = in_file(c, errh("E0203", cn.line, cn.col, q("unknown capability `", nm(c, cn.a), "`"), "known capabilities: io, clock, fs, net, threads, ffi, python, js, wasm; or a type parameter with a trait bound, for what its implementation needs"), m)
             record(inout c, rd)
             continue
         }
@@ -8544,13 +8644,19 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
     // (a capability parameter `uses E` stands for what the arguments bring)
     let mut need: List[u32] = List.new()
     for i in 0..fnode.j {
-        let cap = ndm(c, fm, atm(c, fm, fnode.i, i)).a
+        let capn = ndm(c, fm, atm(c, fm, fnode.i, i))
+        let cap = capn.a
         if has_sym(c.w.caps, cap) {
             need.push(cap)
         } else {
             let cv = subst_get(sb, cap)
             if cv != NONE && types.kind(c.t, cv) == types.T_CAPS {
                 for x in mask_syms(c, types.get(c.t, cv).a) { need.push(x) }
+            } else {
+                // `uses R`: what the type R stands for here needs in its implementations ("C8.101")
+                let cts = cap_traits(c, fi, cap)
+                let meth = if capn.b > 0 { capn.b - 1 } else { NONE }
+                for x in impl_caps(inout c, cts, cv, meth) { need.push(x) }
             }
         }
     }

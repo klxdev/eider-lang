@@ -1,4 +1,7 @@
 8
 --- stderr
 error: starting up: loading b.toml: reading the port: bad digit at 0
+  passed `?` at compiler/tests/run/main_result_failure.ei:24
+  passed `?` at compiler/tests/run/main_result_failure.ei:31
+  passed `?` at compiler/tests/run/main_result_failure.ei:36
 --- exit 1

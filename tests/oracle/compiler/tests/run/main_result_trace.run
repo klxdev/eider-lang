@@ -1,0 +1,7 @@
+12
+--- stderr
+error: total failed
+  passed `?` at compiler/tests/run/main_result_trace.ei:12
+  passed `?` at compiler/tests/run/main_result_trace.ei:55
+  passed `?` at compiler/tests/run/main_result_trace.ei:61
+--- exit 1

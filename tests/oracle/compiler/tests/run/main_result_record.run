@@ -2,4 +2,5 @@ one
 two
 --- stderr
 error: Why { code: 3, line: 9 }
+  passed `?` at compiler/tests/run/main_result_record.ei:16
 --- exit 1
