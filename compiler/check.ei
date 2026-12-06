@@ -333,6 +333,9 @@ pub type C = {
     named_pos: u64,
     /// the method call (line << 32 | col) whose written type arguments were used (docs/compiler.md, "C8.83")
     targs_at: u64,
+    /// above 0: an `Err(...)` built here continues the error trace instead of starting a new one: the function
+    /// takes a Result, or this is an arm of a `match` on one (docs/compiler.md, "Error traces")
+    trace_keep: u32,
 }
 
 /// `impl From[Source] for Target` (module md, IImpl node) and its `from` method (FnDef fd).
@@ -3883,7 +3886,7 @@ fn new_checker(p: resolve.Program, lib: bool) -> C {
         no_subst(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(),
         0, Map.new(), true, resolve.NOMOD, resolve.NOMOD, types.UNIT, List.new(), 0, 0, 0, 0, no_hint(), 0, false, lib, 0, false, Rec(false, List.new(), List.new()),
         List.new(), List.new(), false, Map.new(), false, false, Map.new(), List.new(), lt, no_refs(),
-        Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0)
+        Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0, 0)
 }
 
 /// Every item of the program in load order (resolve.ei), as (module, node) pairs.
@@ -5310,9 +5313,11 @@ fn check_fn_body(inout c: C, ii: u32) -> Result[bool, diag.Diag] {
     c.ir.cur_file = trap_file(inout c, m)
     ir.begin_fn(inout c.ir, inst.ir, inst.ret, ctext)
     reset_frames(inout c)
+    c.trace_keep = 0
     for i in 0..n.f {
         let pn = ndm(c, m, atm(c, m, n.e, i))
         let ty = c.ptys[(inst.pstart + i) as usize].copy()
+        if is_result_ty(c, ty) { c.trace_keep = 1 }
         let kind = if pn.c == 1 { ir.L_INOUT } else { ir.L_PARAM }
         let l = ir.local(inout c.ir, pn.a, ty, kind, pn.line)
         // a parameter named twice is reported; the body sees the first
@@ -6608,22 +6613,24 @@ fn finish_match(c: C, m: ast.Node, i: u32, dest: Dest, result: u32, t: u32) -> R
     Ok(r)
 }
 
+fn arm_value(inout c: C, arm: ast.Node, dest: Dest, exp: u32) -> Result[u32, diag.Diag] {
+    if arm.b == 1 { return stmt(inout c, arm.a) }
+    let body = nd(c, arm.a)
+    if body.kind == ast.EBlock { return block_body(inout c, body.a, dest, exp) }
+    compile_value(inout c, arm.a, dest, exp)
+}
+
 fn arm_body(inout c: C, m: ast.Node, i: u32, binds: List[Bind], pre: List[u32], sc: Scrut, dest: Dest, exp: u32) -> Result[u32, diag.Diag] {
     let arm = nd(c, at(c, m.c, i))
     push_scope(inout c)
     push_frame(inout c)
     bind_arm(inout c, binds, pre, sc, true)?
-    let mut t = types.UNIT
-    if arm.b == 1 {
-        t = stmt(inout c, arm.a)?
-    } else {
-        let body = nd(c, arm.a)
-        if body.kind == ast.EBlock {
-            t = block_body(inout c, body.a, dest, exp)?
-        } else {
-            t = compile_value(inout c, arm.a, dest, exp)?
-        }
-    }
+    // an `Err(...)` in an arm of a match on a Result passes that Result's error on
+    let keep = c.trace_keep
+    if is_result_ty(c, sc.ty) { c.trace_keep = keep + 1 }
+    let tr = arm_value(inout c, arm, dest, exp)
+    c.trace_keep = keep
+    let t = tr?
     pop_frame(inout c, t != types.NEVER)
     pop_scope(inout c)
     // the else block of a `let ... else` (a match with g=1, "C8.71") must leave the scope
@@ -7525,6 +7532,8 @@ fn try_op(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     }
     let st = ir.list(inout c.ir, rargs)
     let rty = c.ret.copy()
+    // the error passes this `?` ("Error traces")
+    if is_result { builtin_op(inout c, ir.B_TRACE_ADD, List.new(), types.UNIT, n.line) }
     let rv = emit_val(inout c, ir.S_VARIANT, rbad_i, st, rargs.len() as u32, rty, rty, n.line)
     unwind(inout c, 0, EX_FAIL)
     emit(inout c, ir.S_RETURN, 0, rv + 1, 0, 0, 0, n.line)
@@ -7861,6 +7870,8 @@ fn construct(inout c: C, line: u32, col: u32, di: u32, vkey: u64, start: u32, le
             Some(i) => i
             None => 0
         }
+        // a new error starts a new trace ("Error traces")
+        if c.trace_keep == 0 && is_result_ty(c, ty) && vi == variant_index(c, ty, c.w.errv) { builtin_op(inout c, ir.B_TRACE_RESET, List.new(), types.UNIT, line) }
         return Ok(v_of(ty, emit_val(inout c, ir.S_VARIANT, vi, st, len, ty, ty, line)))
     }
     Ok(v_of(ty, emit_val(inout c, ir.S_RECORD, 0, st, len, ty, ty, line)))

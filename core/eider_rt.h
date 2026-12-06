@@ -57,6 +57,10 @@ _Noreturn void ei_trap_owned(char *msg, int32_t line);
 /* the line of the call of a `@[track_caller]` function (docs/compiler.md, "Caller locations") */
 void ei_caller_set(int32_t line);
 int32_t ei_caller_get(void);
+/* Error traces (docs/compiler.md, "Error traces"): an Err passed the `?` at `line` (ei_trap's encoding); a new error
+   starts. Main's `error:` report (ei_main_error*) prints the lines after it. */
+void ei_trace_add(int32_t line);
+void ei_trace_reset(void);
 
 static inline uint64_t ei_idx(uint64_t i, uint64_t n, int32_t line) {
   if (i >= n) ei_trap("index out of bounds", line);

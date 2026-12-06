@@ -698,6 +698,8 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
 /// native frame of a call made from a builtin (a closure, a user impl) stays small.
 fn builtin(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Trap] {
     let b = x.a
+    // comptime keeps no error trace
+    if b == ir.B_TRACE_ADD || b == ir.B_TRACE_RESET { return Ok(vunit()) }
     if b >= ir.B_REF_NEW && b <= ir.B_REF_UPDATE { return ref_op(p, inout st, inout fr, x) }
     if b == ir.B_SHOW || b == ir.B_TO_STRING || b == ir.B_COPY || b == ir.B_HASH || b == ir.B_COMPARE || b == ir.B_DEFAULT { return trait_op(p, inout st, inout fr, x) }
     if b >= ir.B_SPAWN && b <= ir.B_CHAN_CLOSE { return cell_op(p, inout st, inout fr, x) }

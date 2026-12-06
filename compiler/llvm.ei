@@ -2928,6 +2928,19 @@ fn builtin(inout e: E, p: lower.P, s: ir.Stmt) {
         }
         return
     }
+    if b == ir.B_TRACE_ADD {
+        declare(inout e, lit("ei_trace_add"), lit("declare void @ei_trace_add(i32)"))
+        let mut t = lit("call void @ei_trace_add(i32 ")
+        bytes.append(inout t, line_of(inout e, s.line))
+        bytes.append(inout t, lit(")"))
+        stmt_text(inout e, t)
+        return
+    }
+    if b == ir.B_TRACE_RESET {
+        declare(inout e, lit("ei_trace_reset"), lit("declare void @ei_trace_reset()"))
+        stmt_text(inout e, lit("call void @ei_trace_reset()"))
+        return
+    }
     if b == ir.B_BYTES_LIT {
         // the embedded file's bytes: the string-table constant and its own length (not strlen:
         // the bytes may hold NULs), through the same glue as `str.bytes()`

@@ -62,6 +62,11 @@ static _Atomic(const char *const *) trap_files;
 static atomic_int trap_nfiles;
 static _Thread_local jmp_buf *trap_jmp;
 /* The innermost ei_try of this thread ("Containing a trap" in core/RUNTIME.md). */
+#define EI_TRACE_MAX 16
+typedef struct ei_trace {
+  uint32_t n;
+  int32_t at[EI_TRACE_MAX];
+} ei_trace;
 typedef struct ei_try_frame {
   jmp_buf jb;
   struct ei_try_frame *prev;
@@ -127,6 +132,40 @@ _Noreturn void ei_trap(const char *msg, int32_t line) { trap_impl(msg, line, NUL
 static _Thread_local int32_t caller_line;
 void ei_caller_set(int32_t line) { caller_line = line; }
 int32_t ei_caller_get(void) { return caller_line; }
+
+/* Error traces (docs/compiler.md, "Error traces"): the lines of the `?`s the newest error has passed, oldest first.
+   A task has its own (switch_in), any other thread this one. `n` counts every `?`; the first EI_TRACE_MAX are kept. */
+static _Thread_local ei_trace thr_trace;
+static _Thread_local ei_trace *trace_cur;
+__attribute__((noinline)) static ei_trace *trace_get(void) { return trace_cur ? trace_cur : &thr_trace; }
+void ei_trace_reset(void) { trace_get()->n = 0; }
+void ei_trace_add(int32_t line) {
+  ei_trace *t = trace_get();
+  if (t->n < EI_TRACE_MAX) t->at[t->n] = line;
+  if (t->n < UINT32_MAX) t->n++;
+}
+/* Print the trace to stderr, after main's `error:` line, and forget it. */
+static void trace_print(void) {
+  ei_trace *t = trace_get();
+  const char *entry = atomic_load(&trap_file);
+  if (!entry) entry = "";
+  uint32_t kept = t->n < EI_TRACE_MAX ? t->n : EI_TRACE_MAX;
+  for (uint32_t i = 0; i < kept; i++) {
+    const char *file = entry;
+    int32_t line = t->at[i];
+    int32_t f = line > 0 ? line >> 20 : 0;
+    if (f > 0 && f < atomic_load(&trap_nfiles)) {
+      const char *const *files = atomic_load(&trap_files);
+      if (files && files[f]) {
+        file = files[f];
+        line &= 0xFFFFF;
+      }
+    }
+    fprintf(stderr, "  passed `?` at %s:%" PRId32 "\n", file, line);
+  }
+  if (t->n > kept) fprintf(stderr, "  and %" PRIu32 " more\n", t->n - kept);
+  t->n = 0;
+}
 
 /* ei_trap with a message that is a fresh String's text (docs/compiler.md "C8.93"). */
 _Noreturn void ei_trap_owned(char *msg, int32_t line) { trap_impl(msg, line, msg); }
@@ -892,6 +931,7 @@ struct ei_task {
   bool in_wq;
   ei_task *joiners;
   ei_try_frame *try_top;
+  ei_trace trace; /* its error trace */
   /* what it waits for, for the listing (written by the task, read by the dump) */
   atomic_int wkind, wflags;
   atomic_int_least64_t warg, warg2, wsince;
@@ -1232,6 +1272,7 @@ static void switch_in(ei_worker *w, ei_task *t) {
   t->w = w;
   tls_task_set(w, t);
   try_top = t->try_top;
+  trace_cur = &t->trace;
   guard_lo = (uintptr_t)t->map;
   guard_hi = guard_lo + t->guard;
 #ifdef EI_RT_PROFILE
@@ -1254,6 +1295,7 @@ static void switch_in(ei_worker *w, ei_task *t) {
 #endif
   t->try_top = try_top;
   try_top = NULL;
+  trace_cur = NULL;
   guard_lo = w->glo;
   guard_hi = w->ghi;
 #ifdef EI_RT_PROFILE
@@ -2715,14 +2757,17 @@ void ei_str_push_quoted(ei_String *o, const char *t) {
 void ei_main_error(const char *text) {
   fflush(stdout);
   fprintf(stderr, "error: %s\n", text);
+  trace_print();
 }
 void ei_main_error_i(int64_t v) {
   fflush(stdout);
   fprintf(stderr, "error: %" PRId64 "\n", v);
+  trace_print();
 }
 void ei_main_error_u(uint64_t v) {
   fflush(stdout);
   fprintf(stderr, "error: %" PRIu64 "\n", v);
+  trace_print();
 }
 
 /* EIDER_TEST_FILTER (`eiderc test --filter NAME`): only the tests whose name contains it run */

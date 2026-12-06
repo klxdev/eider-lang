@@ -585,7 +585,7 @@ fn render(inout st: St, x: ir.Stmt) -> Rhs {
 fn stmt(inout st: St, id: u32, depth: u32) {
     let x = st.ir.stmts[id as usize].copy()
     let k = x.kind
-    if is_silent(k) { return }
+    if is_silent(k) || (k == ir.S_BUILTIN && (x.a == ir.B_TRACE_ADD || x.a == ir.B_TRACE_RESET)) { return }
     st.taken = List.new()
     if is_expr_kind(k) {
         let r = render(inout st, x)

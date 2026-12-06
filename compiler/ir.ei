@@ -309,6 +309,10 @@ pub const B_BYTES_LIT: u32 = 61
 pub const B_TEST_FAIL: u32 = 62
 pub const B_TEST_SKIP: u32 = 63
 pub const B_TEST_SKIP_NOW: u32 = 64
+/// B_TRACE_ADD(): the runtime's ei_trace_add: an Err passes the `?` at the statement's line. B_TRACE_RESET():
+/// ei_trace_reset, where an `Err(...)` starts a new error (docs/compiler.md, "Error traces")
+pub const B_TRACE_ADD: u32 = 65
+pub const B_TRACE_RESET: u32 = 66
 
 pub fn builtin_name(b: u32) -> str {
     match b {
@@ -377,6 +381,8 @@ pub fn builtin_name(b: u32) -> str {
         62 => "test_fail"
         63 => "test_skip"
         64 => "test_skip_now"
+        65 => "trace_add"
+        66 => "trace_reset"
         _ => "builtin"
     }
 }

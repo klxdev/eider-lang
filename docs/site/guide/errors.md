@@ -348,6 +348,21 @@ first, so a `main` that returns `Result[(), error.Failure]` and uses `?` and `.c
 everywhere ends with a line such as `error: starting up: loading b.toml: bad digit at 0`.
 Only an `E` without `Show` prints `error: main returned Err`.
 
+After the `error:` line comes the error's trace: one line for each `?` it passed on its way to `main`,
+oldest first.
+
+```text
+error: starting up: loading b.toml: reading the port: bad digit at 0
+  passed `?` at src/settings.ei:24
+  passed `?` at src/settings.ei:31
+  passed `?` at src/main.ei:36
+```
+
+The trace costs nothing until an error is returned. It starts over wherever a new `Err(...)` is written,
+so an error you handled leaves no lines behind. Two places keep the trace instead, because there the new
+`Err` stands for the old error: an arm of a `match` on a Result, and a function that takes a Result
+(`context`, `map_err`, your own conversion). Each task has its own trace, and the first 16 lines are kept.
+
 ```eider
 fn main() -> Result[(), String] uses io {
     print("working")

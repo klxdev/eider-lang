@@ -56,6 +56,31 @@ static int32_t caller_line;
 void ei_caller_set(int32_t line) { caller_line = line; }
 int32_t ei_caller_get(void) { return caller_line; }
 
+/* Error traces (docs/compiler.md, "Error traces"; the same as core/eider_rt.c, with one thread). */
+#define EI_TRACE_MAX 16
+static uint32_t trace_n;
+static int32_t trace_at[EI_TRACE_MAX];
+void ei_trace_reset(void) { trace_n = 0; }
+void ei_trace_add(int32_t line) {
+  if (trace_n < EI_TRACE_MAX) trace_at[trace_n] = line;
+  if (trace_n < 0xFFFFFFFFu) trace_n++;
+}
+static void trace_print(void) {
+  uint32_t kept = trace_n < EI_TRACE_MAX ? trace_n : EI_TRACE_MAX;
+  for (uint32_t i = 0; i < kept; i++) {
+    const char *file = trap_file ? trap_file : "";
+    int32_t line = trace_at[i];
+    int32_t f = line > 0 ? line >> 20 : 0;
+    if (f > 0 && f < trap_nfiles && trap_files && trap_files[f]) {
+      file = trap_files[f];
+      line &= 0xFFFFF;
+    }
+    fprintf(stderr, "  passed `?` at %s:%" PRId32 "\n", file, line);
+  }
+  if (trace_n > kept) fprintf(stderr, "  and %" PRIu32 " more\n", trace_n - kept);
+  trace_n = 0;
+}
+
 // ei_trap with a message that is a fresh String's text, which the trap owns and frees (the same as core/eider_rt.c)
 _Noreturn void ei_trap_owned(char *msg, int32_t line) { trap_impl(msg, line, msg); }
 
@@ -517,14 +542,17 @@ void ei_str_push_quoted(ei_String *o, const char *t) {
 void ei_main_error(const char *text) {
   fflush(stdout);
   fprintf(stderr, "error: %s\n", text);
+  trace_print();
 }
 void ei_main_error_i(int64_t v) {
   fflush(stdout);
   fprintf(stderr, "error: %" PRId64 "\n", v);
+  trace_print();
 }
 void ei_main_error_u(uint64_t v) {
   fflush(stdout);
   fprintf(stderr, "error: %" PRIu64 "\n", v);
+  trace_print();
 }
 
 int32_t ei_test(const char *name, void (*fn)(void)) {

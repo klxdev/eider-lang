@@ -1,0 +1,64 @@
+// Error traces (#108): when `main` returns an Err, the lines of the `?`s that error passed follow the
+// `error:` line, oldest first. A new `Err(...)` starts a new trace, so an error that was handled leaves
+// nothing behind; an `Err(...)` in an arm of a `match` on a Result, or in a function that takes one,
+// passes the old error on and keeps its trace. A task has its own trace.
+fn digit(s: str) -> Result[i32, String] {
+    if s.byte(0) < 48 || s.byte(0) > 57 { return Err(String.from("not a digit")) }
+    Ok((s.byte(0) - 48) as i32)
+}
+
+fn pair(a: str, b: str) -> Result[i32, String] {
+    let x = digit(a)?
+    let y = digit(b)?
+    Ok(x * 10 + y)
+}
+
+fn named(r: Result[i32, String], name: str) -> Result[i32, String] {
+    if r.is_ok() { return r }
+    Err(String.from(name))
+}
+
+fn handled() -> i32 {
+    // the `?` this error passes (line 11) must not show: the error ends here
+    match pair("x", "1") {
+        Ok(v) => v
+        Err(_) => 0
+    }
+}
+
+fn inner() -> Result[i32, String] {
+    let v = pair("?", "2")?
+    Ok(v)
+}
+
+fn in_task() -> i32 uses threads {
+    let t = spawn(|| -> i32 {
+        match inner() {
+            Ok(v) => v
+            Err(_) => -1
+        }
+    })
+    t.join()
+}
+
+fn total() -> Result[i32, String] uses threads {
+    let a = handled()
+    let b = in_task()
+    let r: Result[i32, String] = match pair("4", "y") {
+        Ok(v) => Ok(v)
+        Err(e) => {
+            let mut m = String.from("second pair: ")
+            m.append(e)
+            Err(m)
+        }
+    }
+    let c = r?
+    Ok(a + b + c)
+}
+
+fn main() -> Result[(), String] uses io, threads {
+    print(named(pair("1", "2"), "unused")?)
+    let n = named(total(), "total failed")?
+    print(n)
+    Ok(())
+}

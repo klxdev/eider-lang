@@ -5342,3 +5342,18 @@ when the using module's `pkg` is the declaring module's (for `NOPKG`: the same d
 says the item is `pub(pkg)` (`priv_err`). The formatter works on tokens and needs nothing. Tests:
 compiler/tests/pkgs/geo/pkg_ok.ei (inside the package), compiler/tests/pkgs/app/pkg_only.ei (from a dependent:
 E0801 for the function, the type and the constant), tests/checks/fail/e0001_pub_level.ei.
+
+## C8.99: Error traces (#108)
+
+`try_op` (check.ei) emits the builtin `B_TRACE_ADD` on the failing branch of a `?` whose operand is a Result (not
+an Option), before the return; `construct` emits `B_TRACE_RESET` before the S_VARIANT of a Result's `Err` unless
+`c.trace_keep` is above 0. `check_fn` sets `trace_keep` to 1 for a function with a parameter of a Result type, and
+`arm_body` raises it for the arms of a match whose scrutinee is a Result (`if let` and `let ... else` are matches).
+llvm.ei turns the two builtins into `call void @ei_trace_add(i32 <line>)` (the trap encoding of file and line,
+`line_of`) and `call void @ei_trace_reset()`; the comptime interpreter ignores them and `expand` does not print
+them. The runtime (core/eider_rt.c; core/wasm/eider_rt.c with one static trace) keeps `ei_trace {n, at[16]}` in
+each task and one per thread for code outside a task: `trace_cur` points at the running task's and is swapped in
+`switch_in`, as `try_top` is. `ei_main_error`, `ei_main_error_i` and `ei_main_error_u` print the lines after the
+`error:` line (`  passed `?` at <file>:<line>`, then `  and N more` past 16) and clear the trace. Nothing else
+reads it. Test: compiler/tests/run/main_result_trace.ei (a handled error and a task's error leave nothing; a
+conversion in a match arm and a function taking the Result keep the trace).
