@@ -2633,6 +2633,16 @@ fn implements(c: C, tk: u64, ty: u32) -> bool {
 
 // ---- Derived traits (docs/compiler.md, "C8.42")
 
+/// Whether the function at `node` of module m is declared `@[track_caller]`.
+fn fn_tracks(c: C, m: u32, node: u32) -> bool {
+    let a = c.p.mods[m as usize].ast
+    for at in ast.attrs_of(a, node) {
+        let an = a.nodes[at as usize]
+        if an.b == 0 && is_word(c, an.a, "track_caller") { return true }
+    }
+    false
+}
+
 /// Whether trait ti (index into trs) is declared `@[derive]`.
 fn trait_derives(c: C, ti: u32) -> bool {
     let tr = c.trs[ti as usize]
@@ -4074,6 +4084,7 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
         // (its instances are functions of their own)
         let fname = kt(c, k)
         let decl_ir = ir.declare_fn(inout c.ir, fname, false)
+        if fn_tracks(c, it.m, it.node) { c.ir.fns[decl_ir as usize].track = true }
         let irf = if n.d == 0 { decl_ir } else { NONE }
         c.fdefs.push(FnDef(k, it.m, it.node, ast.has(n.b, ast.FN_PUBLIC), n.d > 0, ast.has(n.b, ast.FN_UNSAFE), irf, NONE, it.m, false))
     }
@@ -4890,6 +4901,7 @@ fn instantiate(inout c: C, fi: u32, sb: Subst) -> Result[u32, diag.Diag] {
             }
         }
         inst.ir = ir.declare_fn(inout c.ir, iname, false)
+        if !f.dflt && fn_tracks(c, f.md, f.node) { c.ir.fns[inst.ir as usize].track = true }
     }
     let ii = c.insts.len() as u32
     c.insts.push(inst)
@@ -10546,6 +10558,18 @@ fn lint_names() -> List[List[u8]] {
 fn check_attr_use(inout c: C, m: u32, owner: u32, an: ast.Node, inout seen: List[u32]) -> Result[bool, diag.Diag] {
     let di = attr_named(c, m, an)
     let name = nm(c, an.a)
+    // `@[track_caller]` on a function is built in (docs/compiler.md, "Caller locations")
+    if di == NONE && an.b == 0 && bytes.eq(name, s("track_caller")) {
+        if ndm(c, m, owner).kind != ast.IFn {
+            return Err(err("E0822", an.line, an.col, s("`track_caller` goes on a function")))
+        }
+        if an.d > 0 {
+            let mut e = err("E0821", an.line, an.col, s("`@[track_caller]` takes no keys"))
+            e.help = s("write `@[track_caller]` alone before a function")
+            return Err(e)
+        }
+        return Ok(true)
+    }
     // `@[derive]` on a trait is built in (docs/compiler.md, "C8.42")
     if di == NONE && an.b == 0 && bytes.eq(name, s("derive")) && ndm(c, m, owner).kind == ast.ITrait {
         if an.d > 0 {

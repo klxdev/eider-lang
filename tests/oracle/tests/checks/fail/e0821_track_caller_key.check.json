@@ -1,0 +1,1 @@
+{"error":"E0821","span":{"file":"tests/checks/fail/e0821_track_caller_key.ei","line":3,"col":3},"message":"`@[track_caller]` takes no keys","help":"write `@[track_caller]` alone before a function"}

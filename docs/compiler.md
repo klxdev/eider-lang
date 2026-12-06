@@ -5294,3 +5294,22 @@ before the first one (`begin_record(n)`), so `serialize_record` decides per fiel
 trait `Optional { fn is_absent }`, implemented for `Option[T]`, and only inside a `comptime if` on the attribute, so a field
 without it needs nothing and a `skip_none` on a field that is not an `Option` is a compile error naming the missing trait. Reading
 an absent field into an `Option` already gave `None`, so the two directions match.
+
+## C8.96: caller locations: `@[track_caller]` (#72)
+
+Decision C923. Code: compiler/check.ei (`fn_tracks`, `check_attr_use`), compiler/ir.ei (`Fn.track`), compiler/llvm.ei
+(`call_fn`, `user_line`, `user_trap`), core/eider_rt.c and core/wasm/eider_rt.c (`ei_caller_set`, `ei_caller_get`); tests:
+tests/run/track_caller.ei, tests/std/assert_location.ei, tests/checks/fail/e0822_track_caller_not_fn.ei and
+e0821_track_caller_key.ei.
+
+A `panic` or `assert` reports the line it is written on, so `testing.assert_eq(1, 2)` named a line of std/testing.ei. A
+function declared `@[track_caller]` reports the line of its call instead. A call of such a function first leaves its own
+line (file and line, the trap's encoding) with the runtime (`ei_caller_set`, a thread-local), and the function reads it
+(`ei_caller_get`) before anything else, so nothing can run between the two. Its `panic` and `assert` statements then pass
+that value to `ei_trap`. A tracked function that calls another passes on the line it was given, so a chain of helpers
+reports the outermost call. Only `panic` and `assert` change: an overflow or a bounds trap inside the function still
+names its own line, which is where that bug is. A call through a function value leaves no line (the callee is not known),
+and the function then reports whichever tracked call came last. A generic function's instances and methods are tracked
+like the declaration; a trait's default method is not. The comptime interpreter ignores the attribute. The attribute is
+built in like `@[derive]`: on anything but a function it is E0822, with a key E0821. `testing.assert_eq`, `assert_ne` and
+`assert_ok` are declared with it.

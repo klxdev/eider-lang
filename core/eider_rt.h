@@ -54,6 +54,9 @@ void ei_set_files(const char *const *files, int32_t n);
 void ei_set_trap_jmp(jmp_buf *jb);
 /* ei_trap whose message is the data of a fresh String the trap owns and frees (a message built for the trap). */
 _Noreturn void ei_trap_owned(char *msg, int32_t line);
+/* the line of the call of a `@[track_caller]` function (docs/compiler.md, "Caller locations") */
+void ei_caller_set(int32_t line);
+int32_t ei_caller_get(void);
 
 static inline uint64_t ei_idx(uint64_t i, uint64_t n, int32_t line) {
   if (i >= n) ei_trap("index out of bounds", line);

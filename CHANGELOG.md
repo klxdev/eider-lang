@@ -5,6 +5,10 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## Unreleased (0.9.0)
+
+- **`@[track_caller]`; `testing.assert_eq` names the caller's line (#72).** A function declared `@[track_caller]` reports the line of its call in its `panic` and `assert`, so an assertion helper points at the test that used it. `testing.assert_eq`, `assert_ne` and `assert_ok` are declared with it: a failure used to name a line of std/testing.ei. docs/site/reference/attributes.md, "The built-in attributes".
+
 ## 0.8.2
 
 A patch release. **Fixed: a WebAssembly module that unwraps an `Err` whose message is built at run time failed to load** (a `LinkError` on `env.ei_trap_owned`; present since 0.7.7, when the LLVM backend began to emit that call). `core/wasm/eider_rt.c` now defines `ei_trap_owned`, which reports the message like `ei_trap` and frees it. Test: `tests/wasm` (`must_be_positive`, loads and traps). The documentation of the guides, reference, tooling pages and README is brought up to 0.8.1 (back end, platforms, getting started, removed "not yet" claims), and decision C922 records the `serialization` rename. No change to the language or the compiler's output apart from the version.
