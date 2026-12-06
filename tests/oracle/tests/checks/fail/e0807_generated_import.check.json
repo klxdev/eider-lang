@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_generated_import.ei","line":3,"col":8},"message":"the module generated for `m` is not valid Eider: a generated module can't import: it sees the imports of the module that declares it","help":"line 1 of the generated text is `import std.bytes`; `eiderc expand --generated` prints all of it"}

@@ -1,0 +1,1 @@
+{"error":"E0801","span":{"file":"tests/checks/fail/e0801_generated_private.ei","line":5,"col":27},"message":"function `m.hidden` is private to module `tests/checks/fail/e0801_generated_private.ei#m`","help":"mark it `pub` in its own file to use it from other modules"}

@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"tests/checks/fail/e0401_generated_not_text.ei","line":3,"col":21},"message":"expected String, found i32"}

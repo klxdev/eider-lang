@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"tests/checks/fail/e0401_generated_body.ei#m","line":2,"col":21},"message":"expected i64, found str","help":"line 2 of this generated module is `pub fn g() -> i64 { \"x\" }` (`eiderc expand --generated` prints all of it)"}

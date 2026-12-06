@@ -5421,6 +5421,8 @@ refs
   <root>/core/libm.ei:79:64-79:65 -> 2015 param x
   <root>/core/libm.ei:80:57-80:73 -> 1940 fn ec_f32_from_bits
   <root>/core/libm.ei:80:74-80:75 -> 2017 param b
+caps
+  compiler/tests/ide/dotted.ei:16:17-16:23 uses fs
 types
   compiler/tests/ide/dotted.ei:10:9-10:10 : shapes.Shape
   compiler/tests/ide/dotted.ei:10:31-10:32 : shapes.Shape

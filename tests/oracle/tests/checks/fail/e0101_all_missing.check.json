@@ -1,0 +1,1 @@
+{"error":"E0101","span":{"file":"tests/checks/fail/e0101_all_missing.ei","line":6,"col":5},"message":"non-exhaustive match: `Square(_)` is not handled","help":"add an arm for it, or a `_` arm; also not handled: `Tri(_, _)`, `Dot`"}

@@ -16,6 +16,8 @@ refs
   compiler/tests/ide/lint.ei:4:33-4:35 -> <prelude> variant Ok
   compiler/tests/ide/lint.ei:7:5-7:6 -> 2 fn r
   compiler/tests/ide/lint.ei:8:5-8:10 -> 1 fn quiet
+caps
+  compiler/tests/ide/lint.ei:8:5-8:10 uses io, clock
 types
   compiler/tests/ide/lint.ei:2:29-2:34 : ()
   compiler/tests/ide/lint.ei:4:33-4:35 : Result[i32, String]

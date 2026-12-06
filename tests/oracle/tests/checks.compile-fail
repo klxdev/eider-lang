@@ -6,6 +6,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0001_missing_brace.ei       E0001 at 5:1
   ok   e0001_pub_level.ei           E0001 at 2:5
   ok   e0002_bitwise_needs_parens.ei E0002 at 3:11 (fix compiles)
+  ok   e0101_all_missing.ei         E0101 at 6:5
   ok   e0101_enum_missing.ei        E0101 at 4:3
   ok   e0101_int_no_wildcard.ei     E0101 at 3:3
   ok   e0102_duplicate_arm.ei       E0102 at 6:5
@@ -86,6 +87,8 @@ compile-fail tests (tests/checks/fail)
   ok   e0401_default_type.ei        E0401 at 2:15
   ok   e0401_distinct_mix.ei        E0401 at 8:19
   ok   e0401_fn_caps_mismatch.ei    E0401 at 3:5
+  ok   e0401_generated_body.ei      E0401 at 2:21
+  ok   e0401_generated_not_text.ei  E0401 at 3:21
   ok   e0401_list_literal_mixed.ei  E0401 at 3:25
   ok   e0401_map_equality.ei        E0401 at 5:18
   ok   e0401_missing_return.ei      E0401 at 4:1
@@ -139,6 +142,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0607_dyn_self_argument.ei   E0607 at 3:9
   ok   e0608_dyn_impl_needs_capability.ei E0608 at 6:22
   ok   e0701_list_as_key.ei         E0701 at 3:12
+  ok   e0801_generated_private.ei   E0801 at 5:27
   ok   e0801_private_fn.ei          E0801 at 5:11
   ok   e0801_private_type.ei        E0801 at 5:12
   ok   e0802_unsafe_fn_other_package.ei E0802 at 7:13
@@ -164,6 +168,8 @@ compile-fail tests (tests/checks/fail)
   ok   e0807_embed_list_i32.ei      E0807 at 2:31
   ok   e0807_embed_missing.ei       E0807 at 2:25
   ok   e0807_embed_utf8.ei          E0807 at 2:25
+  ok   e0807_generated_import.ei    E0807 at 3:8
+  ok   e0807_generated_syntax.ei    E0807 at 3:8
   ok   e0808_module_name_clash.ei   E0808 at 3:1
   ok   e0809_not_a_dependency.ei    E0809 at 3:1
   ok   e0810_no_lock.ei             E0810 at 2:1
@@ -220,5 +226,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-218 passed, 0 failed; error-code coverage 77/77
+224 passed, 0 failed; error-code coverage 77/77
 --- exit 0

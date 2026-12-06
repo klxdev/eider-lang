@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_generated_syntax.ei","line":3,"col":8},"message":"the module generated for `m` is not valid Eider: expected a name","help":"line 1 of the generated text is `pub fn f( -> i64 { 1 }`; `eiderc expand --generated` prints all of it"}
