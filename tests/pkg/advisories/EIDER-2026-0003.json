@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.6.0",
+  "id": "EIDER-2026-0003",
+  "modified": "2026-11-04T10:00:00Z",
+  "summary": "httpx 0.3.1 was published with a debug key",
+  "affected": [
+    {
+      "package": { "ecosystem": "Eider", "name": "httpx" },
+      "versions": ["0.3.1"]
+    }
+  ]
+}

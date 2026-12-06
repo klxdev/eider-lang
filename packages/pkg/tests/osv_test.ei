@@ -1,0 +1,106 @@
+import core.sys
+import std.bytes
+import std.io
+import pkg.osv
+
+fn show(v: osv.Json) -> List[u8] {
+    match v {
+        osv.Null => sys.lit("null")
+        osv.Bool(b) => if b { sys.lit("true") } else { sys.lit("false") }
+        osv.Num(t) => t
+        osv.Str(s) => osv.quote(s)
+        osv.Arr(items) => {
+            let mut out = sys.lit("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(44) }
+                bytes.append(inout out, show(items[i]))
+            }
+            out.push(93)
+            out
+        }
+        osv.Obj(keys, vals) => {
+            let mut out = sys.lit("\x7b")
+            for i in 0..keys.len() {
+                if i > 0 { out.push(44) }
+                bytes.append(inout out, osv.quote(keys[i]))
+                out.push(58)
+                bytes.append(inout out, show(vals[i]))
+            }
+            out.push(125)
+            out
+        }
+    }
+}
+
+fn json(s: str) uses io {
+    match osv.parse_json(sys.lit(s)) {
+        Ok(v) => io.outln(show(v))
+        Err(e) => {
+            let mut m = sys.lit("error: ")
+            bytes.append(inout m, e.bytes())
+            io.outln(m)
+        }
+    }
+}
+
+fn advisory(s: str) -> osv.Advisory {
+    match osv.parse(sys.lit(s)) {
+        Ok(a) => a
+        Err(e) => panic(e)
+    }
+}
+
+fn hits(a: osv.Advisory, v: str) uses io {
+    let mut l = sys.lit(v)
+    let hit = osv.affects(a.affected[0], sys.lit(v))
+    bytes.append(inout l, if hit { sys.lit(" affected") } else { sys.lit(" not affected") })
+    let f = osv.fixed_in(a.affected[0], sys.lit(v))
+    if hit && f.len() > 0 {
+        bytes.append(inout l, sys.lit(", fixed in "))
+        bytes.append(inout l, f)
+    }
+    io.outln(l)
+}
+
+fn main() uses io {
+    json(r#" {"a": [1, -2.5e3, true, false, null], "b": {}, "c": [], "d": "x\"y\\z\n\tAé😀"} "#)
+    json(r#"[1, 2"#)
+    json(r#"{"a" 1}"#)
+    json(r#"{"a": 1} x"#)
+    json("\"open")
+    json(r#"[01x]"#)
+    json(r#""\ud83d""#)
+    json("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]")
+
+    // two ranges in one event list: [0, 1.2.4) and [2.0.0, 2.1.0]; plus a listed version
+    let a = advisory(r#"{"id": "EIDER-2026-0001", "summary": "s", "affected": [ {"package": {"ecosystem": "crates.io", "name": "json"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}]}]}, {"package": {"ecosystem": "Eider", "name": "json"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.2.4"}, {"introduced": "2.0.0"}, {"last_affected": "2.1.0"}]}, {"type": "GIT", "events": [{"introduced": "0"}]}], "versions": ["3.0.0-rc1"], "ecosystem_specific": {"functions": ["json.parse", "json.stream.next"]}}]}"#)
+    io.outln(a.id)
+    print(a.affected.len())
+    io.outln(a.affected[0].name)
+    io.outln(bytes.join(a.affected[0].functions, sys.lit(" ")))
+    hits(a, "0.1.0")
+    hits(a, "1.2.3")
+    hits(a, "1.2.4")
+    hits(a, "1.9.0")
+    hits(a, "2.0.0")
+    hits(a, "2.1.0")
+    hits(a, "2.1.1")
+    hits(a, "3.0.0-rc1")
+    hits(a, "3.0.0")
+
+    // events out of order; no `fixed`
+    let b = advisory(r#"{"id": "X-1", "affected": [{"package": {"ecosystem": "Eider", "name": "p"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "1.5.0"}]}]}]}"#)
+    hits(b, "1.4.9")
+    hits(b, "1.5.0")
+    hits(b, "9.0.0")
+    let w = advisory(r#"{"id": "X-2", "withdrawn": "2026-01-01T00:00:00Z"}"#)
+    print(w.withdrawn)
+    match osv.parse(sys.lit(r#"{"id": "X-3", "affected": [{"package": {"ecosystem": "Eider", "name": "p"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "1.x"}]}]}]}"#)) {
+        Ok(_) => print("ok")
+        Err(e) => print(e)
+    }
+    match osv.parse(sys.lit(r#"{"summary": "no id"}"#)) {
+        Ok(_) => print("ok")
+        Err(e) => print(e)
+    }
+}

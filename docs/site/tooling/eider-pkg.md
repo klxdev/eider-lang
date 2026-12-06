@@ -27,8 +27,12 @@ eider-pkg [-C dir] fetch [--offline] [--grant a,b | --grant-all]
 eider-pkg [-C dir] update [--offline] [--grant a,b | --grant-all]
 eider-pkg [-C dir] vendor
 eider-pkg [-C dir] tree
+eider-pkg [-C dir] audit [--db <dir>] [--json]
+eider-pkg [-C dir] vet
+eider-pkg [-C dir] vet certify <package> --who <text> [--criteria <text>] [--notes <text>]
 eider-pkg hash <dir>
 eider-pkg --version
+eider-pkg --help
 ```
 
 `-C dir` runs the command in `dir` (default: the working directory); paths in other
@@ -45,14 +49,19 @@ arguments are relative to it.
 | `update` | The same, ignoring the pins: re-resolve every git dependency from its tags and refresh the mirrors (tags can move). |
 | `vendor` | Copy every git package into `.vendor/<name>`, drop vendored packages the graph no longer has, and check that resolving from `.vendor/` alone gives the same lock. The compiler then reads `.vendor/` before the store, so the project builds offline with no store. `.vendor/` is hidden; commit it or ignore it, as you choose. |
 | `tree` | Print the locked graph, each package with its version and grants; a package seen before is marked `(*)`. |
+| `audit [--db <dir>] [--json]` | Match the packages of `eider.lock` against a local directory of advisories and say which ones the program can reach ([Advisories](#advisories-audit)). Exit 1 when one is reachable. |
+| `vet` | Check that every locked dependency has an audit record for its version, hash and grant in `supply-chain/audits.toml` ([Audit records](#audit-records-vet)). Exit 1 when one has none. |
+| `vet certify <package> --who <text>` | Append an audit record for the locked version of a package. |
 | `hash <dir>` | Print the content hash of a directory, as the lock records it. |
 | `--version` | Print `eider-pkg <version>`: the toolchain's version (VERSION; see [Releases](releases.md)). Only before a command: `add --version` is a dependency's version. |
+| `--help` | Print the commands. |
 
 `--offline` makes `fetch` and `update` fail instead of touching the network. Only `add`,
 `remove`, `fetch`, `update` and `vendor` ever do, and `fetch` only when a pinned commit
 isn't already in the local mirror. Errors are printed as `eider-pkg: <message>` with exit
 code 1 on stderr (one line, except the capability diff below); stdout carries only what a
-command reports when it succeeds, notes included.
+command reports when it succeeds, notes included. `audit` and `vet` use the exit code as
+their answer: 0 clean, 1 a finding (printed on stdout), 2 an error.
 
 ## Templates
 
@@ -264,8 +273,9 @@ exists, else in `pkg/<name>-<first 16 hex digits of its hash>`.
 | Variable | Meaning |
 |---|---|
 | `EIDER_ROOT` | the toolchain checkout (with `core/` and `std/`); `scripts/eider-pkg` sets it |
-| `EIDERC` | the compiler eider-pkg asks about capabilities (default `$EIDER_ROOT/target/eiderc`) |
+| `EIDERC` | the compiler eider-pkg asks about capabilities, and `audit` about reachable functions (default `$EIDER_ROOT/target/eiderc`) |
 | `EIDER_HOME` | the store (default `~/.eider`) |
+| `EIDER_ADVISORIES` | the advisory database `audit` reads when `--db` is not given (default `$EIDER_HOME/advisories`) |
 | `EIDER_PKG_OVERRIDE` | local checkouts standing in for git dependencies (below) |
 | `EIDER_SIBLINGS`, `EIDER_TOML` | where `scripts/eider-pkg` finds eider-toml's checkout to fetch `.vendor/toml` from (default `..`) |
 | `EIDER_VENDOR_SOURCES`, `EIDER_VENDOR_OFFLINE` | a directory of mirrors and tarballs for that fetch, and `1` to keep it off the network |
@@ -309,8 +319,187 @@ The library repositories' `scripts/build.sh` set it for the sibling checkouts ne
 (eider-lang's `scripts/check-tools.sh` builds them that way, with json from the toolchain's
 pinned copy in `.vendor/json` when there is no eider-json checkout; `scripts/vendor.sh`).
 
+## Advisories: `audit`
+
+`eider-pkg audit` answers one question: does a known vulnerability affect this program?
+It reads advisories from a directory on this machine and compares them with the packages
+and versions in `eider.lock`. It downloads nothing.
+
+The database is a directory of advisories in the [OSV format](https://ossf.github.io/osv-schema/),
+one advisory per `.json` file, in any subdirectories. `audit` looks for it in this order:
+`--db <dir>`, then `$EIDER_ADVISORIES`, then `$EIDER_HOME/advisories`. If the directory is
+not there, the command says so and exits 2. How the files get there is up to you: a git
+checkout of a shared advisory repository works.
+
+An advisory:
+
+```json
+{
+  "schema_version": "1.6.0",
+  "id": "EIDER-2026-0001",
+  "modified": "2026-11-02T10:00:00Z",
+  "summary": "json.parse overflows the stack on deeply nested arrays",
+  "affected": [
+    {
+      "package": { "ecosystem": "Eider", "name": "json" },
+      "ranges": [
+        { "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.2.4" }] }
+      ],
+      "ecosystem_specific": { "functions": ["json.parse"] }
+    }
+  ]
+}
+```
+
+What `audit` reads of it:
+
+| Field | Use |
+|---|---|
+| `id`, `summary` | printed |
+| `withdrawn` | an advisory with this field is skipped |
+| `affected[].package` | only entries with `"ecosystem": "Eider"` count; `name` is the package name in `eider.lock` |
+| `affected[].ranges` | ranges of type `SEMVER`. Their `events` are read in version order: `introduced` starts a range (`"0"` is the first version), `fixed` ends it before that version, `last_affected` ends it after that version |
+| `affected[].versions` | a list of exact versions; a locked version in it matches |
+| `affected[].ecosystem_specific.functions` | the affected functions (below) |
+
+A package in `eider.lock` matches when its name is the entry's and its version is in the
+`versions` list or inside a range.
+
+**Reachability.** A match does not mean the program runs the faulty code. When the entry
+lists `functions`, `audit` asks the compiler which functions the program can reach from
+`main` (`eiderc reach` on the package's `main`, or its entry module when it has no
+`main`), and reports the advisory as:
+
+- `reachable`, when the program can reach one of the listed functions, or when the entry
+  lists no functions;
+- `present, not reachable`, when the package is locked at an affected version but the
+  program reaches none of the listed functions. It is printed, and it does not fail the
+  command.
+
+A function is written as the package, the module's path inside the package, and the
+function: `json.parse` is `parse` in `json.ei` of the package `json`, `http.server.listen`
+is `listen` in `server.ei` of the package `http`, and a method is `http.Request.header`.
+
+The compiler's answer errs on the side of reachable. A function counts as reached when
+some reached function calls it, stores it as a value or captures it in a closure, even if
+that code never runs. If the compiler cannot answer (the package has no program, it does
+not compile, or `$EIDERC` has no `reach` command), `audit` prints a note on stderr and
+counts every match as reachable.
+
+```text
+$ eider-pkg audit --db ../advisories
+EIDER-2026-0001 json 1.2.0: reachable
+  summary: json.parse overflows the stack on deeply nested arrays
+  fixed in: 1.2.4
+  the program reaches: json.parse
+EIDER-2026-0002 http 0.3.1: present, not reachable
+  summary: http.server.listen accepts a request line of any length
+  fixed in: no fixed version listed
+  the program does not reach: http.server.listen
+audited 2 package(s) against 14 advisories: 1 reachable, 1 present but not reachable
+```
+
+`--json` prints one object per match and no summary line:
+
+```json
+{"id":"EIDER-2026-0001","package":"json","version":"1.2.0","summary":"json.parse overflows the stack on deeply nested arrays","fixed":"1.2.4","reachable":true,"functions":["json.parse"],"reached":["json.parse"]}
+```
+
+`fixed` is the lowest fixed version above the locked one, or `null`. `functions` are the
+ones the advisory lists, `reached` those of them the program reaches.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | no reachable advisory (matches that are not reachable may be listed) |
+| 1 | at least one reachable advisory |
+| 2 | no database, no `eider.lock`, a `.json` file that is not an advisory, or a usage error |
+
+Limits: versions are `MAJOR.MINOR.PATCH`; a locked version of another form matches through
+the `versions` list only. The root package itself is not checked, only what it depends on.
+
+## Audit records: `vet`
+
+`eider-pkg vet` answers a different question: has somebody we trust read this code? Each
+project keeps its audit records in `supply-chain/audits.toml`, and `vet` checks that every
+package in `eider.lock` has one. The root package is not checked.
+
+```toml
+# supply-chain/audits.toml
+
+[[audits.json]]
+version = "1.2.0"
+hash = "sha256-3268192428e34354d44c46385cbf78e8c79cc9652b19f041b06756bc66326234"
+criteria = "safe-to-deploy"
+uses = []
+who = "Ada <ada@example.com>"
+
+[[audits.http]]
+version = "0.3.1"
+hash = "sha256-5edcc5e7d879df02a3c2e7335b9a9337875c7463f139855aacebd0c36a93071a"
+criteria = "safe-to-run"
+uses = ["io", "net"]
+who = "Ada <ada@example.com>"
+notes = "read server.ei and the header parser"
+
+[imports.acme]
+path = "../../acme-audits/audits.toml"
+```
+
+| Key | Meaning |
+|---|---|
+| `version` | the audited version |
+| `hash` | the content hash of that version: the `hash` of `eider.lock` for a git package; for a path or toolchain package, which has none in the lock, the hash of its directory (`eider-pkg hash <dir>`) |
+| `criteria` | free text that says what the audit claims, for example `safe-to-run` or `safe-to-deploy`. `vet` does not interpret it |
+| `uses` | the capabilities the package was granted when it was audited |
+| `who` | who audited it |
+| `notes` | optional |
+
+A locked package is vetted when a record has its name, its version and its hash, and
+every capability the package is granted now is in the record's `uses`. The grant is the
+`uses` of `[deps.<name>]` in `eider.toml` for a direct dependency, and the `grants` in
+`eider.lock` for a dependency's dependency. So an audit stops counting when the code
+changes (the hash), and when the package is allowed to do more than the auditor saw (the
+grant). A grant that shrank still counts.
+
+`vet` prints one line per package that is not vetted, with the reason, then a summary:
+
+```text
+$ eider-pkg vet
+unvetted: http 0.3.1: granted capability fs was not part of the audit, which covers: io, net
+unvetted: toml 0.8.1: no audit record
+vetted 1 of 3 package(s); 2 unvetted (after an audit: eider-pkg vet certify <package> --who <name>)
+```
+
+The reasons are `no audit record`, `other version audited: <versions>`, `hash differs
+from the audited one` and `granted capability <cap> was not part of the audit`. The exit
+code is 0 when every package is vetted, 1 when one is not, 2 on an error (a file that does
+not parse, a record without `version`, `hash` or `who`, a usage error).
+
+**Recording an audit.** After reading a package:
+
+```text
+$ eider-pkg vet certify http --who "Ada <ada@example.com>" --criteria safe-to-run --notes "read server.ei"
+certified http 0.3.1 (safe-to-run; uses: io, net) in supply-chain/audits.toml
+```
+
+This appends a record with the locked version, its hash and the package's grant now. It
+creates the file if needed and leaves the rest of it as it was. `--criteria` defaults to
+`safe-to-deploy`. Commit `supply-chain/audits.toml` with the project.
+
+**Imports.** `[imports.<name>] path = "<file>"` names another `audits.toml`, for example
+the one of another project of the same team. The path is relative to the directory of the
+file that names it. Imported records count like the project's own, and the output says
+where a record came from:
+
+```text
+vetted 3 package(s) (1 by this project's audits, 2 by import acme)
+```
+
+Imports inside an imported file are not read. An import is a file on this machine: an
+import by URL is not provided yet, so share audit files through a checkout or a copy.
+
 ## Not yet
 
-A package registry with a public checksum log, `eider-pkg audit` against advisories, and
-semver checks of a package's API (`api-diff`) are planned (repository
-`docs/design/roadmap.md`, P1.8).
+A package registry with a public checksum log, fetching an advisory database or audit
+records over the network, and semver checks of a package's API (`api-diff`) are planned
+(repository `docs/design/roadmap.md`, P1.8).

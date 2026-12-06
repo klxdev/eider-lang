@@ -1,0 +1,27 @@
+{"a":[1,-2.5e3,true,false,null],"b":{},"c":[],"d":"x\"y\\z\n\tAé😀"}
+error: line 1: expected `,` or `]` in an array
+error: line 1: expected `:` after a member name
+error: line 1: text after the end of the document
+error: line 1: a string is not closed
+error: line 1: expected `,` or `]` in an array
+error: line 1: half of a surrogate pair in a \u escape
+error: line 1: nested too deeply
+EIDER-2026-0001
+1
+json
+json.parse json.stream.next
+0.1.0 affected, fixed in 1.2.4
+1.2.3 affected, fixed in 1.2.4
+1.2.4 not affected
+1.9.0 not affected
+2.0.0 affected
+2.1.0 affected
+2.1.1 not affected
+3.0.0-rc1 affected
+3.0.0 not affected
+1.4.9 not affected
+1.5.0 affected
+9.0.0 affected
+true
+a SEMVER event needs a MAJOR.MINOR.PATCH version, not `1.x`
+the advisory has no `id`
