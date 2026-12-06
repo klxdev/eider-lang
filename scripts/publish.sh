@@ -94,6 +94,7 @@ awk -v v="## $V" '$0 == v { on = 1; next } on && /^## / { exit } on' CHANGELOG.m
 if [ -s target/release-skipped-legs.txt ]; then
   { echo; echo "**Verify legs skipped on the publishing machine** (\`--allow-skipped-legs\`; also in RELEASE.toml as \`skipped_legs\`):"; echo; sed 's/^/- /' target/release-skipped-legs.txt; } >> "$notes"
 fi
+{ echo; echo "**Not yet qualified.** This release passed its unit and functional tests. Proofs and memory-safety testing run separately; no memory-safety claim is made for it until its qualification record is attached."; } >> "$notes"
 { echo; echo "Install: \`sh install.sh\` (needs a GitHub token with access to $REPO), then \`eider toolchain install $V\`. SHA256SUMS is signed with the Eider release key $id (minisign; packages/eider/release.pub)."; } >> "$notes"
 files=$(cd "$A" && ls | sort | sed "s|^|$A/|" | tr '\n' ' ')
 if [ -n "$dry" ]; then

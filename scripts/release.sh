@@ -4,6 +4,9 @@
 #
 #   scripts/release.sh [--skip-verify] [--allow-skipped-legs] [--targets "<target>..."] [--no-binaries]
 #
+# Runs the release (unit and functional) tests only: proofs and memory safety are scripts/qualify.sh's, and
+# RELEASE.toml says `qualification = "pending"`.
+#
 # 1. Checks: eider-lang and every sibling (eider-analyzer, tree-sitter-eider, eider-profiler;
 #    EIDER_ANALYZER, TREE_SITTER_EIDER, EIDER_PROFILER, default $EIDER_SIBLINGS/<name> with
 #    EIDER_SIBLINGS defaulting to ..) is present and clean (no uncommitted or untracked
@@ -121,6 +124,8 @@ fi
 # toolchain: scripts/verify-stamp.sh) is reused, not repeated; so is a selfhost. Nothing is
 # reused from a dirty tree. The release's own build below is always from scratch.
 if [ -z "$skip_verify" ]; then
+  # a release runs the unit and functional tests; proofs and memory safety are scripts/qualify.sh's
+  export VERIFY_SCOPE=release EIDER_SANITIZERS=0
   if sh scripts/verify-stamp.sh check; then
     echo "release: scripts/verify.sh already ended ALL GREEN for this commit, the siblings and the toolchain (target/verify-green.log): not repeated"
     cp target/verify-green.log target/release-verify.log
@@ -194,12 +199,8 @@ host_arch=$(uname -m); case $host_arch in amd64) host_arch=x86_64 ;; arm64) host
     echo "# verify ran with these legs skipped on the publishing machine (release.sh --allow-skipped-legs):"
     echo "skipped_legs = [$(sed 's/\\/\\\\/g; s/"/\\"/g; s/.*/"&"/' target/release-skipped-legs.txt | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')]"
   fi
-  # what verify checked of the memory-safety claim (docs/design/memory-safety.md): proofs, bounded model checking, the rule corpus,
-  # sanitizer fuzzing of accepted programs; a release has all of them (a skipped one stops release.sh above)
-  if [ -s target/release-verify.log ]; then
-    ms=$(grep -E '^ok +(proofs|cbmc|safety|sanitizer fuzzing)' target/release-verify.log | sed 's/^ok *//; s/\\/\\\\/g; s/"/\\"/g; s/.*/"&"/' | paste -sd, -)
-    echo "memory_safety = [$ms]"
-  fi
+  # no memory-safety claim here: that is the qualification record's (scripts/qualify.sh)
+  echo "qualification = \"pending\""
   echo "backend = \"$backend\""
   [ -z "$clang_tested" ] || echo "clang_tested = [$clang_tested]   # the clang versions programs were built and tested with (scripts/clang-matrix.sh)"
   echo "release_key = \"$key_id\"   # minisign key id of SHA256SUMS.minisig (packages/eider/release.pub)"

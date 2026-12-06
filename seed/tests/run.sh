@@ -31,7 +31,9 @@ fi
 # sanitizers: the C compiler that links ASan+UBSan here
 san=""
 printf 'int main(void){return 0;}\n' >$T/p.c
-for c in "$CC" clang gcc; do
+sancs="$CC clang gcc"
+[ "${EIDER_SANITIZERS:-1}" = 0 ] && sancs=
+for c in $sancs; do
   if command -v $c >/dev/null 2>&1 && $c -fsanitize=address,undefined -o $T/p $T/p.c 2>/dev/null && $T/p; then san=$c; break; fi
 done
 "$T/wasm2c" seed/eiderc.wasm -o $T/stage0.c 2>$T/e || f "wasm2c seed/eiderc.wasm" $T/e
@@ -48,7 +50,7 @@ if [ -n "$san" ]; then
   EIDER_ROOT=$root ASAN_OPTIONS=detect_leaks=0 $T/stage0-san emit-llvm compiler/main.ei >$T/san.ll 2>$T/e || f "stage0 under $sf: emit-llvm" $T/e
   cmp -s $T/plain.ll $T/san.ll || f "stage0 under $sf emits other IR"
   [ $fail = 0 ] && echo "ok   wasm2c seed: seed/eiderc.wasm ($(wc -c < seed/eiderc.wasm) bytes) -> $(wc -c < $T/stage0.c) bytes of warning-free C; wasm2c and stage0 clean under ASan+UBSan (check and emit-llvm of compiler/main.ei)"
-else
+elif [ "${EIDER_SANITIZERS:-1}" != 0 ]; then
   echo "skip wasm2c seed under sanitizers: no C compiler here links ASan+UBSan"
 fi
 # modules built here: clang with the wasm32 target and wasm-ld
@@ -91,7 +93,7 @@ fi
 if [ -n "$san" ] && command -v python3 >/dev/null 2>&1; then
   N=${FUZZ_N:-300} M=${FUZZ_M:-3} CC=$san sh seed/tests/fuzz.sh >$T/fuzz 2>&1 || f "fuzz" $T/fuzz
   grep "^ok" $T/fuzz
-else
+elif [ "${EIDER_SANITIZERS:-1}" != 0 ]; then
   echo "skip wasm2c fuzz: needs python3 and a C compiler with ASan+UBSan"
 fi
 exit $fail

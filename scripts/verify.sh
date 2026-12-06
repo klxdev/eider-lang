@@ -16,11 +16,26 @@
 # printed, and the legs that print only a summary line for a suite (run tests, core, std, pkg,
 # export) keep the suite's full output in target/verify/<leg>.log, named in the FAIL line, so a
 # failure that does not come back can still be diagnosed. A leg that passes removes its files.
+# VERIFY_SCOPE picks what runs (docs/site/tooling/releases.md, "Release tests and qualification"):
+#   all (default)  everything below
+#   release        unit and functional tests: no sanitizer passes, leak checks, sanitizer fuzzing or proofs
+#   qualify        proofs and memory safety (scripts/qualify.sh runs this, with selfhost and the clang matrix)
+# Leaving a check out by scope is not a `skip` (a skip is a missing toolchain, and stops a release).
 # A green run (ALL GREEN) is recorded for this commit, the siblings' commits and the toolchain
 # (scripts/verify-stamp.sh), so that scripts/release.sh and publish.sh don't repeat it.
 cd "$(dirname "$0")/.." || exit 1
 EIDER_CACHE=off; export EIDER_CACHE
-LEGS="compiler llvms seed tools tsan asan gcc clang docs eider crypto pkg std core misc export memsafe"
+SCOPE=${VERIFY_SCOPE:-all}
+case $SCOPE in
+  all) LEGS="compiler llvms seed tools tsan asan gcc clang docs eider crypto pkg std core misc export memsafe" ;;
+  release) LEGS="compiler llvms seed tools gcc clang docs eider crypto pkg std core misc export" ;;
+  qualify) LEGS="compiler seed tsan asan crypto std core memsafe" ;;
+  *) echo "FAIL verify: VERIFY_SCOPE=$SCOPE (all, release or qualify)"; exit 2 ;;
+esac
+export VERIFY_SCOPE=$SCOPE
+# the sanitizer passes inside the test scripts follow the scope
+if [ $SCOPE = release ]; then EIDER_SANITIZERS=0; else EIDER_SANITIZERS=1; fi
+export EIDER_SANITIZERS
 
 # ---- one leg: prints its `ok`/`FAIL`/`skip` lines. Legs never touch each other's files.
 if [ "$1" = "--leg" ]; then
@@ -62,10 +77,20 @@ if [ "$1" = "--leg" ]; then
   novendor=${VERIFY_NOVENDOR:-}
   case $leg in
   compiler)
+    if [ $SCOPE != qualify ]; then
     "$EIDER" test --compile-fail tests/checks | tail -1 | grep -q " 0 failed" && echo "ok   compile-fail suite (eiderc)" || echo "FAIL compile-fail"
+    fi
+    rm -f target/compiler-green.key
+    state=$(sh scripts/verify-stamp.sh key)
     EIDERC=$(pwd)/target/eiderc-next sh scripts/test-compiler.sh > $S/compiler 2>&1; crc=$?
     while IFS= read -r l; do case $l in "skip "*".vendor/"*) skip "compiler: ${l#skip }" ;; esac; done < $S/compiler
-    if grep -q FAIL $S/compiler || [ $crc != 0 ]; then echo "FAIL compiler (eiderc; exit $crc)"; grep -A6 '^FAIL' $S/compiler | head -20; tail -3 $S/compiler; else echo "ok   compiler (eiderc vs the recorded oracle, tests/oracle)"; fi
+    if grep -q FAIL $S/compiler || [ $crc != 0 ]; then echo "FAIL compiler (eiderc; exit $crc)"; grep -A6 '^FAIL' $S/compiler | head -20; tail -3 $S/compiler; else
+      echo "ok   compiler (eiderc vs the recorded oracle, tests/oracle)"
+      # remember the binary that passed, so selfhost.sh doesn't test the same one again; not when
+      # parts were left out for lack of .vendor/
+      grep -q '^skip .*\.vendor/' $S/compiler || sh scripts/verify-stamp.sh write-compiler target/eiderc-next "$state"
+    fi
+    if [ $SCOPE != qualify ]; then
     # lint: the compiler's own package is held to its [lints] (eiderc lint, compiler/eider.toml:
     # a declared capability the code never needs is denied), by the compiler just built
     if target/eiderc-next lint compiler/main.ei > $S/lint 2>&1; then echo "ok   lint (compiler/: unused_uses denied)"; else echo "FAIL lint: target/eiderc-next lint compiler/main.ei"; grep -B1 -A4 '^error' $S/lint | head -20; fi
@@ -93,6 +118,7 @@ if [ "$1" = "--leg" ]; then
     # part is skipped, with the reason, without a musl sysroot ($EIDER_SYSROOT)
     sh tests/cross/run.sh target/eiderc-next > $S/cross 2>&1 || grep -q "^FAIL" $S/cross || echo "FAIL cross: sh tests/cross/run.sh"
     cat $S/cross
+    fi
     # the memory-safety specification's tests (docs/design/memory-safety.md): must-reject and must-accept programs,
     # run-time behaviour, and every rule having the tests it promises
     sh tests/safety/run.sh target/eiderc-next > $S/safety 2>&1 || grep -q "^FAIL" $S/safety || echo "FAIL safety: sh tests/safety/run.sh"
@@ -101,13 +127,17 @@ if [ "$1" = "--leg" ]; then
     # the programs the checker accepts, built and run under ASan+UBSan with the C-core invariant checks (docs/design/memory-safety.md,
     # "what is checked"): a sanitizer report on an accepted program is a soundness bug. VERIFY_SAN_FUZZ is the number of mutants
     # (a release runs 1000; SEED is fixed, so the run is reproducible)
+    if [ $SCOPE != release ]; then
     SAN=1 SEED=${VERIFY_SAN_SEED:-1} sh scripts/fuzz-check.sh ${VERIFY_SAN_FUZZ:-1000} > $S/sanfuzz 2>&1; frc=$?
     if [ $frc = 0 ] && grep -q "'failed': 0" $S/sanfuzz; then echo "ok   sanitizer fuzzing: $(grep -o "'ran': [0-9]*" $S/sanfuzz | head -1) accepted programs run under ASan+UBSan, no report"; else echo "FAIL sanitizer fuzzing (SAN=1 scripts/fuzz-check.sh; exit $frc)"; tail -8 $S/sanfuzz; fi
+    fi
+    if [ $SCOPE != qualify ]; then
     printf 'int x;\n' > $S/wasm.c
     if "${WASM_CC:-clang}" --target=wasm32 -c -o $S/wasm.o $S/wasm.c 2>/dev/null && command -v wasm-ld >/dev/null && command -v node >/dev/null; then
       sh tests/wasm/run.sh || echo "FAIL tests/wasm"
     else
       skip "wasm: needs clang with the wasm32 target, wasm-ld and node"
+    fi
     fi ;;
   memsafe)
     # the machine-checked parts of the memory-safety claim (docs/design/memory-safety.md): the Lean proofs of the model (no `sorry`)
@@ -169,13 +199,14 @@ if [ "$1" = "--leg" ]; then
     # crypto: the vectors on every backend available here (and the RFC vectors under ASan+UBSan),
     # then the cross-backend checks. Each backend that isn't fetched or built is a skipped leg:
     # a plain checkout has none (sh scripts/fetch-awslc.sh fetches the default; core/crypto/README.md).
-    sh tests/crypto/run.sh --san > $S/crypto 2>&1; crc=$?
+    san=--san; [ $SCOPE = release ] && san=
+    sh tests/crypto/run.sh $san > $S/crypto 2>&1; crc=$?
     while IFS= read -r l; do case $l in "skip "*) skip "${l#skip }" ;; esac; done < $S/crypto
     nok=$(grep -c "^ok" $S/crypto)
     if [ $crc != 0 ]; then
       echo "FAIL crypto: sh tests/crypto/run.sh"; grep "^FAIL" $S/crypto | head -5
     elif [ "$nok" -gt 0 ]; then
-      echo "ok   crypto ($(grep -c '^ok   crypto rfc (' $S/crypto) backend(s): RFC/CAVP/Wycheproof vectors, ASan+UBSan, $(grep -c '^ok   crypto cross' $S/crypto) cross-backend checks)"
+      echo "ok   crypto ($(grep -c '^ok   crypto rfc (' $S/crypto) backend(s): RFC/CAVP/Wycheproof vectors${san:+, ASan+UBSan}, $(grep -c '^ok   crypto cross' $S/crypto) cross-backend checks)"
     fi ;;
   eider)
     # eider, the Eider command, end to end against fake signed releases (tests/eider/run.sh; it
@@ -249,6 +280,7 @@ case $? in
      VERIFY_NOVENDOR="needs .vendor/ (the fetch failed, above)"; fail=1 ;;
 esac
 export VERIFY_NOVENDOR
+[ $SCOPE = all ] || echo "scope: $SCOPE"
 # build the tools several legs start from, once, before they run side by side
 scripts/eider-pkg --version >/dev/null 2>&1
 # target/eider and target/eider-sign (the eider leg, and tools through it), rebuilt when std/ or core/
@@ -296,7 +328,7 @@ if [ $fail = 0 ]; then
   if [ $skipped = 0 ]; then echo "ALL GREEN"; else echo "ALL GREEN ($skipped leg(s) skipped: install the missing toolchains for a full run)"; fi
   # remember it for this commit (a partial VERIFY_ONLY run is not a verify)
   if [ -z "$VERIFY_ONLY" ]; then
-    { for l in $RUN; do cat $R/$l.out; done; echo "ALL GREEN"; } > $R/green.log
+    { [ $SCOPE = all ] || echo "scope: $SCOPE"; for l in $RUN; do cat $R/$l.out; done; echo "ALL GREEN"; } > $R/green.log
     sh scripts/verify-stamp.sh write $R/green.log
   fi
 fi

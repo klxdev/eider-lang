@@ -5,6 +5,10 @@
 #   sh scripts/verify-stamp.sh check         exit 0 when the recorded run is for this very state
 #   sh scripts/verify-stamp.sh key           print the state a run is recorded for
 #   sh scripts/verify-stamp.sh write-selfhost / check-selfhost    the same for scripts/selfhost.sh
+#   sh scripts/verify-stamp.sh write-compiler <binary> <key>      test-compiler.sh passed on <binary>;
+#                                    <key> is what `key` printed before the tests ran
+#   sh scripts/verify-stamp.sh check-compiler <binary>            exit 0 when <binary> is byte for byte
+#                                    that one, in this state, with the same compiler settings
 #
 # The state: the eider-lang commit (the tree must be clean: a dirty tree has no state, so
 # nothing is recorded or accepted), the commit of each sibling (EIDER_SIBLINGS, default ..;
@@ -16,6 +20,7 @@ here=$(pwd -P)
 sibs=${EIDER_SIBLINGS:-$here/..}
 key() {
   if [ -n "$(git status --porcelain)" ]; then echo dirty; return 1; fi
+  echo "scope ${VERIFY_SCOPE:-all}"
   echo "eider-lang $(git rev-parse HEAD)"
   for r in eider-analyzer tree-sitter-eider eider-profiler eider-toml eider-json eider-markdown eider-logging eider-command eider-http eider-rpc eider-openapi eider-compression eider-tls eider-postgres eider-sql; do
     case $r in
@@ -46,8 +51,17 @@ key() {
   echo "node $(node --version 2>/dev/null)"
   echo "zig $(zig version 2>/dev/null)"
 }
+# what changes a compiler test run beyond the state
+settings() { echo "sanitizers ${EIDER_SANITIZERS:-1}"; echo "llvm-cc ${EIDER_LLVM_CC:-clang}"; echo "cflags $EIDER_CFLAGS"; }
 mkdir -p target
 case $1 in
+  write-compiler)
+    rm -f target/compiler-green.key target/compiler-green.bin
+    k=$(key) && [ "$k" = "$3" ] || exit 0
+    cp "$2" target/compiler-green.bin && { printf '%s\n' "$k"; settings; } > target/compiler-green.key ;;
+  check-compiler)
+    k=$(key) || exit 1
+    [ -f target/compiler-green.key ] && [ "$(cat target/compiler-green.key)" = "$(printf '%s\n' "$k"; settings)" ] && cmp -s "$2" target/compiler-green.bin ;;
   key) key ;;
   write)
     [ -f "$2" ] || { echo "verify-stamp: write needs the log" >&2; exit 2; }
@@ -63,5 +77,5 @@ case $1 in
   check-selfhost)
     k=$(key) || exit 1
     [ -f target/selfhost-green.key ] && [ "$(cat target/selfhost-green.key)" = "$k" ] ;;
-  *) echo "usage: sh scripts/verify-stamp.sh write <log> | check | key | write-selfhost | check-selfhost" >&2; exit 2 ;;
+  *) echo "usage: sh scripts/verify-stamp.sh write <log> | check | key | write-selfhost | check-selfhost | write-compiler <binary> <key> | check-compiler <binary>" >&2; exit 2 ;;
 esac
