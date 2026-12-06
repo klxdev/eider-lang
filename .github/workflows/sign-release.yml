@@ -1,0 +1,67 @@
+# Signs a draft release with the release key and publishes it
+# (docs/site/tooling/releases.md, "Signing in GitHub"; decision C937).
+#
+# The release's files are built and tested elsewhere (`sh scripts/ship.sh <version> --unsigned`
+# leaves a draft release). This workflow is started by hand with the version. It runs in the
+# environment `release`, which holds the secret key EIDER_RELEASE_KEY, is limited to the branch
+# main and waits for a reviewer's approval: the approval is the decision to publish.
+# No third-party action is used: only git, gh and minisign from the runner's distribution.
+name: Sign release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to sign and publish (like 0.9.0): the draft release v<version> must exist"
+        required: true
+        type: string
+      dry_run:
+        description: "Check and sign, but do not upload or publish"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency: sign-release
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 30
+    steps:
+      - name: Check the request
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in *[!0-9.]*|"") echo "not a version: $VERSION"; exit 1 ;; esac
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "run this workflow from main, not $GITHUB_REF"; exit 1; }
+      - name: Check out the tag
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}"
+          git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+refs/tags/v${VERSION}:refs/tags/v${VERSION}"
+          git checkout -q "v${VERSION}"
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}"
+      - name: Install minisign
+        run: sudo apt-get update -q && sudo apt-get install -y -q minisign && (minisign -v || true)
+      - name: Sign and publish
+        env:
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_KEY: ${{ secrets.EIDER_RELEASE_KEY }}
+          EIDER_PUBLISH_REPO: ${{ github.repository }}
+        run: |
+          [ -n "$RELEASE_KEY" ] || { echo "the environment release has no secret EIDER_RELEASE_KEY"; exit 1; }
+          umask 077
+          key="$RUNNER_TEMP/release.key"
+          printf '%s\n' "$RELEASE_KEY" > "$key"
+          trap 'rm -f "$key"' EXIT
+          flag=; [ "$DRY_RUN" = true ] && flag=--dry-run
+          EIDER_RELEASE_KEY="$key" sh scripts/sign-release.sh "$VERSION" $flag

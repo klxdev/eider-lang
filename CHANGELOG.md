@@ -7,6 +7,8 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 ## Unreleased (0.9.0)
 
+**The release key changed** (decision C937): releases from 0.9.0 are signed with key `533A12EDFCBCE054`; the secret half of the previous key was lost with the machine that held it. An `eider` older than 0.9.0 rejects them: reinstall once with `install.sh` (`eider self update` cannot). The key now lives in GitHub: a release is built as an unsigned draft (`sh scripts/ship.sh <version> --unsigned`) and the workflow "Sign release" signs and publishes it once the owner approves the run.
+
 - **`eiderc build -o dir/prog` creates `dir`.** It failed with "cannot copy the program out of the cache" when the directory did not exist. `build --test`, which writes the test program `eiderc test` runs, is now documented; editors use both to start a debugger.
 - **`eiderc interpret <file.ei>` (#117).** Runs a program's `main` in the compiler's own interpreter, the one that evaluates comptime constants, with no C compiler and no linker. It is what the playground uses to run programs in the browser, where the compiler is a WebAssembly module. `print` is the only effect; floats, `Drop`, files, the clock and tasks are refused with a message. `eiderc run` stays the reference.
 - **The compiler checks large programs about 25 times faster (#8).** Passing a variable that owns memory and a computed value in one call (`f(xs, g(n))`) made a counted snapshot of the variable, and the next write to it copied its buffers. The snapshot is now taken only when a later argument can write the variable (an `inout` argument, a method call, a value form). Checking the compiler itself went from 18.6 s to 0.7 s; programs built with Eider avoid the same hidden copies.

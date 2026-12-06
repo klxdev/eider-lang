@@ -207,6 +207,38 @@ When a record is not reused the scripts say why in one line (`sh scripts/verify-
 it skipped and the reason.
 The release's own build is always from scratch.
 
+### Signing in GitHub
+
+The release key is not on the machines that build releases (they are short-lived containers).
+It is the secret `EIDER_RELEASE_KEY` of the GitHub environment `release` of klxdev/eider-lang
+(decision C937), so a release is made in two halves:
+
+```sh
+sh scripts/ship.sh 0.9.0 --unsigned      # qualify, test, build, tag: a draft release without signatures
+gh workflow run sign-release.yml --repo klxdev/eider-lang --ref main -f version=0.9.0
+```
+
+1. `--unsigned` (`ship.sh` and `publish.sh` take it) does every step above that needs no key and
+   creates the release as a **draft**: the tag is pushed, the files are uploaded, nothing is signed
+   and nobody without write access sees it.
+2. The workflow **Sign release** (`.github/workflows/sign-release.yml`) is started by hand with the
+   version. It runs in the environment `release`, which only the branch `main` may use and which
+   waits for its reviewer: **approving the run is the decision to publish**. It checks out the tag
+   and runs `scripts/sign-release.sh`, which
+   - requires the tagged commit to be on `main`, and the release to be a draft;
+   - downloads the draft's files and checks each against `SHA256SUMS`, with no file unlisted;
+   - checks that the secret is the key of `packages/eider/release.pub`, signs `SHA256SUMS` (and
+     `QUALIFICATION.txt`) with minisign in the legacy format, and verifies the signatures;
+   - installs the signed release with the release's own `eider`, which checks the signature as a
+     user's does, and runs a program;
+   - uploads the signatures and publishes the release.
+   With `dry_run` it stops before the upload. A failed run leaves the draft as it was.
+
+The workflow uses no third-party action: git, gh and the runner distribution's minisign. Anyone who
+can change the environment `release` or approve its runs can sign a release, so keep both with the
+owner. `sh scripts/publish.sh <version>` without `--unsigned` still signs with a key file, for a
+machine that holds one.
+
 ### Release tests and qualification
 
 A release tests that Eider works; qualification checks that it is safe. They run apart.
@@ -267,7 +299,7 @@ scripts/release.sh [--skip-verify] [--targets "linux-x86_64 linux-aarch64"] [--n
    verified = true
    backend = "c"
    clang_tested = ["17.0.6", "20.1.8", "22.1.8", "23.1.5"]
-   release_key = "E679042E15631DD2"
+   release_key = "533A12EDFCBCE054"
 
    [component.eider-lang]
    version = "0.1.0"
@@ -327,15 +359,17 @@ format. Its public key is in eider-lang as `packages/eider/release.pub`, compile
 `eider` (`packages/eider/release_key.ei`) and written into `install.sh`:
 
 ```text
-untrusted comment: minisign public key E679042E15631DD2
-RWTSHWMVLgR55vXnGDw0mtKyUWYt+ZilU9ymoPWDX0MAV69isiBONKVF
+untrusted comment: minisign public key 533A12EDFCBCE054
+RWRU4Lz87RI6U3ezc4ZsUqzalMDhVAQTTCRVYOZngxw1s7sv4LFrSTG4
 ```
 
-**The secret key** is `~/.config/eider/release.key` (or `$EIDER_RELEASE_KEY`) on the machine
-that publishes, mode 0600 in a 0700 directory, and never in a repository. It is
-**unencrypted**: minisign's key derivation is set to none (`minisign -G -W` writes the same
-format), so publishing needs no passphrase, and the file's permissions are its only
-protection. Back it up offline. It was made once with:
+**The secret key** is the secret `EIDER_RELEASE_KEY` of the GitHub environment `release`
+("Signing in GitHub" above), and never in a repository. GitHub does not give a secret back, and
+no other copy of the current key was kept: if the secret is deleted, the key is replaced again.
+On a machine that signs with a key file it is `~/.config/eider/release.key` (or
+`$EIDER_RELEASE_KEY`), mode 0600 in a 0700 directory. The key is **unencrypted**: minisign's
+key derivation is set to none (`minisign -G -W` writes the same format), so signing needs no
+passphrase. A keypair is made with:
 
 ```sh
 sh scripts/release-key.sh            # generate the keypair, embed the public key
@@ -346,6 +380,12 @@ sh scripts/release-key.sh --print    # print it
 The key was replaced for 0.7.7 (the first one, `51439F1DFD014199`, signed releases up to 0.7.6; its secret
 half was no longer anywhere: decision C914). An `eider` older than 0.7.7 rejects releases signed by the new key, so it
 is reinstalled once with `install.sh` (`eider self update` cannot do it).
+
+It was replaced again for 0.9.0 (`E679042E15631DD2` signed 0.7.7 to 0.8.2; its secret half was on a
+development container that no longer exists: decision C937). The new key `533A12EDFCBCE054` was generated
+on the release build machine with `eider-sign keygen`, stored as the environment secret and deleted
+from the machine. An `eider` older than 0.9.0 rejects 0.9.0 and later, and the 0.9.0 `eider`
+rejects 0.8.2 and earlier: reinstall once with the new `install.sh`.
 
 `release-key.sh` refuses to overwrite a key. A new key means a new `eider` for everyone
 (the old one rejects releases signed by another key), so replace it only if it is lost or
@@ -366,7 +406,7 @@ comment names the release being installed, and each download's SHA-256 is the on
 `SHA256SUMS` lists. To check a release by hand:
 
 ```sh
-minisign -Vm SHA256SUMS -P RWTSHWMVLgR55vXnGDw0mtKyUWYt+ZilU9ymoPWDX0MAV69isiBONKVF
+minisign -Vm SHA256SUMS -P RWRU4Lz87RI6U3ezc4ZsUqzalMDhVAQTTCRVYOZngxw1s7sv4LFrSTG4
 sha256sum -c SHA256SUMS
 ```
 

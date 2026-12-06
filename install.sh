@@ -27,7 +27,7 @@
 set -eu
 
 # The release key (minisign public key; scripts/release-key.sh writes this line).
-EIDER_PUBKEY=RWTSHWMVLgR55vXnGDw0mtKyUWYt+ZilU9ymoPWDX0MAV69isiBONKVF
+EIDER_PUBKEY=RWRU4Lz87RI6U3ezc4ZsUqzalMDhVAQTTCRVYOZngxw1s7sv4LFrSTG4
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 version=latest
