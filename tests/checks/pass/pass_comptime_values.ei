@@ -1,0 +1,36 @@
+// C8.100: a comptime constant may be a record, a tuple, an array, an enum value, a String, a List or a Box of
+// those. Each use is a new value, so changing one never changes the constant.
+type P = { x: i32, tags: List[String] }
+
+fn make() -> P {
+    let mut t: List[String] = List.new()
+    t.push(String.from("a"))
+    P(7, t)
+}
+
+fn blob() -> List[u8] {
+    let mut b: List[u8] = List.new()
+    b.push(1)
+    b.push(2)
+    b
+}
+
+const A: [i32; 2] = comptime [1, 2]
+const R: P = comptime make()
+const O: Option[i32] = comptime None
+const S: String = comptime String.from("text")
+const PAIR: (i32, i32) = comptime (1, 2)
+const BYTES: List[u8] = comptime blob()
+const BOXED: Box[i32] = comptime Box.new(5)
+const SUM: i32 = comptime R.x + A[1] + PAIR.0 + BYTES.len() as i32
+
+fn main() uses io {
+    let mut r = R
+    r.tags.push(String.from("b"))
+    print("{r.tags.len()} {R.tags.len()} {SUM} {S} {BYTES.len()}")
+    match O {
+        Some(v) => print(v)
+        None => print("none")
+    }
+    print(BOXED.get())
+}

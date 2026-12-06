@@ -1,0 +1,9 @@
+// expect: E0807 8:7
+fn table() -> Map[i32, i32] {
+    let mut m: Map[i32, i32] = Map.new()
+    m.insert(1, 2)
+    m
+}
+
+const T: Map[i32, i32] = comptime table()
+fn main() uses io { print(T.len()) }

@@ -1,0 +1,46 @@
+// Structured comptime constants (#228, "C8.100"): a record, an enum value, a tuple, an array, a String and Lists,
+// built anew at each use; one comptime constant reads another.
+type Kind = | Int | Text(max: u32) | Ref(table: String)
+type Column = { name: String, kind: Kind, nullable: bool }
+type Table = { name: str, columns: List[Column], key: (i32, i64) }
+
+fn parse(src: str) -> List[Table] {
+    let mut out: List[Table] = List.new()
+    let mut cols: List[Column] = List.new()
+    cols.push(Column(String.from("id"), Int, false))
+    cols.push(Column(String.from(src), Text(40), true))
+    cols.push(Column(String.from("owner"), Ref(String.from("users")), false))
+    out.push(Table("users", cols, (-1, 9000000000)))
+    out.push(Table("empty", List.new(), (0, 0)))
+    out
+}
+
+const SCHEMA: List[Table] = comptime parse("name")
+const FIRST: Option[String] = comptime Some(String.from("x"))
+const PAIR: (i32, bool) = comptime (1 - 5, true)
+const COUNT: usize = comptime SCHEMA.len() + SCHEMA[0].columns.len()
+const NAMES: [str; 2] = comptime ["a", "b"]
+
+fn show(k: Kind) -> String {
+    match k {
+        Int => String.from("int")
+        Text(m) => "text({m})"
+        Ref(t) => "ref({t})"
+    }
+}
+
+fn main() uses io {
+    let s = SCHEMA
+    for t in s {
+        print("{t.name} {t.key.0} {t.key.1}")
+        for c in t.columns { print("  {c.name} {show(c.kind)} {c.nullable}") }
+    }
+    let mut again = SCHEMA
+    again.pop()
+    print("{again.len()} {SCHEMA.len()} {COUNT}")
+    match FIRST {
+        Some(x) => print(x)
+        None => print("none")
+    }
+    print("{PAIR.0} {PAIR.1} {NAMES[1]}")
+}

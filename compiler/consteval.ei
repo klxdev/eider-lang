@@ -195,15 +195,17 @@ const T_BOOL: u32 = 2
 const T_STR: u32 = 3
 const T_UNSIGNED: u32 = 4
 const T_BYTES: u32 = 5
+/// any other type: a structured value ("C8.100"), which the checker judges by the resolved type
+const T_STRUCT: u32 = 6
 
 fn const_kind(inout p: resolve.Program, m: u32, t: u32) -> u32 {
     let tn = p.mods[m as usize].ast.nodes[t as usize].copy()
     if tn.kind == ast.TGeneric && tn.b == 0 && tn.a == sym(inout p, "List") && tn.d == 1 {
         let an = p.mods[m as usize].ast.nodes[ast.at(p.mods[m as usize].ast, tn.c, 0) as usize].copy()
         if an.kind == ast.TName && an.b == 0 && an.a == sym(inout p, "u8") { return T_BYTES }
-        return T_NONE
+        return T_STRUCT
     }
-    if tn.kind != ast.TName || tn.b != 0 { return T_NONE }
+    if tn.kind != ast.TName || tn.b != 0 { return T_STRUCT }
     for w in ["i32", "i64", "i16"] {
         if tn.a == sym(inout p, w) { return T_SIGNED }
     }
@@ -212,7 +214,55 @@ fn const_kind(inout p: resolve.Program, m: u32, t: u32) -> u32 {
     }
     if tn.a == sym(inout p, "bool") { return T_BOOL }
     if tn.a == sym(inout p, "str") { return T_STR }
-    T_NONE
+    for w in ["f32", "f64"] {
+        if tn.a == sym(inout p, w) { return T_NONE }
+    }
+    T_STRUCT
+}
+
+/// Whether expression `d` of module m is a call of `embed` or `embed_dir` itself.
+fn embeds(inout p: resolve.Program, m: u32, d: u32) -> bool {
+    let x = p.mods[m as usize].ast.nodes[d as usize].copy()
+    x.kind == ast.ECall && x.b == 0 && (x.a == sym(inout p, "embed") || x.a == sym(inout p, "embed_dir"))
+}
+
+fn put64(inout out: List[u8], v: u64) {
+    let mut i: u64 = 0
+    while i < 8 {
+        out.push(((v >> (i * 8)) & 255) as u8)
+        i += 1
+    }
+}
+
+/// The value as bytes for the checker (check.ei `ct_fits` and `ct_build` read them by the constant's type):
+/// the kind, then an integer or bool as 8 bytes, text as its length and bytes, and a record, tuple, array,
+/// Box, enum value or List as its variant, the number of parts and the parts. False for a value a constant
+/// can't keep (a Map, a function, a Ref, Mutex or Chan).
+fn pack(v: interp.Val, inout out: List[u8]) -> bool {
+    let k = v.k
+    if k == interp.K_INT || k == interp.K_BOOL {
+        out.push(k as u8)
+        put64(inout out, v.n)
+        return true
+    }
+    if k == interp.K_STR {
+        out.push(3)
+        put64(inout out, v.b.len() as u64)
+        bytes.append(inout out, v.b)
+        return true
+    }
+    if k == interp.K_UNIT {
+        out.push(4)
+        return true
+    }
+    if k != interp.K_AGG && k != interp.K_ENUM && k != interp.K_LIST { return false }
+    out.push(k as u8)
+    put64(inout out, v.n)
+    put64(inout out, v.xs.len() as u64)
+    for x in v.xs {
+        if !pack(x, inout out) { return false }
+    }
+    true
 }
 
 /// `embed("path")` inside the comptime constant `id` of module m (docs/compiler.md, "C8.55"):
@@ -392,8 +442,10 @@ fn fail(d: diag.Diag) -> Try { Try(false, false, d) }
 /// besides this one are pending, so a check error may be theirs).
 fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64, bool], others: bool) -> Try uses fs {
     let n = p.mods[m as usize].ast.nodes[id as usize].copy()
-    let kind = const_kind(inout p, m, n.c)
-    if kind == T_NONE { return fail(e0807(p, m, n, s("`comptime` constants must be integers, bool, str, or a `List[u8]` that is `embed(\"file\")`"))) }
+    let mut kind = const_kind(inout p, m, n.c)
+    if kind == T_NONE { return fail(e0807(p, m, n, s("`comptime` constants can't be floats: comptime evaluates integers, bool and text, and values made of them"))) }
+    // a List[u8] that is not exactly `embed("path")` is computed like any other value
+    if kind == T_BYTES && !embeds(inout p, m, n.d) { kind = T_STRUCT }
     match embed_all(inout p, m, id, kind == T_BYTES) {
         Some(d) => { return fail(d) }
         None => {}
@@ -410,7 +462,7 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
         p.mods[m as usize] = md
         return done()
     }
-    let ev = evaluator(inout p, ment, m, id, drop)
+    let ev = evaluator(inout p, ment, m, id, drop, kind != T_STRUCT)
     let c = match checked(ev) {
         Ok(x) => x
         Err(d) => { return Try(false, others, d) }
@@ -433,6 +485,25 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
     }
     let vn = p.mods[m as usize].ast.nodes[n.d as usize]
     let mut md = p.mods[m as usize].copy()
+    if kind == T_STRUCT {
+        // the packed value as a literal the checker reads by the constant's type; e = 4 marks it
+        let mut blob: List[u8] = List.new()
+        if !pack(v, inout blob) {
+            let mut msg = s("the value of `")
+            bytes.append(inout msg, name)
+            bytes.append(inout msg, s("` can't be a constant: it holds a Map, a function, or a Ref, Mutex or Chan"))
+            return fail(e0807(p, m, n, msg))
+        }
+        md.strs.push(blob)
+        let mut bl = ast.node(ast.EStr, vn.line, vn.col)
+        bl.a = (md.strs.len() - 1) as u32
+        let mut cn = n.copy()
+        cn.d = ast.add(inout md.ast, bl)
+        cn.e = 4
+        md.ast.nodes[id as usize] = cn
+        p.mods[m as usize] = md
+        return done()
+    }
     let mut lit = ast.node(ast.EBool, vn.line, vn.col)
     if kind == T_BOOL {
         lit.a = v.n as u32
@@ -587,7 +658,7 @@ fn hold_attrs(p: resolve.Program, m: u32, inout a: ast.Ast, drop: Map[u64, bool]
 /// module only the order in which two independent errors are found can differ. The nodes
 /// take the positions they have in the stub text above (`__ct` at 1:4 for E0107), the
 /// return statement the expression's.
-fn evaluator(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64, bool]) -> resolve.Program {
+fn evaluator(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64, bool], show: bool) -> resolve.Program {
     let s_ct = sym(inout p, "__ct")
     let s_main = sym(inout p, "main")
     let s_print = sym(inout p, "print")
@@ -643,10 +714,11 @@ fn evaluator(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u6
             let mut st = ast.node(ast.SExpr, 2, 21)
             st.a = ast.add(inout md.ast, pr)
             let mut ss: List[u32] = List.new()
-            ss.push(ast.add(inout md.ast, st))
+            // (a structured value need not have Show: its `main` is empty)
+            if show { ss.push(ast.add(inout md.ast, st)) }
             let mut mb = ast.node(ast.Block, 2, 19)
+            mb.d = ss.len() as u32
             mb.c = ast.list(inout md.ast, ss)
-            mb.d = 1
             mb.end_line = 2
             mb.end_col = 35
             let mut cap = ast.node(ast.Cap, 2, 16)

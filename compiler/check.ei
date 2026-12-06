@@ -97,7 +97,8 @@ type Meth = { head: u64, name: u32, fd: u32, target: List[u8], tk: u64 }
 type TImpl = { tkey: u64, md: u32, node: u32, target: List[u8] }
 
 /// A constant: its type and folded value (`op` is its IR operand).
-type ConstDef = { key: u64, md: u32, public: bool, ty: u32, has_k: bool, k: fold.Wide, op: u32, node: u32 }
+/// `built`: a structured comptime constant ("C8.100"): `op` is its packed value, which each use builds anew.
+type ConstDef = { key: u64, md: u32, public: bool, ty: u32, has_k: bool, k: fold.Wide, op: u32, node: u32, built: bool }
 
 /// A local variable in scope. `key` is its name key (pattern bindings can carry a module
 /// prefix, see resolve.ei); (line, col) is where it is declared (E0305) and (dline, dcol)
@@ -4198,7 +4199,7 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
         if !ok {
             let pv = poison_v(inout c)
             c.consts.insert(k, c.cdefs.len() as u32)
-            c.cdefs.push(ConstDef(k, it.m, n.b == 1, pv.ty, false, fold.zero(), pv.op, it.node))
+            c.cdefs.push(ConstDef(k, it.m, n.b == 1, pv.ty, false, fold.zero(), pv.op, it.node, false))
         }
     }
     // 6b. attributes: declarations, then uses ("Attributes")
@@ -4345,9 +4346,23 @@ fn check_const(inout c: C, it: Item, n: ast.Node, k: u64) -> Result[bool, diag.D
         let text = c.p.mods[it.m as usize].strs[vn.a as usize].copy()
         let so = ir.op_str(inout c.ir, text)
         c.consts.insert(k, c.cdefs.len() as u32)
-        c.cdefs.push(ConstDef(k, it.m, n.b == 1, ty, false, fold.zero(), so, it.node))
+        c.cdefs.push(ConstDef(k, it.m, n.b == 1, ty, false, fold.zero(), so, it.node, false))
         let bname = kt(c, k)
         ir.add_const(inout c.ir, bname, ty, so)
+        return Ok(true)
+    }
+    if n.e == 4 {
+        // a structured comptime constant (consteval.ei `pack`, "C8.100"): the value is kept packed, and each
+        // use builds it (`ct_build`); it owns nothing itself
+        let blob = c.p.mods[it.m as usize].strs[vn.a as usize].copy()
+        let mut pos: usize = 0
+        if !ct_fits(c, ty, blob, inout pos, 0) || pos != blob.len() {
+            let nn = ndm(c, it.m, it.node)
+            return Err(err("E0807", nn.line, nn.col, q("a `comptime` constant can't have type ", ts(c, ty), ": its value is made of integers, bool, text, records, tuples, arrays, enums, Lists and Boxes")))
+        }
+        let so = ir.op_str(inout c.ir, blob)
+        c.consts.insert(k, c.cdefs.len() as u32)
+        c.cdefs.push(ConstDef(k, it.m, n.b == 1, ty, false, fold.zero(), so, it.node, true))
         return Ok(true)
     }
     if owns(c, ty) { return Err(err("E0504", vn.line, vn.col, s("constants can't own heap memory; build the value in a function instead"))) }
@@ -4360,10 +4375,136 @@ fn check_const(inout c: C, it: Item, n: ast.Node, k: u64) -> Result[bool, diag.D
     let ok = (tk == types.T_INT && v.has_k) || (tk == types.T_FLOAT && c.ir.ops[v.op as usize].kind == ir.O_FLOAT) || (tk == types.T_BOOL && vn.kind == ast.EBool) || (tk == types.T_STR && vn.kind == ast.EStr)
     if !ok { return Err(err("E0504", vn.line, vn.col, s("constant initializers must be literals or compile-time integer expressions"))) }
     c.consts.insert(k, c.cdefs.len() as u32)
-    c.cdefs.push(ConstDef(k, it.m, n.b == 1, ty, v.has_k, v.k, v.op, it.node))
+    c.cdefs.push(ConstDef(k, it.m, n.b == 1, ty, v.has_k, v.k, v.op, it.node, false))
     let cname = kt(c, k)
     ir.add_const(inout c.ir, cname, ty, v.op)
     Ok(true)
+}
+
+fn ct_u64(blob: List[u8], inout pos: usize) -> u64 {
+    let mut v: u64 = 0
+    let mut i: usize = 0
+    while i < 8 {
+        if pos + i < blob.len() { v = v + ((blob[pos + i] as u64) << ((i * 8) as u64)) }
+        i += 1
+    }
+    pos += 8
+    v
+}
+
+/// The types of the parts of a packed aggregate of type ty (a record's fields, a tuple's or an array's
+/// elements, a Box's value), or of variant `tag` of an enum; `ok` false when ty is neither.
+type CtParts = { ok: bool, tys: List[u32] }
+
+fn ct_parts(c: C, ty: u32, k: u32, tag: u32) -> CtParts {
+    let t = types.get(c.t, ty)
+    let mut out: List[u32] = List.new()
+    if k == 6 {
+        if t.kind != types.T_ENUM { return CtParts(false, out) }
+        let d = types.def_of(c.t, ty)
+        if !d.filled || tag >= d.len { return CtParts(false, out) }
+        let vr = types.variant(c.t, d, tag)
+        for i in 0..vr.flen { out.push(types.field(c.t, vr.fstart, i).ty) }
+        return CtParts(true, out)
+    }
+    if t.kind == types.T_RECORD {
+        let d = types.def_of(c.t, ty)
+        if !d.filled { return CtParts(false, out) }
+        for i in 0..d.len { out.push(types.field(c.t, d.start, i).ty) }
+        return CtParts(true, out)
+    }
+    if t.kind == types.T_TUPLE { return CtParts(true, types.list_items(c.t, t.a)) }
+    if t.kind == types.T_ARRAY {
+        for i in 0..t.b { out.push(t.a) }
+        return CtParts(true, out)
+    }
+    if t.kind == types.T_BOX {
+        out.push(t.a)
+        return CtParts(true, out)
+    }
+    CtParts(false, out)
+}
+
+/// Whether the packed value at `pos` of `blob` (consteval.ei `pack`) is a value of type ty that `ct_build`
+/// can build; `pos` moves past it.
+fn ct_fits(c: C, ty: u32, blob: List[u8], inout pos: usize, depth: u32) -> bool {
+    if pos >= blob.len() || depth > 200 { return false }
+    let k = blob[pos] as u32
+    pos += 1
+    let tk = types.kind(c.t, ty)
+    if k == 1 || k == 2 {
+        pos += 8
+        return pos <= blob.len() && ((k == 1 && tk == types.T_INT) || (k == 2 && tk == types.T_BOOL))
+    }
+    if k == 3 {
+        let n = ct_u64(blob, inout pos) as usize
+        pos += n
+        return pos <= blob.len() && (tk == types.T_STR || tk == types.T_STRING)
+    }
+    if k == 4 { return tk == types.T_UNIT }
+    if k != 5 && k != 6 && k != 7 { return false }
+    let tag = ct_u64(blob, inout pos) as u32
+    let n = ct_u64(blob, inout pos) as usize
+    if pos > blob.len() || n > blob.len() { return false }
+    if k == 7 {
+        if tk != types.T_LIST { return false }
+        let et = types.get(c.t, ty).a
+        for i in 0..n {
+            if !ct_fits(c, et, blob, inout pos, depth + 1) { return false }
+        }
+        return true
+    }
+    let ps = ct_parts(c, ty, k, tag)
+    if !ps.ok || ps.tys.len() != n { return false }
+    for x in ps.tys {
+        if !ct_fits(c, x, blob, inout pos, depth + 1) { return false }
+    }
+    true
+}
+
+/// Build the packed value at `pos` of `blob`, which `ct_fits` accepted for type ty: the operand holding it.
+fn ct_build(inout c: C, ty: u32, blob: List[u8], inout pos: usize, line: u32) -> u32 {
+    let k = blob[pos] as u32
+    pos += 1
+    let t = types.get(c.t, ty)
+    if k == 1 { return ir.op_int(inout c.ir, ty, ct_u64(blob, inout pos)) }
+    if k == 2 { return ir.op_bool(inout c.ir, ct_u64(blob, inout pos) != 0) }
+    if k == 3 {
+        let n = ct_u64(blob, inout pos) as usize
+        let so = ir.op_str(inout c.ir, bytes.slice(blob, pos, pos + n))
+        pos += n
+        if t.kind == types.T_STR { return so }
+        return builtin_op(inout c, ir.B_STR_FROM, one(so), types.STRING, line)
+    }
+    if k == 4 { return ir.op_unit(inout c.ir) }
+    let tag = ct_u64(blob, inout pos) as u32
+    let n = ct_u64(blob, inout pos) as usize
+    if k == 7 {
+        let mut ops: List[u32] = List.new()
+        for i in 0..n {
+            let x = ct_build(inout c, t.a, blob, inout pos, line)
+            ops.push(take(inout c, v_of(t.a, x), line))
+        }
+        let out = builtin_op(inout c, ir.B_LIST_NEW, List.new(), ty, line)
+        if ops.len() > 0 {
+            let outp = place_of_op(inout c, out, ty, line) + ir.ARG_PLACE
+            for o in ops { builtin_op(inout c, ir.B_LIST_PUSH, two(outp, o), types.UNIT, line) }
+        }
+        return out
+    }
+    let ps = ct_parts(c, ty, k, tag)
+    let mut ops: List[u32] = List.new()
+    for x in ps.tys {
+        let o = ct_build(inout c, x, blob, inout pos, line)
+        ops.push(take(inout c, v_of(x, o), line))
+    }
+    let len = ops.len() as u32
+    if t.kind == types.T_BOX { return builtin_op(inout c, ir.B_BOX_NEW, ops, ty, line) }
+    let st = ir.list(inout c.ir, ops)
+    if k == 6 { return emit_val(inout c, ir.S_VARIANT, tag, st, len, ty, ty, line) }
+    if t.kind == types.T_TUPLE { return emit_val(inout c, ir.S_TUPLE, 0, st, len, ty, ty, line) }
+    if t.kind == types.T_ARRAY { return emit_val(inout c, ir.S_ARRAY, 0, st, len, ty, ty, line) }
+    emit_val(inout c, ir.S_RECORD, 0, st, len, ty, ty, line)
 }
 
 /// Record instance ii of an `extern "c"` or `export` function in the IR.
@@ -6999,6 +7140,12 @@ fn ident_value(inout c: C, n: ast.Node, k: u64, exp: u32) -> Result[V, diag.Diag
             let am = c.am.copy()
             let cn = ndm(c, cd.md, cd.node)
             note_ref(inout c, am, n, cd.md, cn.line, cn.col)
+        }
+        if cd.built {
+            // a structured comptime constant ("C8.100"): a new value at each use
+            let blob = c.ir.strs[c.ir.ops[cd.op as usize].a as usize].copy()
+            let mut pos: usize = 0
+            return Ok(v_of(cd.ty, ct_build(inout c, cd.ty, blob, inout pos, n.line)))
         }
         if cd.ty != types.STR && c.ir.ops[cd.op as usize].kind == ir.O_STR {
             // an embedded file (`comptime embed`, "C8.87"): a new list of its bytes at each use
@@ -12085,6 +12232,7 @@ fn const_pat(inout c: C, n: ast.Node, ci: u32, ty: u32, place: u32, inout lw: Lo
         note_ref(inout c, am, n, cd.md, cn.line, cn.col)
     }
     if !same(c, cd.ty, ty) { return Err(mismatch(c, n.line, n.col, ty, cd.ty)) }
+    if cd.built { return Err(errh("E0401", n.line, n.col, q("the constant `", nm(c, n.a), "` is a built value, which can't be a pattern"), "compare with `==` in a guard instead")) }
     let tk = types.kind(c.t, ty)
     let o = c.ir.ops[cd.op as usize].copy()
     if tk == types.T_INT && cd.has_k {

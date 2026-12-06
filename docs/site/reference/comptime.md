@@ -40,12 +40,12 @@ true
 
 ## Types
 
-The constant's type must be an integer type, `bool` or `str`, or `List[u8]` when the
-initializer is `embed("file")` (see [Embedding a file](#embedding-a-file)); anything else
-(`String`, a tuple, a record) is E0807 ("`comptime` constants must be integers, bool, str, or a
-`List[u8]` that is `embed("file")`"), reported at the constant's name. The expression itself may use any part of the language that needs
-no capability: owned data, records, enums, generics, closures, `match`, `Map`, `Ref`,
-functions of imported modules. Negative results are fine.
+The constant's type is an integer type, `bool` or `str`, or a value made of those: a record,
+a tuple, an array, an enum value (`Option` included), a `String`, a `List` or a `Box`
+(see [Structured values](#structured-values)). A float, a `Map`, a function, a `Ref`, a
+`Mutex` or a `Chan` is E0807, reported at the constant's name. The expression itself may use
+any part of the language that needs no capability: owned data, records, enums, generics,
+closures, `match`, `Map`, `Ref`, functions of imported modules. Negative results are fine.
 
 ```eider
 const GREETING: str = comptime pick(3)
@@ -62,10 +62,50 @@ many
 ```
 
 ```eider,compile_fail=E0807
-const PAIR: (i32, i32) = comptime (1, 2)
+const HALF: f64 = comptime 1.0 / 2.0
 
 fn main() {}
 ```
+
+### Structured values
+
+A comptime constant can hold a whole table: parse a schema, a grammar or a list of routes once,
+at build time, and let the program and the other comptime constants read the result.
+
+```eider
+type Column = { name: String, nullable: bool }
+type Table = { name: str, columns: List[Column] }
+
+fn parse(spec: str) -> Table {
+    let mut cols: List[Column] = List.new()
+    cols.push(Column(String.from("id"), false))
+    cols.push(Column(String.from(spec), true))
+    Table("users", cols)
+}
+
+const USERS: Table = comptime parse("email")
+const WIDTH: usize = comptime USERS.columns.len()
+
+fn main() uses io {
+    let t = USERS
+    print("{t.name} has {WIDTH} columns; the last is {t.columns[1].name}")
+}
+```
+
+```output
+users has 2 columns; the last is email
+```
+
+- **Each use is a new value.** The constant itself owns no memory. Writing `USERS` builds the
+  value there (its Strings and Lists are allocated then), and the program owns the result:
+  changing it never changes the constant or the next use. Read it once into a `let` when it
+  is used many times, as with an embedded file.
+- **Another comptime constant can read it** (`WIDTH` above) in any order, so a schema is
+  parsed once however many constants are derived from it.
+- **Not a pattern.** A structured constant can't be a `match` pattern (E0401); compare with
+  `==` in a guard.
+- A `List[u8]` whose initializer is exactly `embed("file")` stays the embedded file's bytes
+  (below); any other `List[u8]` expression is computed like the rest.
 
 ## Embedding a file
 

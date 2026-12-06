@@ -1,0 +1,10 @@
+// expect: E0401 7:9
+type P = { x: i32 }
+const ORIGIN: P = comptime P(0)
+
+fn main() uses io {
+    match P(1) {
+        ORIGIN => print("origin")
+        _ => print("other")
+    }
+}

@@ -5357,3 +5357,23 @@ each task and one per thread for code outside a task: `trace_cur` points at the 
 `error:` line (`  passed `?` at <file>:<line>`, then `  and N more` past 16) and clear the trace. Nothing else
 reads it. Test: compiler/tests/run/main_result_trace.ei (a handled error and a task's error leave nothing; a
 conversion in a match arm and a function taking the Result keep the trace).
+
+## C8.100: structured comptime constants (#228)
+
+consteval.ei: `const_kind` answers `T_STRUCT` for every type spelling that is not an integer, bool, str or float
+(floats: E0807 as before), and for a `List[u8]` whose initializer is not exactly `embed(...)` (`embeds`). The
+evaluator program of such a constant has an empty `main` (the value need not have `Show`); `__ct` is run as
+before, and `pack` turns the interpreter's value into bytes: the kind (interp.ei `K_*`), then 8 bytes for an
+integer or bool, the length and bytes of text, and for an aggregate, enum value or List its variant, the number of
+parts and the parts. A Map, a function value or a heap cell does not pack (E0807). The bytes become a string
+literal in the constant's module and the item gets `e = 4`.
+
+check.ei: `check_const` reads the bytes against the resolved type (`ct_fits`: E0807 at the constant's name for a
+type the bytes do not fit) and records a `ConstDef` with `built` set and the bytes as its operand. A use
+(`ident`) calls `ct_build`, which emits the value from the type: `op_int` / `op_bool` / `op_str`, `B_STR_FROM` for
+a String, `S_RECORD` / `S_TUPLE` / `S_ARRAY` / `S_VARIANT` for the parts (`ct_parts` gives their types),
+`B_BOX_NEW`, and `B_LIST_NEW` followed by a `B_LIST_PUSH` per element. The result is an ordinary fresh value.
+`const_pat` refuses a built constant (E0401). Nothing reaches the backends that they did not already lower, and a
+later comptime evaluation interprets the same statements. Tests: compiler/tests/run/comptime_struct.ei,
+tests/checks/pass/pass_comptime_values.ei, tests/checks/fail/e0807_comptime_map.ei,
+tests/checks/fail/e0401_comptime_value_pattern.ei.
