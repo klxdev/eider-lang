@@ -5539,3 +5539,21 @@ laid out otherwise counts as writing. The rule for value forms (`value_arg_after
 Programs built by the compiler get the same change: a function that passes a large value and a computed value in
 one call no longer shares and copies it. Test: compiler/tests/run/arg_snapshot.ei (the snapshot where a later
 `inout` or method call writes, the same results where none can).
+
+## C8.108: `eiderc interpret` (#117)
+
+`eiderc interpret <file.ei>` checks the program and runs its `main` in interp.ei, the IR interpreter that evaluates
+comptime constants. Nothing is compiled to C and no linker runs, so the command works where the compiler itself is a
+WebAssembly module with no C compiler beside it: the playground (eider-play) runs programs this way in the browser.
+
+main.ei `run_interpreted` finds the function named `main` among the lowered functions, runs it with `interp.run`, and
+writes what the program printed (`st.out`) to stdout when it ends. A trap is reported on stderr in the runtime's form
+(`eider: runtime error: index out of bounds (program:16)`) with exit code 101; a `main` that returns `Err` exits
+with 1.
+
+It runs what comptime evaluation runs, and refuses the rest with the interpreter's own message: `print` is the only
+effect (no files, network, clock, threads or tasks), floats are not evaluated, a record with its own `Drop` is
+refused, and a run stops after 1,000,000,000 IR statements. Output appears when the program ends, not as it runs.
+It is a way to try the language, not a second backend: `eiderc run` is the reference for behaviour and speed.
+
+Test: scripts/test-compiler.sh, "interpret", run with `CC` set to a path that does not exist.

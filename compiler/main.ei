@@ -52,6 +52,7 @@ import eiderc.migrate
 import eiderc.lint
 import eiderc.lock
 import eiderc.reach
+import eiderc.interp
 
 type Args = {
     cmd: List[u8], file: List[u8], json: bool, out: List[u8], release: bool, tests: bool,
@@ -153,6 +154,9 @@ fn usage_text() -> List[u8] {
         "                                             methods) as Eider source, with the call that asked for each (--ir: as typed IR);",
         "                                             <name>: every function whose name contains it",
         "  eiderc caps <file.ei>                      each package's capability use, one JSON line per capability",
+        "  eiderc interpret <file.ei>                 run `main` in the compiler's interpreter: no C compiler and no linker, so it",
+        "                                             works where the compiler runs as WebAssembly; `print` only (no other",
+        "                                             capability, no floats, no `Drop`)",
         "  eiderc reach <file.ei>                     every function the program can reach from `main`, one per line",
         "  eiderc migrate <file.ei>                   print the file brought up to this toolchain: every rewrite that is safe to",
         "                                             repeat (quoted imports, bare `@name(...)` attributes; docs/site/tooling/compatibility.md)",
@@ -289,7 +293,7 @@ fn quoted(pre: str, a: List[u8]) -> List[u8] {
 }
 
 fn known_cmd(c: List[u8]) -> bool {
-    is(c, "lex") || is(c, "parse") || is(c, "check") || is(c, "ir") || is(c, "emit-header") || is(c, "build") || is(c, "run") || is(c, "test") || is(c, "ide") || is(c, "caps") || is(c, "migrate") || is(c, "migrate-imports") || is(c, "migrate-strings") || is(c, "migrate-attrs") || is(c, "doc") || is(c, "fmt") || is(c, "emit-llvm") || is(c, "cache") || is(c, "lint") || is(c, "expand") || is(c, "reach")
+    is(c, "lex") || is(c, "parse") || is(c, "check") || is(c, "ir") || is(c, "interpret") || is(c, "emit-header") || is(c, "build") || is(c, "run") || is(c, "test") || is(c, "ide") || is(c, "caps") || is(c, "migrate") || is(c, "migrate-imports") || is(c, "migrate-strings") || is(c, "migrate-attrs") || is(c, "doc") || is(c, "fmt") || is(c, "emit-llvm") || is(c, "cache") || is(c, "lint") || is(c, "expand") || is(c, "reach")
 }
 
 /// The entry module of the package in the current directory (`eiderc lint` with no file).
@@ -778,6 +782,38 @@ fn run_expand(c: check.C, a: Args) uses io {
     }
 }
 
+/// `eiderc interpret` ("C8.108"): `main` run by the IR interpreter that evaluates comptime constants (interp.ei).
+/// What it printed goes to stdout; a trap, or a construct the interpreter doesn't run, is reported like a runtime
+/// error and exits with 101. A `main` that returns an `Err` exits with 1.
+fn run_interpreted(c: check.C) uses io {
+    let lp = lower.P(c.ir, c.t, c.p.names)
+    let mut f: u32 = 4294967295
+    for i in 0..c.ir.fns.len() {
+        if c.ir.fns[i].body > 0 && bytes.eq(c.ir.fns[i].name, sys.lit("main")) { f = i as u32 }
+    }
+    if f == 4294967295 {
+        io.errln(sys.lit("eiderc: interpret: the program has no `main`"))
+        env.exit(2)
+        return
+    }
+    let mut st = interp.new()
+    let r = interp.run(lp, inout st, f)
+    io.out(st.out)
+    match r {
+        Ok(v) => {
+            // Result[(), E]: variant 1 is Err
+            if v.k == interp.K_ENUM && v.n == 1 {
+                io.errln(sys.lit("eider: main returned an error"))
+                env.exit(1)
+            }
+        }
+        Err(t) => {
+            io.errln(t.msg)
+            env.exit(101)
+        }
+    }
+}
+
 /// `eiderc lint` (lint.ei): the findings for the modules of the entry file's package, in
 /// module order, human form on stderr or JSON lines on stdout; exit 1 if a denied lint hit.
 fn run_lint(c: check.C, a: Args) uses io {
@@ -1114,6 +1150,8 @@ fn main() uses io, fs, net, clock {
         io.out(ir.dump(c.ir, c.t, c.p.names))
     } else if is(a.cmd, "reach") {
         io.out(reach.list(c.ir))
+    } else if is(a.cmd, "interpret") {
+        run_interpreted(c)
     } else if !a.json {
         io.outln(sys.lit("ok"))
     }
