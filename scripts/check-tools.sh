@@ -143,7 +143,7 @@ else
     grep '^ok' "$T/ts.log"
   elif [ $code = 2 ]; then
     # no tree-sitter CLI (or no C compiler to build the parser)
-    echo "skip: tree-sitter-eider: $(sed 's/^check-eider-lang: //' "$T/ts.log" | head -1)"
+    echo "skip: tree-sitter-eider: $(grep '^check-eider-lang: ' "$T/ts.log" | sed 's/^check-eider-lang: //' | tail -1)"
   else
     sed -n '1p' "$T/ts.log"
     sed -n '2,31p' "$T/ts.log"
@@ -187,6 +187,8 @@ for n in $LIBS; do
   else
     echo "FAIL eider-$n $v: scripts/test.sh ($d against $here)"
     grep -B2 -A10 '^FAIL\|: ' "$T/$n.log" | head -30 | sed 's/^/  /'
+    # the whole log outlives this run: a failure that only happens beside the other legs can't be asked again
+    mkdir -p "$here/target/verify" && cp "$T/$n.log" "$here/target/verify/tools-eider-$n.log" && echo "  the whole log: target/verify/tools-eider-$n.log"
     fail=1
   fi
 done
