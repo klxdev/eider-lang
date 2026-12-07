@@ -1,5 +1,5 @@
 [package]
 name = "core"
-version = "0.9.0"
+version = "0.9.1"
 eider = "0.9"
 description = "The language core (sys.ei, the prelude, the C runtime): part of the toolchain, imported as `core/<module>`"

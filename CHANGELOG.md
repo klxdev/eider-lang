@@ -5,7 +5,7 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
-## Unreleased (0.9.1)
+## 0.9.1
 
 - **`install.sh` and `eider` need no GitHub token (#261).** Both stopped with "no GitHub token: klxdev/eider-lang is private" on a machine with no `GH_TOKEN`, `GITHUB_TOKEN` or `gh` login, although the repository is public. They now download anonymously, and use a token when there is one (GitHub allows a machine without one 60 API requests an hour; a private repository named by `EIDER_RELEASES` still needs one). A 403 or 429 says the rate limit may be the reason, and a 404 without a token says a private repository needs one. Installing is now `curl -fsSLO https://github.com/klxdev/eider-lang/releases/latest/download/install.sh && sh install.sh`. The `eider` of 0.9.0 still asks for a token: reinstall it with the new `install.sh`.
 
