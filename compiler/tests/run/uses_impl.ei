@@ -24,13 +24,18 @@ impl Reader for Console {
         print("console read")
         self.n
     }
-    fn read_by(inout self, ms: u64) -> i64 uses io, clock { self.read() + (now_ms() - now_ms()) as i64 }
+    // the clock is read, and its value cancels: `t - t`, not two readings (the second can be a millisecond later)
+    fn read_by(inout self, ms: u64) -> i64 uses io, clock {
+        let t = now_ms()
+        self.read() + (t - t) as i64
+    }
 }
 
 impl Reader for Timed {
     fn read(inout self) -> i64 uses io, clock {
         print("timed read")
-        self.n + (now_ms() - now_ms()) as i64
+        let t = now_ms()
+        self.n + (t - t) as i64
     }
     fn read_by(inout self, ms: u64) -> i64 uses io, clock { self.read() }
 }
