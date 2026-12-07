@@ -160,16 +160,18 @@ check "cli template tests pass" "test greeting ... ok
 exit 0" "$(cd "$T/tool" && "$EC" test main.ei 2>&1; echo "exit $?")"
 check "init --template service" "created package \`svc\` from the template service
 exit 0" "$(pkg svc init --template service)"
+# (the series from VERSION, so that a version bump has nothing to rewrite here)
+series=$(sed -n '1s/^\([0-9]*\.[0-9]*\)\..*/\1/p' VERSION)
 check "service manifest depends on eider-http at the toolchain's series" '[package]
 name = "svc"
 version = "0.1.0"
 main = "main.ei"
-eider = "0.9"
+eider = "'"$series"'"
 
 # the HTTP server and router; granted what the server uses (the compiler checks it, E0204)
 [deps.http]
 git = "https://github.com/klxdev/eider-http.git"
-version = "0.8.0"
+version = "'"$series"'.0"
 uses = ["clock", "fs", "io", "net", "threads"]' "$(cat "$T/svc/eider.toml")"
 check "service has a router and a test" "1 1" "$(grep -c 'router.new()' "$T/svc/main.ei") $(grep -c '^test "hello"' "$T/svc/main.ei")"
 check "an unknown template" "eider-pkg: unknown template \`nope\`; the templates are cli, lib, service, wasm
