@@ -190,8 +190,6 @@ esac
 
 # ---- GitHub: the token, the API, the redirect to storage
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"; chmod 755 "$T/bin/gh"
-out=$(cd "$T" && env -u GH_TOKEN -u GITHUB_TOKEN PATH="$T/bin:$PATH" EIDER_HOME="$T/gh-home" EIDER_RELEASES=github:klxdev/eider-lang EIDER_RELEASE_PUBKEY="$T/test.pub" "$E" toolchain install 2>&1)
-check "no token" "no GitHub token: klxdev/eider-lang is private" "$out"
 if command -v python3 >/dev/null && command -v curl >/dev/null; then
   GREL=$T/gh-releases; mkdir -p "$GREL"; cp -R "$REL/v1.2.0" "$REL/v1.3.0" "$GREL/"
   python3 -I "$root/tests/eider/fake_github.py" "$GREL" klxdev/eider-lang secret-token "$T/port" &
@@ -199,6 +197,9 @@ if command -v python3 >/dev/null && command -v curl >/dev/null; then
   i=0; while [ ! -f "$T/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
   api=http://127.0.0.1:$(cat "$T/port" 2>/dev/null)
   g() { (cd "$T" && env -u GITHUB_TOKEN PATH="$T/bin:$PATH" EIDER_HOME="$T/gh-home" EIDER_RELEASES=github:klxdev/eider-lang EIDER_GITHUB_API="$api" EIDER_RELEASE_PUBKEY="$T/test.pub" "$@" 2>&1); }
+  # no token and a private repository: GitHub's 404, and the message says what a token is for
+  out=$(g env -u GH_TOKEN "$E" toolchain install); check "GitHub: no token, a private repository" "is private, and downloading from it needs a token with read access" "$out"
+  out=$(g env -u GH_TOKEN EIDER_HOME="$T/inst0" sh "$root/install.sh"); check "install.sh: no token, a private repository" "(404); if the repository is private, set GH_TOKEN" "$out"
   out=$(g env GH_TOKEN=wrong "$E" toolchain install); check "GitHub: a rejected token" "GitHub answered 401 for the releases of klxdev/eider-lang: the token was rejected" "$out"
   out=$(g env GH_TOKEN=secret-token "$E" toolchain list --json); check "GitHub: list" '"available":["1.3.0","1.2.0"]' "$out"
   out=$(g env GH_TOKEN=secret-token "$E" toolchain install); check "GitHub: install latest" "installed eider 1.3.0 in $T/gh-home/toolchains/1.3.0 (checksum and signature verified)" "$out"
@@ -209,6 +210,16 @@ if command -v python3 >/dev/null && command -v curl >/dev/null; then
   # install.sh, through the same fake API and from the release directory
   out=$(g env GH_TOKEN=secret-token EIDER_HOME="$T/inst" sh "$root/install.sh" 2>&1); check "install.sh (GitHub)" "installed $T/inst/bin/eider (fake eider 1.3.0; signature checked with" "$out"
   check "install.sh prints the PATH line" "export PATH=\"$T/inst/bin:\$PATH\"" "$out"
+  # a public repository needs no token (#261): eider and install.sh download anonymously
+  kill $srv 2>/dev/null; wait $srv 2>/dev/null; rm -f "$T/port"
+  printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
+  python3 -I "$root/tests/eider/fake_github.py" "$GREL" klxdev/eider-lang secret-token "$T/port" public &
+  srv=$!
+  i=0; while [ ! -f "$T/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  api=http://127.0.0.1:$(cat "$T/port" 2>/dev/null)
+  out=$(g env -u GH_TOKEN EIDER_HOME="$T/pub-home" "$E" toolchain install); check "GitHub: a public repository, no token" "installed eider 1.3.0 in $T/pub-home/toolchains/1.3.0 (checksum and signature verified)" "$out"
+  out=$(g env -u GH_TOKEN EIDER_HOME="$T/pub-inst" sh "$root/install.sh"); check "install.sh: a public repository, no token" "installed $T/pub-inst/bin/eider (fake eider 1.3.0; signature checked with" "$out"
+  out=$(g env GH_TOKEN=wrong EIDER_HOME="$T/pub-home2" "$E" toolchain install); check "GitHub: a public repository still rejects a wrong token" "GitHub answered 401" "$out"
 else
   echo "skip eider: the fake GitHub API needs python3 and curl"
 fi

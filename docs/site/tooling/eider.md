@@ -18,13 +18,12 @@ eider +0.1.0 test lib.ei         # one command with another installed version
 
 ## Installing eider
 
-The releases are on the private repository klxdev/eider-lang, so downloading them needs a
-GitHub token with read access to it: `GH_TOKEN`, else `GITHUB_TOKEN`, else the one
-`gh auth token` prints (after `gh auth login`). With one of those in place, download
-`install.sh` from the latest release (or take it from an eider-lang checkout) and run it:
+The releases are on the public repository klxdev/eider-lang, and downloading them needs no
+account. Download `install.sh` from the latest release (or take it from an eider-lang
+checkout) and run it:
 
 ```sh
-gh release download --repo klxdev/eider-lang --pattern install.sh
+curl -fsSLO https://github.com/klxdev/eider-lang/releases/latest/download/install.sh
 sh install.sh                    # eider into ~/.eider/bin
 sh install.sh --toolchain        # ... and then `eider toolchain install`
 sh install.sh --toolchain-version 0.8   # ... and then `eider toolchain install 0.9`
@@ -157,7 +156,11 @@ eider: refusing eider-0.1.0-linux-x86_64.tar.gz: its SHA-256 is 3f1c..., but the
 
 ## Downloads
 
-eider talks to the GitHub API through `curl`. The token reaches curl in a header file
+eider talks to the GitHub API through `curl`. No token is needed for a public repository;
+GitHub allows a machine without one 60 requests an hour, which a busy shared address (CI)
+can use up, and a private repository (`EIDER_RELEASES=github:<owner>/<repo>`) needs one. So
+eider and install.sh use a token when there is one: `GH_TOKEN`, else `GITHUB_TOKEN`, else
+the one `gh auth token` prints. The token reaches curl in a header file
 inside a directory only you can read, never on a command line, and curl drops it when
 GitHub redirects the download to its storage host. `curl`, `tar`, `uname`, `chmod` and
 `env` are the programs eider runs; it needs no other library at run time.
@@ -167,7 +170,7 @@ GitHub redirects the download to its storage host. `curl`, `tar`, `uname`, `chmo
 | `EIDER_HOME` | `~/.eider` | everything above |
 | `EIDER_TOOLCHAIN` | | a toolchain directory or eider-lang checkout to use |
 | `EIDER_AUTO_INSTALL` | | `1`: install a missing toolchain when a command needs it |
-| `GH_TOKEN`, `GITHUB_TOKEN` | `gh auth token` | the GitHub token |
+| `GH_TOKEN`, `GITHUB_TOKEN` | `gh auth token` | a GitHub token: optional, used when there is one (see below) |
 | `EIDER_RELEASES` | `github:klxdev/eider-lang` | where releases come from: `github:<owner>/<repo>`, or `file://<dir>`, a directory with one `v<version>/` per release holding its files (offline machines, tests: `scripts/publish.sh --dry-run` leaves one in `target/release/assets`) |
 | `EIDER_GITHUB_API` | `https://api.github.com` | the API's address |
 | `EIDER_RELEASE_PUBKEY` | the embedded key | another minisign public key (a `.pub` file or its key line), for testing |

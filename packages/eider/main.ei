@@ -105,7 +105,7 @@ fn help() -> List[u8] {
         "  EIDER_TOOLCHAIN       a toolchain directory or eider-lang checkout to use",
         "  EIDER_AUTO_INSTALL=1  install a toolchain an eider.toml (or +<version>) asks for when it is missing",
         "  EIDER_RELEASES        github:<owner>/<repo> (default github:klxdev/eider-lang) or file://<dir>",
-        "  GH_TOKEN, GITHUB_TOKEN  the GitHub token (else `gh auth token`): the releases are private",
+        "  GH_TOKEN, GITHUB_TOKEN  a GitHub token (else `gh auth token`): optional, used when set",
         "  EIDER_RELEASE_PUBKEY  the release key (a minisign .pub file or key line), for testing",
     ] {
         bytes.append(inout t, l.bytes())

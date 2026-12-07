@@ -1,8 +1,9 @@
 """A fake GitHub API for tests/eider/run.sh: serves the releases of a release directory
 (<dir>/v<version>/<files>, the layout `EIDER_RELEASES=file://` reads) the way the GitHub
-REST API does for a private repository, and insists on the token.
+REST API does: for a private repository (it insists on the token) or, with `public`, for a
+public one (no token needed; a wrong one is still refused, as GitHub does).
 
-    python3 -I fake_github.py <dir> <owner/repo> <token> <port file>
+    python3 -I fake_github.py <dir> <owner/repo> <token> <port file> [public]
 
 GET /repos/<owner/repo>/releases            the releases as JSON (newest first), with assets
 GET /repos/<owner/repo>/releases/latest     the newest; .../releases/tags/<tag>: that one
@@ -11,7 +12,8 @@ GET /repos/<owner/repo>/releases/assets/<n> with Accept: application/octet-strea
                                             GitHub redirects to its storage
 GET /storage/<n>                            the file; refused if an Authorization header came
                                             along (the token must not follow the redirect)
-Anything without `Authorization: Bearer <token>` (but /storage) is 401; an unknown path 404.
+A request with an Authorization other than `Bearer <token>` is 401; one with none is 404
+(what GitHub says of a private repository to a stranger) unless `public`; an unknown path 404.
 It writes the port it listens on to <port file> and serves until killed.
 """
 import http.server
@@ -20,6 +22,7 @@ import os
 import sys
 
 root, repo, token, port_file = sys.argv[1:5]
+public = sys.argv[5:6] == ["public"]
 
 
 def releases():
@@ -61,7 +64,10 @@ class H(http.server.BaseHTTPRequestHandler):
             n = int(path.rsplit("/", 1)[1])
             with open(assets[n], "rb") as f:
                 return self.send(200, f.read(), "application/octet-stream")
-        if self.headers.get("Authorization") != "Bearer " + token:
+        auth = self.headers.get("Authorization")
+        if auth is None and not public:
+            return self.send(404, b'{"message":"Not Found"}')
+        if auth is not None and auth != "Bearer " + token:
             return self.send(401, b'{"message":"Bad credentials"}')
         if path == f"/repos/{repo}/releases":
             return self.send(200, json.dumps(rels).encode())

@@ -20,8 +20,9 @@
 #   --modify-path    append the PATH line to ~/.profile (and ~/.bashrc, ~/.zshrc when they
 #                    exist); without it the script only prints the line
 #
-# The repository is private: a GitHub token with read access to it is needed, from GH_TOKEN,
-# else GITHUB_TOKEN, else `gh auth token`. EIDER_HOME (default ~/.eider) is where eider goes;
+# No GitHub token is needed: the repository is public. One is used when there is one (GH_TOKEN,
+# else GITHUB_TOKEN, else `gh auth token`): GitHub allows a machine without a token 60 requests
+# an hour, and a private repository (EIDER_RELEASES) needs one. EIDER_HOME (default ~/.eider) is where eider goes;
 # EIDER_RELEASES=file:///<dir> installs from a directory of releases (v<version>/...) instead
 # of GitHub, and EIDER_RELEASE_PUBKEY overrides the key (both for testing).
 set -eu
@@ -70,9 +71,15 @@ case $releases in
     command -v curl >/dev/null || die "needs curl"
     token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
     if [ -z "$token" ] && command -v gh >/dev/null; then token=$(gh auth token 2>/dev/null || true); fi
-    [ -n "$token" ] || die "no GitHub token: $repo is private. Set GH_TOKEN (or GITHUB_TOKEN), or log in with \`gh auth login\`"
-    # the token goes to curl in a header file only this user can read, not on its command line
-    printf 'Authorization: Bearer %s\nX-GitHub-Api-Version: 2022-11-28\nUser-Agent: eider-install.sh\n' "$token" > "$work/headers"
+    # the token, when there is one, goes to curl in a header file only this user can read, not
+    # on its command line; without one the requests are anonymous (a public repository)
+    printf 'X-GitHub-Api-Version: 2022-11-28\nUser-Agent: eider-install.sh\n' > "$work/headers"
+    hint="set GH_TOKEN (or GITHUB_TOKEN), or log in with \`gh auth login\`"
+    if [ -n "$token" ]; then printf 'Authorization: Bearer %s\n' "$token" >> "$work/headers"; fi
+    denied() { # denied <code> <what>: GitHub's 403 and 429
+      if [ -n "$token" ]; then die "GitHub answered $1 for $2: the token may not read $repo, or the API rate limit was reached"; fi
+      die "GitHub answered $1 for $2: the rate limit for requests without a token was reached (60 an hour for one address); $hint"
+    }
     # https only, unless EIDER_GITHUB_API itself is http (a local test server)
     proto="--proto =https"
     case $api in http:*) proto= ;; esac
@@ -84,7 +91,9 @@ case $releases in
     case $code in
       200) ;;
       401) die "GitHub rejected the token (401): check GH_TOKEN, GITHUB_TOKEN or \`gh auth status\`" ;;
-      404) die "no release $version in $repo, or the token cannot see it (404; the repository is private: the token needs read access)" ;;
+      403|429) denied "$code" "the release $version of $repo" ;;
+      404) if [ -n "$token" ]; then die "no release $version in $repo, or the token cannot see it (404: for a private repository the token needs read access)"
+           else die "no release $version in $repo (404); if the repository is private, $hint"; fi ;;
       *) die "GitHub answered $code for $url" ;;
     esac
     tag=$(tr ',' '\n' < "$work/release.json" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
@@ -96,7 +105,7 @@ case $releases in
       u=$(awk -v n="$1" '$1 == n { print $2 }' "$work/assets")
       [ -n "$u" ] || die "release $tag has no $1"
       code=$(get "$u" application/octet-stream "$2") || die "curl failed for $1"
-      [ "$code" = 200 ] || die "GitHub answered $code for $1"
+      case $code in 200) ;; 403|429) denied "$code" "$1" ;; *) die "GitHub answered $code for $1" ;; esac
     }
     ;;
   file://*|/*)

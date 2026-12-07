@@ -3,8 +3,10 @@
 //! `EIDER_RELEASES` (else `releases` in config.toml, else `github:klxdev/eider-lang`):
 //!
 //! - `github:<owner>/<repo>`: the repository's GitHub Releases, through the GitHub API
-//!   (`EIDER_GITHUB_API`, default https://api.github.com) with a token, since eider-lang is
-//!   private: `GH_TOKEN`, else `GITHUB_TOKEN`, else `gh auth token`. Requests go through
+//!   (`EIDER_GITHUB_API`, default https://api.github.com). A token is used when there is
+//!   one (`GH_TOKEN`, else `GITHUB_TOKEN`, else `gh auth token`) and is not needed for a
+//!   public repository such as eider-lang: without one the requests are anonymous, which
+//!   GitHub limits to 60 an hour for one address (#261). Requests go through
 //!   curl; the token reaches curl in a header file (`-H @file`) in a directory only the user
 //!   can read, never on its command line, and curl drops it on the redirect to the asset
 //!   storage's host.
@@ -80,12 +82,13 @@ pub fn describe(src: Source) -> List[u8] {
 
 // ------------------------------------------------------------------ the token and curl
 
-/// The GitHub token: GH_TOKEN, else GITHUB_TOKEN, else `gh auth token`.
-pub fn token() -> Result[List[u8], String] uses io, fs, net {
+/// The GitHub token: GH_TOKEN, else GITHUB_TOKEN, else `gh auth token`; empty when there is
+/// none (the requests are then anonymous: enough for a public repository).
+pub fn token() -> List[u8] uses io, fs, net {
     let t = bytes.trim(getenv("GH_TOKEN"))
-    if t.len() > 0 { return Ok(t) }
+    if t.len() > 0 { return t }
     let t2 = bytes.trim(getenv("GITHUB_TOKEN"))
-    if t2.len() > 0 { return Ok(t2) }
+    if t2.len() > 0 { return t2 }
     let mut argv: List[List[u8]] = List.new()
     argv.push("gh".bytes())
     argv.push("auth".bytes())
@@ -93,11 +96,11 @@ pub fn token() -> Result[List[u8], String] uses io, fs, net {
     match proc.run_with(argv, proc.limited(15000)) {
         Ok(o) => {
             let tok = bytes.trim(o.out)
-            if o.code == 0 && tok.len() > 0 { return Ok(tok) }
+            if o.code == 0 && tok.len() > 0 { return tok }
         }
         Err(_) => {}
     }
-    Err(errs("no GitHub token: klxdev/eider-lang is private, so downloading its releases needs one. Set GH_TOKEN (or GITHUB_TOKEN), or log in with `gh auth login`"))
+    List.new()
 }
 
 /// A directory for curl's header file that only the user can read.
@@ -113,14 +116,18 @@ fn private_dir(tmp: List[u8]) -> Result[List[u8], String] uses io, fs, net {
     Ok(d)
 }
 
-/// GET `url` into `out` with the token; Ok(the HTTP status). `accept` is the Accept header.
+/// GET `url` into `out`, with the token when there is one; Ok(the HTTP status). `accept` is the Accept header.
 fn get(src: Source, url: List[u8], accept: str, out: List[u8], tmp: List[u8]) -> Result[i64, String] uses io, fs, net {
-    let tok = token()?
+    let tok = token()
     let d = private_dir(tmp)?
     let hdr = fs.join(d, "headers".bytes())
-    let mut h = "Authorization: Bearer ".bytes()
-    bytes.append(inout h, tok)
-    bytes.append(inout h, "\nAccept: ".bytes())
+    let mut h: List[u8] = List.new()
+    if tok.len() > 0 {
+        bytes.append(inout h, "Authorization: Bearer ".bytes())
+        bytes.append(inout h, tok)
+        h.push(10)
+    }
+    bytes.append(inout h, "Accept: ".bytes())
     bytes.append(inout h, accept.bytes())
     bytes.append(inout h, "\nX-GitHub-Api-Version: 2022-11-28\nUser-Agent: eider/".bytes())
     bytes.append(inout h, version.VERSION.bytes())
@@ -173,14 +180,13 @@ fn status_error(code: i64, what: List[u8], src: Source) -> String {
     m.append(text(what))
     if code == 401 {
         m.push_str(": the token was rejected (check GH_TOKEN, GITHUB_TOKEN or `gh auth status`)")
-    } else if code == 403 {
-        m.push_str(": the token may not read ")
+    } else if code == 403 || code == 429 {
+        m.push_str(": the API rate limit was reached (without a token GitHub allows 60 requests an hour for one address: set GH_TOKEN or GITHUB_TOKEN, or log in with `gh auth login`), or the token may not read ")
         m.append(text(src.place))
-        m.push_str(", or the API rate limit was reached")
     } else if code == 404 {
-        m.push_str(": not found (no such release, or the token cannot see ")
+        m.push_str(": not found (no such release; or ")
         m.append(text(src.place))
-        m.push_str(", a private repository: it needs read access to it)")
+        m.push_str(" is private, and downloading from it needs a token with read access: GH_TOKEN, GITHUB_TOKEN or `gh auth login`)")
     }
     m
 }
