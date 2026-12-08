@@ -1,0 +1,5 @@
+// expect: E0401 4:20
+// an assert's message is a `str` or a `String`
+fn main() {
+    assert 1 == 1, 5
+}

@@ -119,8 +119,9 @@ true
 | `let p = e else { }` | any (starts with a variant or record name, or `(`) | no; the `else` block must leave the scope |
 | `for x in e`, `for (p, q) in e` | a name, or a pattern in parentheses | yes (E0101) |
 
-A plain `let` destructures only tuples: there is no `let Point(x, y) = p` or
-`let Some(x) = o`; use `match` or `if let` for records and variants, or
+A plain `let` takes a pattern that always matches: a tuple (`let (a, b) = t`) or a record
+(`let Point(x, y) = p`). There is no plain `let Some(x) = o` (E0101); use `match` or `if let`
+for variants, or
 [`let ... else`](statements.md#let-else) when the rest of the block needs the bindings and
 the other case leaves the scope.
 

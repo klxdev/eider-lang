@@ -29,7 +29,7 @@
 //            SWhile a=cond b=block   SFor a=var sym b=lo c=hi d=block   SForEach a=var b=iter d=block
 //                e=pattern+1 (`for (k, v) in e`; a is then 0)
 //            SReturn a=expr+1   SBreak, SContinue a=label sym+1 (0: none) b/c=its line/col
-//            SAssert a=cond b=message str+1
+//            SAssert a=cond b=message str+1 | c=message expr+1
 //            SWhile, SFor, SForEach also: h=label sym+1 (`outer: for ...`; 0: none) i/j=its
 //                line/col (docs/compiler.md, "C8.22")
 // patterns   PWild  PName a=sym b=qual+1 c=1 for `mut x`  PInt a=tok b=negated  PBool a  PStr a=str

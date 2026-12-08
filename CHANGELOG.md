@@ -5,6 +5,11 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## Unreleased (0.10.1)
+
+- **A destructuring `let` takes an `if`, `match` or block on its right side (#267).** `let (a, b) = if c { f() } else { (0, 0) }` and `let Some(x) = match k { ... } else { return }` compile, as a plain `let x = if ...` always did. Before, the pattern form was E0103 and needed a name for the value first.
+- **An `assert` message can be any `str` or `String` expression (#268).** `assert n == 4, "expected 4, got {n}"` works; before, only a plain string literal was accepted ("expected message string"). The message is evaluated only when the assertion fails. Any other type is E0401.
+
 ## 0.10.0
 
 - **Soundness** (docs/design/soundness-policy.md, S1): before 0.10.0, when a task ended the runtime readied the tasks joining it after it had released the join lock. A joiner that a pending wake-up had already woken (one left over from a wait with a deadline) could by then be joining a second task, and the late write to its link dropped the joiners behind it in that task's list (they never woke) or touched a task that was already freed. Present since the lightweight tasks were added (the first version that has it was not determined). The joiners are now readied under the lock, as a channel's waiters are. Found by ThreadSanitizer in eider-http's server test, about once in 200 runs. Test: `tests/safety/run/s11_join_after_early_wake.ei`, also run under ThreadSanitizer.

@@ -850,7 +850,10 @@ fn locals_stmt(inout b: B, m: u32, st: u32, container: u32) {
             locals_expr(inout b, m, n.c, container)
         }
         ast.SExpr => locals_expr(inout b, m, n.a, container)
-        ast.SAssert => locals_expr(inout b, m, n.a, container)
+        ast.SAssert => {
+            locals_expr(inout b, m, n.a, container)
+            if n.c > 0 { locals_expr(inout b, m, n.c - 1, container) }
+        }
         ast.SYield => locals_expr(inout b, m, n.a, container)
         ast.SDefer => locals_stmt(inout b, m, n.a, container)
         ast.SWhile => {

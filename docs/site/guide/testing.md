@@ -51,7 +51,8 @@ test pop on an empty stack is None ... ok
 ```
 
 - `assert cond` and `assert cond, "message"` fail the test with the message (or
-  `assertion failed`) and the file and line.
+  `assertion failed`) and the file and line. The message may be computed
+  (`assert n == 4, "expected 4, got {n}"`); it is built only when the assertion fails.
 - Any trap fails the test too (an overflow, an index out of bounds, `unwrap` on `None`,
   `panic`), and the other tests still run.
 - A test stops at its first failure. `scripts/ei test` exits 1 when any test failed.

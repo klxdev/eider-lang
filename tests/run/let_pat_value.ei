@@ -1,0 +1,20 @@
+type P = { a: i64, b: String }
+type Sh = | Circle(r: i64) | Sq(w: i64, h: i64)
+fn mk(n: i64) -> (i64, String) { (n, "v{n}") }
+fn pick(n: i64) -> i64 uses io {
+    let Circle(r) = if n > 2 { Circle(7) } else { Sq(1, 2) } else { print("no"); return -1 }
+    let Sq(w, h) = match n { 3 => Sq(r, 2), _ => Circle(0) } else { return -2 }
+    w + h
+}
+fn main() uses io {
+    let n: i64 = 3
+    let (a, b) = if n > 2 { mk(n) } else { (0, "zero".to_string()) }
+    print("{a} {b}")
+    let (c, d) = match n { 3 => (30, "three".to_string()), _ => (0, "other".to_string()) }
+    print("{c} {d}")
+    let P(x, y) = { let q = n * 2; P(q, "blk{q}") }
+    print("{x} {y}")
+    let (e, f) = if n > 9 { (1, 2) } else if n > 2 { (3, 4) } else { (5, 6) }
+    print("{e} {f}")
+    print("{pick(3)} {pick(1)} {pick(4)}")
+}

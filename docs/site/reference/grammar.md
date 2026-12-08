@@ -138,7 +138,7 @@ stmt       = let_stmt
            | "return" [expr]
            | "break" [IDENT]
            | "continue" [IDENT]
-           | "assert" expr ["," string]
+           | "assert" expr ["," expr]
            | ("defer" | "errdefer") stmt
            | expr [assign_op expr]
 
@@ -209,7 +209,7 @@ if_expr    = "if" expr block ["else" (block | if_expr)]
            | "if" "let" pattern "=" expr block ["else" (block | if_expr)]
 match_expr = "match" expr "{" { NL | "," } { arm { NL | "," } } "}"
 arm        = pattern { "|" pattern } "=>"
-             ( expr | "return" [expr] | "break" [IDENT] | "continue" [IDENT] | "assert" expr ["," string] )
+             ( expr | "return" [expr] | "break" [IDENT] | "continue" [IDENT] | "assert" expr ["," expr] )
 ```
 
 - The bitwise levels are not ranked against the others: an operand of `|`, `^`, `&`, `<<`

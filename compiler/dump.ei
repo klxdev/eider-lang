@@ -309,6 +309,7 @@ pub fn node(inout out: List[u8], p: parse.P, id: u32, depth: u32) {
         ast.SAssert => {
             if n.b > 0 { str_slot(inout out, p, "message", n.b - 1) }
             child(inout out, p, "cond", n.a, d)
+            if n.c > 0 { child(inout out, p, "message", n.c - 1, d) }
         }
         ast.PWild => {}
         ast.PName => {

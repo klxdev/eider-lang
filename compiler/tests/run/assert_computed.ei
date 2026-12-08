@@ -1,0 +1,53 @@
+// `assert cond, message` with a computed message (#268): any `str` or `String` expression, evaluated
+// only when the condition is false. Outside a test's own body a failed assert is a trap with the
+// message; in a test it is the failure's text and the test returns through its drops and defers.
+
+fn why(what: str, n: i64) -> String uses io {
+    print("building the message for {what}")
+    "{what}: got {n}"
+}
+
+fn checked(n: i64) -> i64 {
+    assert n > 0, "checked: {n} is not positive"
+    n
+}
+
+const FOUR: i64 = comptime checked(4)
+
+test "a computed message" {
+    let xs = List[1, 2, 3]
+    let name = "xs".to_string()
+    defer print("the defer runs")
+    assert xs.len() == 3, "not evaluated: {name}"
+    assert xs.len() == 4, "{name} has {xs.len()} items"
+    print("not reached")
+}
+
+test "a str value" {
+    let m = "from a str"
+    assert 1 == 2, m
+}
+
+test "a call" {
+    assert FOUR == 5, why("FOUR", FOUR)
+}
+
+test "in a called function it is a trap" {
+    let n = checked(-2)
+    print(n)
+}
+
+test "passes" {
+    assert FOUR == 4, "never built: {FOUR}"
+}
+
+fn main() uses io {
+    let n: i64 = 3
+    assert n == 3, why("n", n)
+    assert n == 3, "n = {n}"
+    let label = "a str value"
+    assert n == 3, label
+    print(checked(n))
+    assert n == 4, why("n", n)
+    print("not reached")
+}

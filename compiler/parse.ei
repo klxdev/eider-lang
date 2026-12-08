@@ -1865,9 +1865,10 @@ fn stmt(inout p: P) -> Result[u32, diag.Diag] {
         let mut n = mk(ast.SAssert, t.line, t.col)
         n.a = expr(inout p)?
         if eat(inout p, lex.Comma) {
-            if !is(p, lex.Str) { return Err(err(p, "expected message string")) }
-            n.b = cur(p).val as u32 + 1
-            adv(inout p)
+            // a plain literal stays a constant; any other expression is evaluated when the assert fails
+            let me = expr(inout p)?
+            let mn = nd_of(p, me)
+            if mn.kind == ast.EStr { n.b = mn.a + 1 } else { n.c = me + 1 }
         }
         return Ok(add(inout p, n))
     }

@@ -1471,7 +1471,10 @@ fn collect_stmt(p: Program, m: u32, s: u32, inout out: Map[u32, bool]) {
             collect_expr(p, m, n.c, inout out)
         }
         ast.SExpr => collect_expr(p, m, n.a, inout out)
-        ast.SAssert => collect_expr(p, m, n.a, inout out)
+        ast.SAssert => {
+            collect_expr(p, m, n.a, inout out)
+            if n.c > 0 { collect_expr(p, m, n.c - 1, inout out) }
+        }
         ast.SDefer => collect_stmt(p, m, n.a, inout out)
         ast.SWhile => {
             collect_expr(p, m, n.a, inout out)

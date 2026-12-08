@@ -105,7 +105,8 @@ is known; it is needed for `List.new()`, `Map.new()`, `None` and the like (E0409
   change the place. The place must be writable (E0307 otherwise; take a `.copy()`).
 - `let (a, b) = e` destructures a tuple with an irrefutable pattern (E0101 for a refutable
   one; E0410 for the wrong number of elements). Each name may be `mut` on its own
-  (`let (mut a, b) = e`); `let mut (a, b)` doesn't exist.
+  (`let (mut a, b) = e`); `let mut (a, b)` doesn't exist. The right side may be an `if`, a
+  `match` or a block, as for a plain `let` (`let (q, r) = if d > 0 { (n / d, n % d) } else { (0, 0) }`).
 
 The full rules for references, aliases and the protection rule are in
 [Memory model](memory.md). `mut` is a contextual word, not a keyword: it means mutable only
@@ -532,12 +533,14 @@ fn main() {}
 ## `assert`
 
 ```text
-assert_stmt = "assert" expr ["," string]
+assert_stmt = "assert" expr ["," expr]
 ```
 
 `assert cond` checks a `bool` at run time and traps when it is false, with the message
-`assertion failed` or the given string. It is a statement, available in every build, not
-only in tests. See [Runtime behaviour](runtime.md#panic-and-assert).
+`assertion failed` or the given one. The message is a `str` or a `String` (E0401 for any other
+type): a literal, an interpolated string (`assert n > 0, "n is {n}"`) or any other expression.
+It is evaluated only when the assertion fails. `assert` is a statement, available in every
+build, not only in tests. See [Runtime behaviour](runtime.md#panic-and-assert).
 
 ```eider,trap
 fn main() uses io {

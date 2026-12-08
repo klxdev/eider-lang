@@ -5970,6 +5970,7 @@ fn stmt(inout c: C, st: u32) -> Result[u32, diag.Diag] {
                 let cn = nd(c, n.a)
                 return Err(mismatch(c, cn.line, cn.col, types.BOOL, cv.ty))
             }
+            if n.c > 0 { return assert_computed(inout c, n, cv) }
             let mut msg: u32 = 0
             if n.b > 0 {
                 c.ir.strs.push(c.p.mods[c.am as usize].strs[(n.b - 1) as usize])
@@ -5992,6 +5993,31 @@ fn stmt(inout c: C, st: u32) -> Result[u32, diag.Diag] {
             Ok(types.UNIT)
         }
     }
+}
+
+/// `assert cond, message` whose message is not a plain literal (#268): a `str` or `String` expression,
+/// evaluated only when the condition is false. In a test's own body the failure is reported and the test
+/// returns, as for a literal; anywhere else it is a trap with that message.
+fn assert_computed(inout c: C, n: ast.Node, cv: V) -> Result[u32, diag.Diag] {
+    let bm = ir.open(c.ir)
+    push_frame(inout c)
+    let v = expr(inout c, n.c - 1, NONE)?
+    if !poisoned(c, v.ty) && !same(c, v.ty, types.STR) && !same(c, v.ty, types.STRING) {
+        let x = nd(c, n.c - 1)
+        return Err(mismatch(c, x.line, x.col, types.STR, v.ty))
+    }
+    if c.ir.fns[c.ir.cur as usize].is_test {
+        builtin_op(inout c, ir.B_TEST_FAIL, one(v.op), types.UNIT, n.line)
+        drop_frames_from(inout c, 0)
+        emit(inout c, ir.S_RETURN, 0, 0, 0, 0, 0, n.line)
+    } else {
+        emit(inout c, ir.S_PANIC, 0, v.op, 0, 0, v.ty, n.line)
+    }
+    pop_frame(inout c, false)
+    let failb = ir.close(inout c.ir, bm)
+    let okb = ir.empty_block(inout c.ir)
+    emit(inout c, ir.S_IF, 0, cv.op, okb, failb, 0, n.line)
+    Ok(types.UNIT)
 }
 
 /// `skip(reason)` (decision C911): in a test's own body the test returns through its defers and is
@@ -6049,7 +6075,8 @@ fn let_pat(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
             return Ok(types.UNIT)
         }
     } else {
-        let v = expr(inout c, n.c, NONE)?
+        // an `if`, `match` or block is a value here, as in a plain `let`
+        let v = if is_value_form(c, n.c) { value_arg(inout c, n.c, init, NONE)? } else { expr(inout c, n.c, NONE)? }
         check_bindable(c, v.ty, v.ty, init.line, init.col)?
         if poisoned(c, v.ty) {
             bind_pat_poison(inout c, n.a)
@@ -6912,6 +6939,9 @@ fn compile_match(inout c: C, m: ast.Node, dest: Dest, exp: u32) -> Result[u32, d
                 sv = poison_v(inout c)
             }
         }
+    } else if m.g == 1 && is_value_form(c, m.a) {
+        // `let PAT = if ... else { ... }`: the right side of a `let` is a value
+        sv = value_arg(inout c, m.a, sn, NONE)?
     } else {
         sv = expr(inout c, m.a, NONE)?
     }
@@ -10356,7 +10386,10 @@ fn walk_stmt(c: C, st: u32, inout out: List[u64]) {
             walk_block(c, n.d, inout out)
         }
         ast.SReturn => { if n.a > 0 { walk_expr(c, n.a - 1, inout out) } }
-        ast.SAssert => walk_expr(c, n.a, inout out)
+        ast.SAssert => {
+            walk_expr(c, n.a, inout out)
+            if n.c > 0 { walk_expr(c, n.c - 1, inout out) }
+        }
         ast.SDefer => walk_stmt(c, n.a, inout out)
         _ => {}
     }
@@ -12957,7 +12990,11 @@ fn leaves(c: C, st: u32, depth: u32, labels: List[u32]) -> u32 {
             return leaves(c, n.c, depth, labels)
         }
         ast.SExpr => { return leaves(c, n.a, depth, labels) }
-        ast.SAssert => { return leaves(c, n.a, depth, labels) }
+        ast.SAssert => {
+            let a = leaves(c, n.a, depth, labels)
+            if a != NONE || n.c == 0 { return a }
+            return leaves(c, n.c - 1, depth, labels)
+        }
         ast.EIf => {
             let a = leaves(c, n.a, depth, labels)
             if a != NONE { return a }

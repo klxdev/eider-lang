@@ -2902,8 +2902,13 @@ fn builtin(inout e: E, p: lower.P, s: ir.Stmt) {
     }
     if b == ir.B_TEST_FAIL || b == ir.B_TEST_SKIP || b == ir.B_TEST_SKIP_NOW {
         // the test runner's own calls (core/eider_rt.h): the message is a string constant
-        let m = opv(inout e, p, barg(p, s, 0))
+        let mut m = opv(inout e, p, barg(p, s, 0))
         if b == ir.B_TEST_FAIL {
+            // a computed message may be a String: its text is NUL-terminated, as for `print`
+            if arg_ty(p, barg(p, s, 0)) == types.STRING {
+                let a = opa(inout e, p, barg(p, s, 0))
+                m = load_ptr_field(inout e, p, types.STRING, a, 0)
+            }
             declare(inout e, lit("ei_test_fail"), lit("declare void @ei_test_fail(ptr, i32)"))
             let mut t = lit("call void @ei_test_fail(ptr ")
             bytes.append(inout t, m)

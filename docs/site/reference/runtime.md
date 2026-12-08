@@ -203,7 +203,8 @@ frame in order, so no frame can jump over the guard.
 any type is expected, for example as a `match` arm.
 
 `assert cond` and `assert cond, "message"` are statements: when `cond` is `false` they trap
-with the message, or `assertion failed` without one. They are checked in every build.
+with the message, or `assertion failed` without one. The message is a `str` or `String`
+expression, evaluated only on failure. They are checked in every build.
 
 ```eider,trap
 fn check(n: u8) uses io {
