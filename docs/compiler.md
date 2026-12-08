@@ -4669,8 +4669,11 @@ fields in field order and reports every violation together, each with the path o
 document (`lines[2].qty: must be at least 1`). `serialization.Error` is `{path, msg, more}`: the first
 violation and the others in `more` (`serialization.errors(e)` and `messages(e)` list them, `error_text`
 prints one line each). A list or map reads all its elements and reports the failures of all of
-them. A violation inside a nested record is that record's error: the parent's remaining fields
-are not judged (the parent is not built), so fix those first and read again. A key that does not fit
+them. A field that can't be read (a nested record with violations, a value of the wrong kind, a
+missing member) does not hide its siblings (#170, 0.10.3): the record is not built, and
+`record_errors` reads each plain field again by itself, judges the ones that read and reports
+everything together, in field order (tests/run/serial_siblings.ei). A record that reads is not
+read twice; fields with a `with` adapter or `flatten` are not read again. A key that does not fit
 the field (`min` on a `String`, `format` on a number) and an unknown `format` are violations too, so
 the first read of the type shows the mistake. Writing is not checked.
 

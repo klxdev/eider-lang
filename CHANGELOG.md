@@ -11,6 +11,8 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 - **A package can write a typed handle for its own C resource (#193; decision C949).** `fn drop(inout self) uses ffi` is accepted in an `impl Drop`: the package releases its C resource there, once, when the last holder goes, and the code that holds the value needs neither `ffi` nor `unsafe`. Any other capability on `drop` stays E0606. Before, only std's `fd.Owned` could do this, and a library had to offer an explicit `close`. See docs/site/reference/unsafe-contract.md, "Owning a C resource".
 
+- **Validation reports sibling fields across nested records (#170).** When a field of a record can't be read (a nested record with violations, a value of the wrong kind, a missing member), the derived `Deserialize` now also judges the record's other fields and reports everything in one error: `address.zip: must be at least 1000`, `age: must be at least 18` and `missing field \`email\`` come together. Before, the first field that failed hid its siblings, so a form had to be submitted once per broken nested record. A record that reads costs what it did; only a failed read looks at the fields a second time. Fields with a `with` adapter or `flatten` are not read again.
+
 ## 0.10.2
 
 - **`Enum.Variant` works everywhere (#6).** `Shape.Circle(3)` (a variant with a payload, named through its enum) compiles; before it was E0115 "no method". `shapes.Shape.Dot` and `shapes.Shape.Circle(3)` work for an enum of an imported module, as values and as patterns, and so does `Shape.Dot` inside that module; before these were E0114. `shapes.Circle(3)` stays the short form.

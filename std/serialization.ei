@@ -1393,21 +1393,9 @@ fn reject_unknown[D: Deserializer](d: D, known: List[List[u8]]) -> Result[(), Er
     Ok(())
 }
 
-/// A record from a map: each field from its member. `part`: the map is shared with other
-/// fields (a flattened record), so members the record does not know are not its to judge: it
-/// adds the names it takes to `outer` and the record that holds it rejects the rest.
-pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: List[List[u8]]) -> Result[T, Error] {
-    if d.kind() != KMap { return Err(expected(d, "a map")) }
-    let fmt = d.format()
-    let rule = pick(fmt, attr[serialization](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
-    // the names of the members this record takes; a flattened field's come as it is read
-    let mut known: List[List[u8]] = List.new()
-    comptime for f in fields(T) {
-        if !(attr[json](f).flatten && is_format(fmt, "json")) {
-            known.push(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
-        }
-    }
-    let out = T(comptime for f in fields(T) {
+/// The record itself: each field read from its member; the first field that can't be read ends it.
+fn record_read[T, D: Deserializer](d: D, fmt: str, rule: str, inout known: List[List[u8]]) -> Result[T, Error] {
+    Ok(T(comptime for f in fields(T) {
             comptime if attr[serialization](f).skip || attr[json](f).skip || attr[toml](f).skip {
                 default_value()
             } else {
@@ -1449,7 +1437,79 @@ pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: Lis
                     }
                 }
             }
-        })
+        }))
+}
+
+/// After a field of the record could not be read (`first`): every error of the record's fields
+/// together (#170). Each plain field is read again by itself; one that reads is judged by its
+/// `@[check(...)]` rules, one that does not adds its errors (a nested record's are all of its
+/// own). Fields with an adapter or `flatten` are not read again: `first` stands for them. Always
+/// an Err; the type is the record's so that it can be returned as it is.
+fn record_errors[T, D: Deserializer](d: D, fmt: str, rule: str, first: Error) -> Result[T, Error] {
+    let mut bad: List[Error] = List.new()
+    comptime for f in fields(T) {
+        comptime if !(attr[serialization](f).skip || attr[json](f).skip || attr[toml](f).skip) && attr[serialization](f).with == "" && attr[json](f).with == "" && attr[toml](f).with == "" && !attr[json](f).flatten {
+            let cpath = path_field(d.path(), member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
+            let r: Result[f.Type, Error] = comptime if attr[serialization](f).default || attr[json](f).default || attr[toml](f).default {
+                member_or_default(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
+            } else {
+                member_value(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
+            }
+            match r {
+                Ok(v) => {
+                    comptime if has_attr[check](f) {
+                        comptime if attr[check](f).min != NO_MIN || attr[check](f).max != NO_MAX || attr[check](f).fmin != NO_FMIN || attr[check](f).fmax != NO_FMAX || attr[check](f).above != NO_FMIN || attr[check](f).below != NO_FMAX || attr[check](f).format != "" || attr[check](f).one_of != "" {
+                            v.check_value(attr[check](f), cpath.copy(), inout bad)
+                        }
+                        comptime if attr[check](f).min_len != 0 || attr[check](f).max_len != -1 {
+                            check_size(v, attr[check](f), cpath.copy(), inout bad)
+                        }
+                        comptime if attr[check](f).by != "" {
+                            match attr[check](f).by.validate(v) {
+                                Ok(_) => {}
+                                Err(msg) => bad.push(error_at(cpath.copy(), msg.bytes()))
+                            }
+                        }
+                    }
+                }
+                Err(e) => { bad.push(e) }
+            }
+        }
+    }
+    // `first` is among them unless it came from a field that was not read again
+    let mut seen = false
+    for x in bad {
+        for y in errors(x) {
+            if bytes.eq(y.path, first.path) && bytes.eq(y.msg, first.msg) { seen = true }
+        }
+    }
+    if !seen { bad.insert(0, first) }
+    Err(combine(bad))
+}
+
+/// A record from a map: each field from its member. `part`: the map is shared with other
+/// fields (a flattened record), so members the record does not know are not its to judge: it
+/// adds the names it takes to `outer` and the record that holds it rejects the rest.
+pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: List[List[u8]]) -> Result[T, Error] {
+    if d.kind() != KMap { return Err(expected(d, "a map")) }
+    let fmt = d.format()
+    let rule = pick(fmt, attr[serialization](T).rename_all, attr[json](T).rename_all, attr[toml](T).rename_all)
+    // the names of the members this record takes; a flattened field's come as it is read
+    let mut known: List[List[u8]] = List.new()
+    comptime for f in fields(T) {
+        if !(attr[json](f).flatten && is_format(fmt, "json")) {
+            known.push(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
+        }
+    }
+    let rd: Result[T, Error] = record_read(d, fmt, rule, inout known)
+    let out = match rd {
+        Ok(v) => v
+        Err(first) => {
+            // a field could not be read: say everything that is wrong with the others too (#170)
+            let all: Result[T, Error] = record_errors(d, fmt, rule, first)
+            return all
+        }
+    }
     // `@[check(...)]`: every violation of this record's fields at once
     let mut bad: List[Error] = List.new()
     comptime for f in fields(T) {
