@@ -1,0 +1,11 @@
+// tagged.ext: methods of tagged.Tag written in another module; a holder of a Tag can call
+// them without importing this module, so they count for whoever imports tagged
+import tagged
+import std.fs
+import core.sys
+
+impl tagged.Tag {
+    fn saved(self) -> bool uses fs { fs.exists(sys.lit(".")) }
+}
+
+pub fn loaded() -> bool { true }

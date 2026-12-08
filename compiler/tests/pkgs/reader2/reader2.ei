@@ -1,0 +1,4 @@
+// reader2: imports only tagged's entry module
+import tagged
+
+pub fn tag() -> i64 { tagged.make(4).v }

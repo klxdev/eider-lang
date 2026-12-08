@@ -17,6 +17,20 @@ deps = []
 grants = []
 
 [[package]]
+name = "cffi"
+version = "0.1.0"
+source = "path+../cffi"
+deps = []
+grants = ["ffi"]
+
+[[package]]
+name = "files"
+version = "0.1.0"
+source = "path+../files"
+deps = []
+grants = []
+
+[[package]]
 name = "geo"
 version = "0.1.0"
 source = "path+../geo"
@@ -39,6 +53,27 @@ deps = []
 grants = []
 
 [[package]]
+name = "parts"
+version = "0.1.0"
+source = "path+../parts"
+deps = []
+grants = ["fs"]
+
+[[package]]
+name = "reader"
+version = "0.1.0"
+source = "path+../reader"
+deps = ["parts"]
+grants = []
+
+[[package]]
+name = "reader2"
+version = "0.1.0"
+source = "path+../reader2"
+deps = ["tagged"]
+grants = []
+
+[[package]]
 name = "shapes"
 version = "0.1.0"
 source = "path+../shapes"
@@ -46,18 +81,11 @@ deps = []
 grants = []
 
 [[package]]
-name = "files"
+name = "tagged"
 version = "0.1.0"
-source = "path+../files"
+source = "path+../tagged"
 deps = []
-grants = []
-
-[[package]]
-name = "cffi"
-version = "0.1.0"
-source = "path+../cffi"
-deps = []
-grants = ["ffi"]
+grants = ["fs"]
 
 [[package]]
 name = "ublock"

@@ -1,0 +1,5 @@
+// parts: the entry module is pure; parts.store uses fs (docs/compiler.md, "C8.5": grants are
+// checked against the modules an importer can reach, #60)
+pub type Doc = { n: i64 }
+
+pub fn title(d: Doc) -> i64 { d.n * 2 }

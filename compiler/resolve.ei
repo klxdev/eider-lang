@@ -1635,9 +1635,10 @@ fn holders(p: Program, m: u32) -> List[Holder] {
     out
 }
 
-fn add_use(inout out: List[CapUse], u: CapUse) {
+/// The first use of each capability in each module (`per_module`), or in each package.
+fn add_use(inout out: List[CapUse], u: CapUse, per_module: bool) {
     for x in out {
-        if x.pkg == u.pkg && bytes.eq(x.cap, u.cap) { return }
+        if x.pkg == u.pkg && bytes.eq(x.cap, u.cap) && (!per_module || x.m == u.m) { return }
     }
     out.push(u)
 }
@@ -1645,7 +1646,10 @@ fn add_use(inout out: List[CapUse], u: CapUse) {
 /// Every capability each package of the program uses, at its first use: in module load
 /// order, then item order; for an `extern` fn, `ffi` before its own `uses`. The prelude uses
 /// none; the files in no package are package NOPKG.
-pub fn package_caps(p: Program) -> List[CapUse] {
+pub fn package_caps(p: Program) -> List[CapUse] { caps_of(p, false) }
+
+/// package_caps, or (`per_module`) every capability each module uses, at its first use there.
+fn caps_of(p: Program, per_module: bool) -> List[CapUse] {
     let mut out: List[CapUse] = List.new()
     for mi in 0..p.mods.len() {
         let m = mi as u32
@@ -1659,14 +1663,14 @@ pub fn package_caps(p: Program) -> List[CapUse] {
             if n.kind == ast.IFn || n.kind == ast.IConst { fname = n.a }
             if n.kind == ast.IFn {
                 if ast.has(n.b, ast.FN_EXTERN) {
-                    add_use(inout out, CapUse(pk, sys.lit("ffi"), USE_EXTERN, h.owner, n.a, m, n.line, n.col))
+                    add_use(inout out, CapUse(pk, sys.lit("ffi"), USE_EXTERN, h.owner, n.a, m, n.line, n.col), per_module)
                 } else if ast.has(n.b, ast.FN_UNSAFE) {
-                    add_use(inout out, CapUse(pk, sys.lit("ffi"), USE_UNSAFE, h.owner, n.a, m, n.line, n.col))
+                    add_use(inout out, CapUse(pk, sys.lit("ffi"), USE_UNSAFE, h.owner, n.a, m, n.line, n.col), per_module)
                 }
                 for i in 0..n.j {
                     let cn = a.nodes[ast.at(a, n.i, i) as usize]
                     let w = intern.name(p.names, cn.a)
-                    if real_cap(w) { add_use(inout out, CapUse(pk, w, USE_CLAUSE, h.owner, n.a, m, cn.line, cn.col)) }
+                    if real_cap(w) { add_use(inout out, CapUse(pk, w, USE_CLAUSE, h.owner, n.a, m, cn.line, cn.col), per_module) }
                 }
             }
             // `unsafe` blocks in the item (test blocks, checked with every capability, count for none)
@@ -1674,7 +1678,7 @@ pub fn package_caps(p: Program) -> List[CapUse] {
                 let mut i = lo.copy()
                 while i < h.id {
                     let u = a.nodes[i as usize]
-                    if u.kind == ast.EUnsafe { add_use(inout out, CapUse(pk, sys.lit("ffi"), USE_UNSAFE, h.owner, fname, m, u.line, u.col)) }
+                    if u.kind == ast.EUnsafe { add_use(inout out, CapUse(pk, sys.lit("ffi"), USE_UNSAFE, h.owner, fname, m, u.line, u.col), per_module) }
                     i += 1
                 }
             }
@@ -1756,13 +1760,72 @@ fn grant_diag(p: Program, u: CapUse, d: u32, grant: List[List[u8]], line: u32, c
     dg
 }
 
+/// The module that declares the type or trait a TName or TGeneric node of module m names (NOMOD: a
+/// built-in, a type parameter, or not a name).
+fn decl_module(p: Program, m: u32, id: u32) -> u32 {
+    let a = p.mods[m as usize].ast
+    let t = a.nodes[id as usize]
+    if t.kind != ast.TName && t.kind != ast.TGeneric { return NOMOD }
+    if t.b > 0 { return module_with_pre(p, alias_pre(p, m, t.b - 1, t.line, t.col)) }
+    if owns(p, m, t.a) { return m }
+    NOMOD
+}
+
+/// The modules of package pk that the code of package d can reach (#60): the ones d's modules
+/// import, the modules of pk those import, and the modules of pk that hold an `impl` for a type
+/// or a trait declared in a module already reached (its methods are callable on a value without
+/// importing the module they are written in). `out[m]` per module of the program.
+fn reached(p: Program, d: u32, pk: u32) -> List[bool] {
+    let mut inn: List[bool] = List.new()
+    for mi in 0..p.mods.len() { inn.push(false) }
+    for mi in 0..p.mods.len() {
+        if p.mods[mi].pkg != d || mi as u32 == p.prelude { continue }
+        for al in p.mods[mi].aliases {
+            let t = module_with_pre(p, al.pre)
+            if t != NOMOD && p.mods[t as usize].pkg == pk { inn[t as usize] = true }
+        }
+    }
+    let mut changed = true
+    while changed {
+        changed = false
+        for mi in 0..p.mods.len() {
+            if p.mods[mi].pkg != pk { continue }
+            if inn[mi] {
+                for al in p.mods[mi].aliases {
+                    let t = module_with_pre(p, al.pre)
+                    if t != NOMOD && p.mods[t as usize].pkg == pk && !inn[t as usize] {
+                        inn[t as usize] = true
+                        changed = true
+                    }
+                }
+                continue
+            }
+            let a = p.mods[mi].ast
+            for k in 0..a.items_len {
+                let n = a.nodes[ast.at(a, a.items_start, k) as usize]
+                if n.kind != ast.IImpl { continue }
+                let tm = decl_module(p, mi as u32, n.b)
+                let rm = if n.a > 0 { decl_module(p, mi as u32, n.a - 1) } else { NOMOD }
+                if (tm != NOMOD && inn[tm as usize]) || (rm != NOMOD && inn[rm as usize]) {
+                    inn[mi] = true
+                    changed = true
+                    break
+                }
+            }
+        }
+    }
+    inn
+}
+
 /// E0204 for every capability a package uses beyond what an importing package grants it:
 /// for each (importer D, imported package P), at D's first import of P, one per capability.
+/// Only the modules of P that D's code can reach count (`reached`, #60): a package that imports
+/// the pure part of another grants it nothing, whatever else of it the program loads.
 /// Imports from files in no package, within a package, of the entry file's package and of
 /// core and std are not held to grants.
 pub fn grant_diags(p: Program) -> List[diag.Diag] uses fs {
     let mut out: List[diag.Diag] = List.new()
-    let cu = package_caps(p)
+    let cu = caps_of(p, true)
     let entry = p.mods[0].pkg
     let mut edges: List[u64] = List.new()
     for mi in 0..p.mods.len() {
@@ -1779,8 +1842,11 @@ pub fn grant_diags(p: Program) -> List[diag.Diag] uses fs {
             if edges.contains(e) { continue }
             edges.push(e)
             let grant = grant_of(p.pkgs[d as usize], p.pkgs[pk as usize].name)
+            let inn = reached(p, d, pk)
+            let mut told: List[List[u8]] = List.new()
             for u in cu {
-                if u.pkg == pk && !contains(grant, u.cap) {
+                if u.pkg == pk && inn[u.m as usize] && !contains(grant, u.cap) && !contains(told, u.cap) {
+                    told.push(u.cap.copy())
                     out.push(in_file(grant_diag(p, u, d, grant, al.line, al.col), p.mods[mi].path))
                 }
             }

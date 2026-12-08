@@ -1,0 +1,11 @@
+// pkgtest: check
+// An impl counts for whoever can hold the type (#60): tagged.ext has methods of tagged.Tag that
+// use fs, so reader2, which imports only tagged's entry module and grants nothing, is E0204
+// once the program loads tagged.ext.
+import reader2
+import tagged.ext
+
+fn main() uses io {
+    print(reader2.tag())
+    print(ext.loaded())
+}

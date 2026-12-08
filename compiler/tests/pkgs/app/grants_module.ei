@@ -1,0 +1,11 @@
+// pkgtest: run
+// Grants are checked against the modules an importer can reach (#60): reader imports only the
+// pure entry module of parts and grants it nothing, although this program also loads
+// parts.store (which uses fs, granted by app).
+import reader
+import parts.store
+
+fn main() uses io, fs {
+    print(reader.read())
+    print(store.present())
+}

@@ -1,0 +1,7 @@
+[package]
+name = "reader"
+version = "0.1.0"
+
+# granted nothing: reader imports only the pure entry module of parts
+[deps.parts]
+path = "../parts"

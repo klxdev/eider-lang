@@ -46,3 +46,20 @@ uses = ["ffi"]
 [deps.wrap]
 path = "../wrap"
 uses = ["fs"]
+
+# grants per reachable module (#60): reader imports only the pure module of parts and grants
+# it nothing, while app itself uses parts.store and grants parts fs (grants_module.ei);
+# reader2 imports tagged, whose other module holds an impl that uses fs (grants_impl.ei)
+[deps.parts]
+path = "../parts"
+uses = ["fs"]
+
+[deps.reader]
+path = "../reader"
+
+[deps.tagged]
+path = "../tagged"
+uses = ["fs"]
+
+[deps.reader2]
+path = "../reader2"

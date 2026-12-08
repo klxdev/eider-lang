@@ -1886,6 +1886,17 @@ in another file. Grants are per edge, so a dependency's dependency is held to th
 own eider.toml gives (in the store or .vendor copy). Imports from files in no package are not
 held to grants (such a file is a program of its own; it can import packages only by path).
 
+*Per reachable module (#60, 0.10.3).* "Each capability P uses" means: uses in the modules of P
+that D's code can reach (`resolve.reached`), not everything the program loads of P. Those are
+the modules of P that D's modules import, the modules of P these import, and any module of P
+that holds an `impl` for a type or trait declared in a module already reached (a holder of the
+value can call such a method without importing the module it is written in). So a package that
+imports only the pure part of another grants it nothing, even when the program also loads the
+rest: an OpenAPI package that imports `http`'s types need not grant `net` because the
+application loads `http.server` (compiler/tests/pkgs/app/grants_module.ei, grants_impl.ei). A
+function's `uses` clause is the over-approximation this rests on: code in a reached module
+that can do `net` says so in its signature.
+
 **`eiderc caps <file>`** loads the program as `check` does (an import that can't be loaded,
 such as a dependency of a package checked on its own without a lock, is left out and not
 reported: the command answers for what it can see) and prints one JSON line per (package,

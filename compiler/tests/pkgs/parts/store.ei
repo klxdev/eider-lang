@@ -1,0 +1,5 @@
+// parts.store: the part of parts that uses fs
+import std.fs
+import core.sys
+
+pub fn present() -> bool uses fs { fs.exists(sys.lit(".")) }

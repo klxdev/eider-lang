@@ -1,0 +1,7 @@
+[package]
+name = "reader2"
+version = "0.1.0"
+
+# granted nothing, but tagged.ext holds an impl for tagged.Tag that uses fs
+[deps.tagged]
+path = "../tagged"

@@ -1,0 +1,4 @@
+// tagged: the entry module is pure, but tagged.ext holds an impl for its type that uses fs
+pub type Tag = { v: i64 }
+
+pub fn make(v: i64) -> Tag { Tag(v) }
