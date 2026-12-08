@@ -109,6 +109,34 @@ fn unsigned_res(p: lower.P, ty: u32) -> u32 {
     0
 }
 
+/// The functions the host must supply: the program's own `extern "c"` declarations (the core's
+/// are the module's, or the loader's: math_imports), each symbol once, in declaration order.
+pub fn host_imports(p: lower.P) -> List[ir.Extern] {
+    let mut out: List[ir.Extern] = List.new()
+    for x in p.ir.externs {
+        if !x.foreign { continue }
+        let mut seen = false
+        for y in out {
+            if bytes.eq(y.symbol, x.symbol) { seen = true }
+        }
+        if !seen { out.push(x.copy()) }
+    }
+    out
+}
+
+/// An `extern "c"` function's parameter or result as the host sees it: a `str` is the address of
+/// its NUL-terminated text in the module's memory.
+fn host_ty(p: lower.P, ty: u32) -> str {
+    if ty == types.UNIT || ty == types.NEVER { return "void" }
+    let k = types.kind(p.t, ty)
+    if k == types.T_BOOL { return "boolean" }
+    if k == types.T_INT {
+        let ik = types.ik(p.t, ty)
+        if ik == types.IK_I64 || ik == types.IK_U64 || ik == types.IK_USIZE { return "bigint" }
+    }
+    "number"
+}
+
 fn param_name(p: lower.P, fd: ir.Fn, i: u32) -> List[u8] { intern.name(p.names, p.ir.locals[(fd.lstart + i) as usize].name) }
 
 /// The name an export has in the module without its `eider_` prefix (llvm.ei's).
@@ -138,7 +166,29 @@ pub fn dts(p: lower.P) -> List[u8] {
         bytes.append(inout o, s(ts_ty(p, fd.ret)))
         bytes.append(inout o, s(";\n"))
     }
-    bytes.append(inout o, s("\x7d\nexport interface EiderImports \x7b [name: string]: (...args: any[]) => any \x7d\nexport function load(wasm: BufferSource | WebAssembly.Module, imports?: EiderImports): Promise<EiderExports>;\n"))
+    let hs = host_imports(p)
+    if hs.len() == 0 {
+        bytes.append(inout o, s("\x7d\nexport interface EiderImports \x7b [name: string]: (...args: any[]) => any \x7d\nexport function load(wasm: BufferSource | WebAssembly.Module, imports?: EiderImports): Promise<EiderExports>;\n"))
+        return o
+    }
+    // host imports: the module's `extern "c"` functions, which `load` requires (#139)
+    bytes.append(inout o, s("\x7d\nexport interface EiderImports \x7b\n"))
+    for x in hs {
+        bytes.append(inout o, s("  "))
+        bytes.append(inout o, x.symbol)
+        o.push(40)
+        for i in 0..x.params.len() {
+            if i > 0 { bytes.append(inout o, s(", ")) }
+            o.push(97)
+            bytes.append(inout o, bytes.from_u64(i as u64))
+            bytes.append(inout o, s(": "))
+            bytes.append(inout o, s(host_ty(p, x.params[i])))
+        }
+        bytes.append(inout o, s("): "))
+        bytes.append(inout o, s(host_ty(p, p.ir.fns[x.f as usize].ret)))
+        bytes.append(inout o, s(";\n"))
+    }
+    bytes.append(inout o, s("  eider_write?(address: number, length: number, memory: WebAssembly.Memory): void;\n  eider_now_ms?(): bigint;\n\x7d\nexport function load(wasm: BufferSource | WebAssembly.Module, imports: EiderImports): Promise<EiderExports>;\n"))
     o
 }
 
@@ -292,6 +342,20 @@ pub fn loader(p: lower.P, wasm_file: List[u8]) -> List[u8] {
     ln(inout o, "    ...imports,")
     ln(inout o, r"  };")
     ln(inout o, "  if (imports.eider_write) env.eider_write = (p, n) => imports.eider_write(p, n, mem);")
+    let hs = host_imports(p)
+    if hs.len() > 0 {
+        // a missing host import is named here, not by a LinkError from the engine
+        let mut l = s("  for (const n of [")
+        for i in 0..hs.len() {
+            if i > 0 { bytes.append(inout l, s(", ")) }
+            l.push(39)
+            bytes.append(inout l, hs[i].symbol)
+            l.push(39)
+        }
+        bytes.append(inout l, s("]) if (typeof env[n] !== 'function') throw new TypeError('imports.' + n + ' is missing: the module declares it `extern`, so the host supplies it');"))
+        bytes.append(inout o, l)
+        o.push(10)
+    }
     ln(inout o, "  const src = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);")
     ln(inout o, r"  const inst = await WebAssembly.instantiate(src, { env });")
     ln(inout o, "  mem = inst.exports.memory;")
@@ -508,7 +572,45 @@ fn wasm_cc() -> List[u8] uses io {
 /// (core/wasm). `core`: a core module
 /// (`--wasm-core`; core/wasm/README.md "Core modules"): -DEI_WASM_CORE, 32 MiB of stack
 /// placed first (an overflow is an out-of-bounds access, not corrupted data), `_start`.
-fn link(ll: List[u8], wrap: List[u8], wasm_file: List[u8], core_mod: bool) uses io, fs, net, clock {
+/// The symbols wasm-ld reports as undefined in its messages (`... undefined symbol: name`), each once.
+fn undefined_syms(err: List[u8]) -> List[List[u8]] {
+    let mut out: List[List[u8]] = List.new()
+    let key = s("undefined symbol: ")
+    for line in bytes.split(err, 10) {
+        match bytes.find(line, key, 0) {
+            Some(i) => {
+                let mut nm: List[u8] = List.new()
+                let mut j = i + key.len()
+                while j < line.len() && bytes.is_ident(line[j]) {
+                    nm.push(line[j])
+                    j += 1
+                }
+                let mut seen = false
+                for y in out {
+                    if bytes.eq(y, nm) { seen = true }
+                }
+                if !seen && nm.len() > 0 { out.push(nm) }
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// The imports a module may have, one per line (wasm-ld's --allow-undefined-file): what the loader
+/// supplies (`eider_write`, `eider_now_ms`, Math for core/libm's `ec_m_*`) and the host imports.
+fn allowed_imports(p: lower.P) -> List[u8] {
+    let mut o = s("eider_write\neider_now_ms\n")
+    for x in p.ir.externs {
+        if x.foreign || bytes.starts_with(x.symbol, s("ec_m_")) {
+            bytes.append(inout o, x.symbol)
+            o.push(10)
+        }
+    }
+    o
+}
+
+fn link(ll: List[u8], wrap: List[u8], allowed: List[u8], wasm_file: List[u8], core_mod: bool) uses io, fs, net, clock {
     let dir = driver.temp_dir()
     let core = fs.join(driver.root(), s("core"))
     let llfile = fs.join(dir, s("prog.ll"))
@@ -537,7 +639,18 @@ fn link(ll: List[u8], wrap: List[u8], wasm_file: List[u8], core_mod: bool) uses 
             // --strip-all: no name section (it would name the output file) or producers
             for a in ["-DEI_WASM_CORE", "-Wl,--stack-first", "-Wl,-z,stack-size=33554432", "-Wl,--strip-all"] { argv.push(s(a)) }
         }
-        for a in ["-Wl,--no-entry", "-Wl,--allow-undefined", "-o"] { argv.push(s(a)) }
+        argv.push(s("-Wl,--no-entry"))
+        if core_mod {
+            // a core module imports the C core (env.ec_*): whatever it needs
+            argv.push(s("-Wl,--allow-undefined"))
+        } else {
+            // a module imports only what its loader or the host supplies; anything else is an
+            // error here, not a LinkError when the module is loaded (#151)
+            let afile = fs.join(dir, s("imports.txt"))
+            driver.write_or_fail(afile, allowed)
+            argv.push(bytes.concat(s("-Wl,--allow-undefined-file="), afile))
+        }
+        argv.push(s("-o"))
         argv.push(wasm_file)
         argv.push(obj)
         argv.push(fs.join(core, s("wasm/eider_rt.c")))
@@ -549,9 +662,32 @@ fn link(ll: List[u8], wrap: List[u8], wasm_file: List[u8], core_mod: bool) uses 
             argv.push(wfile)
             argv.push(fs.join(core, s("wasm/marshal.c")))
         }
-        code = match proc.run(argv) {
-            Ok(n) => n
-            Err(_) => -1
+        match proc.run_with(argv, proc.captured()) {
+            Ok(r) => {
+                code = r.code
+                if code != 0 {
+                    let miss = undefined_syms(r.err)
+                    if miss.len() > 0 {
+                        fs.remove_all(dir)
+                        let mut m = s("error[E0806]: a WebAssembly module can't use ")
+                        for i in 0..miss.len() {
+                            if i > 0 { bytes.append(inout m, s(", ")) }
+                            m.push(96)
+                            bytes.append(inout m, miss[i])
+                            m.push(96)
+                        }
+                        bytes.append(inout m, s(": the module's core (core/wasm) does not have "))
+                        bytes.append(inout m, s(if miss.len() == 1 { "it" } else { "them" }))
+                        bytes.append(inout m, s(", and the loader does not supply "))
+                        bytes.append(inout m, s(if miss.len() == 1 { "it" } else { "them" }))
+                        bytes.append(inout m, s("\n  help: these are functions of the native C core (files, sockets, processes, threads, the clock); a module gets such things from the host, through an `extern \"c\"` function (docs/site/guide/wasm.md, \"Host imports\")"))
+                        io.errln(m)
+                        env.exit(1)
+                    }
+                    io.err(r.err)
+                }
+            }
+            Err(_) => { code = -1 }
         }
     }
     fs.remove_all(dir)
@@ -565,7 +701,7 @@ pub fn build(ll: List[u8], p: lower.P, file: List[u8], out: List[u8]) uses io, f
     if base.len() == 0 { base = driver.stem(file) }
     let mut wasm_file = base.copy()
     bytes.append(inout wasm_file, s(".wasm"))
-    link(ll, wrappers(p), wasm_file, false)
+    link(ll, wrappers(p), allowed_imports(p), wasm_file, false)
     let mut dts_file = base.copy()
     bytes.append(inout dts_file, s(".d.ts"))
     let mut js_file = base.copy()
@@ -594,7 +730,7 @@ pub fn build_core(ll: List[u8], file: List[u8], out: List[u8]) uses io, fs, net,
         wasm_file = driver.stem(file)
         bytes.append(inout wasm_file, s(".wasm"))
     }
-    link(ll, List.new(), wasm_file, true)
+    link(ll, List.new(), List.new(), wasm_file, true)
     let mut m = s("built ")
     bytes.append(inout m, wasm_file)
     io.outln(m)
