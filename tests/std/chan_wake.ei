@@ -216,6 +216,4 @@ fn main() uses io, clock, threads {
         if x + y != 3 && !(x == 2 && y == 0) { print("lost a value") }
     }
     print(stalls.load(atomic.SeqCst))
-    stalls.free()
-    done.free()
 }

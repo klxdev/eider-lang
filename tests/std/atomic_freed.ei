@@ -1,12 +1,20 @@
-// std/atomic: a handle used after free ends the program with a runtime error (exit 101);
-// output printed before it is kept.
+// std/atomic: the cell is freed when the last copy of its handle goes (here: at the end of
+// `stale`, after a thread and a `.copy()` shared it), so a forged handle that still names it
+// ends the program with a runtime error (exit 101); output printed before it is kept.
 
 import std.atomic
 
-fn main() uses io {
-    let a = atomic.new(1)
+fn stale() -> atomic.Atomic uses threads {
+    let a = atomic.new(5)
     let b = a
-    a.free()
+    let t = spawn(|| -> () { b.add(1, atomic.Relaxed) })
+    t.join()
+    let c = a.copy()
+    atomic.Atomic(c.h, Mutex.new(atomic.Cell(0)))
+}
+
+fn main() uses io, threads {
+    let s = stale()
     print(1)
-    print(b.load(atomic.SeqCst))
+    print(s.load(atomic.SeqCst))
 }

@@ -29,7 +29,6 @@ fn main() uses io, threads {
     a.store(9223372036854775807, atomic.SeqCst)
     print(a.wrapping_add(1, atomic.SeqCst))
     print(a.load(atomic.SeqCst))
-    a.free()
 
     // 8 threads x 5000 increments, three ways
     let n = atomic.new(0)
@@ -59,7 +58,6 @@ fn main() uses io, threads {
     }
     for t in ts { let z = t.join() }
     print(n.load(atomic.SeqCst))
-    n.free()
 
     // a ticket counter handing out unique numbers: every number exactly once
     let next = atomic.new(0)
@@ -92,7 +90,6 @@ fn main() uses io, threads {
     for m in marks { if !m { all = false } }
     print(all)
     print(dups)
-    next.free()
 
     // a spin lock from compare-exchange: the critical sections never overlap
     let lock = atomic.new(0)
@@ -115,7 +112,4 @@ fn main() uses io, threads {
     }
     for t in ls { let z = t.join() }
     print(overlaps.load(atomic.SeqCst))
-    lock.free()
-    inside.free()
-    overlaps.free()
 }

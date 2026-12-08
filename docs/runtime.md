@@ -63,10 +63,11 @@ nothing needs cancel-safety.
 Why handles to core cells: the language shares state between threads only through its
 handles (Task, Mutex, Chan); any other value that crosses to a thread is copied (C8.1, C8.4).
 A record holding an atomic would arrive as a separate atomic. The cell lives in the core, so
-the handle (an integer) can be copied freely and still name one cell. The price is an explicit
-`free`, as for a descriptor, until the compiler has a built-in `Atomic` handle type
-(reference-counted like a Mutex; "Next" below). A freed handle can't corrupt memory: it ends
-the program with a runtime error (core/ABI.md "Atomic cells").
+the handle (an integer) can be copied freely and still name one cell. The cell has an owner
+that every copy of the `Atomic` shares: a `Cell` record with a `Drop`, kept in a Mutex (the
+language's handle with an atomic count of holders; it is never locked), so the cell is freed
+when the last copy goes and there is no `free` to call or forget (C940, #51). A stale handle
+can't corrupt memory: it ends the program with a runtime error (core/ABI.md "Atomic cells").
 
 ## Waiting: `Lock` and `Parker` (`std/sync`)
 
@@ -478,8 +479,10 @@ Pool numbers above come from threads; the Pool is the same code on tasks now.
 
 1. **A built-in `Atomic` handle type** (like `Mutex[i64]`: `ei_rc` + `ei_atomic_i64`, glue
    generated, methods `load`/`store`/`swap`/`add`/`compare_exchange` lowered to the inline
-   `ei_atomic_*`). Then std/atomic keeps its API, loses `free`, and needs no core cells.
-   It touches types/check/lower in the thread-handle code, so it waits for 8.6 to land.
+   `ei_atomic_*`). What it was wanted for is done without it (C940, #51): an `Atomic` frees
+   its cell when its last copy goes and has no `free`. What a built-in type would still add:
+   no core cell table (one allocation instead of a cell and a handle object) and inline
+   operations instead of a call into the core.
 2. ~~**The main thread's stack**~~ (done, C305, #80): generated `main` is
    `return ei_main(ei_main_body);`, which runs the Eider `main` (or the test driver) on a
    guarded runtime thread, so an overflow there is a `stack overflow` trap too
@@ -499,7 +502,6 @@ Pool numbers above come from threads; the Pool is the same code on tasks now.
 
 - A contained trap leaks what its frames owned and does not run their drops (above).
 
-- An `Atomic` must be freed by hand; a forgotten `free` leaks one cell (16 bytes).
 - A `Pool` must be shut down: its workers hold the queue open, and the last drop of a worker
   Task joins it, so a program that drops a running pool waits forever at the end.
 - Blocking on a Lock (`modify`, `with`) has no deadline: critical sections are short and

@@ -110,8 +110,6 @@ fn main() uses io, clock, threads {
         Err(e) => print(e)
     }
     print(finished.load(atomic.SeqCst))
-    finished.free()
-    nstarted.free()
 
     // a group's deadline reaches its children
     let t1 = time.mono_ns()
@@ -150,7 +148,6 @@ fn main() uses io, clock, threads {
     })
     print(err_of(late.wait()))
     print(ran.load(atomic.SeqCst))
-    ran.free()
 
     // the pool: jobs, futures, a group on the pool
     let pool = task.pool(4, 16)
@@ -204,7 +201,6 @@ fn main() uses io, clock, threads {
     small.shutdown()
     print(count.load(atomic.SeqCst))
     print(err_of(small.submit(|| {}, time.never())))
-    count.free()
     pool.shutdown()
     pool.shutdown()
 }

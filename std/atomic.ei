@@ -1,11 +1,11 @@
 //! std/atomic: 64-bit integers that several threads read and change without a lock, with
 //! explicit memory orderings (C11's model). A cell lives in the core, not in an Eider value
 //! (core/ABI.md "Atomic cells"), so an `Atomic` is a handle: copies of it (captured by a
-//! spawned closure, sent through a channel, kept in a record) all name the same cell. That is
-//! what makes it shareable before the language has a built-in atomic type; it also means the
-//! cell is not freed by itself: call `free` once no thread uses it any more (as with a file
-//! descriptor). Using a freed handle ends the program with a runtime error; it never reads or
-//! changes another cell, and never touches freed memory (docs/runtime.md, "Atomics").
+//! spawned closure, sent through a channel, kept in a record, made with `.copy()`) all name
+//! the same cell. The cell is freed when the last copy of the handle goes, on whatever thread
+//! that is (decision C940); there is nothing to free by hand. A handle forged from a stale
+//! number ends the program with a runtime error; it never reads or changes another cell, and
+//! never touches freed memory (docs/runtime.md, "Atomics").
 //!
 //! No capability: like a Mutex, a cell is memory shared between threads, not the OS.
 //! Cancel-safety: every operation is a single atomic step; none blocks.
@@ -30,14 +30,32 @@ fn code(o: Order) -> i32 {
     }
 }
 
-/// A shared 64-bit integer (a handle; see the module comment).
-pub type Atomic = { h: i64 }
+/// The cell's owner: it lives in the handle object every copy of an `Atomic` shares, and frees
+/// the cell when the last copy goes. Part of `Atomic`'s representation, not something to make
+/// by hand (a forged one can only end in the runtime error of a freed handle).
+pub type Cell = { h: i64 }
+
+impl Drop for Cell {
+    fn drop(inout self) {
+        if self.h > 0 { os.atomic_free(self.h) }
+    }
+}
+
+/// A shared 64-bit integer (a handle; see the module comment). `h` names the cell for the
+/// operations; `own` is the shared owner (a Mutex is the language's handle with an atomic count
+/// of holders; it is never locked).
+pub type Atomic = { h: i64, own: Mutex[Cell] }
 
 /// A new cell holding `v`. Traps if the process has 16M cells in use already.
 pub fn new(v: i64) -> Atomic {
     let h = os.atomic_new(v)
     if h <= 0 { panic("atomic.new: no more atomic cells (16M in use)") }
-    Atomic(h)
+    Atomic(h, Mutex.new(Cell(h)))
+}
+
+/// `a.copy()` is the same cell, like any other copy of the handle (not a second atomic).
+impl Copy for Atomic {
+    fn copy(self) -> Atomic { Atomic(self.h, self.own) }
 }
 
 impl Atomic {
@@ -106,11 +124,5 @@ impl Atomic {
             seen = got
         }
         seen
-    }
-
-    /// Frees the cell. Every copy of the handle is then invalid. Freeing twice is a runtime
-    /// error.
-    fn free(self) {
-        if os.atomic_free(self.h) < 0 { panic("atomic: free of a handle that is not in use") }
     }
 }

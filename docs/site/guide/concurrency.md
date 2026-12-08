@@ -394,7 +394,7 @@ waits, as with any fixed pool.
 ## Atomics and the event loop
 
 For counters and flags shared between threads without a lock, `std/atomic` has 64-bit
-atomics with C11 orderings (handles to cells that must be freed with `free()`). For
+atomics with C11 orderings (handles to shared cells, freed when the last copy goes). For
 programs that wait on many descriptors and timers on one thread, `std/event` has an event
 loop (epoll on Linux) with a timer heap. Both are documented in their modules' API pages.
 
