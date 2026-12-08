@@ -268,7 +268,7 @@ elements once each. Each loop variable owns a copy of its element. `match` on a 
 ## 11. Threads (S11), by reference
 
 The checker rejects a `Ref` crossing (E0411); the runtime makes every value deeply unique at each crossing point
-(spawn captures and results, `Chan.send`, `Mutex.get/set/update`, task results, the std layer built on them); Stage 5
+(spawn captures and results, `Chan.send`, `Mutex.get/set/update/modify`, task results, the std layer built on them); Stage 5
 (`proofs/Eider/Stage5.lean`) proves this sufficient *if the list of crossing points is complete*. The list is
 tested (`tests/safety/run/s11_crossing_points.ei`, under TSan) and argued in `soundness-argument.md` section 4.
 
