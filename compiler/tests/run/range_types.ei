@@ -1,0 +1,82 @@
+// Range types (#260, "C8.109"): `type Port = distinct u16 range 1..=65535` is a distinct integer type whose
+// values lie in the range. Literals and constants are checked when compiled, `Port.try_from(n)` checks at run
+// time, and arithmetic gives the base type.
+type Port = distinct u16 range 1..=65535
+type Percent = distinct i32 range 0..=100
+type Offset = distinct i64 range -12..=14
+type Day = distinct u8 range 1..=31
+
+const HTTP: Port = 80
+const ALT: Port = HTTP + HTTP * 100 - 80
+const LOW: Offset = -12
+
+type Server = { name: str, port: Port, load: Percent }
+
+impl Port {
+    fn privileged(self) -> bool { self < 1024 }
+    fn next(self) -> Option[Port] { Port.try_from(self as u16 +% 1) }
+}
+
+fn describe(p: Port) -> String { "port {p}" }
+
+fn pick(n: u16) -> Port {
+    match Port.try_from(n) {
+        Some(p) => p
+        None => HTTP
+    }
+}
+
+fn main() uses io {
+    let p: Port = 8080
+    print(describe(p))
+    print("{HTTP} {ALT} {LOW}")
+    print("{p.privileged()} {HTTP.privileged()}")
+    // arithmetic gives the base type
+    let sum = p + 1
+    let twice = p * 2 - HTTP
+    let total: u16 = sum + twice
+    print("{sum} {twice} {total}")
+    // comparisons with the base type and with literals outside the range
+    let raw: u16 = 9000
+    print("{p < raw} {p == 0} {p > HTTP} {HTTP == 80}")
+    // run-time conversion
+    print(Port.try_from(0))
+    print(Port.try_from(raw))
+    print(Port.try_from(65535))
+    print(Percent.try_from(101))
+    print(Percent.try_from(-1))
+    print(Percent.try_from(100))
+    print(Offset.try_from(-13))
+    print(Offset.try_from(-12))
+    print(Offset.try_from(14))
+    print(Offset.try_from(15))
+    let last: Port = 65535
+    print(last.next())
+    print(HTTP.next())
+    print(pick(0))
+    print(pick(443))
+    // in records, lists and maps; back to the base type with `as`
+    let s = Server("web", pick(443), 37)
+    print(s)
+    let ports: List[Port] = List[80, 443, 8080]
+    print(ports.sum())
+    let mut names: Map[Port, str] = Map.new()
+    names.insert(80, "http")
+    print(names.get(HTTP))
+    let n = s.port as u32 + 1
+    print(n)
+    // a range pattern and a loop over ranged bounds
+    let d: Day = 15
+    match d {
+        1..=15 => print("first half")
+        _ => print("second half")
+    }
+    let lo: Day = 29
+    let hi: Day = 31
+    for x in lo..hi { print(describe_day(x)) }
+    // 0 is in Percent's range, so it has a default
+    let z: Percent = Percent.default()
+    print(z)
+}
+
+fn describe_day(d: Day) -> String { "day {d}" }

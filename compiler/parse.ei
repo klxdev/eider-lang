@@ -910,6 +910,30 @@ fn type_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
             distinct = 1
         }
         let target = ty(inout p)?
+        // `type Port = distinct u16 range 1..=65535` ("C8.109"): `range` is a word only here, after a distinct
+        // type's base on the same line; the bounds are integer literals, each possibly negated
+        let mut rlo: u32 = 0
+        let mut rhi: u32 = 0
+        let rw = cur(p)
+        if distinct == 1 && rw.kind == lex.Ident && rw.line == at.line && rw.val > intern.LAST_KEYWORD as u64 && bytes.eq(intern.name(p.names, rw.val as u32), sys.lit("range")) {
+            adv(inout p)
+            let mut neg: u32 = 0
+            if eat(inout p, lex.Minus) { neg = 1 }
+            if !is(p, lex.Int) { return Err(err(p, "expected an integer after `range` (`distinct u16 range 1..=65535`)")) }
+            rlo = (p.i as u32 + 1) * 2 + neg
+            adv(inout p)
+            if !at_range(p) { return Err(err(p, "expected `..=` between a range's bounds (both are included)")) }
+            adv(inout p)
+            adv(inout p)
+            neg = 0
+            if eat(inout p, lex.Minus) { neg = 1 }
+            if !is(p, lex.Int) { return Err(err(p, "expected an integer after `..=` in a type's range")) }
+            rhi = (p.i as u32 + 1) * 2 + neg
+            adv(inout p)
+        }
+        if distinct == 0 && rw.kind == lex.Ident && rw.line == at.line && rw.val > intern.LAST_KEYWORD as u64 && bytes.eq(intern.name(p.names, rw.val as u32), sys.lit("range")) && kind_at(p, p.i + 1) == lex.Int {
+            return Err(err(p, "a `range` belongs to a `distinct` type: `type Port = distinct u16 range 1..=65535`"))
+        }
         // `type A = X | Y` is an enum missing its leading `|`, as before aliases
         if is(p, lex.Pipe) && p.ast.nodes[target as usize].kind == ast.TName { return Err(err_at(at.line, at.col, sys.lit("expected `|`"))) }
         let mut n = mk(ast.IType, name.line, name.col)
@@ -920,6 +944,8 @@ fn type_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
         n.e = list(inout p, members)
         n.g = target + 1
         n.i = distinct
+        n.h = rlo
+        n.j = rhi
         return Ok(add(inout p, n))
     }
     if is(p, lex.LBrace) {

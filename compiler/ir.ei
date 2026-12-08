@@ -318,6 +318,9 @@ pub const B_TRACE_RESET: u32 = 66
 /// B_MUTEX_MODIFY(m, f) -> R (f: fn(inout T) -> R, borrowed: called on the Mutex's value itself
 /// with the lock held; the value and the result are made unique before the lock is released).
 pub const B_MUTEX_MODIFY: u32 = 67
+/// B_RANGE_TRY(x, lo, hi) -> Option[R] (x, lo, hi of R's base type; "C8.109"): Some(x) when
+/// lo <= x <= hi, else None.
+pub const B_RANGE_TRY: u32 = 68
 
 pub fn builtin_name(b: u32) -> str {
     match b {

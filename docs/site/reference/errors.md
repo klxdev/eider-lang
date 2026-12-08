@@ -1389,8 +1389,9 @@ fn main() uses io {
 
 A **constant out of range**: an integer literal that doesn't fit its type (`let x: u8 =
 256`), a float literal too large for its type (`let x: f32 = 1e39`), a pattern literal that
-doesn't fit the matched type, and a constant expression whose result overflows (`200 + 100` as
-`u8`), folded at compile time.
+doesn't fit the matched type, a constant expression whose result overflows (`200 + 100` as
+`u8`), folded at compile time, and a constant outside the range of a
+[range type](types.md#range-types) (`let p: Port = 0` with `range 1..=65535`).
 
 ```eider,compile_fail=E0501
 fn main() uses io {

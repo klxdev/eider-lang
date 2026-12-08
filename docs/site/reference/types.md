@@ -810,6 +810,71 @@ fn main() uses io {
 }
 ```
 
+## Range types
+
+`type Name = distinct T range lo..=hi` is a distinct integer type whose values lie between `lo`
+and `hi`, both included. The compiler checks what it can see and makes the program check the
+rest, so a value of the type is always in its range, with no check on every operation.
+
+```eider
+type Port = distinct u16 range 1..=65535
+type Percent = distinct i32 range 0..=100
+
+const HTTP: Port = 80
+
+fn listen(p: Port) -> String { "listening on {p}" }
+
+fn main() uses io {
+    print(listen(HTTP))
+    let asked: u16 = 0
+    match Port.try_from(asked) {      // a value from outside is checked once, here
+        Some(p) => print(listen(p))
+        None => print("no such port")
+    }
+    let next = HTTP + 1                // arithmetic gives the base type: a u16
+    print(next)
+    print(Percent.try_from(250))
+}
+```
+
+```output
+listening on 80
+no such port
+81
+None
+```
+
+- **Constants are checked when compiled.** A literal or constant expression where the type is
+  expected must be in the range (E0501): `let p: Port = 0` does not compile. `70 as Port` is
+  checked the same way.
+- **Other values go through `try_from`.** `Port.try_from(x)` takes a value of the base type and
+  gives `Some(port)` when it is in the range, `None` otherwise. `x as Port` with an `x` that
+  isn't a constant is E0401: `as` has no way to say "out of range" but a trap.
+- **Arithmetic gives the base type.** `p + 1`, `-p`, `p * q` are values of `u16` here, since
+  the result may leave the range; turn one back with `try_from`. The compound operators
+  (`p += 1`) are E0401 for the same reason. A ranged value compares with its own type and with
+  its base type, and a literal beside it is a literal of the base type (`p == 0` compiles, and
+  is false).
+- **To the base type, freely.** `p as u16`, or any other numeric type, as for a distinct type.
+- **`Default` only with 0 in the range.** `Percent.default()` is 0; `Port` has no default
+  (E0601), and neither has a record with a `Port` field unless it has its own `impl Default`.
+- **Not across C.** An `extern "c"` function can't return one and an `export` can't take one
+  (E0803): C isn't held to the range. Use the base type and `try_from`.
+- The bounds are integer literals (each may be negative) that fit the base type, the smaller
+  first (E0111 otherwise). Only integer types have ranges.
+
+Everything else is as for a [distinct type](#distinct-types): its own methods and impls,
+`Map` keys, printing as its number.
+
+```eider,compile_fail=E0501
+type Port = distinct u16 range 1..=65535
+
+fn main() uses io {
+    let p: Port = 0
+    print(p)
+}
+```
+
 ## Conversions: `as`
 
 `e as T` converts a number to another numeric type: integers, `f32` and `f64`. It is the

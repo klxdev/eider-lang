@@ -702,6 +702,15 @@ fn builtin(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
     if b == ir.B_TRACE_ADD || b == ir.B_TRACE_RESET { return Ok(vunit()) }
     if b >= ir.B_REF_NEW && b <= ir.B_REF_UPDATE { return ref_op(p, inout st, inout fr, x) }
     if b == ir.B_SHOW || b == ir.B_TO_STRING || b == ir.B_COPY || b == ir.B_HASH || b == ir.B_COMPARE || b == ir.B_DEFAULT { return trait_op(p, inout st, inout fr, x) }
+    if b == ir.B_RANGE_TRY {
+        let a0 = barg(p, x, 0)
+        let k = types.ik(p.t, arg_ty(p, a0))
+        let v = arg(p, fr, a0)?
+        let lo = arg(p, fr, barg(p, x, 1))?
+        let hi = arg(p, fr, barg(p, x, 2))?
+        if fold.lt(wide(v.n, k), wide(lo.n, k)) || fold.gt(wide(v.n, k), wide(hi.n, k)) { return Ok(none_of(p, x.ty)) }
+        return Ok(some_of(p, x.ty, v))
+    }
     if (b >= ir.B_SPAWN && b <= ir.B_CHAN_CLOSE) || b == ir.B_MUTEX_MODIFY { return cell_op(p, inout st, inout fr, x) }
     if b == ir.B_MAP_GET || b == ir.B_MAP_CONTAINS || b == ir.B_MAP_INSERT || b == ir.B_MAP_REMOVE || (b >= ir.B_MAP_KEYS && b <= ir.B_MAP_ENTRIES) { return map_op(p, inout st, inout fr, x) }
     if b == ir.B_LIST_PUSH || b == ir.B_LIST_POP || b == ir.B_LIST_CLEAR || b == ir.B_LIST_CONTAINS || b == ir.B_LIST_SUM { return list_op(p, inout st, inout fr, x) }

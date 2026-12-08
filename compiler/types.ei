@@ -155,10 +155,18 @@ pub type Types = {
     /// the name key of each distinct type (`type Metres = distinct i64`, docs/compiler.md "C8.102"): a T_INT or
     /// T_FLOAT with b = its index here + 1 (b = 0: the plain type)
     dist: List[u64],
+    /// the range of each distinct type, by the same index (`type Port = distinct u16 range 1..=65535`, "C8.109");
+    /// `on` false: none
+    rng: List[Rng],
 }
 
+/// An inclusive integer range: each bound a sign and a magnitude.
+pub type Rng = { on: bool, lneg: bool, lo: u64, hneg: bool, hi: u64 }
+
+pub fn no_rng() -> Rng { Rng(false, false, 0, false, 0) }
+
 pub fn new() -> Types {
-    let mut t = Types(List.new(), Map.new(), List.new(), List.new(), List.new(), Map.new(), Map.new(), List.new(), List.new(), List.new())
+    let mut t = Types(List.new(), Map.new(), List.new(), List.new(), List.new(), Map.new(), Map.new(), List.new(), List.new(), List.new(), List.new())
     for i in 0..8 { t.tys.push(Ty(T_INT, i as u32, 0, 0)) }
     t.tys.push(Ty(T_BOOL, 0, 0, 0))
     t.tys.push(Ty(T_STR, 0, 0, 0))
@@ -226,6 +234,7 @@ pub fn distinct_of(inout t: Types, base: u32, key: u64) -> u32 {
     }
     if tag == 0 {
         t.dist.push(key)
+        t.rng.push(no_rng())
         tag = t.dist.len() as u32
     }
     let b = t.tys[base as usize]
@@ -249,6 +258,21 @@ pub fn base_of(t: Types, id: u32) -> u32 {
 }
 
 pub fn is_distinct(t: Types, id: u32) -> bool { base_of(t, id) != id }
+
+/// The range of a distinct integer type (`on` false for any other type, and for a distinct type without one).
+pub fn range_of(t: Types, id: u32) -> Rng {
+    let x = t.tys[id as usize]
+    if x.b == 0 || x.kind != T_INT { return no_rng() }
+    t.rng[(x.b - 1) as usize]
+}
+
+pub fn is_ranged(t: Types, id: u32) -> bool { range_of(t, id).on }
+
+/// Gives the distinct type `id` its range.
+pub fn set_range(inout t: Types, id: u32, r: Rng) {
+    let x = t.tys[id as usize]
+    if x.b > 0 && x.kind == T_INT { t.rng[(x.b - 1) as usize] = r }
+}
 
 pub fn tuple(inout t: Types, elems: List[u32]) -> u32 {
     let l = list(inout t, elems)

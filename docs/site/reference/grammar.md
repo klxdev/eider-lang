@@ -52,7 +52,8 @@ generics    = "[" gparam { "," gparam } "]"
 gparam      = IDENT [":" path { "+" path }] | "uses" IDENT
 path        = IDENT ["." IDENT]
 
-type_item   = "type" IDENT [generics] "=" ( record_body | variants | ["distinct"] type )
+type_item   = "type" IDENT [generics] "=" ( record_body | variants | ["distinct"] type [range] )
+range       = "range" int_bound "..=" int_bound
 record_body = "{" [ field { fsep field } [fsep] ] "}"     fsep = "," | NL
 field       = attrs IDENT ":" type
 variants    = variant { "|" variant }
@@ -86,7 +87,9 @@ test_item   = "test" string block
   be on separate lines.
 - In a `type_item` the generics take no bounds (E0001). The `type` alternative is a type
   alias; it can't start with `{` or `|`. With `distinct` it declares a
-  [distinct type](types.md#distinct-types); `distinct` is a word only there.
+  [distinct type](types.md#distinct-types); `distinct` is a word only there. `range` (a word
+  only after a distinct type's base, on the same line) gives it a
+  [range](types.md#range-types).
 - In `impl T for U`, `T` is the trait: a name, or a name with type arguments
   (`From[E]`); `impl` without `for` is inherent. `pub` doesn't apply to `impl` or `test`
   (E0001).

@@ -1,0 +1,4 @@
+// expect: E0803 3:15
+type R = distinct i32 range 1..=5
+extern "c" fn abs(x: i32) -> R
+fn main() {}

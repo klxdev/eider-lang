@@ -1,0 +1,6 @@
+// expect: E0401 5:5
+type Pct = distinct i32 range 0..=100
+fn main() {
+    let mut p: Pct = 5
+    p += 1
+}

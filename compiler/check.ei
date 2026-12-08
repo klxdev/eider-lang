@@ -990,6 +990,37 @@ fn place_of_op(inout c: C, o: u32, ty: u32, line: u32) -> u32 {
 
 fn int_op(inout c: C, ty: u32, w: fold.Wide) -> u32 { ir.op_int(inout c.ir, ty, fold.bits64(w)) }
 
+/// Whether `w` is a value of `ty`: within its range when it has one ("C8.109").
+fn in_range(c: C, ty: u32, w: fold.Wide) -> bool {
+    let r = types.range_of(c.t, ty)
+    if !r.on { return true }
+    let lo = if r.lneg { fold.of_neg(r.lo) } else { fold.of_u64(r.lo) }
+    let hi = if r.hneg { fold.of_neg(r.hi) } else { fold.of_u64(r.hi) }
+    !fold.lt(w, lo) && !fold.gt(w, hi)
+}
+
+/// `lo..=hi` of a ranged type.
+fn range_text(c: C, ty: u32) -> List[u8] {
+    let r = types.range_of(c.t, ty)
+    let lo = if r.lneg { fold.of_neg(r.lo) } else { fold.of_u64(r.lo) }
+    let hi = if r.hneg { fold.of_neg(r.hi) } else { fold.of_u64(r.hi) }
+    q2("", fold.text(lo), "..=", fold.text(hi), "")
+}
+
+/// E0501 for a constant outside its type's range.
+fn range_err(c: C, ty: u32, w: fold.Wide, line: u32, col: u32) -> diag.Diag {
+    let mut m = q2("", fold.text(w), " is outside the range of ", ts(c, ty), " (")
+    bytes.append(inout m, range_text(c, ty))
+    bytes.append(inout m, s(")"))
+    err("E0501", line, col, m)
+}
+
+/// The type arithmetic on `ty` gives: the base type for a ranged type ("C8.109"), else `ty`.
+fn arith_ty(c: C, ty: u32) -> u32 {
+    if types.is_ranged(c.t, ty) { return types.base_of(c.t, ty) }
+    ty
+}
+
 fn const_v(inout c: C, ty: u32, w: fold.Wide) -> V {
     let o = int_op(inout c, ty, w)
     V(ty, o, true, w)
@@ -2089,7 +2120,31 @@ fn alias_ty(inout c: C, ai: u32, args: List[u32], line: u32, col: u32) -> Result
                 let why = if n.d > 0 { s("a `distinct` type can't have type parameters") } else { q("a `distinct` type is over an integer or float type, not ", ts(c, t), "") }
                 return Err(in_file(c, errh("E0111", tn.line, tn.col, why, r"wrap any other type in a record of one field: `type Email = { text: String }`"), a.m))
             }
-            Ok(types.distinct_of(inout c.t, types.base_of(c.t, t), k))
+            let dt = types.distinct_of(inout c.t, types.base_of(c.t, t), k)
+            if n.h == 0 { return Ok(dt) }
+            // `range lo..=hi` ("C8.109"): integer types only, lo <= hi, both values of the base type
+            let rn = ndm(c, a.m, n.g - 1)
+            if bk != types.T_INT {
+                return Err(in_file(c, errh("E0111", rn.line, rn.col, q("a `range` is for a distinct integer type, not ", ts(c, t), ""), "floats have no range types; check the value where it is made"), a.m))
+            }
+            let toks = c.p.mods[a.m as usize].toks
+            let lt = toks[(n.h / 2 - 1) as usize]
+            let ht = toks[(n.j / 2 - 1) as usize]
+            let src = c.p.mods[a.m as usize].src
+            let mut lo = if lt.big { fold.parse(src, lt.start as usize, lt.end as usize) } else { fold.of_u64(lt.val) }
+            let mut hi = if ht.big { fold.parse(src, ht.start as usize, ht.end as usize) } else { fold.of_u64(ht.val) }
+            if n.h % 2 == 1 { lo = fold.neg(lo) }
+            if n.j % 2 == 1 { hi = fold.neg(hi) }
+            let bik = types.ik(c.t, t)
+            if !fits(bik, lo) || !fits(bik, hi) {
+                let bad = if !fits(bik, lo) { lo } else { hi }
+                return Err(in_file(c, err("E0111", rn.line, rn.col, q2("the range bound ", fold.text(bad), " doesn't fit in ", s(types.int_name(bik)), "")), a.m))
+            }
+            if fold.gt(lo, hi) {
+                return Err(in_file(c, errh("E0111", rn.line, rn.col, q2("the range ", fold.text(lo), "..=", fold.text(hi), " is empty"), "write the smaller bound first"), a.m))
+            }
+            types.set_range(inout c.t, dt, types.Rng(true, lo.neg, lo.lo, hi.neg, hi.lo))
+            Ok(dt)
         }
         Err(d) => Err(in_file(c, d, a.m))
     }
@@ -3230,6 +3285,8 @@ fn lacks_default(c: C, ty: u32, inout seen: Map[u32, bool]) -> u32 {
         if param_has(c, ty, resolve.key(0, c.lt.names[TR_DEFAULT as usize])) { return NONE }
         return ty
     }
+    // a ranged type's default is 0, so it has one only when 0 is in its range ("C8.109")
+    if k == types.T_INT && !in_range(c, ty, fold.zero()) { return ty }
     if k == types.T_INT || k == types.T_FLOAT || k == types.T_BOOL || k == types.T_STR || k == types.T_STRING || k == types.T_UNIT { return NONE }
     if k == types.T_LIST || k == types.T_MAP { return NONE }
     if k == types.T_RECORD || k == types.T_ENUM {
@@ -3288,6 +3345,7 @@ fn lack_help(c: C, tr: u32, part: u32) -> str {
         return "Task, Mutex and Chan values are shared handles: they have no equality, order, hash or text"
     }
     if k == types.T_MUTEX { return "Task, Mutex and Chan values are shared handles: they have no equality, order, hash or text" }
+    if tr == TR_DEFAULT && part != NONE && types.is_ranged(c.t, part) { return "an integer's default is 0, which is outside this type's range" }
     if k == types.T_REF { return "a Ref is a shared handle: it has no equality, order, hash or text; compare or print what it holds, inside `read`" }
     if k == types.T_FN { return "fn values have no equality, order, hash or text" }
     if k == types.T_DYN { return "dyn values have no equality, order, hash or text" }
@@ -4599,6 +4657,18 @@ pub fn wasm_memory_ty(c: C, ty: u32) -> bool {
     k == types.T_LIST && types.get(c.t, ty).a == types.U8
 }
 
+/// Whether ty is a ranged type ("C8.109") or a record with a field that is: a value C hands over can't be
+/// trusted to be in the range.
+fn has_ranged(c: C, ty: u32) -> bool {
+    if types.is_ranged(c.t, ty) { return true }
+    if types.kind(c.t, ty) != types.T_RECORD { return false }
+    let d = types.def_of(c.t, ty)
+    for i in 0..d.len {
+        if has_ranged(c, types.field(c.t, d.start, i).ty) { return true }
+    }
+    false
+}
+
 /// E0803 for an `extern "c"` or `export` signature that can't cross the C boundary
 /// (node n of module m, parameter types ps).
 fn check_ffi_sig(c: C, m: u32, n: ast.Node, ps: List[u32], ret: u32) -> Result[bool, diag.Diag] {
@@ -4627,11 +4697,17 @@ fn check_ffi_sig(c: C, m: u32, n: ast.Node, ps: List[u32], ret: u32) -> Result[b
             return Err(err("E0803", pn.line, pn.col, q2("`", nm(c, pn.a), "` is `inout`; ", sys.lit(what), " functions can't take `inout` parameters")))
         }
         if is_export && c.wasm && wasm_memory_ty(c, ps[i as usize]) { continue }
+        if is_export && has_ranged(c, ps[i as usize]) {
+            return Err(errh("E0803", pn.line, pn.col, q2("parameter `", nm(c, pn.a), "` has the ranged type ", ts(c, ps[i as usize]), ": a caller in C isn't held to the range"), "take the base type and check it with `try_from`"))
+        }
         if !ffi_safe(c, ps[i as usize], false, is_export && !c.wasm) {
             return Err(errh("E0803", pn.line, pn.col, q2("parameter `", nm(c, pn.a), "` has type ", ts(c, ps[i as usize]), ", which can't cross the C boundary"), help))
         }
     }
     if is_export && c.wasm && wasm_memory_ty(c, ret) { return Ok(true) }
+    if !is_export && has_ranged(c, ret) {
+        return Err(errh("E0803", n.line, n.col, q("return type ", ts(c, ret), " is a ranged type: a C function isn't held to the range"), "return the base type and check it with `try_from`"))
+    }
     if !ffi_safe(c, ret, true, is_export && !c.wasm) {
         return Err(errh("E0803", n.line, n.col, q("return type ", ts(c, ret), " can't cross the C boundary"), help))
     }
@@ -6358,6 +6434,14 @@ fn assign_in(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
         return Ok(types.UNIT)
     }
     let op = n.b - 1
+    if types.is_ranged(c.t, tv.ty) {
+        let mut m = q2("operator ", s(ast.op_text(op)), "= can't keep a value in the range of ", ts(c, tv.ty), " (")
+        bytes.append(inout m, range_text(c, tv.ty))
+        bytes.append(inout m, s(")"))
+        let mut d = err("E0401", n.line, n.col, m)
+        d.help = q("arithmetic on a ranged value gives its base type; compute, then check: `", ts(c, tv.ty), ".try_from(...)`")
+        return Err(d)
+    }
     if types.is_float(c.t, tv.ty) && op <= ast.OP_REM {
         let curf = read(inout c, tv.place, tv.ty, n.line)
         let rf = emit_val(inout c, ir.S_BINARY, op, curf, vv.op, tv.ty, tv.ty, n.line)
@@ -7129,6 +7213,7 @@ fn expr_raw(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
             if fold.gt(w, imax(ik)) {
                 return Err(err("E0501", n.line, n.col, q3("literal ", fold.text(w), " doesn't fit in ", s(types.int_name(ik)), " (max ", fold.text(imax(ik)), ")")))
             }
+            if !in_range(c, lty, w) { return Err(range_err(c, lty, w, n.line, n.col)) }
             Ok(const_v(inout c, lty, w))
         }
         ast.EBool => {
@@ -7280,7 +7365,7 @@ fn call_arg_after(c: C, start: u32, len: u32, i: u32) -> bool {
 /// Whether anything in the arguments after the i-th can write a variable of the caller: an `inout` argument, a
 /// method call (its receiver may be `inout self`), an assignment, or an `if`, `match`, block or closure. A call that
 /// only takes values cannot: it works on its own copies. So `nd(c, at(c, m.c, i))` reads `c` without a snapshot, where
-/// `f(xs, grow(inout xs))` takes one ("C8.107": the snapshot shared every buffer of the value, and the next write
+/// `f(xs, grow(inout xs))` takes one ("C8.109": the snapshot shared every buffer of the value, and the next write
 /// to it copied them). The nodes of the later arguments are those after the i-th argument's in the tree, up to the
 /// last argument's (the parser adds a node after its parts); a tree not laid out so counts as writing.
 fn later_may_write(c: C, start: u32, len: u32, i: u32) -> bool {
@@ -7486,9 +7571,12 @@ fn negate(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         if fold.lt(fold.neg(w), imin(ik)) {
             return Err(err("E0501", n.line, n.col, q2("literal -", fold.text(w), " doesn't fit in ", s(types.int_name(ik)), "")))
         }
+        if !in_range(c, lty, fold.neg(w)) { return Err(range_err(c, lty, fold.neg(w), n.line, n.col)) }
         return Ok(const_v(inout c, lty, fold.neg(w)))
     }
-    let v = expr(inout c, n.b, exp)?
+    let v0 = expr(inout c, n.b, exp)?
+    // a ranged value negates as its base type
+    let v = V(arith_ty(c, v0.ty), v0.op, v0.has_k, v0.k)
     if poisoned(c, v.ty) { return Ok(v) }
     if types.is_float(c.t, v.ty) {
         return Ok(v_of(v.ty, emit_val(inout c, ir.S_UNARY, ir.U_NEG, v.op, 0, v.ty, v.ty, n.line)))
@@ -7508,7 +7596,8 @@ fn negate(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
 
 /// `~x`: the bitwise complement of an integer (any integer type; no trap).
 fn bit_not(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
-    let v = expr(inout c, n.b, exp)?
+    let v0 = expr(inout c, n.b, exp)?
+    let v = V(arith_ty(c, v0.ty), v0.op, v0.has_k, v0.k)
     if poisoned(c, v.ty) { return Ok(v) }
     if !types.is_int(c.t, v.ty) {
         return Err(err("E0401", n.line, n.col, q("operator ~ needs an integer, found ", ts(c, v.ty), "")))
@@ -7518,7 +7607,19 @@ fn bit_not(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     Ok(v_of(v.ty, emit_val(inout c, ir.S_UNARY, ir.U_BNOT, v.op, 0, v.ty, v.ty, n.line)))
 }
 
+/// A binary expression. Where a ranged type is expected ("C8.109"), a constant result is a value of it when it
+/// is in the range (checked here); its operands compute as the base type.
 fn binary(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
+    if exp == NONE || !types.is_ranged(c.t, exp) { return binary0(inout c, n, exp) }
+    let v = binary0(inout c, n, types.base_of(c.t, exp))?
+    if v.has_k && v.ty == types.base_of(c.t, exp) {
+        if !in_range(c, exp, v.k) { return Err(range_err(c, exp, v.k, n.line, n.col)) }
+        return Ok(const_v(inout c, exp, v.k))
+    }
+    Ok(v)
+}
+
+fn binary0(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     let op = n.a
     let ln = nd(c, n.b)
     let rn = nd(c, n.c)
@@ -7548,17 +7649,32 @@ fn binary(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     let exp_operand = if arith { exp } else { NONE }
     let mut vl = v_of(types.UNIT, 0)
     let mut vr = v_of(types.UNIT, 0)
+    // a ranged type ("C8.109") computes and compares as its base type: the other operand may be of either,
+    // and a literal beside a ranged value is a literal of the base type
+    let mut ranged = NONE
     if is_lit(c, n.b) && !is_lit(c, n.c) {
         vr = expr(inout c, n.c, exp_operand)?
-        vl = expr(inout c, n.b, vr.ty)?
+        if types.is_ranged(c.t, vr.ty) { ranged = vr.ty }
+        vl = expr(inout c, n.b, arith_ty(c, vr.ty))?
     } else {
         vl = expr(inout c, n.b, exp_operand)?
-        vr = expr(inout c, n.c, vl.ty)?
+        if types.is_ranged(c.t, vl.ty) { ranged = vl.ty }
+        vr = expr(inout c, n.c, if is_lit(c, n.c) { arith_ty(c, vl.ty) } else { vl.ty })?
+        if ranged == NONE && types.is_ranged(c.t, vr.ty) { ranged = vr.ty }
     }
     if poisoned(c, vl.ty) || poisoned(c, vr.ty) {
         // an operand failed: an arithmetic result is an error value too, a comparison a bool
         if arith { return Ok(poison_v(inout c)) }
         return Ok(v_of(types.BOOL, ir.op_bool(inout c.ir, false)))
+    }
+    if ranged != NONE {
+        let bt = types.base_of(c.t, ranged)
+        let lok = vl.ty == ranged || vl.ty == bt
+        let rok = vr.ty == ranged || vr.ty == bt
+        if !lok { return Err(mismatch(c, ln.line, ln.col, ranged, vl.ty)) }
+        if !rok { return Err(mismatch(c, rn.line, rn.col, ranged, vr.ty)) }
+        vl = V(bt, vl.op, vl.has_k, vl.k)
+        vr = V(bt, vr.op, vr.has_k, vr.k)
     }
     if vl.ty != vr.ty { return Err(mismatch(c, rn.line, rn.col, vl.ty, vr.ty)) }
     let ty = vl.ty
@@ -7690,6 +7806,18 @@ fn cast(inout c: C, n: ast.Node) -> Result[V, diag.Diag] {
     if poisoned(c, v.ty) { return Ok(v_of(target, v.op)) }
     if !types.is_int(c.t, v.ty) && !types.is_float(c.t, v.ty) {
         return Err(err("E0401", n.line, n.col, q("`as` only converts between numeric types (integers and floats), not from ", ts(c, v.ty), "")))
+    }
+    if types.is_ranged(c.t, target) && v.ty != target {
+        // a ranged type takes a constant that is checked here; anything else goes through `try_from`
+        if !v.has_k || types.is_float(c.t, v.ty) {
+            let mut m = q("`as` can't check a value against the range of ", ts(c, target), " (")
+            bytes.append(inout m, range_text(c, target))
+            bytes.append(inout m, s(")"))
+            let mut d = err("E0401", n.line, n.col, m)
+            d.help = q2("`", ts(c, target), ".try_from(x)` gives `Some` when x (a ", ts(c, types.base_of(c.t, target)), ") is in the range, `None` otherwise")
+            return Err(d)
+        }
+        if !in_range(c, target, v.k) { return Err(range_err(c, target, v.k, n.line, n.col)) }
     }
     if types.is_float(c.t, v.ty) || types.is_float(c.t, target) {
         // int <-> float and float <-> float: conversions at run time (IEEE rounding; a float
@@ -8950,6 +9078,11 @@ fn builtin(inout c: C, n: ast.Node, which: u32) -> Result[V, diag.Diag] {
 /// Whether name key k names a type.
 fn is_type_name(c: C, k: u64) -> bool {
     if c.tmpl.contains(k) { return true }
+    // a distinct type is a type of its own (`Port.try_from(n)`, its impl's associated functions)
+    if c.al.defs.len() > 0 {
+        let ai = mget(c.al.keys, k)
+        if ai != NONE && alias_distinct(c, ai) { return true }
+    }
     if resolve.key_pre(k) != 0 { return false }
     let x = resolve.key_sym(k)
     has_sym(c.w.ints, x) || x == c.w.s_bool || x == c.w.s_str || x == c.w.s_string || has_sym(c.w.heap, x)
@@ -9214,6 +9347,11 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
                 }
             }
         }
+        // `Port.try_from(n)` of a ranged type ("C8.109")
+        if !heap_head && is_word(c, n.b, "try_from") {
+            let rt = static_head_ty(inout c, static_head, exp)
+            if rt != NONE && types.is_ranged(c.t, rt) { return range_try_from(inout c, n, rt) }
+        }
         // a derived or built-in Default (docs/compiler.md, "C8.23")
         if n.b == c.lt.meths[TR_DEFAULT as usize] && !c.lt.shadow[TR_DEFAULT as usize] {
             let dt = static_head_ty(inout c, static_head, exp)
@@ -9404,6 +9542,9 @@ fn default_call(inout c: C, n: ast.Node, ty: u32) -> Result[V, diag.Diag] {
         let part = lacks(c, TR_DEFAULT, ty, inout seen)
         let mut m = q2("type ", ts(c, ty), " doesn't implement trait `Default`", List.new(), "")
         if part != ty && part != NONE { bytes.append(inout m, q(": its part ", ts(c, part), " doesn't")) }
+        if part != NONE && types.is_ranged(c.t, part) {
+            return Err(errh("E0601", n.line, n.col, m, "an integer's default is 0, which is outside this type's range; write the value you mean"))
+        }
         return Err(errh("E0601", n.line, n.col, m, "a record has `Default` when every field has one; give an enum (or any record or enum) its own `impl Default for ...`"))
     }
     if types.kind(c.t, ty) == types.T_PARAM { return Ok(v_of(ty, ir.op_unit(inout c.ir))) }
@@ -9423,6 +9564,15 @@ fn static_head_ty(inout c: C, head: u64, exp: u32) -> u32 {
         if x == c.w.s_bool { return types.BOOL }
         if x == c.w.s_str { return types.STR }
         if x == c.w.s_string { return types.STRING }
+    }
+    if c.al.defs.len() > 0 {
+        let ai = mget(c.al.keys, head)
+        if ai != NONE && alias_distinct(c, ai) {
+            match alias_ty(inout c, ai, List.new(), 0, 0) {
+                Ok(t) => { return t }
+                Err(_) => { return NONE }
+            }
+        }
     }
     let di = mget(c.tmpl, head)
     if di == NONE || c.t.defs[di as usize].generic > 0 { return NONE }
@@ -9661,6 +9811,24 @@ fn heap_static(inout c: C, n: ast.Node, head: u32, exp: u32) -> Result[V, diag.D
     Err(err("E0115", n.line, n.col, q2("`", nm(c, head), "` has no associated function `", nm(c, n.b), "`")))
 }
 
+/// `R.try_from(x)` for a ranged type R ("C8.109"): x is of R's base type; Some(x as R) when it is in the
+/// range, else None. A constant is checked here.
+fn range_try_from(inout c: C, n: ast.Node, rt: u32) -> Result[V, diag.Diag] {
+    let bt = types.base_of(c.t, rt)
+    let label = label_of(c, ts(c, rt), n.b)
+    let vs = eval_args(inout c, n, one(bt), label)?
+    let x = take(inout c, vs[0], n.line)
+    let r = types.range_of(c.t, rt)
+    let lo = if r.lneg { fold.of_neg(r.lo) } else { fold.of_u64(r.lo) }
+    let hi = if r.hneg { fold.of_neg(r.hi) } else { fold.of_u64(r.hi) }
+    let lo_o = int_op(inout c, bt, lo)
+    let hi_o = int_op(inout c, bt, hi)
+    let opt = option_of(inout c, rt, n)?
+    let mut args = two(x, lo_o)
+    args.push(hi_o)
+    Ok(v_of(opt, builtin_op(inout c, ir.B_RANGE_TRY, args, opt, n.line)))
+}
+
 /// The receiver's value (borrowed), read where the receiver was evaluated.
 fn recv_op(inout c: C, pv: PV) -> u32 {
     if pv.op != NONE { return pv.op }
@@ -9796,7 +9964,9 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             }
             let ro = recv_op(inout c, pv)
             eval_args(inout c, n, List.new(), label)?
-            return Ok(v_of(el, builtin_op(inout c, ir.B_LIST_SUM, one(ro), el, n.line)))
+            // (a List of a ranged type sums to its base type)
+            let st_ = arith_ty(c, el)
+            return Ok(v_of(st_, builtin_op(inout c, ir.B_LIST_SUM, one(ro), st_, n.line)))
         }
     }
     if is_map {

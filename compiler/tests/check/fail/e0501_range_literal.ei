@@ -1,0 +1,5 @@
+// expect: E0501 4:19
+type Port = distinct u16 range 1..=65535
+fn main() {
+    let p: Port = 0
+}

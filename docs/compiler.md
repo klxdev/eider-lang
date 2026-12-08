@@ -5561,3 +5561,28 @@ refused, and a run stops after 1,000,000,000 IR statements. Output appears when 
 It is a way to try the language, not a second backend: `eiderc run` is the reference for behaviour and speed.
 
 Test: scripts/test-compiler.sh, "interpret", run with `CC` set to a path that does not exist.
+
+## C8.109: range types (#260)
+
+`type N = distinct T range lo..=hi` (decision C941). The parser reads `range` as a word only after a distinct
+type's base on the same line; the bounds are integer tokens, kept on the IType node as `h` and `j` ((token + 1) * 2
++ negated). `alias_ty` requires an integer base, bounds that fit it and `lo <= hi` (E0111), and records the range
+beside the distinct type's name key (`Types.rng`, parallel to `Types.dist`; `types.range_of`, `is_ranged`). The
+type id, kind and layout are the distinct type's, so the backends and the interpreter see an integer. The checker
+keeps values in the range at the places an integer of a given type is made:
+
+- a literal or negated literal with the type expected, and `k as R` for a constant: `in_range`, else E0501;
+- `x as R` for anything else: E0401, with `R.try_from(x)` in the help;
+- `binary`: an operand of a ranged type is retyped to the base type (`arith_ty`), the other may be of either, and a
+  literal beside it is checked as the base type; the result is the base type's. Where a ranged type is expected,
+  the operands are evaluated with the base type expected and a constant result is range-checked and typed as the
+  ranged type (so `const ALT: Port = HTTP + 8000` works and intermediate values are not checked);
+- negation and `~` of a ranged value give the base type; a compound assignment to a ranged place is E0401;
+- `List[R].sum()` is the base type's; `Default` is lacking unless 0 is in the range (`lacks_default`);
+- an `extern "c"` result and an `export` parameter can't be or contain one (`has_ranged`, E0803).
+
+`R.try_from(x)` is `B_RANGE_TRY(x, lo, hi) -> Option[R]` (llvm.ei: two compares by the base type's signedness and
+an Option built in place; interp.ei the same on wide values). A distinct type's name is now a type name for
+associated calls (`is_type_name`, `static_head_ty`), which also makes `Metres.new()` of an `impl Metres` callable.
+A distinct type has its own impl table, so nothing in std makes one from an integer behind the checker's back.
+Tests: compiler/tests/run/range_types.ei, compiler/tests/check/fail/*_range_*.ei.

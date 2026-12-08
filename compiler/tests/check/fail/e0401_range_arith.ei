@@ -1,0 +1,6 @@
+// expect: E0401 5:20
+type Pct = distinct i32 range 0..=100
+fn main() {
+    let p: Pct = 5
+    let q: Pct = p + 1
+}

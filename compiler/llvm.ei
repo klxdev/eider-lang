@@ -3024,6 +3024,34 @@ fn builtin(inout e: E, p: lower.P, s: ir.Stmt) {
         map_lists(inout e, p, s)
         return
     }
+    if b == ir.B_RANGE_TRY {
+        // Some(x) when lo <= x <= hi (compared as the base type compares), else None
+        let xa = barg(p, s, 0)
+        let bt = arg_ty(p, xa)
+        let ik = types.ik(p.t, bt)
+        let it = lit(int_ty(ik))
+        let x = argval(inout e, p, xa)
+        let lo = argval(inout e, p, barg(p, s, 1))
+        let hi = argval(inout e, p, barg(p, s, 2))
+        let sg = types.signed(ik)
+        let c1 = icmp(inout e, if sg { "sge" } else { "uge" }, it, x, lo)
+        let c2 = icmp(inout e, if sg { "sle" } else { "ule" }, it, x, hi)
+        let ok = val(inout e, catb(lit("and i1 "), catb(c1, catb(lit(", "), c2))))
+        let v = temp(inout e, p, bt)
+        store(inout e, p, bt, x, v)
+        let d = bdst(inout e, p, s)
+        let ls = new_label(inout e)
+        let ln = new_label(inout e)
+        let lj = new_label(inout e)
+        condbr(inout e, ok, ls, ln)
+        label(inout e, ls)
+        option_some_from(inout e, p, s.ty, d, v)
+        br(inout e, lj)
+        label(inout e, ln)
+        option_none(inout e, p, s.ty, d)
+        label(inout e, lj)
+        return
+    }
     if b == ir.B_MUTEX_MODIFY {
         // the closure runs on the value itself with the lock held; what it left in the value
         // and what it returns may share buffers with its captures, so both are made unique

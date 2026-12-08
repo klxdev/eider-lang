@@ -1,0 +1,5 @@
+// expect: E0501 4:18
+type Pct = distinct i32 range 0..=100
+const A: Pct = 60
+const B: Pct = A + 50
+fn main() {}
