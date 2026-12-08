@@ -1,0 +1,10 @@
+users(id, email)
+USERS(ID, EMAIL)
+users(id, email) / USERS(ID, EMAIL)
+16
+same
+lit
+0
+users(id, email)
+--- stderr
+--- exit 0

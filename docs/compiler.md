@@ -5586,3 +5586,13 @@ an Option built in place; interp.ei the same on wide values). A distinct type's 
 associated calls (`is_type_name`, `static_head_ty`), which also makes `Metres.new()` of an `impl Metres` callable.
 A distinct type has its own impl table, so nothing in std makes one from an integer behind the checker's back.
 Tests: compiler/tests/run/range_types.ei, compiler/tests/check/fail/*_range_*.ei.
+
+## C8.110: a `str` comptime constant computed as a String (#230)
+
+consteval.ei `eval_one`: when the evaluator of a `str` constant (`fn __ct() -> str { return expr }`) fails to check
+with exactly "expected str, found String" at the expression, it is built again with `-> String` (`evaluator`'s
+`ret_string`), run, and the String's bytes (`text_of`) are spliced in as the constant's string literal, as a
+computed `str` is. A String holds no NUL, so the text is a valid `str`. Nothing changes for a constant whose
+expression is a `str`, and any other mismatch is reported as before. The conversion exists only here: the literal
+lives in the program image, so the reasons of #218 against a run-time `String` to `str` don't apply. Structured
+constants are unchanged (a `str` field is still made from a `str`). Test: compiler/tests/run/comptime_text.ei.

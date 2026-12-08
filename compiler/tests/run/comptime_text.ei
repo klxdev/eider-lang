@@ -1,0 +1,41 @@
+// A `str` constant computed at compile time (#230, "C8.110"): the comptime expression may give a String, whose
+// text becomes the constant's literal. The constant is then a str like any other: a pattern, an argument, part of
+// another constant, an attribute's value.
+import std.strings
+
+fn sig(name: str, cols: List[str]) -> String {
+    let mut out = "{name}("
+    for i in 0..cols.len() {
+        if i > 0 { out.push_str(", ") }
+        out.push_str(cols[i])
+    }
+    out.push_str(")")
+    out
+}
+
+attr doc { text: str = "" }
+
+const SIG: str = comptime sig("users", List["id", "email"])
+const UP: str = comptime strings.to_upper(SIG)
+const BOTH: str = comptime "{SIG} / {UP}"
+const PLAIN: str = comptime "lit"
+const EMPTY: str = comptime String.from("")
+
+@[doc(text = SIG)]
+type Users = { id: i64 }
+
+fn takes(s: str) -> usize { s.len() }
+
+fn main() uses io {
+    print(SIG)
+    print(UP)
+    print(BOTH)
+    print(takes(SIG))
+    match "users(id, email)" {
+        SIG => print("same")
+        _ => print("different")
+    }
+    print(PLAIN)
+    print(EMPTY.len())
+    print(attr[doc](Users).text)
+}

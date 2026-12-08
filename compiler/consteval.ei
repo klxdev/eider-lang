@@ -541,10 +541,22 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
         p.mods[m as usize] = md
         return done()
     }
-    let ev = evaluator(inout p, ment, m, id, drop, kind != T_STRUCT)
+    let ev = evaluator(inout p, ment, m, id, drop, kind != T_STRUCT, false)
+    // a `str` constant may be computed as a String ("C8.110"): the text becomes the constant's literal
+    let mut from_string = false
     let c = match checked(ev) {
         Ok(x) => x
-        Err(d) => { return Try(false, others, d) }
+        Err(d) => {
+            let vn1 = p.mods[m as usize].ast.nodes[n.d as usize]
+            let is_text = kind == T_STR && bytes.eq(s(d.code), s("E0401")) && bytes.eq(d.msg, s("expected str, found String")) && d.line == vn1.line && d.col == vn1.col
+            if !is_text { return Try(false, others, d) }
+            let ev2 = evaluator(inout p, ment, m, id, drop, true, true)
+            from_string = true
+            match checked(ev2) {
+                Ok(x) => x
+                Err(d2) => { return Try(false, others, d2) }
+            }
+        }
     }
     let name = resolve.key_text(p.names, resolve.item_key(p, m, n.a))
     let v = match run_evaluator(c, resolve.key_text(p.names, resolve.item_key(p, m, sym(inout p, "__ct")))) {
@@ -598,7 +610,19 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
     if kind == T_BOOL {
         lit.a = v.n as u32
     } else if kind == T_STR {
-        md.strs.push(v.b)
+        let mut text = v.b.copy()
+        if from_string {
+            text = List.new()
+            let mut ok = text_of(v, inout text)
+            for b in text { if b == 0 { ok = false } }
+            if !ok {
+                let mut msg = s("the text of `")
+                bytes.append(inout msg, name)
+                bytes.append(inout msg, s("` can't be a `str` constant: it has a NUL byte"))
+                return fail(e0807(p, m, n, msg))
+            }
+        }
+        md.strs.push(text)
         lit = ast.node(ast.EStr, vn.line, vn.col)
         lit.a = (md.strs.len() - 1) as u32
     } else {
@@ -805,8 +829,9 @@ fn hold_attrs(p: resolve.Program, m: u32, inout a: ast.Ast, drop: Map[u64, bool]
 /// module only the order in which two independent errors are found can differ. The nodes
 /// take the positions they have in the stub text above (`__ct` at 1:4 for E0107), the
 /// return statement the expression's.
-fn evaluator(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64, bool], show: bool) -> resolve.Program {
+fn evaluator(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64, bool], show: bool, ret_string: bool) -> resolve.Program {
     let s_ct = sym(inout p, "__ct")
+    let s_string = sym(inout p, "String")
     let s_main = sym(inout p, "main")
     let s_print = sym(inout p, "print")
     let s_io = sym(inout p, "io")
@@ -842,6 +867,12 @@ fn evaluator(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u6
             f.c = ast.list(inout md.ast, empty)
             f.e = f.c
             f.g = c.c + 1
+            if ret_string {
+                // `-> String` in place of the constant's `str`
+                let mut tn = ast.node(ast.TName, v.line, v.col)
+                tn.a = s_string
+                f.g = ast.add(inout md.ast, tn) + 1
+            }
             f.h = ast.add(inout md.ast, body) + 1
             f.i = f.c
             f.end_col = 17

@@ -67,6 +67,40 @@ const HALF: f64 = comptime 1.0 / 2.0
 fn main() {}
 ```
 
+### Computed text
+
+A `str` constant may be computed as a `String`: the text the expression builds becomes the
+constant's literal, so text put together at compile time is a `str` like one written out. It
+can be passed where a `str` is expected, matched as a pattern, used in other constants and as
+an attribute's value. (This is the one place a `String` becomes a `str`: the text lives in the
+program, so nothing can outlive it.)
+
+```eider
+fn signature(name: str, cols: List[str]) -> String {
+    let mut out = "{name}("
+    for i in 0..cols.len() {
+        if i > 0 { out.push_str(", ") }
+        out.push_str(cols[i])
+    }
+    out.push_str(")")
+    out
+}
+
+const USERS: str = comptime signature("users", List["id", "email"])
+
+fn shout(s: str) -> usize { s.len() }
+
+fn main() uses io {
+    print(USERS)
+    print(shout(USERS))
+}
+```
+
+```output
+users(id, email)
+16
+```
+
 ### Structured values
 
 A comptime constant can hold a whole table: parse a schema, a grammar or a list of routes once,

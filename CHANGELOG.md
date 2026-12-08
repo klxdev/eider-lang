@@ -7,6 +7,8 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 ## Unreleased (0.10.0)
 
+- **A `str` constant can be computed text (#230).** `const SIG: str = comptime describe(...)` now accepts an expression that builds a `String`: its text becomes the constant's literal, usable wherever a `str` is (arguments, patterns, other constants, attribute values). Before, a comptime function had to return a `str` it could not build, so computed text could only be a `String` constant.
+
 - **Range types (#260; decision C941).** `type Port = distinct u16 range 1..=65535` declares a distinct integer type whose values lie in the range. A literal or constant expression out of range is a compile error (E0501); `Port.try_from(n)` checks a run-time value and gives an `Option[Port]`; arithmetic on a ranged value gives the base type, so nothing is checked per operation. `n as Port` needs a constant, `p += 1` is refused, a ranged type has `Default` only when 0 is in its range, and it can't come in from C unchecked. Also: associated functions of a distinct type's own `impl` can now be called as `Metres.new()`.
 
 - **An `Atomic` frees itself; `std/atomic` has no `free` (#51; decision C940).** The cell behind an `atomic.Atomic` is freed when the last copy of the handle goes, on whichever thread that happens, so a forgotten `free` can't leak one and a too-early `free` can't break another holder. `a.copy()` is another handle to the same cell. **Breaking:** delete `x.free()` calls on atomics (the compiler reports each as E0115). The `Atomic` record gained a field (`own`); code that built one by hand from a number (`atomic.Atomic(h)`) no longer compiles.
