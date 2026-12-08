@@ -35,6 +35,9 @@ A program that imports `core/crypto` links a crypto backend built for the host, 
 does not rebuild; build it for the target and pass it with `-l` and `EIDER_CFLAGS` (`-L...`) until
 the backends are built per target.
 
+In the program, `sys.ARCH` and `sys.OS` (`import core.sys`) name the target, so code can choose by
+them at compile time; see [the compiler's page](compiler.md#the-target-sysarch-and-sysos).
+
 ## What differs in a static musl binary
 
 - `getaddrinfo` reads `/etc/hosts` and `/etc/resolv.conf` and asks DNS: there is no NSS (no

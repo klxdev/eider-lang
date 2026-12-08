@@ -35,6 +35,15 @@ extern "c" fn ec_str_len(s: str) -> i64
 extern "c" fn ec_errstr(e: i64)
 extern "c" fn ec_exit(code: i32)
 
+/// The architecture the program is built for: `x86_64`, `aarch64`, or `wasm32` in a WebAssembly build.
+/// The compiler fills it in (with `--target`, the target's, not the build machine's), so it is known
+/// in pure code and in a `comptime if`. The text here is only what a compiler without the rule sees.
+pub const ARCH: str = "unknown"
+
+/// The operating system the program is built for: `linux` or `macos`, or `none` in a WebAssembly build.
+/// Filled in by the compiler, as `ARCH` is.
+pub const OS: str = "unknown"
+
 /// The bytes of a string literal (one native copy: a program builds many of them per request).
 pub fn lit(s: str) -> List[u8] {
     s.bytes()

@@ -726,6 +726,13 @@ pub fn llvm_cc(min: u64) -> List[u8] uses io, fs, net {
 /// arm64, else X86_64 (also without clang: emit-llvm then emits x86-64 IR).
 pub fn target_arch(tgt: List[u8]) -> u32 uses io, fs, net {
     if tgt.len() > 0 { return if bytes.starts_with(tgt, s("aarch64")) { 1 } else { 0 } }
+    let m = clang_machine()
+    if bytes.starts_with(m, s("aarch64")) || bytes.starts_with(m, s("arm64")) { return 1 }
+    0
+}
+
+/// The triple clang builds for (`<clang> -dumpmachine`), or empty without clang.
+fn clang_machine() -> List[u8] uses io, fs, net {
     let mut cc = s("clang")
     match env.get(s("EIDER_LLVM_CC")) {
         Some(x) => { if x.len() > 0 { cc = x } }
@@ -735,12 +742,26 @@ pub fn target_arch(tgt: List[u8]) -> u32 uses io, fs, net {
     v.push(cc)
     v.push(s("-dumpmachine"))
     match proc.run_with(v, proc.captured()) {
-        Ok(o) => {
-            if bytes.starts_with(o.out, s("aarch64")) || bytes.starts_with(o.out, s("arm64")) { return 1 }
-        }
-        Err(_) => {}
+        Ok(o) => o.out
+        Err(_) => List.new()
     }
-    0
+}
+
+/// What a program is built for, as core/sys's `ARCH` and `OS` say it (#264): `wasm32` and `none` for a
+/// WebAssembly build, the triple's for `--target`, else the machine this compiler runs on. That one is
+/// the compiler's own `sys.ARCH` and `sys.OS` (both empty here: the checker uses its own); only a
+/// compiler the seed built doesn't know them, and asks clang (still empty without clang).
+pub fn target_names(tgt: List[u8], wasm: bool) -> (List[u8], List[u8]) uses io, fs, net {
+    if wasm { return (s("wasm32"), s("none")) }
+    let mut m = tgt.copy()
+    if m.len() == 0 {
+        if !bytes.eq(s(sys.ARCH), s("unknown")) { return (List.new(), List.new()) }
+        m = clang_machine()
+        if m.len() == 0 { return (List.new(), List.new()) }
+    }
+    let arch = if bytes.starts_with(m, s("aarch64")) || bytes.starts_with(m, s("arm64")) { s("aarch64") } else { s("x86_64") }
+    let os = if bytes.find(m, s("darwin"), 0).is_some() || bytes.find(m, s("apple"), 0).is_some() { s("macos") } else { s("linux") }
+    (arch, os)
 }
 
 /// clang's argv for the IR (without the output and input files).

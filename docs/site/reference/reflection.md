@@ -77,7 +77,8 @@ is evaluated while the code is checked. It may use literals and constants (integ
 `&&`, `||`, comparisons and `is_enum_type[T]` (whether a type is an enum, not a record; a
 [derived trait's](traits.md) default body tells the two apart with it); anything else is E0832. The branch that isn't taken can be code
 that wouldn't type-check for this field, which is what lets a codec skip a field whose type
-can't be encoded.
+can't be encoded. With the constants `sys.ARCH` and `sys.OS` of `core.sys` the same statement
+chooses code by the [target](../tooling/compiler.md#the-target-sysarch-and-sysos).
 
 ```eider
 attr show { skip: bool = false, name: str = "" }

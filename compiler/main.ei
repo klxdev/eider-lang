@@ -1032,7 +1032,9 @@ fn main() uses io, fs, net, clock {
         return
     }
     // `comptime` constants are evaluated between loading and checking, as tests/oracle expects
-    let ev = consteval.eval_all(ld.p)
+    // what `sys.ARCH` and `sys.OS` are in this program: the target's
+    let (t_arch, t_os) = driver.target_names(a.target, a.wasm || a.wasm_core)
+    let ev = consteval.eval_all(resolve.with_target(ld.p, t_arch, t_os))
     for d in ev.diags { diags.push(d) }
     let k = check.check_all(ev.p, a.lib, a.wasm)
     for d in k.diags {

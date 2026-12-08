@@ -4509,6 +4509,24 @@ fn main_result(c: C, ty: u32) -> bool {
     types.list_at(c.t, d.args, 0) == types.UNIT
 }
 
+/// The value of the constant named `name` of module m when it is core/sys's `ARCH` or `OS`: the target's
+/// (resolve.with_target), else this compiler's own, which is the machine it runs on. Empty for any
+/// other constant, and for a compiler that doesn't know its own (one the seed built says `unknown`).
+fn target_const(c: C, m: u32, name: u32) -> List[u8] {
+    let md = c.p.mods[m as usize]
+    if !bytes.ends_with(md.path, s("/core/sys.ei")) { return List.new() }
+    if md.pkg as usize >= c.p.pkgs.len() || !bytes.eq(c.p.pkgs[md.pkg as usize].name, s("core")) { return List.new() }
+    let nm_ = nm(c, name)
+    let mut v: List[u8] = List.new()
+    if bytes.eq(nm_, s("ARCH")) {
+        v = if c.p.arch.len() > 0 { c.p.arch.copy() } else { s(sys.ARCH) }
+    } else if bytes.eq(nm_, s("OS")) {
+        v = if c.p.os.len() > 0 { c.p.os.copy() } else { s(sys.OS) }
+    }
+    if bytes.eq(v, s("unknown")) { return List.new() }
+    v
+}
+
 fn check_const(inout c: C, it: Item, n: ast.Node, k: u64) -> Result[bool, diag.Diag] {
     let ty = resolve_ty(inout c, it.m, n.c)?
     let vn = ndm(c, it.m, n.d)
@@ -4541,8 +4559,13 @@ fn check_const(inout c: C, it: Item, n: ast.Node, k: u64) -> Result[bool, diag.D
     }
     if owns(c, ty) { return Err(err("E0504", vn.line, vn.col, s("constants can't own heap memory; build the value in a function instead"))) }
     let mark = ir.open(c.ir)
-    let v = expr(inout c, n.d, ty)?
+    let mut v = expr(inout c, n.d, ty)?
     ir.close(inout c.ir, mark)
+    // core/sys's `ARCH` and `OS` are what the program is built for (#264), not what the file says
+    if v.ty == types.STR && vn.kind == ast.EStr {
+        let tv = target_const(c, it.m, n.a)
+        if tv.len() > 0 { v = v_of(types.STR, ir.op_str(inout c.ir, tv)) }
+    }
     if poisoned(c, v.ty) { return Ok(false) }
     if v.ty != ty { return Err(mismatch(c, vn.line, vn.col, ty, v.ty)) }
     let tk = types.kind(c.t, ty)

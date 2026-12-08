@@ -8,6 +8,7 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 ## Unreleased (0.10.1)
 
 - **A destructuring `let` takes an `if`, `match` or block on its right side (#267).** `let (a, b) = if c { f() } else { (0, 0) }` and `let Some(x) = match k { ... } else { return }` compile, as a plain `let x = if ...` always did. Before, the pattern form was E0103 and needed a name for the value first.
+- **`sys.ARCH` and `sys.OS` (#264).** `import core.sys` has two `str` constants for what the program is built for: `sys.ARCH` is `"x86_64"`, `"aarch64"` or `"wasm32"`, `sys.OS` is `"linux"`, `"macos"` or `"none"` (WebAssembly). The compiler fills them in, and with `--target` they name the target. Pure code can read them, and `comptime if sys.ARCH == "aarch64" { ... }` compiles only the branch for the target, so a program no longer runs `uname` or calls C to ask.
 - **An `assert` message can be any `str` or `String` expression (#268).** `assert n == 4, "expected 4, got {n}"` works; before, only a plain string literal was accepted ("expected message string"). The message is evaluated only when the assertion fails. Any other type is E0401.
 
 ## 0.10.0

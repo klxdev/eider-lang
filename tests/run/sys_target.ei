@@ -1,0 +1,32 @@
+// core/sys's ARCH and OS (#264): what the program is built for, known at compile time. They are plain
+// `str` constants, so pure code, a `comptime if` and a `comptime` constant can use them. The output is
+// the same on every machine: only what they agree on is printed.
+
+import core.sys
+
+fn docker_arch() -> str {
+    comptime if sys.ARCH == "aarch64" {
+        "arm64"
+    } else if sys.ARCH == "x86_64" {
+        "amd64"
+    } else {
+        "other"
+    }
+}
+
+fn at_run_time() -> str {
+    if sys.ARCH == "aarch64" { return "arm64" }
+    if sys.ARCH == "x86_64" { return "amd64" }
+    "other"
+}
+
+const NAME: str = comptime docker_arch()
+
+fn main() uses io {
+    let known = sys.ARCH == "x86_64" || sys.ARCH == "aarch64"
+    print("a known architecture: {known}")
+    print("comptime if agrees: {docker_arch() == at_run_time()}")
+    print("a comptime constant agrees: {NAME == at_run_time()}")
+    let os = sys.OS == "linux" || sys.OS == "macos"
+    print("a known operating system: {os}")
+}

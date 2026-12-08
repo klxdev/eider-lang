@@ -113,6 +113,18 @@ pub type Program = {
     locks: List[Lock],
     /// each module's file as a trap names it (shown_path)
     shown: List[List[u8]],
+    /// what the program is built for, the values of core/sys's `ARCH` and `OS` (`with_target`); empty: the
+    /// machine this compiler runs on (its own `sys.ARCH` and `sys.OS`)
+    arch: List[u8],
+    os: List[u8],
+}
+
+/// p, built for `arch` and `os` (the values of `sys.ARCH` and `sys.OS` in it); an empty one stays as it is.
+pub fn with_target(p: Program, arch: List[u8], os: List[u8]) -> Program {
+    let mut q = p.copy()
+    if arch.len() > 0 { q.arch = arch }
+    if os.len() > 0 { q.os = os }
+    q
 }
 
 /// Note the syntax errors `ds` of module m (its lex and parse diagnostics).
@@ -483,7 +495,7 @@ pub type Loaded = { p: Program, diags: List[diag.Diag], fatal: bool }
 /// `load`, reading sources through `fp`.
 pub fn load_from(file: List[u8], src: List[u8], q: parse.P, fp: Files) -> Loaded uses io, fs {
     let mut p = Program(List.new(), List.new(), q.names, List.new(), List.new(), List.new(), NOMOD, List.new(), List.new(),
-        List.new(), List.new(), List.new(), List.new(), List.new())
+        List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new())
     let canon = canonical(file)
     p.seen.push(canon)
     let pk = package_of(inout p, canon)

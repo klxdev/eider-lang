@@ -66,6 +66,32 @@ print `eiderc <version>` (for example `eiderc 0.8.1`) and exit 0: the toolchain'
 (see [Releases](releases.md)). Programs can read it too: `import core.version` has
 `version.VERSION` (`"0.8.1"` in 0.8.1), `MAJOR`, `MINOR`, `PATCH` and `SERIES` (`"0.8"`).
 
+### The target: `sys.ARCH` and `sys.OS`
+
+`import core.sys` has two `str` constants that say what the program is built for:
+
+| Constant | Values |
+|---|---|
+| `sys.ARCH` | `"x86_64"`, `"aarch64"`; `"wasm32"` in a `--wasm` or `--wasm-core` build |
+| `sys.OS` | `"linux"`, `"macos"`; `"none"` in a WebAssembly build |
+
+The compiler fills them in: with [`--target`](cross.md) they name the target, not the build
+machine. They are ordinary constants, so pure code can read them (no capability, no child
+process), and a [`comptime if`](../reference/reflection.md#choosing-code-at-compile-time) on one
+compiles only the branch for this target:
+
+```eider
+import core.sys
+
+fn docker_arch() -> str {
+    comptime if sys.ARCH == "aarch64" { "arm64" } else { "amd64" }
+}
+
+fn main() uses io {
+    print("{sys.ARCH} on {sys.OS}: {docker_arch()}")
+}
+```
+
 ## Options
 
 | Option | Commands | Meaning |
