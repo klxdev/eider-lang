@@ -816,6 +816,23 @@ grep -q '^eider: outstanding allocations: 0' $tmp/o || cfail "EIDER_CFLAGS is no
 # (a -D reaches the C units only, the core's two; clang gets EIDER_CFLAGS's -O, -g and
 # sanitizer flags for the IR)
 [ "$(n obj)" = $((n1 + 2)) ] || cfail "a new -D in EIDER_CFLAGS should compile the 2 C units again, not $(($(n obj) - n1))"
+# a C library the program links (`-l` along an `-L` directory) is in the linked program's key by what
+# it holds (#265): after the library is rebuilt with other code, the program is linked again
+ldir=$tmp/linklib
+mkdir -p $ldir
+mklib() { echo "int answer(void) { return $1; }" >$ldir/a.c; ${CC:-cc} -c -o $ldir/a.o $ldir/a.c 2>/dev/null && rm -f $ldir/libanswer.a && ar rcs $ldir/libanswer.a $ldir/a.o; }
+if mklib 1; then
+  r1=$(EIDER_CACHE=$cdir.lib EIDER_CFLAGS="-L$ldir" $new run compiler/tests/driver/link_lib.ei -l answer 2>&1)
+  mklib 2
+  r2=$(EIDER_CACHE=$cdir.lib EIDER_CFLAGS="-L$ldir" $new run compiler/tests/driver/link_lib.ei -l answer 2>&1)
+  [ "$r1" = 1 ] && [ "$r2" = 2 ] || cfail "a program linked with a rebuilt C library should run the new code (1 then 2), not '$r1' then '$r2'"
+  nl=$(n bin $cdir.lib)
+  r3=$(EIDER_CACHE=$cdir.lib EIDER_CFLAGS="-L$ldir" $new run compiler/tests/driver/link_lib.ei -l answer 2>&1)
+  [ "$r3" = 2 ] && [ "$(n bin $cdir.lib)" = "$nl" ] || cfail "an unchanged C library should not link the program again"
+else
+  cfail "cannot build a C library with ${CC:-cc} and ar"
+fi
+rm -rf $cdir.lib
 # -j 1 and -j 8 make the same program (the same cache entries)
 EIDER_CACHE=$cdir.j1 $new build tests/run/adt.ei -o $tmp/adt_j1 -j 1 || cfail "build -j 1"
 EIDER_CACHE=$cdir.j8 $new build tests/run/adt.ei -o $tmp/adt_j8 -j 8 || cfail "build -j 8"

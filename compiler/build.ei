@@ -10,9 +10,10 @@
 //                      (`tool_id`: `<cc> --version` and the variables that change what it
 //                      finds), the compile command, the unit's extra parts (the headers it
 //                      includes), its extension and its text
-//   bin/<k2>/<key>     a linked program; key over "eiderc link 2", the linker's identity, the
-//                      link command, every object's key in order and the arguments after
-//                      the objects (-l libraries)
+//   bin/<k2>/<key>     a linked program; key over "eiderc link 3", the linker's identity, the
+//                      link command, every object's key in order, the arguments after
+//                      the objects (-l libraries) and what the libraries found along the
+//                      command's -L directories or named by path hold (lib_ids)
 //   lto/               the linker's own ThinLTO cache (release builds; the linker prunes it)
 //   tmp/eiderc-*/      work directories (driver.ei), one per process
 //   trimmed            stamp: when the size limit was last applied
@@ -226,6 +227,93 @@ pub fn compile(units: List[Unit], cache: List[u8], dir: List[u8], jobs: u64, qui
     Built(objs, keys, which, -1, List.new())
 }
 
+/// The contents of the libraries a link command names, for the key of the linked program (#265): for
+/// each `-l<name>` the first `lib<name>.so` or `lib<name>.a` along the command's `-L` directories (the
+/// file a `-l:<file>` names), and each `.a`, `.o` or `.so` file given by path. Each is `<path>=<SHA-256>`.
+/// A library that is in none of those directories (a system one the linker finds itself) is known by
+/// its name only, which the command line in the key already holds.
+fn lib_ids(words: List[List[u8]]) -> List[List[u8]] uses fs {
+    let mut dirs: List[List[u8]] = List.new()
+    let mut i: usize = 0
+    while i < words.len() {
+        let w = words[i]
+        if bytes.eq(w, s("-L")) && i + 1 < words.len() {
+            dirs.push(words[i + 1])
+            i += 1
+        } else if bytes.starts_with(w, s("-L")) {
+            dirs.push(bytes.slice(w, 2, w.len()))
+        }
+        i += 1
+    }
+    let mut out: List[List[u8]] = List.new()
+    i = 0
+    while i < words.len() {
+        let w = words[i]
+        let mut name: List[u8] = List.new()
+        if bytes.eq(w, s("-l")) && i + 1 < words.len() {
+            name = words[i + 1]
+            i += 1
+        } else if bytes.starts_with(w, s("-l")) {
+            name = bytes.slice(w, 2, w.len())
+        } else if w.len() > 0 && w[0] != 45 && lib_file(w) {
+            lib_id(inout out, w)
+        }
+        if name.len() > 0 {
+            for d in dirs {
+                let mut found = false
+                for f in lib_names(name) {
+                    let mut p = d.copy()
+                    p.push(47)
+                    bytes.append(inout p, f)
+                    if lib_id(inout out, p) {
+                        found = true
+                        break
+                    }
+                }
+                if found { break }
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+/// The file names `-l<name>` looks for in a directory: `lib<name>.so` then `lib<name>.a`; `-l:<file>`
+/// names the file itself.
+fn lib_names(name: List[u8]) -> List[List[u8]] {
+    let mut out: List[List[u8]] = List.new()
+    if name[0] == 58 {
+        out.push(bytes.slice(name, 1, name.len()))
+        return out
+    }
+    for suffix in [".so", ".a"] {
+        let mut f = s("lib")
+        bytes.append(inout f, name)
+        bytes.append(inout f, s(suffix))
+        out.push(f)
+    }
+    out
+}
+
+/// Whether a link argument's name is an archive, an object or a shared library (`libx.so.3` too).
+fn lib_file(w: List[u8]) -> bool {
+    bytes.ends_with(w, s(".a")) || bytes.ends_with(w, s(".o")) || bytes.ends_with(w, s(".so")) || bytes.find(w, s(".so."), 0).is_some()
+}
+
+/// Add `<path>=<hash>` for the file at `path` to `out`; false when it can't be read (it is not there).
+fn lib_id(inout out: List[List[u8]], path: List[u8]) -> bool uses fs {
+    match fs.read(path) {
+        Ok(data) => {
+            let mut e = path.copy()
+            e.push(61)
+            bytes.append(inout e, bytes.hex(sha256.digest(sha256.new(), data)))
+            out.push(e)
+            true
+        }
+        Err(_) => false
+    }
+}
+
 /// Link objects `objs` (whose unit keys are `keys`) with `argv` (the linker command, without
 /// `-o` and inputs), `nokey` (flags that don't change the program, so are not in the key: the
 /// job count, lld's cache directory) and then `post` (-l libraries) into `exe`; with a cache, the program is a
@@ -236,7 +324,7 @@ pub fn link(argv: List[List[u8]], nokey: List[List[u8]], keys: List[List[u8]], o
     let mut bin: List[u8] = List.new()
     if cache.len() > 0 {
         let mut parts: List[List[u8]] = List.new()
-        parts.push(s("eiderc link 2"))
+        parts.push(s("eiderc link 3"))
         parts.push(tool)
         parts.push(bytes.from_u64(argv.len() as u64))
         for a in argv { parts.push(a) }
@@ -244,6 +332,10 @@ pub fn link(argv: List[List[u8]], nokey: List[List[u8]], keys: List[List[u8]], o
         for k in keys { parts.push(k) }
         parts.push(bytes.from_u64(post.len() as u64))
         for p in post { parts.push(p) }
+        // what the libraries hold, not only their names (#265)
+        let mut words = argv.copy()
+        for p in post { words.push(p) }
+        for h in lib_ids(words) { parts.push(h) }
         bin = entry(cache, "bin", key(parts), "")
         if fs.exists(bin) {
             used(bin)

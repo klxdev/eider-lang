@@ -3278,9 +3278,13 @@ path, target and `-O` level), the unit's extra parts (the bytes of the headers i
 `eider_rt.h`, `eider_core_ext.h`, `eider_prof.c` when profiling), its extension and its text.
 The text already holds everything else the object depends on (the target triple and data
 layout in LLVM IR; file names for traps), so the eiderc version is not a part: two eiderc
-versions that emit the same text share the object. The link key covers `eiderc link 2`, the
-linker's identity, the link command, every object's key in link order and the arguments after
-the objects (`-l` libraries). Not in any key, as before: the contents of `-l` libraries and of
+versions that emit the same text share the object. The link key covers `eiderc link 3`, the
+linker's identity, the link command, every object's key in link order, the arguments after
+the objects (`-l` libraries), and the contents of the libraries the command names (#265,
+build.ei `lib_ids`): for each `-l<name>` the first `lib<name>.so` or `lib<name>.a` along the
+command's `-L` directories, and each `.a`, `.o` or `.so` given by path, as path and SHA-256.
+So a C library that is rebuilt links the program again. Not in any key, as before: the contents
+of libraries the linker finds in its own directories (system libraries, known by name) and of
 system headers beyond what `--version` identifies.
 
 A hit costs a stat and a `fd.touch` (the entry's time is its last use, for eviction); a

@@ -1,0 +1,7 @@
+// Linked with a C library by scripts/test-compiler.sh (the cache section, #265): prints what the
+// library's `answer` returns.
+extern "c" fn answer() -> i32
+
+fn main() uses io, ffi {
+    print(unsafe { answer() })
+}

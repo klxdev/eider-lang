@@ -308,10 +308,12 @@ sources, in parallel (`-j`); each unit's object is cached by a SHA-256 of everyt
 affects it: its text, the headers it includes, the compiler (clang or `$CC`) and its version,
 the flags and `EIDER_CFLAGS`. After an edit only the edited module's unit is compiled again.
 The linked program is cached too, by its objects and the `-l` libraries, so running an
-unchanged program again runs neither the compiler nor the linker. Entries appear atomically,
-so concurrent builds into one cache are safe. External libraries' contents and system headers
-are not part of the key: after changing one, run with `EIDER_CACHE=off` or `eiderc cache
-clean`. The front end (parsing and checking) runs every time; it is whole-program.
+unchanged program again runs neither the compiler nor the linker. A library found along an
+`-L` directory you gave (or named by its path) is in the key by what it holds, so rebuilding
+your own C library links the program again. Entries appear atomically,
+so concurrent builds into one cache are safe. System libraries (those the linker finds itself)
+and system headers are known by name only: after changing one, run with `EIDER_CACHE=off` or
+`eiderc cache clean`. The front end (parsing and checking) runs every time; it is whole-program.
 
 The cache stays under `EIDER_CACHE_MAX` (default 5 GiB): after a build that added entries
 (at most every 15 minutes), the least recently used entries are removed until it is under
