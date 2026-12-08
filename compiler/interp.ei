@@ -714,7 +714,7 @@ fn builtin(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
     if (b >= ir.B_SPAWN && b <= ir.B_CHAN_CLOSE) || b == ir.B_MUTEX_MODIFY { return cell_op(p, inout st, inout fr, x) }
     if b == ir.B_MAP_GET || b == ir.B_MAP_CONTAINS || b == ir.B_MAP_INSERT || b == ir.B_MAP_REMOVE || (b >= ir.B_MAP_KEYS && b <= ir.B_MAP_ENTRIES) { return map_op(p, inout st, inout fr, x) }
     if b == ir.B_LIST_PUSH || b == ir.B_LIST_POP || b == ir.B_LIST_CLEAR || b == ir.B_LIST_CONTAINS || b == ir.B_LIST_SUM { return list_op(p, inout st, inout fr, x) }
-    if b == ir.B_STR_PUSH || b == ir.B_STR_APPEND || (b >= ir.B_STR_BYTE && b <= ir.B_STR_PUSH_BYTE) { return text_op(p, inout st, inout fr, x) }
+    if b == ir.B_STR_PUSH || b == ir.B_STR_APPEND || (b >= ir.B_STR_BYTE && b <= ir.B_STR_PUSH_BYTE) || b == ir.B_BYTES_LIT { return text_op(p, inout st, inout fr, x) }
     if b == ir.B_STR_PAD || b == ir.B_FMT_INT || b == ir.B_STR_IS { return fmt_op(p, inout fr, x) }
     value_op(p, inout st, inout fr, x)
 }

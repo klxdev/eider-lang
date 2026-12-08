@@ -637,6 +637,10 @@ fn dump(lx: lex.Lexed, names: intern.Interner) uses io {
                 out.push(32)
                 diag.debug_str(inout out, lx.strs[t.val as usize])
             }
+            lex.BStr => {
+                out.push(32)
+                diag.debug_str(inout out, lx.strs[t.val as usize])
+            }
             lex.FText => {
                 out.push(32)
                 diag.debug_str(inout out, lx.strs[t.val as usize])

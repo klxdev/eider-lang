@@ -1,0 +1,40 @@
+// `b"..."` (#266): a byte string, a literal of type List[u8] that takes every byte. `\0` and `\xNN`
+// (00 to ff) are that byte, the other escapes are as in a string, `\u{...}` and a character written
+// as itself are their UTF-8 bytes, and braces are bytes: nothing interpolates. Each use is a new list.
+
+fn total(b: List[u8]) -> u64 {
+    let mut t: u64 = 0
+    for x in b { t += x as u64 }
+    t
+}
+
+const SUM: u64 = comptime total(b"\x01\x02\xff")
+
+fn header() -> List[u8] { b"EIDR\0\0\x01\x00" }
+
+fn main() uses io {
+    // a device tree's `compatible`: strings joined by NUL
+    let compat = b"arm,pl061\0arm,primecell\0"
+    print(compat.len())
+    print(compat[9])
+    print(b"\x00\x7f\x80\xff")
+    print(b"{not a hole}")
+    print(b"\n\t\r\"\\")
+    print(b"\u{e9}é\u{0}")
+    let mut m = b""
+    print(m.len())
+    m.push(7)
+    print(m)
+    // a new list at each use
+    let mut h = header()
+    h.push(9)
+    print(header().len())
+    print(h.len())
+    print(total(b"abc"))
+    print(SUM)
+    print(b"ab" == b"ab")
+    for x in b"hi" { print(x) }
+    // `b` is still a name
+    let b = 5
+    print(b)
+}

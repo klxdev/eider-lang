@@ -24,6 +24,7 @@ pub type Kind =
     | At
     | FStart | FText | FHole | FClose | FEnd
     | Float
+    | BStr
 
 /// `start`/`end` are byte offsets; `line`/`col` the start position; `end_col` is the column
 /// just past the token (tokens never span lines).
@@ -250,7 +251,10 @@ fn hex_escape(src: List[u8], i: usize) -> Esc {
 
 /// `\u{H...}` after the `u` at i: one to six hex digits in braces, a Unicode scalar value
 /// other than NUL (not a surrogate, at most 10FFFF).
-fn unicode_escape(src: List[u8], i: usize) -> Esc {
+fn unicode_escape(src: List[u8], i: usize) -> Esc { unicode_escape_any(src, i, false) }
+
+/// `unicode_escape`; with `nul`, `\u{0}` is allowed (a byte string).
+fn unicode_escape_any(src: List[u8], i: usize, nul: bool) -> Esc {
     let shape = "`\\u` needs one to six hex digits in braces, like `\\u\x7be9\x7d`"
     if at(src, i) != 123 { return Esc(0, i, shape) }
     let mut j = i + 1
@@ -262,7 +266,7 @@ fn unicode_escape(src: List[u8], i: usize) -> Esc {
         j += 1
     }
     if n == 0 || n > 6 || at(src, j) != 125 { return Esc(0, i, shape) }
-    if v == 0 { return Esc(0, i, "a string can't contain NUL (`\\u\x7b0\x7d`): str and String are UTF-8 text without NUL; put the byte 0 in a List[u8]") }
+    if v == 0 && !nul { return Esc(0, i, "a string can't contain NUL (`\\u\x7b0\x7d`): str and String are UTF-8 text without NUL; put the byte 0 in a List[u8]") }
     if v >= 55296 && v <= 57343 { return Esc(0, i, "`\\u\x7b...\x7d` can't be a surrogate (d800 to dfff): it must be a Unicode scalar value") }
     if v > 1114111 { return Esc(0, i, "`\\u\x7b...\x7d` is at most 10ffff, the largest Unicode scalar value") }
     Esc(v, j + 1, "")
@@ -404,6 +408,9 @@ fn scan(src: List[u8], inout l: L, stop: usize, all: bool, inout toks: List[Tok]
             } else {
                 raw(src, inout l, inout toks, inout strs, inout bad)
             }
+        } else if c == 98 && at(src, l.i + 1) == 34 {
+            // b"...": a byte string (#266)
+            byte_string(src, inout l, inout toks, inout strs, inout bad)
         } else if c == 34 && multi_open(src, l.i) {
             multiline(src, inout l, false, all, inout toks, inout strs, inout bad, inout bad_end, inout names)
         } else if bytes.is_alpha(c) || c == 95 {
@@ -554,6 +561,85 @@ fn raw(src: List[u8], inout l: L, inout toks: List[Tok], inout strs: List[List[u
     strs.push(s)
     let t = tok(Str, start, l, (strs.len() - 1) as u64)
     push_str(inout toks, inout strs, t)
+}
+
+/// `b"..."` (#266): a byte string, a literal of type `List[u8]`, on one line. Every byte can be
+/// written: `\0` and `\xNN` (00 to ff) are that byte, `\n`, `\t`, `\r`, `\"` and `\\` as in a string,
+/// `\u{...}` the character's UTF-8 bytes, and a character written as itself its UTF-8 bytes too. Nothing
+/// interpolates: `{` and `}` are bytes. One BStr token (val: the bytes in `strs`); it does not join the
+/// literal next to it. At most one error is reported per literal.
+fn byte_string(src: List[u8], inout l: L, inout toks: List[Tok], inout strs: List[List[u8]], inout bad: List[Bad]) {
+    let start = l.copy()
+    step(src, inout l)
+    step(src, inout l)
+    let mut s: List[u8] = List.new()
+    let mut reported = false
+    while true {
+        if l.i >= src.len() || src[l.i] == 10 {
+            if !reported { bad.push(fail(start, "unterminated byte string literal")) }
+            break
+        }
+        let c = src[l.i]
+        if c == 34 {
+            step(src, inout l)
+            break
+        }
+        if c != 92 {
+            s.push(c)
+            step(src, inout l)
+            continue
+        }
+        let e = at(src, l.i + 1)
+        if e == 120 {
+            let a = hex_digit(at(src, l.i + 2))
+            let b = hex_digit(at(src, l.i + 3))
+            if a > 15 || b > 15 {
+                if !reported { bad.push(fail(l, "`\\x` needs two hex digits, like `\\x1b`")) }
+                reported = true
+                step(src, inout l)
+                step(src, inout l)
+                continue
+            }
+            s.push((a * 16 + b) as u8)
+            for k in 0..4 { step(src, inout l) }
+            continue
+        }
+        if e == 117 {
+            let r = unicode_escape_any(src, l.i + 2, true)
+            if r.msg.len() > 0 {
+                if !reported { bad.push(fail(l, r.msg)) }
+                reported = true
+                step(src, inout l)
+                step(src, inout l)
+                continue
+            }
+            utf8_push(inout s, r.v)
+            while l.i < r.end { step(src, inout l) }
+            continue
+        }
+        if e == 110 {
+            s.push(10)
+        } else if e == 116 {
+            s.push(9)
+        } else if e == 114 {
+            s.push(13)
+        } else if e == 48 {
+            s.push(0)
+        } else if e == 34 || e == 92 {
+            s.push(e)
+        } else {
+            if !reported { bad.push(fail(l, "unknown escape sequence")) }
+            reported = true
+            if e == 10 || l.i + 1 >= src.len() {
+                step(src, inout l)
+                continue
+            }
+        }
+        step(src, inout l)
+        step(src, inout l)
+    }
+    strs.push(s)
+    toks.push(tok(BStr, start, l, (strs.len() - 1) as u64))
 }
 
 /// The text of the literal being read so far (`cur`, starting at `from`) and whether an error
@@ -838,5 +924,6 @@ pub fn kind_text(k: Kind) -> str {
         FClose => r"}"
         FEnd => "\""
         Float => "float"
+        BStr => "bytes"
     }
 }

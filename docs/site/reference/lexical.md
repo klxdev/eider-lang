@@ -164,7 +164,8 @@ not closed on its line is E0001 "unterminated string literal".
 Refused escapes are E0001 at the backslash, with a message saying why:
 
 - `\0`, `\x00`, `\u{0}`: a string can't contain NUL. A `str` is a NUL-terminated C string,
-  and a `String` is UTF-8 text without NUL; bytes that include 0 belong in a `List[u8]`.
+  and a `String` is UTF-8 text without NUL; bytes that include 0 belong in a `List[u8]`
+  (a [byte string](#byte-strings), `b"a\0b"`, is one).
 - `\x80` to `\xff`: a lone byte above 7f isn't valid UTF-8; write the character as
   `\u{...}`.
 - `\x` with fewer than two hex digits; `\u` without braces, or with no or more than six
@@ -224,6 +225,38 @@ C:\temp\new
 {"key": "value"}
 \d+
 done
+```
+
+### Byte strings
+
+`b"..."` is a byte string: a literal of type `List[u8]`, for the bytes of a binary format rather
+than text. Every byte can be written in it:
+
+| Escape | Means |
+|---|---|
+| `\0` | the byte 0 |
+| `\xNN` | the byte NN: exactly two hex digits, `00` to `ff` |
+| `\n` `\t` `\r` `\"` `\\` | as in a string |
+| `\u{H}` | the UTF-8 bytes of the Unicode scalar value H |
+
+Any other character is its UTF-8 bytes. Nothing interpolates: `{` and `}` are bytes. A byte
+string is on one line (E0001 "unterminated byte string literal" otherwise), it does not join
+a literal next to it, and each time it is evaluated it gives a new list. `b` alone is still an
+ordinary name: only `b` directly followed by `"` starts a byte string. Strings keep their
+rule: a `str` or `String` never holds NUL.
+
+```eider
+fn main() uses io {
+    // a device tree's `compatible`: two strings, each ended by NUL
+    let compat = b"arm,pl061\0arm,primecell\0"
+    print(compat.len())
+    print(b"\x00\xff{}")
+}
+```
+
+```output
+24
+[0, 255, 123, 125]
 ```
 
 ### Multi-line strings

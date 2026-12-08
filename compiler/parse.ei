@@ -2331,6 +2331,14 @@ fn primary(inout p: P) -> Result[u32, diag.Diag] {
         n.end_col = t.end_col
         return Ok(add(inout p, n))
     }
+    if t.kind == lex.BStr {
+        adv(inout p)
+        let mut n = mk(ast.EBytes, t.line, t.col)
+        n.a = t.val as u32
+        n.end_line = t.line
+        n.end_col = t.end_col
+        return Ok(add(inout p, n))
+    }
     if t.kind == lex.FStart { return interp_string(inout p) }
     if t.kind == lex.LParen {
         adv(inout p)

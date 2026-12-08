@@ -1,0 +1,17 @@
+1:1-3 ident fn
+1:4-8 ident main
+1:8-9 (
+1:9-10 )
+1:11-12 {
+1:12-13 newline
+2:5-8 ident let
+2:9-10 ident a
+2:11-12 =
+2:13-26 bytes "a\u{0}ÿ{x}"
+2:27-31 bytes "c"
+2:32-33 ident b
+2:34-37 str "d"
+2:37-38 newline
+3:1-2 }
+3:2-3 newline
+4:1-1 eof

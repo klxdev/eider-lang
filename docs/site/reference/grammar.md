@@ -190,7 +190,7 @@ type_args = "[" type { "," type } "]"      (only after a path, and only when `(`
 call_args = "(" [ arg { "," arg } [","] ] ")"
 arg       = [IDENT "="] ["inout"] expr          (IDENT "=" names a parameter: "Default and named arguments")
 
-primary   = INT | FLOAT | string | "true" | "false"
+primary   = INT | FLOAT | string | BYTES | "true" | "false"
           | "(" ")" | "(" expr ")" | "(" expr "," [ expr { "," expr } [","] ] ")"
           | "[" "]" | "[" expr { "," expr } [","] "]" | "[" expr ";" INT "]"
           | "List" "[" [ expr { "," expr } [","] ] "]"

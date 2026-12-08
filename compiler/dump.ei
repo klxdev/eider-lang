@@ -163,6 +163,7 @@ pub fn node(inout out: List[u8], p: parse.P, id: u32, depth: u32) {
             for i in t.start..t.end { out.push(p.src[i as usize]) }
         }
         ast.EStr => str_slot(inout out, p, "value", n.a)
+        ast.EBytes => str_slot(inout out, p, "value", n.a)
         ast.EBool => {
             let v = if n.a == 1 { " value=true" } else { " value=false" }
             put(inout out, v)

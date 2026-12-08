@@ -7370,6 +7370,12 @@ fn expr(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
 fn expr_raw(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
     let n = nd(c, e)
     match n.kind {
+        ast.EBytes => {
+            // `b"..."` (#266): a new List[u8] of the literal's bytes, as an embedded file's are
+            let lt = types.list_of(inout c.t, types.U8)
+            let so = ir.op_str(inout c.ir, c.p.mods[c.am as usize].strs[n.a as usize].copy())
+            Ok(v_of(lt, builtin_op(inout c, ir.B_BYTES_LIT, one(so), lt, n.line)))
+        }
         ast.EFloat => float_literal(inout c, n, exp, false)
         ast.EInt => {
             let mut ik = types.IK_I32

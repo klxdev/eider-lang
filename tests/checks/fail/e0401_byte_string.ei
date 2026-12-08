@@ -1,0 +1,5 @@
+// expect: E0401 4:18
+// a byte string is a List[u8], not text
+fn main() {
+    let s: str = b"abc"
+}
