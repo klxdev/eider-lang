@@ -1,0 +1,540 @@
+files
+  compiler/tests/ide/generators.ei
+  <root>/std/iter.ei
+  <prelude>
+diags
+symbols
+  0 module generators compiler/tests/ide/generators.ei:1:1-1:1 full 1:1-13:1 :: compiler/tests/ide/generators.ei
+  1 fn evens compiler/tests/ide/generators.ei:2:8-2:13 full 2:1-8:2 :: gen fn evens(limit: i64) -> i64
+  2 param limit compiler/tests/ide/generators.ei:2:14-2:19 full 2:14-2:24 in 1 :: limit: i64
+  3 local i compiler/tests/ide/generators.ei:3:13-3:14 full 3:5-3:23 in 1 :: i64
+  4 fn main compiler/tests/ide/generators.ei:10:4-10:8 full 10:1-12:2 :: fn main() uses io
+  5 local x compiler/tests/ide/generators.ei:11:9-11:10 full 11:9-11:10 in 4 :: i64
+  6 module iter <root>/std/iter.ei:1:1-1:1 full 1:1-382:1 :: <root>/std/iter.ei
+  7 trait Seq <root>/std/iter.ei:29:11-29:14 full 29:1-166:2 :: pub trait Seq
+  8 method next <root>/std/iter.ei:31:8-31:12 full 31:5-31:45 in 7 :: fn next(inout self) -> Option[Self.Item]
+  9 param self <root>/std/iter.ei:31:19-31:23 full 31:13-31:23 in 8 :: inout self
+  10 method map <root>/std/iter.ei:34:8-34:11 full 34:5-34:99 in 7 :: fn map[B](self, f: fn(Self.Item) -> B) -> Mapped[Self, fn(Self.Item) -> B]
+  11 param self <root>/std/iter.ei:34:15-34:19 full 34:15-34:19 in 10 :: self
+  12 param f <root>/std/iter.ei:34:21-34:22 full 34:21-34:42 in 10 :: f: fn(Self.Item) -> B
+  13 method filter <root>/std/iter.ei:36:8-36:14 full 36:5-36:115 in 7 :: fn filter(self, keep: fn(Self.Item) -> bool) -> Filtered[Self, fn(Self.Item) -> bool]
+  14 param self <root>/std/iter.ei:36:15-36:19 full 36:15-36:19 in 13 :: self
+  15 param keep <root>/std/iter.ei:36:21-36:25 full 36:21-36:48 in 13 :: keep: fn(Self.Item) -> bool
+  16 method take <root>/std/iter.ei:38:8-38:12 full 38:5-38:62 in 7 :: fn take(self, n: usize) -> Taken[Self]
+  17 param self <root>/std/iter.ei:38:13-38:17 full 38:13-38:17 in 16 :: self
+  18 param n <root>/std/iter.ei:38:19-38:20 full 38:19-38:27 in 16 :: n: usize
+  19 method skip <root>/std/iter.ei:40:8-40:12 full 40:5-40:66 in 7 :: fn skip(self, n: usize) -> Skipped[Self]
+  20 param self <root>/std/iter.ei:40:13-40:17 full 40:13-40:17 in 19 :: self
+  21 param n <root>/std/iter.ei:40:19-40:20 full 40:19-40:27 in 19 :: n: usize
+  22 method take_while <root>/std/iter.ei:42:8-42:18 full 42:5-42:130 in 7 :: fn take_while(self, keep: fn(Self.Item) -> bool) -> TakenWhile[Self, fn(Self.Item) -> bool]
+  23 param self <root>/std/iter.ei:42:19-42:23 full 42:19-42:23 in 22 :: self
+  24 param keep <root>/std/iter.ei:42:25-42:29 full 42:25-42:52 in 22 :: keep: fn(Self.Item) -> bool
+  25 method skip_while <root>/std/iter.ei:44:8-44:18 full 44:5-44:134 in 7 :: fn skip_while(self, drop: fn(Self.Item) -> bool) -> SkippedWhile[Self, fn(Self.Item) -> bool]
+  26 param self <root>/std/iter.ei:44:19-44:23 full 44:19-44:23 in 25 :: self
+  27 param drop <root>/std/iter.ei:44:25-44:29 full 44:25-44:52 in 25 :: drop: fn(Self.Item) -> bool
+  28 method enumerate <root>/std/iter.ei:46:8-46:17 full 46:5-46:67 in 7 :: fn enumerate(self) -> Enumerated[Self]
+  29 param self <root>/std/iter.ei:46:18-46:22 full 46:18-46:22 in 28 :: self
+  30 method zip <root>/std/iter.ei:48:8-48:11 full 48:5-48:78 in 7 :: fn zip[O: Seq](self, other: O) -> Zipped[Self, O]
+  31 param self <root>/std/iter.ei:48:20-48:24 full 48:20-48:24 in 30 :: self
+  32 param other <root>/std/iter.ei:48:26-48:31 full 48:26-48:34 in 30 :: other: O
+  33 method chain <root>/std/iter.ei:50:8-50:13 full 50:5-50:89 in 7 :: fn chain[O: Seq](self, other: O) -> Chained[Self, O]
+  34 param self <root>/std/iter.ei:50:22-50:26 full 50:22-50:26 in 33 :: self
+  35 param other <root>/std/iter.ei:50:28-50:33 full 50:28-50:36 in 33 :: other: O
+  36 method each <root>/std/iter.ei:52:8-52:12 full 52:5-52:47 in 7 :: fn each(self) -> Each[Self]
+  37 param self <root>/std/iter.ei:52:13-52:17 full 52:13-52:17 in 36 :: self
+  38 method collect <root>/std/iter.ei:55:8-55:15 full 55:5-66:6 in 7 :: fn collect(self) -> List[Self.Item]
+  39 param self <root>/std/iter.ei:55:16-55:20 full 55:16-55:20 in 38 :: self
+  40 local s <root>/std/iter.ei:56:17-56:18 full 56:9-56:32 in 38 :: evens.gen
+  41 local out <root>/std/iter.ei:57:17-57:20 full 57:9-57:50 in 38 :: List[i64]
+  42 local more <root>/std/iter.ei:58:17-58:21 full 58:9-58:28 in 38 :: bool
+  43 local x <root>/std/iter.ei:61:22-61:23 full 61:22-61:23 in 38 :: i64
+  44 method fold <root>/std/iter.ei:69:8-69:12 full 69:5-80:6 in 7 :: fn fold[A](self, init: A, f: fn(A, Self.Item) -> A) -> A
+  45 param self <root>/std/iter.ei:69:16-69:20 full 69:16-69:20 in 44 :: self
+  46 param init <root>/std/iter.ei:69:22-69:26 full 69:22-69:29 in 44 :: init: A
+  47 param f <root>/std/iter.ei:69:31-69:32 full 69:31-69:55 in 44 :: f: fn(A, Self.Item) -> A
+  48 local s <root>/std/iter.ei:70:17-70:18 full 70:9-70:32 in 44
+  49 local acc <root>/std/iter.ei:71:17-71:20 full 71:9-71:34 in 44
+  50 local more <root>/std/iter.ei:72:17-72:21 full 72:9-72:28 in 44
+  51 local x <root>/std/iter.ei:75:22-75:23 full 75:22-75:23 in 44
+  52 method count <root>/std/iter.ei:83:8-83:13 full 83:5-94:6 in 7 :: fn count(self) -> usize
+  53 param self <root>/std/iter.ei:83:14-83:18 full 83:14-83:18 in 52 :: self
+  54 local s <root>/std/iter.ei:84:17-84:18 full 84:9-84:32 in 52 :: evens.gen
+  55 local n <root>/std/iter.ei:85:17-85:18 full 85:9-85:29 in 52 :: usize
+  56 local more <root>/std/iter.ei:86:17-86:21 full 86:9-86:28 in 52 :: bool
+  57 method find <root>/std/iter.ei:97:8-97:12 full 97:5-113:6 in 7 :: fn find(self, want: fn(Self.Item) -> bool) -> Option[Self.Item]
+  58 param self <root>/std/iter.ei:97:13-97:17 full 97:13-97:17 in 57 :: self
+  59 param want <root>/std/iter.ei:97:19-97:23 full 97:19-97:46 in 57 :: want: fn(Self.Item) -> bool
+  60 local s <root>/std/iter.ei:98:17-98:18 full 98:9-98:32 in 57 :: evens.gen
+  61 local out <root>/std/iter.ei:99:17-99:20 full 99:9-99:46 in 57 :: Option[i64]
+  62 local more <root>/std/iter.ei:100:17-100:21 full 100:9-100:28 in 57 :: bool
+  63 local x <root>/std/iter.ei:103:22-103:23 full 103:22-103:23 in 57 :: i64
+  64 method any <root>/std/iter.ei:116:8-116:11 full 116:5-126:6 in 7 :: fn any(self, want: fn(Self.Item) -> bool) -> bool
+  65 param self <root>/std/iter.ei:116:12-116:16 full 116:12-116:16 in 64 :: self
+  66 param want <root>/std/iter.ei:116:18-116:22 full 116:18-116:45 in 64 :: want: fn(Self.Item) -> bool
+  67 local s <root>/std/iter.ei:117:17-117:18 full 117:9-117:32 in 64 :: evens.gen
+  68 local more <root>/std/iter.ei:118:17-118:21 full 118:9-118:28 in 64 :: bool
+  69 local x <root>/std/iter.ei:121:22-121:23 full 121:22-121:23 in 64 :: i64
+  70 method all <root>/std/iter.ei:129:8-129:11 full 129:5-139:6 in 7 :: fn all(self, want: fn(Self.Item) -> bool) -> bool
+  71 param self <root>/std/iter.ei:129:12-129:16 full 129:12-129:16 in 70 :: self
+  72 param want <root>/std/iter.ei:129:18-129:22 full 129:18-129:45 in 70 :: want: fn(Self.Item) -> bool
+  73 local s <root>/std/iter.ei:130:17-130:18 full 130:9-130:32 in 70 :: evens.gen
+  74 local more <root>/std/iter.ei:131:17-131:21 full 131:9-131:28 in 70 :: bool
+  75 local x <root>/std/iter.ei:134:22-134:23 full 134:22-134:23 in 70 :: i64
+  76 method last <root>/std/iter.ei:142:8-142:12 full 142:5-153:6 in 7 :: fn last(self) -> Option[Self.Item]
+  77 param self <root>/std/iter.ei:142:13-142:17 full 142:13-142:17 in 76 :: self
+  78 local s <root>/std/iter.ei:143:17-143:18 full 143:9-143:32 in 76 :: evens.gen
+  79 local out <root>/std/iter.ei:144:17-144:20 full 144:9-144:46 in 76 :: Option[i64]
+  80 local more <root>/std/iter.ei:145:17-145:21 full 145:9-145:28 in 76 :: bool
+  81 local x <root>/std/iter.ei:148:22-148:23 full 148:22-148:23 in 76 :: i64
+  82 method for_each <root>/std/iter.ei:156:8-156:16 full 156:5-165:6 in 7 :: fn for_each[uses E](self, f: fn(Self.Item) uses E) uses E
+  83 param self <root>/std/iter.ei:156:25-156:29 full 156:25-156:29 in 82 :: self
+  84 param f <root>/std/iter.ei:156:31-156:32 full 156:31-156:54 in 82 :: f: fn(Self.Item) uses E
+  85 local s <root>/std/iter.ei:157:17-157:18 full 157:9-157:32 in 82
+  86 local more <root>/std/iter.ei:158:17-158:21 full 158:9-158:28 in 82
+  87 local x <root>/std/iter.ei:161:22-161:23 full 161:22-161:23 in 82
+  88 type Range <root>/std/iter.ei:171:10-171:15 full 171:1-171:39 :: pub type Range
+  89 field at <root>/std/iter.ei:171:20-171:22 full 171:20-171:27 in 88 :: at: i64
+  90 field end <root>/std/iter.ei:171:29-171:32 full 171:29-171:37 in 88 :: end: i64
+  91 fn range <root>/std/iter.ei:174:8-174:13 full 174:1-174:58 :: pub fn range(lo: i64, hi: i64) -> Range
+  92 param lo <root>/std/iter.ei:174:14-174:16 full 174:14-174:21 in 91 :: lo: i64
+  93 param hi <root>/std/iter.ei:174:23-174:25 full 174:23-174:30 in 91 :: hi: i64
+  94 type Items <root>/std/iter.ei:186:10-186:15 full 186:1-186:47 :: pub type Items[T]
+  95 field xs <root>/std/iter.ei:186:23-186:25 full 186:23-186:34 in 94 :: xs: List[T]
+  96 field at <root>/std/iter.ei:186:36-186:38 full 186:36-186:45 in 94 :: at: usize
+  97 fn list <root>/std/iter.ei:189:8-189:12 full 189:1-189:57 :: pub fn list[T](xs: List[T]) -> Items[T]
+  98 param xs <root>/std/iter.ei:189:16-189:18 full 189:16-189:27 in 97 :: xs: List[T]
+  99 type Repeated <root>/std/iter.ei:201:10-201:18 full 201:1-201:32 :: pub type Repeated[T]
+  100 field x <root>/std/iter.ei:201:26-201:27 full 201:26-201:30 in 99 :: x: T
+  101 fn repeat <root>/std/iter.ei:203:8-203:14 full 203:1-203:54 :: pub fn repeat[T](x: T) -> Repeated[T]
+  102 param x <root>/std/iter.ei:203:18-203:19 full 203:18-203:22 in 101 :: x: T
+  103 type FromFn <root>/std/iter.ei:211:10-211:16 full 211:1-211:30 :: pub type FromFn[F]
+  104 field f <root>/std/iter.ei:211:24-211:25 full 211:24-211:28 in 103 :: f: F
+  105 fn from_fn <root>/std/iter.ei:215:8-215:15 full 215:1-215:83 :: pub fn from_fn[T](f: fn() -> Option[T]) -> FromFn[fn() -> Option[T]]
+  106 param f <root>/std/iter.ei:215:19-215:20 full 215:19-215:39 in 105 :: f: fn() -> Option[T]
+  107 type Mapped <root>/std/iter.ei:224:10-224:16 full 224:1-224:41 :: pub type Mapped[S, F]
+  108 field src <root>/std/iter.ei:224:27-224:30 full 224:27-224:33 in 107 :: src: S
+  109 field f <root>/std/iter.ei:224:35-224:36 full 224:35-224:39 in 107 :: f: F
+  110 type Filtered <root>/std/iter.ei:236:10-236:18 full 236:1-236:46 :: pub type Filtered[S, F]
+  111 field src <root>/std/iter.ei:236:29-236:32 full 236:29-236:35 in 110 :: src: S
+  112 field keep <root>/std/iter.ei:236:37-236:41 full 236:37-236:44 in 110 :: keep: F
+  113 type Taken <root>/std/iter.ei:258:10-258:15 full 258:1-258:44 :: pub type Taken[S]
+  114 field src <root>/std/iter.ei:258:23-258:26 full 258:23-258:29 in 113 :: src: S
+  115 field left <root>/std/iter.ei:258:31-258:35 full 258:31-258:42 in 113 :: left: usize
+  116 type Skipped <root>/std/iter.ei:269:10-269:17 full 269:1-269:46 :: pub type Skipped[S]
+  117 field src <root>/std/iter.ei:269:25-269:28 full 269:25-269:31 in 116 :: src: S
+  118 field left <root>/std/iter.ei:269:33-269:37 full 269:33-269:44 in 116 :: left: usize
+  119 type TakenWhile <root>/std/iter.ei:285:10-285:20 full 285:1-285:60 :: pub type TakenWhile[S, F]
+  120 field src <root>/std/iter.ei:285:31-285:34 full 285:31-285:37 in 119 :: src: S
+  121 field keep <root>/std/iter.ei:285:39-285:43 full 285:39-285:46 in 119 :: keep: F
+  122 field done <root>/std/iter.ei:285:48-285:52 full 285:48-285:58 in 119 :: done: bool
+  123 type SkippedWhile <root>/std/iter.ei:305:10-305:22 full 305:1-305:65 :: pub type SkippedWhile[S, F]
+  124 field src <root>/std/iter.ei:305:33-305:36 full 305:33-305:39 in 123 :: src: S
+  125 field drop <root>/std/iter.ei:305:41-305:45 full 305:41-305:48 in 123 :: drop: F
+  126 field started <root>/std/iter.ei:305:50-305:57 full 305:50-305:63 in 123 :: started: bool
+  127 type Enumerated <root>/std/iter.ei:329:10-329:20 full 329:1-329:47 :: pub type Enumerated[S]
+  128 field src <root>/std/iter.ei:329:28-329:31 full 329:28-329:34 in 127 :: src: S
+  129 field at <root>/std/iter.ei:329:36-329:38 full 329:36-329:45 in 127 :: at: usize
+  130 type Zipped <root>/std/iter.ei:344:10-344:16 full 344:1-344:39 :: pub type Zipped[A, B]
+  131 field a <root>/std/iter.ei:344:27-344:28 full 344:27-344:31 in 130 :: a: A
+  132 field b <root>/std/iter.ei:344:33-344:34 full 344:33-344:37 in 130 :: b: B
+  133 type Chained <root>/std/iter.ei:361:10-361:17 full 361:1-361:54 :: pub type Chained[A, B]
+  134 field a <root>/std/iter.ei:361:28-361:29 full 361:28-361:32 in 133 :: a: A
+  135 field b <root>/std/iter.ei:361:34-361:35 full 361:34-361:38 in 133 :: b: B
+  136 field second <root>/std/iter.ei:361:40-361:46 full 361:40-361:52 in 133 :: second: bool
+  137 type Each <root>/std/iter.ei:377:10-377:14 full 377:1-377:30 :: pub type Each[S]
+  138 field seq <root>/std/iter.ei:377:22-377:25 full 377:22-377:28 in 137 :: seq: S
+  139 method next <root>/std/iter.ei:178:8-178:12 full 178:5-182:6 in 88 :: fn next(inout self) -> Option[i64]
+  140 param self <root>/std/iter.ei:178:19-178:23 full 178:13-178:23 in 139 :: inout self
+  141 method next <root>/std/iter.ei:193:8-193:12 full 193:5-197:6 in 94 :: fn next(inout self) -> Option[T]
+  142 param self <root>/std/iter.ei:193:19-193:23 full 193:13-193:23 in 141 :: inout self
+  143 method next <root>/std/iter.ei:207:8-207:12 full 207:5-207:54 in 99 :: fn next(inout self) -> Option[T]
+  144 param self <root>/std/iter.ei:207:19-207:23 full 207:13-207:23 in 143 :: inout self
+  145 method next <root>/std/iter.ei:219:8-219:12 full 219:5-219:50 in 103 :: fn next(inout self) -> Option[T]
+  146 param self <root>/std/iter.ei:219:19-219:23 full 219:13-219:23 in 145 :: inout self
+  147 method next <root>/std/iter.ei:228:8-228:12 full 228:5-233:6 in 107 :: fn next(inout self) -> Option[B]
+  148 param self <root>/std/iter.ei:228:19-228:23 full 228:13-228:23 in 147 :: inout self
+  149 local x <root>/std/iter.ei:230:18-230:19 full 230:18-230:19 in 147
+  150 method next <root>/std/iter.ei:240:8-240:12 full 240:5-255:6 in 110 :: fn next(inout self) -> Option[S.Item]
+  151 param self <root>/std/iter.ei:240:19-240:23 full 240:13-240:23 in 150 :: inout self
+  152 local out <root>/std/iter.ei:241:17-241:20 full 241:9-241:43 in 150
+  153 local more <root>/std/iter.ei:242:17-242:21 full 242:9-242:28 in 150
+  154 local x <root>/std/iter.ei:245:22-245:23 full 245:22-245:23 in 150
+  155 method next <root>/std/iter.ei:262:8-262:12 full 262:5-266:6 in 113 :: fn next(inout self) -> Option[S.Item]
+  156 param self <root>/std/iter.ei:262:19-262:23 full 262:13-262:23 in 155 :: inout self
+  157 method next <root>/std/iter.ei:273:8-273:12 full 273:5-282:6 in 116 :: fn next(inout self) -> Option[S.Item]
+  158 param self <root>/std/iter.ei:273:19-273:23 full 273:13-273:23 in 157 :: inout self
+  159 method next <root>/std/iter.ei:289:8-289:12 full 289:5-302:6 in 119 :: fn next(inout self) -> Option[S.Item]
+  160 param self <root>/std/iter.ei:289:19-289:23 full 289:13-289:23 in 159 :: inout self
+  161 local x <root>/std/iter.ei:292:18-292:19 full 292:18-292:19 in 159
+  162 method next <root>/std/iter.ei:309:8-309:12 full 309:5-326:6 in 123 :: fn next(inout self) -> Option[S.Item]
+  163 param self <root>/std/iter.ei:309:19-309:23 full 309:13-309:23 in 162 :: inout self
+  164 local out <root>/std/iter.ei:312:17-312:20 full 312:9-312:43 in 162
+  165 local more <root>/std/iter.ei:313:17-313:21 full 313:9-313:28 in 162
+  166 local x <root>/std/iter.ei:316:22-316:23 full 316:22-316:23 in 162
+  167 method next <root>/std/iter.ei:333:8-333:12 full 333:5-341:6 in 127 :: fn next(inout self) -> Option[(usize, S.Item)]
+  168 param self <root>/std/iter.ei:333:19-333:23 full 333:13-333:23 in 167 :: inout self
+  169 local x <root>/std/iter.ei:335:18-335:19 full 335:18-335:19 in 167
+  170 method next <root>/std/iter.ei:348:8-348:12 full 348:5-358:6 in 130 :: fn next(inout self) -> Option[(A.Item, B.Item)]
+  171 param self <root>/std/iter.ei:348:19-348:23 full 348:13-348:23 in 170 :: inout self
+  172 local x <root>/std/iter.ei:350:18-350:19 full 350:18-350:19 in 170
+  173 local y <root>/std/iter.ei:352:26-352:27 full 352:26-352:27 in 170
+  174 method next <root>/std/iter.ei:365:8-365:12 full 365:5-373:6 in 133 :: fn next(inout self) -> Option[A.Item]
+  175 param self <root>/std/iter.ei:365:19-365:23 full 365:13-365:23 in 174 :: inout self
+  176 local x <root>/std/iter.ei:368:22-368:23 full 368:22-368:23 in 174
+  177 method next <root>/std/iter.ei:380:8-380:12 full 380:5-380:62 in 137 :: fn next(inout self) -> Option[S.Item]
+  178 param self <root>/std/iter.ei:380:19-380:23 full 380:13-380:23 in 177 :: inout self
+  (105 symbols in <prelude>)
+refs
+  compiler/tests/ide/generators.ei:2:8-2:13 -> 6 module iter
+  compiler/tests/ide/generators.ei:2:8-2:13 -> 1 fn evens
+  compiler/tests/ide/generators.ei:2:8-2:13 -> <prelude> type Option
+  compiler/tests/ide/generators.ei:2:8-2:13 -> 1 fn evens
+  compiler/tests/ide/generators.ei:2:14-2:19 -> 7 trait Seq
+  compiler/tests/ide/generators.ei:4:11-4:12 -> 3 local i
+  compiler/tests/ide/generators.ei:4:15-4:20 -> 2 param limit
+  compiler/tests/ide/generators.ei:5:15-5:16 -> 3 local i
+  compiler/tests/ide/generators.ei:6:9-6:10 -> 3 local i
+  compiler/tests/ide/generators.ei:11:14-11:19 -> 1 fn evens
+  compiler/tests/ide/generators.ei:11:31-11:32 -> 5 local x
+  <root>/std/iter.ei:36:53-36:61 -> 110 type Filtered
+  <root>/std/iter.ei:36:93-36:101 -> 110 type Filtered
+  <root>/std/iter.ei:36:102-36:106 -> 14 param self
+  <root>/std/iter.ei:36:108-36:112 -> 15 param keep
+  <root>/std/iter.ei:38:32-38:37 -> 113 type Taken
+  <root>/std/iter.ei:38:46-38:51 -> 113 type Taken
+  <root>/std/iter.ei:38:52-38:56 -> 17 param self
+  <root>/std/iter.ei:38:58-38:59 -> 18 param n
+  <root>/std/iter.ei:40:32-40:39 -> 116 type Skipped
+  <root>/std/iter.ei:40:48-40:55 -> 116 type Skipped
+  <root>/std/iter.ei:40:56-40:60 -> 20 param self
+  <root>/std/iter.ei:40:62-40:63 -> 21 param n
+  <root>/std/iter.ei:42:57-42:67 -> 119 type TakenWhile
+  <root>/std/iter.ei:42:99-42:109 -> 119 type TakenWhile
+  <root>/std/iter.ei:42:110-42:114 -> 23 param self
+  <root>/std/iter.ei:42:116-42:120 -> 24 param keep
+  <root>/std/iter.ei:44:57-44:69 -> 123 type SkippedWhile
+  <root>/std/iter.ei:44:101-44:113 -> 123 type SkippedWhile
+  <root>/std/iter.ei:44:114-44:118 -> 26 param self
+  <root>/std/iter.ei:44:120-44:124 -> 27 param drop
+  <root>/std/iter.ei:46:27-46:37 -> 127 type Enumerated
+  <root>/std/iter.ei:46:46-46:56 -> 127 type Enumerated
+  <root>/std/iter.ei:46:57-46:61 -> 29 param self
+  <root>/std/iter.ei:52:22-52:26 -> 137 type Each
+  <root>/std/iter.ei:52:35-52:39 -> 137 type Each
+  <root>/std/iter.ei:52:40-52:44 -> 37 param self
+  <root>/std/iter.ei:56:21-56:25 -> 39 param self
+  <root>/std/iter.ei:59:15-59:19 -> 42 local more
+  <root>/std/iter.ei:60:19-60:20 -> 40 local s
+  <root>/std/iter.ei:60:21-60:25 -> 1 fn evens
+  <root>/std/iter.ei:60:21-60:25 -> 139 method next
+  <root>/std/iter.ei:61:17-61:21 -> <prelude> variant Some
+  <root>/std/iter.ei:61:28-61:31 -> 41 local out
+  <root>/std/iter.ei:61:37-61:38 -> 43 local x
+  <root>/std/iter.ei:62:17-62:21 -> <prelude> variant None
+  <root>/std/iter.ei:62:27-62:31 -> 42 local more
+  <root>/std/iter.ei:65:9-65:12 -> 41 local out
+  <root>/std/iter.ei:84:21-84:25 -> 53 param self
+  <root>/std/iter.ei:87:15-87:19 -> 56 local more
+  <root>/std/iter.ei:88:19-88:20 -> 54 local s
+  <root>/std/iter.ei:88:21-88:25 -> 1 fn evens
+  <root>/std/iter.ei:88:21-88:25 -> 139 method next
+  <root>/std/iter.ei:89:17-89:21 -> <prelude> variant Some
+  <root>/std/iter.ei:89:30-89:31 -> 55 local n
+  <root>/std/iter.ei:90:17-90:21 -> <prelude> variant None
+  <root>/std/iter.ei:90:27-90:31 -> 56 local more
+  <root>/std/iter.ei:93:9-93:10 -> 55 local n
+  <root>/std/iter.ei:97:51-97:57 -> <prelude> type Option
+  <root>/std/iter.ei:98:21-98:25 -> 58 param self
+  <root>/std/iter.ei:99:22-99:28 -> <prelude> type Option
+  <root>/std/iter.ei:99:42-99:46 -> <prelude> variant None
+  <root>/std/iter.ei:101:15-101:19 -> 62 local more
+  <root>/std/iter.ei:102:19-102:20 -> 60 local s
+  <root>/std/iter.ei:102:21-102:25 -> 1 fn evens
+  <root>/std/iter.ei:102:21-102:25 -> 139 method next
+  <root>/std/iter.ei:103:17-103:21 -> <prelude> variant Some
+  <root>/std/iter.ei:104:24-104:28 -> 59 param want
+  <root>/std/iter.ei:104:29-104:30 -> 63 local x
+  <root>/std/iter.ei:105:25-105:28 -> 61 local out
+  <root>/std/iter.ei:105:31-105:35 -> <prelude> variant Some
+  <root>/std/iter.ei:105:36-105:37 -> 63 local x
+  <root>/std/iter.ei:106:25-106:29 -> 62 local more
+  <root>/std/iter.ei:109:17-109:21 -> <prelude> variant None
+  <root>/std/iter.ei:109:27-109:31 -> 62 local more
+  <root>/std/iter.ei:112:9-112:12 -> 61 local out
+  <root>/std/iter.ei:117:21-117:25 -> 65 param self
+  <root>/std/iter.ei:119:15-119:19 -> 68 local more
+  <root>/std/iter.ei:120:19-120:20 -> 67 local s
+  <root>/std/iter.ei:120:21-120:25 -> 1 fn evens
+  <root>/std/iter.ei:120:21-120:25 -> 139 method next
+  <root>/std/iter.ei:121:17-121:21 -> <prelude> variant Some
+  <root>/std/iter.ei:121:33-121:37 -> 66 param want
+  <root>/std/iter.ei:121:38-121:39 -> 69 local x
+  <root>/std/iter.ei:122:17-122:21 -> <prelude> variant None
+  <root>/std/iter.ei:122:27-122:31 -> 68 local more
+  <root>/std/iter.ei:130:21-130:25 -> 71 param self
+  <root>/std/iter.ei:132:15-132:19 -> 74 local more
+  <root>/std/iter.ei:133:19-133:20 -> 73 local s
+  <root>/std/iter.ei:133:21-133:25 -> 1 fn evens
+  <root>/std/iter.ei:133:21-133:25 -> 139 method next
+  <root>/std/iter.ei:134:17-134:21 -> <prelude> variant Some
+  <root>/std/iter.ei:134:34-134:38 -> 72 param want
+  <root>/std/iter.ei:134:39-134:40 -> 75 local x
+  <root>/std/iter.ei:135:17-135:21 -> <prelude> variant None
+  <root>/std/iter.ei:135:27-135:31 -> 74 local more
+  <root>/std/iter.ei:142:22-142:28 -> <prelude> type Option
+  <root>/std/iter.ei:143:21-143:25 -> 77 param self
+  <root>/std/iter.ei:144:22-144:28 -> <prelude> type Option
+  <root>/std/iter.ei:144:42-144:46 -> <prelude> variant None
+  <root>/std/iter.ei:146:15-146:19 -> 80 local more
+  <root>/std/iter.ei:147:19-147:20 -> 78 local s
+  <root>/std/iter.ei:147:21-147:25 -> 1 fn evens
+  <root>/std/iter.ei:147:21-147:25 -> 139 method next
+  <root>/std/iter.ei:148:17-148:21 -> <prelude> variant Some
+  <root>/std/iter.ei:148:30-148:33 -> 79 local out
+  <root>/std/iter.ei:148:36-148:40 -> <prelude> variant Some
+  <root>/std/iter.ei:148:41-148:42 -> 81 local x
+  <root>/std/iter.ei:149:17-149:21 -> <prelude> variant None
+  <root>/std/iter.ei:149:27-149:31 -> 80 local more
+  <root>/std/iter.ei:152:9-152:12 -> 79 local out
+  <root>/std/iter.ei:174:35-174:40 -> 88 type Range
+  <root>/std/iter.ei:174:43-174:48 -> 88 type Range
+  <root>/std/iter.ei:174:49-174:51 -> 92 param lo
+  <root>/std/iter.ei:174:53-174:55 -> 93 param hi
+  <root>/std/iter.ei:176:6-176:9 -> 7 trait Seq
+  <root>/std/iter.ei:176:14-176:19 -> 88 type Range
+  <root>/std/iter.ei:178:28-178:34 -> <prelude> type Option
+  <root>/std/iter.ei:179:12-179:16 -> 140 param self
+  <root>/std/iter.ei:179:17-179:19 -> 89 field at
+  <root>/std/iter.ei:179:23-179:27 -> 140 param self
+  <root>/std/iter.ei:179:28-179:31 -> 90 field end
+  <root>/std/iter.ei:179:41-179:45 -> <prelude> variant None
+  <root>/std/iter.ei:180:9-180:13 -> 140 param self
+  <root>/std/iter.ei:180:14-180:16 -> 89 field at
+  <root>/std/iter.ei:181:9-181:13 -> <prelude> variant Some
+  <root>/std/iter.ei:181:14-181:18 -> 140 param self
+  <root>/std/iter.ei:181:19-181:21 -> 89 field at
+  <root>/std/iter.ei:191:9-191:12 -> 7 trait Seq
+  <root>/std/iter.ei:205:9-205:12 -> 7 trait Seq
+  <root>/std/iter.ei:217:9-217:12 -> 7 trait Seq
+  <root>/std/iter.ei:226:17-226:20 -> 7 trait Seq
+  <root>/std/iter.ei:238:14-238:17 -> 7 trait Seq
+  <root>/std/iter.ei:260:14-260:17 -> 7 trait Seq
+  <root>/std/iter.ei:271:14-271:17 -> 7 trait Seq
+  <root>/std/iter.ei:287:14-287:17 -> 7 trait Seq
+  <root>/std/iter.ei:307:14-307:17 -> 7 trait Seq
+  <root>/std/iter.ei:331:14-331:17 -> 7 trait Seq
+  <root>/std/iter.ei:346:22-346:25 -> 7 trait Seq
+  <root>/std/iter.ei:363:22-363:25 -> 7 trait Seq
+  <root>/std/iter.ei:379:14-379:18 -> <prelude> trait Iter
+  <root>/std/iter.ei:380:28-380:34 -> <prelude> type Option
+  <root>/std/iter.ei:380:45-380:49 -> 178 param self
+  <root>/std/iter.ei:380:50-380:53 -> 138 field seq
+  <root>/std/iter.ei:380:54-380:58 -> 1 fn evens
+  <root>/std/iter.ei:380:54-380:58 -> 139 method next
+types
+  compiler/tests/ide/generators.ei:2:8-2:13 : evens.gen
+  compiler/tests/ide/generators.ei:2:14-2:19 : i64
+  compiler/tests/ide/generators.ei:3:13-3:14 : i64
+  compiler/tests/ide/generators.ei:4:11-4:12 : i64
+  compiler/tests/ide/generators.ei:4:15-4:20 : i64
+  compiler/tests/ide/generators.ei:5:15-5:16 : i64
+  compiler/tests/ide/generators.ei:6:9-6:10 : i64
+  compiler/tests/ide/generators.ei:11:9-11:10 : i64
+  compiler/tests/ide/generators.ei:11:14-11:19 : evens.gen
+  compiler/tests/ide/generators.ei:11:25-11:30 : ()
+  compiler/tests/ide/generators.ei:11:31-11:32 : i64
+  <root>/std/iter.ei:36:15-36:19 : evens.gen
+  <root>/std/iter.ei:36:15-36:19 : iter.Range
+  <root>/std/iter.ei:36:21-36:25 : fn(i64) -> bool
+  <root>/std/iter.ei:36:93-36:101 : iter.Filtered[evens.gen, fn(i64) -> bool]
+  <root>/std/iter.ei:36:93-36:101 : iter.Filtered[iter.Range, fn(i64) -> bool]
+  <root>/std/iter.ei:36:102-36:106 : evens.gen
+  <root>/std/iter.ei:36:102-36:106 : iter.Range
+  <root>/std/iter.ei:36:108-36:112 : fn(i64) -> bool
+  <root>/std/iter.ei:38:13-38:17 : evens.gen
+  <root>/std/iter.ei:38:13-38:17 : iter.Range
+  <root>/std/iter.ei:38:19-38:20 : usize
+  <root>/std/iter.ei:38:46-38:51 : iter.Taken[evens.gen]
+  <root>/std/iter.ei:38:46-38:51 : iter.Taken[iter.Range]
+  <root>/std/iter.ei:38:52-38:56 : evens.gen
+  <root>/std/iter.ei:38:52-38:56 : iter.Range
+  <root>/std/iter.ei:38:58-38:59 : usize
+  <root>/std/iter.ei:40:13-40:17 : evens.gen
+  <root>/std/iter.ei:40:13-40:17 : iter.Range
+  <root>/std/iter.ei:40:19-40:20 : usize
+  <root>/std/iter.ei:40:48-40:55 : iter.Skipped[evens.gen]
+  <root>/std/iter.ei:40:48-40:55 : iter.Skipped[iter.Range]
+  <root>/std/iter.ei:40:56-40:60 : evens.gen
+  <root>/std/iter.ei:40:56-40:60 : iter.Range
+  <root>/std/iter.ei:40:62-40:63 : usize
+  <root>/std/iter.ei:42:19-42:23 : evens.gen
+  <root>/std/iter.ei:42:19-42:23 : iter.Range
+  <root>/std/iter.ei:42:25-42:29 : fn(i64) -> bool
+  <root>/std/iter.ei:42:99-42:109 : iter.TakenWhile[evens.gen, fn(i64) -> bool]
+  <root>/std/iter.ei:42:99-42:109 : iter.TakenWhile[iter.Range, fn(i64) -> bool]
+  <root>/std/iter.ei:42:110-42:114 : evens.gen
+  <root>/std/iter.ei:42:110-42:114 : iter.Range
+  <root>/std/iter.ei:42:116-42:120 : fn(i64) -> bool
+  <root>/std/iter.ei:44:19-44:23 : evens.gen
+  <root>/std/iter.ei:44:19-44:23 : iter.Range
+  <root>/std/iter.ei:44:25-44:29 : fn(i64) -> bool
+  <root>/std/iter.ei:44:101-44:113 : iter.SkippedWhile[evens.gen, fn(i64) -> bool]
+  <root>/std/iter.ei:44:101-44:113 : iter.SkippedWhile[iter.Range, fn(i64) -> bool]
+  <root>/std/iter.ei:44:114-44:118 : evens.gen
+  <root>/std/iter.ei:44:114-44:118 : iter.Range
+  <root>/std/iter.ei:44:120-44:124 : fn(i64) -> bool
+  <root>/std/iter.ei:46:18-46:22 : evens.gen
+  <root>/std/iter.ei:46:18-46:22 : iter.Range
+  <root>/std/iter.ei:46:46-46:56 : iter.Enumerated[evens.gen]
+  <root>/std/iter.ei:46:46-46:56 : iter.Enumerated[iter.Range]
+  <root>/std/iter.ei:46:57-46:61 : evens.gen
+  <root>/std/iter.ei:46:57-46:61 : iter.Range
+  <root>/std/iter.ei:52:13-52:17 : evens.gen
+  <root>/std/iter.ei:52:13-52:17 : iter.Range
+  <root>/std/iter.ei:52:35-52:39 : iter.Each[evens.gen]
+  <root>/std/iter.ei:52:35-52:39 : iter.Each[iter.Range]
+  <root>/std/iter.ei:52:40-52:44 : evens.gen
+  <root>/std/iter.ei:52:40-52:44 : iter.Range
+  <root>/std/iter.ei:55:16-55:20 : evens.gen
+  <root>/std/iter.ei:55:16-55:20 : iter.Range
+  <root>/std/iter.ei:56:17-56:18 : evens.gen
+  <root>/std/iter.ei:56:17-56:18 : iter.Range
+  <root>/std/iter.ei:56:21-56:25 : evens.gen
+  <root>/std/iter.ei:56:21-56:25 : iter.Range
+  <root>/std/iter.ei:56:26-56:30 : evens.gen
+  <root>/std/iter.ei:56:26-56:30 : iter.Range
+  <root>/std/iter.ei:57:17-57:20 : List[i64]
+  <root>/std/iter.ei:57:45-57:48 : List[i64]
+  <root>/std/iter.ei:58:17-58:21 : bool
+  <root>/std/iter.ei:59:15-59:19 : bool
+  <root>/std/iter.ei:60:19-60:20 : evens.gen
+  <root>/std/iter.ei:60:19-60:20 : iter.Range
+  <root>/std/iter.ei:60:21-60:25 : Option[i64]
+  <root>/std/iter.ei:61:22-61:23 : i64
+  <root>/std/iter.ei:61:28-61:31 : List[i64]
+  <root>/std/iter.ei:61:32-61:36 : ()
+  <root>/std/iter.ei:61:37-61:38 : i64
+  <root>/std/iter.ei:62:27-62:31 : bool
+  <root>/std/iter.ei:65:9-65:12 : List[i64]
+  <root>/std/iter.ei:83:14-83:18 : evens.gen
+  <root>/std/iter.ei:83:14-83:18 : iter.Range
+  <root>/std/iter.ei:84:17-84:18 : evens.gen
+  <root>/std/iter.ei:84:17-84:18 : iter.Range
+  <root>/std/iter.ei:84:21-84:25 : evens.gen
+  <root>/std/iter.ei:84:21-84:25 : iter.Range
+  <root>/std/iter.ei:84:26-84:30 : evens.gen
+  <root>/std/iter.ei:84:26-84:30 : iter.Range
+  <root>/std/iter.ei:85:17-85:18 : usize
+  <root>/std/iter.ei:86:17-86:21 : bool
+  <root>/std/iter.ei:87:15-87:19 : bool
+  <root>/std/iter.ei:88:19-88:20 : evens.gen
+  <root>/std/iter.ei:88:19-88:20 : iter.Range
+  <root>/std/iter.ei:88:21-88:25 : Option[i64]
+  <root>/std/iter.ei:89:30-89:31 : usize
+  <root>/std/iter.ei:90:27-90:31 : bool
+  <root>/std/iter.ei:93:9-93:10 : usize
+  <root>/std/iter.ei:97:13-97:17 : evens.gen
+  <root>/std/iter.ei:97:13-97:17 : iter.Range
+  <root>/std/iter.ei:97:19-97:23 : fn(i64) -> bool
+  <root>/std/iter.ei:98:17-98:18 : evens.gen
+  <root>/std/iter.ei:98:17-98:18 : iter.Range
+  <root>/std/iter.ei:98:21-98:25 : evens.gen
+  <root>/std/iter.ei:98:21-98:25 : iter.Range
+  <root>/std/iter.ei:98:26-98:30 : evens.gen
+  <root>/std/iter.ei:98:26-98:30 : iter.Range
+  <root>/std/iter.ei:99:17-99:20 : Option[i64]
+  <root>/std/iter.ei:99:42-99:46 : Option[i64]
+  <root>/std/iter.ei:100:17-100:21 : bool
+  <root>/std/iter.ei:101:15-101:19 : bool
+  <root>/std/iter.ei:102:19-102:20 : evens.gen
+  <root>/std/iter.ei:102:19-102:20 : iter.Range
+  <root>/std/iter.ei:102:21-102:25 : Option[i64]
+  <root>/std/iter.ei:103:22-103:23 : i64
+  <root>/std/iter.ei:104:24-104:28 : bool
+  <root>/std/iter.ei:104:29-104:30 : i64
+  <root>/std/iter.ei:105:25-105:28 : Option[i64]
+  <root>/std/iter.ei:105:31-105:35 : Option[i64]
+  <root>/std/iter.ei:105:36-105:37 : i64
+  <root>/std/iter.ei:106:25-106:29 : bool
+  <root>/std/iter.ei:109:27-109:31 : bool
+  <root>/std/iter.ei:112:9-112:12 : Option[i64]
+  <root>/std/iter.ei:116:12-116:16 : evens.gen
+  <root>/std/iter.ei:116:12-116:16 : iter.Range
+  <root>/std/iter.ei:116:18-116:22 : fn(i64) -> bool
+  <root>/std/iter.ei:117:17-117:18 : evens.gen
+  <root>/std/iter.ei:117:17-117:18 : iter.Range
+  <root>/std/iter.ei:117:21-117:25 : evens.gen
+  <root>/std/iter.ei:117:21-117:25 : iter.Range
+  <root>/std/iter.ei:117:26-117:30 : evens.gen
+  <root>/std/iter.ei:117:26-117:30 : iter.Range
+  <root>/std/iter.ei:118:17-118:21 : bool
+  <root>/std/iter.ei:119:15-119:19 : bool
+  <root>/std/iter.ei:120:19-120:20 : evens.gen
+  <root>/std/iter.ei:120:19-120:20 : iter.Range
+  <root>/std/iter.ei:120:21-120:25 : Option[i64]
+  <root>/std/iter.ei:121:22-121:23 : i64
+  <root>/std/iter.ei:121:33-121:37 : bool
+  <root>/std/iter.ei:121:38-121:39 : i64
+  <root>/std/iter.ei:122:27-122:31 : bool
+  <root>/std/iter.ei:129:12-129:16 : evens.gen
+  <root>/std/iter.ei:129:12-129:16 : iter.Range
+  <root>/std/iter.ei:129:18-129:22 : fn(i64) -> bool
+  <root>/std/iter.ei:130:17-130:18 : evens.gen
+  <root>/std/iter.ei:130:17-130:18 : iter.Range
+  <root>/std/iter.ei:130:21-130:25 : evens.gen
+  <root>/std/iter.ei:130:21-130:25 : iter.Range
+  <root>/std/iter.ei:130:26-130:30 : evens.gen
+  <root>/std/iter.ei:130:26-130:30 : iter.Range
+  <root>/std/iter.ei:131:17-131:21 : bool
+  <root>/std/iter.ei:132:15-132:19 : bool
+  <root>/std/iter.ei:133:19-133:20 : evens.gen
+  <root>/std/iter.ei:133:19-133:20 : iter.Range
+  <root>/std/iter.ei:133:21-133:25 : Option[i64]
+  <root>/std/iter.ei:134:22-134:23 : i64
+  <root>/std/iter.ei:134:34-134:38 : bool
+  <root>/std/iter.ei:134:39-134:40 : i64
+  <root>/std/iter.ei:135:27-135:31 : bool
+  <root>/std/iter.ei:142:13-142:17 : evens.gen
+  <root>/std/iter.ei:142:13-142:17 : iter.Range
+  <root>/std/iter.ei:143:17-143:18 : evens.gen
+  <root>/std/iter.ei:143:17-143:18 : iter.Range
+  <root>/std/iter.ei:143:21-143:25 : evens.gen
+  <root>/std/iter.ei:143:21-143:25 : iter.Range
+  <root>/std/iter.ei:143:26-143:30 : evens.gen
+  <root>/std/iter.ei:143:26-143:30 : iter.Range
+  <root>/std/iter.ei:144:17-144:20 : Option[i64]
+  <root>/std/iter.ei:144:42-144:46 : Option[i64]
+  <root>/std/iter.ei:145:17-145:21 : bool
+  <root>/std/iter.ei:146:15-146:19 : bool
+  <root>/std/iter.ei:147:19-147:20 : evens.gen
+  <root>/std/iter.ei:147:19-147:20 : iter.Range
+  <root>/std/iter.ei:147:21-147:25 : Option[i64]
+  <root>/std/iter.ei:148:22-148:23 : i64
+  <root>/std/iter.ei:148:30-148:33 : Option[i64]
+  <root>/std/iter.ei:148:36-148:40 : Option[i64]
+  <root>/std/iter.ei:148:41-148:42 : i64
+  <root>/std/iter.ei:149:27-149:31 : bool
+  <root>/std/iter.ei:152:9-152:12 : Option[i64]
+  <root>/std/iter.ei:174:14-174:16 : i64
+  <root>/std/iter.ei:174:23-174:25 : i64
+  <root>/std/iter.ei:174:43-174:48 : iter.Range
+  <root>/std/iter.ei:174:49-174:51 : i64
+  <root>/std/iter.ei:174:53-174:55 : i64
+  <root>/std/iter.ei:178:19-178:23 : iter.Range
+  <root>/std/iter.ei:179:12-179:16 : iter.Range
+  <root>/std/iter.ei:179:17-179:19 : i64
+  <root>/std/iter.ei:179:23-179:27 : iter.Range
+  <root>/std/iter.ei:179:28-179:31 : i64
+  <root>/std/iter.ei:179:41-179:45 : Option[i64]
+  <root>/std/iter.ei:180:9-180:13 : iter.Range
+  <root>/std/iter.ei:180:14-180:16 : i64
+  <root>/std/iter.ei:181:9-181:13 : Option[i64]
+  <root>/std/iter.ei:181:14-181:18 : iter.Range
+  <root>/std/iter.ei:181:19-181:21 : i64
+  <root>/std/iter.ei:380:19-380:23 : iter.Each[evens.gen]
+  <root>/std/iter.ei:380:19-380:23 : iter.Each[iter.Range]
+  <root>/std/iter.ei:380:45-380:49 : iter.Each[evens.gen]
+  <root>/std/iter.ei:380:45-380:49 : iter.Each[iter.Range]
+  <root>/std/iter.ei:380:50-380:53 : evens.gen
+  <root>/std/iter.ei:380:50-380:53 : iter.Range
+  <root>/std/iter.ei:380:54-380:58 : Option[i64]

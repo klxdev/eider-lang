@@ -197,6 +197,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0831_comptime_only_value.ei E0831 at 5:17
   ok   e0832_comptime_condition.ei  E0832 at 3:17
   ok   e0833_part_lacks_serialize.ei E0833 at 11:5
+  ok   e0834_generator_defer.ei     E0834 at 3:5
 
 compile-pass tests (tests/checks/pass)
   ok   pass_arm_below.ei
@@ -227,6 +228,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-225 passed, 0 failed; error-code coverage 77/78
-codes without a compile-fail test: E0834
+226 passed, 0 failed; error-code coverage 78/78
 --- exit 0

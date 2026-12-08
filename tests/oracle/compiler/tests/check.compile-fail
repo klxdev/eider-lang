@@ -79,7 +79,8 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0107_variant_twice.ei       E0107 at 2:20
   ok   e0108_array_recursion.ei     E0108 at 2:6
   ok   e0108_enum_recursion.ei      E0108 at 2:6
-  ok   e0108_gen_recursive.ei       E0108 at 2:8
+  ok   e0108_gen_recursive.ei       E0108 at 2:6
+  ok   e0108_generator_recursive.ei E0108 at 2:8
   ok   e0108_mutual_recursion.ei    E0108 at 2:6
   ok   e0110_assign_to_variant.ei   E0110 at 4:5
   ok   e0110_comptime_cycle.ei      E0110 at 2:25
@@ -843,6 +844,6 @@ compile-pass tests (compiler/tests/check/pass)
   ok   v0_modules.ei
   ok   var_is_a_name.ei
 
-841 passed, 0 failed; error-code coverage 64/78
+842 passed, 0 failed; error-code coverage 64/78
 codes without a compile-fail test: E0118 E0120 E0121 E0122 E0302 E0310 E0402 E0607 E0608 E0806 E0808 E0812 E0813 E0814
 --- exit 0

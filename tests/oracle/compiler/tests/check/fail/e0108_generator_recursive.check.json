@@ -1,0 +1,1 @@
+{"error":"E0108","span":{"file":"compiler/tests/check/fail/e0108_generator_recursive.ei","line":2,"col":8},"message":"this generator keeps a generator of its own kind alive across a `yield`: its state would contain itself","help":"a generator can't run itself inside itself; collect the inner sequence first (`.collect()`) and go over the List, or use an explicit stack"}
