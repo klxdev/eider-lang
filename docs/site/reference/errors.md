@@ -227,7 +227,8 @@ fn main() uses io { print(sign(-4)) }
 A **duplicate definition**: two items with one name in a module (functions, types,
 constants, traits), two fields of one record or variant, two variants with one name
 (variant names must be unique across the enums of a module, since they are used without
-the enum's name), a method defined twice for a type (inherent, or in impls of one trait) or in one impl, a trait implemented
+the enum's name, and for the same reason a function or a constant can't have a variant's
+name), a method defined twice for a type (inherent, or in impls of one trait) or in one impl, a trait implemented
 twice for a type (`From` once per source type), and a loop label already used by an
 enclosing loop.
 

@@ -1,0 +1,5 @@
+// expect: E0107 4:7
+// a const can't share a name with a variant, as a fn can't (#77)
+type E = | A | B
+const A: i32 = 1
+fn main() {}

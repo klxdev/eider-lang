@@ -327,7 +327,7 @@ Num(42)
 
 Variant names belong to the module's value namespace: a variant is constructed by its bare
 name (`Num(42)`, `End`), and two enums of one module can't have a variant of the same name,
-nor can a variant share its name with a function (E0107 "variant `X` is already
+nor can a variant share its name with a function or a constant (E0107 "variant `X` is already
 defined (variant names must be unique)"). A unit variant may also be written qualified,
 `Tok.End`; an unknown one is E0114. A payload variant can't be qualified: `Tok.Num(1)` is
 read as a method call (E0115 "type Tok has no method `Num`").

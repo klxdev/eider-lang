@@ -5,6 +5,12 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## Unreleased (0.10.0)
+
+- **A named function with `inout` parameters is a fn value (#3).** `fn bump(inout c: Counter) -> i64` can be passed where a `fn(inout Counter) -> i64` is expected, or bound with `let f: fn(inout Counter) -> i64 = bump`; it was E0304, and the callback had to be a closure. Its `inout` parameters are part of its type as a value: where the expected fn type differs, the error is E0401. A `Ref` in an `export fn` signature is E0803 (C) or E0806 (WebAssembly), like the other handles; that was already so, and is now tested.
+
+- **A constant can't share a name with a variant (#77).** `type E = | A | B` with `const A` in the same module was accepted, while `fn A()` was E0107. A variant's name is a value's name, so both are now E0107 "`A` is already defined". Rename the constant or the variant.
+
 ## 0.9.1
 
 - **`install.sh` and `eider` need no GitHub token (#261).** Both stopped with "no GitHub token: klxdev/eider-lang is private" on a machine with no `GH_TOKEN`, `GITHUB_TOKEN` or `gh` login, although the repository is public. They now download anonymously, and use a token when there is one (GitHub allows a machine without one 60 API requests an hour; a private repository named by `EIDER_RELEASES` still needs one). A 403 or 429 says the rate limit may be the reason, and a 404 without a token says a private repository needs one. Installing is now `curl -fsSLO https://github.com/klxdev/eider-lang/releases/latest/download/install.sh && sh install.sh`. The `eider` of 0.9.0 still asks for a token: reinstall it with the new `install.sh`.

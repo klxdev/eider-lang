@@ -4221,7 +4221,8 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
         reset_frames(inout c)
         push_scope(inout c)
         let k = resolve.item_key(c.p, it.m, n.a)
-        if c.consts.contains(k) || c.fns.contains(k) {
+        // a variant's name is a value's name too: one rule for a const and for a fn (#77)
+        if c.consts.contains(k) || c.fns.contains(k) || c.variants.contains(k) {
             let rd = err("E0107", n.line, n.col, q("`", kt(c, k), "` is already defined"))
             record(inout c, rd)
             continue
