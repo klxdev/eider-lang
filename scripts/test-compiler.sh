@@ -792,6 +792,17 @@ else
   echo "FAIL front end: emit-llvm compiler/main.ei took ${fu}s user and ${fsy}s system: system time should stay under twice the user time + 5s, user under 120s (#262)"; fail=1
 fi
 
+# sys.ARCH with a cross compiler as EIDER_LLVM_CC (#264): clang decides the machine, not the compiler's
+# own. The release's arm64 binaries are built this way, and must say aarch64.
+printf '#!/bin/sh\ncase "$1" in -dumpmachine) echo aarch64-unknown-linux-musl ;; *) exec ${CC:-cc} "$@" ;; esac\n' > $tmp/armcc
+chmod +x $tmp/armcc
+printf 'import core.sys\n\nfn main() uses io {\n    comptime if sys.ARCH == "aarch64" {\n        print("built for arm64")\n    } else {\n        print("built for another machine")\n    }\n}\n' > $tmp/arch.ei
+if EIDER_LLVM_CC=$tmp/armcc $new emit-llvm $tmp/arch.ei 2>$tmp/e | grep -q 'built for arm64' && ! $new emit-llvm $tmp/arch.ei --target aarch64-linux-musl | grep -q 'another machine'; then
+  echo "ok   sys.ARCH: follows EIDER_LLVM_CC's machine and --target"
+else
+  echo "FAIL sys.ARCH: EIDER_LLVM_CC=<an aarch64 compiler> or --target aarch64-linux-musl did not decide sys.ARCH (#264)"; cat $tmp/e; fail=1
+fi
+
 # cache: EIDER_CACHE=<dir> (driver.ei "Cache", build.ei; docs/compiler.md "C8.27: incremental
 # builds"): unit objects (obj/), linked programs (bin/), hits and misses, what the keys cover,
 # -j, concurrent builds into one cache, LRU eviction (trim, the automatic trim, clean, size)

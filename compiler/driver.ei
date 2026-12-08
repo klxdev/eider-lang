@@ -869,12 +869,18 @@ fn clang_machine() -> List[u8] uses io, fs, net {
 /// WebAssembly build, the triple's for `--target`, else the machine this compiler runs on. That one is
 /// the compiler's own `sys.ARCH` and `sys.OS` (both empty here: the checker uses its own); only a
 /// compiler that doesn't know them, or is itself WebAssembly (the seed, which runs on any machine),
-/// asks clang (still empty without clang).
+/// or was given its clang (`EIDER_LLVM_CC`, which decides the machine), asks clang (still empty
+/// without clang).
 pub fn target_names(tgt: List[u8], wasm: bool) -> (List[u8], List[u8]) uses io, fs, net {
     if wasm { return (s("wasm32"), s("none")) }
     let mut m = tgt.copy()
     if m.len() == 0 {
-        if !bytes.eq(s(sys.ARCH), s("unknown")) && !bytes.eq(s(sys.ARCH), s("wasm32")) { return (List.new(), List.new()) }
+        // EIDER_LLVM_CC may be a cross compiler (the release's arm64 binaries are built that way)
+        let own_cc = match env.get(s("EIDER_LLVM_CC")) {
+            Some(x) => x.len() > 0
+            None => false
+        }
+        if !own_cc && !bytes.eq(s(sys.ARCH), s("unknown")) && !bytes.eq(s(sys.ARCH), s("wasm32")) { return (List.new(), List.new()) }
         m = clang_machine()
         if m.len() == 0 { return (List.new(), List.new()) }
     }
