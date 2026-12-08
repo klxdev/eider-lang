@@ -1,0 +1,24 @@
+// Mutable aliases through a List: several writes and reads through one element (a pointer
+// since C8.113, made unique where it is bound; before, each use re-derived the element).
+type Order = { qty: i32, price: i32, weight: i32, total: i64, name: String }
+
+fn main() uses io {
+    let mut orders: List[Order] = List.new()
+    for i in 0..1000 {
+        orders.push(Order(i, i * 3, i % 7, 0, String.from("order")))
+    }
+    let mut sum: i64 = 0
+    for round in 0..40000 {
+        for i in 0..orders.len() {
+            let mut o = orders[i]
+            o.qty = (o.qty + 1) % 5000
+            o.price = o.qty * 3 - o.weight
+            o.weight = (o.weight + o.qty) % 7
+            o.total += (o.qty * o.price) as i64 % 1000
+            if o.weight == 3 { o.qty -= 1 }
+            sum += o.total % 7
+        }
+    }
+    print(sum)
+    print(orders[999].total)
+}

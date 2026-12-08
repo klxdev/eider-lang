@@ -1242,6 +1242,8 @@ const W_RESIZE: u32 = 1
 const W_INOUT: u32 = 2
 // List.swap: it frees nothing, so a reference stays valid, but un-sharing the List moves its buffer: the pointer is set again
 const W_SWAP: u32 = 3
+// a mutable alias bound as a pointer ("C8.113"): making the buffers on its path unique may move them
+const W_ALIAS: u32 = 4
 
 /// A reference: the place it names, its binding (key, line, col, module m), whether it is
 /// a mutable alias, and the fix that makes it own a copy instead (`.copy()` after its
@@ -1251,8 +1253,9 @@ const W_SWAP: u32 = 3
 type RefInfo = { place: u32, key: u64, line: u32, col: u32, mutable: bool, fix: Option[diag.Fix], m: u32, generic: bool, rl: u32, f: u32, ty: u32 }
 
 /// A write that may invalidate a reference: of `place`, an assignment, an `inout` argument
-/// or a resizing builtin (`what`), at (line, col) of module m.
-type WriteInfo = { place: u32, kind: u32, what: List[u8], line: u32, col: u32, m: u32 }
+/// or a resizing builtin (`what`), at (line, col) of module m. `via`: the pointer alias the
+/// write goes through ("C8.113"; `place` is then the variable's own place), else NONE.
+type WriteInfo = { place: u32, kind: u32, what: List[u8], line: u32, col: u32, m: u32, via: u32 }
 
 /// The checker's reference state: every reference and noted write of the program, the IR
 /// functions that have references, the stack of source positions writes are reported at
@@ -1262,9 +1265,12 @@ type Refs = {
     refs: List[RefInfo], writes: List[WriteInfo], fns: Map[u32, bool], wpos: List[u64], any: bool,
     /// per noted write: the pointer references live after it that it may move ("C8.54")
     refresh: Map[u32, List[u32]],
+    /// per statement that may share a buffer (`retains`): the pointer references to set again
+    /// after it, because a live mutable alias makes its path unique again there ("C8.113")
+    share: Map[u32, List[u32]],
 }
 
-fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new()) }
+fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new()) }
 
 fn ref_note(inout c: C, kind: u32, i: u32) { ir.emit(inout c.ir, ir.S_NOTE, 0, kind, i, 0, 0, 0) }
 
@@ -1361,7 +1367,7 @@ fn new_ref(inout c: C, key: u64, ty: u32, place0: u32, mutable: bool, rk: u64, l
     let place = subst_ref_root(inout c, place0)
     let mut rl = NONE
     // (not in a generator: a pointer would not survive the generator being copied between two `next`s)
-    if !mutable && ty != types.UNIT && ptr_path(c, place) && !c.g.on {
+    if ty != types.UNIT && ptr_path(c, place) && !c.g.on {
         rl = ir.local(inout c.ir, resolve.key_sym(key), ty, ir.L_REF, line)
     }
     c.rf.refs.push(RefInfo(place, key, line, col, mutable, fix, c.am, generic_body(c), rl, c.ir.cur, ty))
@@ -1372,9 +1378,15 @@ fn new_ref(inout c: C, key: u64, ty: u32, place0: u32, mutable: bool, rk: u64, l
     if has_index(c, place) { emit(inout c, ir.S_CHECK, 0, place, 0, 0, ty, line) }
     let mut alias = place.copy()
     if rl != NONE {
-        // a read-only reference through heap memory is a pointer, set here and again after
-        // each write that may move the buffers it points into (protect, strip_notes)
-        ir.emit(inout c.ir, ir.S_ADDR, rl, place, 0, 0, ty, line)
+        // a reference through heap memory is a pointer, set here and again after each write
+        // that may move the buffers it points into (protect, strip_notes). A mutable alias's
+        // makes the buffers on its path unique first (b = 1), which may move them under the
+        // other pointers into them: a noted write (W_ALIAS)
+        if mutable {
+            c.rf.writes.push(WriteInfo(place, W_ALIAS, List.new(), line, col, c.am, rid))
+            ref_note(inout c, N_WRITE, (c.rf.writes.len() - 1) as u32)
+        }
+        ir.emit(inout c.ir, ir.S_ADDR, rl, place, if mutable { 1 } else { 0 }, 0, ty, line)
         alias = ir.place_local(inout c.ir, rl, ty)
     }
     Local(key, ty, mutable, false, true, line, col, NONE, line, col, line, col, alias, rid, canon(c, rk), false)
@@ -1426,6 +1438,50 @@ fn refresh_needed(c: C, r: u32, w: u32) -> bool {
         if rs[i].heap && rs[i].kind != ir.P_PAYLOAD { return true }
         i += 1
     }
+    false
+}
+
+/// Whether reference places a and b have the same root and go through one buffer (a List's, a
+/// Box's, a record's with its own Drop) before their paths part.
+fn shares_heap(c: C, a: u32, b: u32) -> bool {
+    if place_root(c, a) != place_root(c, b) { return false }
+    let mut xs: List[Step] = List.new()
+    let mut ys: List[Step] = List.new()
+    path(c, a, inout xs)
+    path(c, b, inout ys)
+    let mut i: usize = 0
+    while i < xs.len() && i < ys.len() && xs[i].kind == ys[i].kind {
+        if xs[i].heap && xs[i].kind != ir.P_PAYLOAD { return true }
+        i += 1
+    }
+    false
+}
+
+/// Whether place a's path is a prefix of place b's (same root; any two indices count as equal).
+fn path_prefix(c: C, a: u32, b: u32) -> bool {
+    if place_root(c, a) != place_root(c, b) { return false }
+    let mut xs: List[Step] = List.new()
+    let mut ys: List[Step] = List.new()
+    path(c, a, inout xs)
+    path(c, b, inout ys)
+    if xs.len() > ys.len() { return false }
+    for i in 0..xs.len() {
+        if xs[i].kind != ys[i].kind || xs[i].a != ys[i].a { return false }
+    }
+    true
+}
+
+/// Whether statement st may leave a buffer shared that was not ("C8.113"): it clones a value, or
+/// runs code that can (a call, a builtin other than the few below, glue that may reach a user's
+/// impl). The others only read, move, drop or compute scalars.
+fn retains(c: C, st: ir.Stmt) -> bool {
+    let k = st.kind
+    if k == ir.S_CLONE || k == ir.S_CALL || k == ir.S_CALLV || k == ir.S_DYNCALL || k == ir.S_PRINT || k == ir.S_REPEAT || k == ir.S_YIELD { return true }
+    if k == ir.S_BUILTIN {
+        let b = st.a
+        return !(b == ir.B_LEN || b == ir.B_IS_EMPTY || b == ir.B_LIST_PUSH || b == ir.B_STR_PUSH || b == ir.B_STR_PUSH_BYTE || b == ir.B_STR_BYTE)
+    }
+    if k == ir.S_BINARY { return !scalar_copy(c, st.ty) }
     false
 }
 
@@ -1503,9 +1559,22 @@ fn note_writes(inout c: C, kind: u32, a: u32, b: u32, x: u32) {
     }
 }
 
-fn write_note(inout c: C, place: u32, kind: u32, what: List[u8]) {
+fn write_note(inout c: C, place0: u32, kind: u32, what: List[u8]) {
     // temporaries are never referred to
-    if c.ir.building[place_root(c, place) as usize].kind == ir.L_TEMP { return }
+    let rk = c.ir.building[place_root(c, place0) as usize].kind
+    if rk == ir.L_TEMP { return }
+    // a write through a pointer alias is a write to the place it names
+    let mut place = place0.copy()
+    let mut via = NONE
+    if rk == ir.L_REF {
+        let root = place_root(c, place0)
+        let mut i = c.rf.refs.len()
+        while i > 0 && via == NONE {
+            i -= 1
+            if c.rf.refs[i].rl == root && c.rf.refs[i].f == c.ir.cur { via = i as u32 }
+        }
+        place = subst_ref_root(inout c, place0)
+    }
     let mut line: u32 = 0
     let mut col: u32 = 0
     if c.rf.wpos.len() > 0 {
@@ -1513,7 +1582,7 @@ fn write_note(inout c: C, place: u32, kind: u32, what: List[u8]) {
         line = (pos / 4294967296) as u32
         col = (pos % 4294967296) as u32
     }
-    c.rf.writes.push(WriteInfo(place, kind, what, line, col, c.am))
+    c.rf.writes.push(WriteInfo(place, kind, what, line, col, c.am, via))
     let wi = (c.rf.writes.len() - 1) as u32
     ref_note(inout c, N_WRITE, wi)
 }
@@ -1651,6 +1720,8 @@ fn lv_block(inout c: C, f: u32, b: u32, after: List[u32], brk: List[List[u32]], 
             } else if report {
                 check_write(inout c, f, st.b, live, inout seen, inout found)
             }
+        } else if report && live.len() > 0 && retains(c, st) {
+            share_note(inout c, c.ir.extra[(bl.start + i) as usize], live)
         } else if k == ir.S_IF {
             let t = lv_block(inout c, f, st.b, live, brk, cont, report, inout seen, inout found)
             let e = lv_block(inout c, f, st.c, live, brk, cont, report, inout seen, inout found)
@@ -1667,6 +1738,29 @@ fn lv_block(inout c: C, f: u32, b: u32, after: List[u32], brk: List[List[u32]], 
         }
     }
     live
+}
+
+/// After statement sid, which may share a buffer, every live mutable alias that is a pointer
+/// makes its path unique again, and the live pointers into the buffers that may move are set
+/// again with it ("C8.113").
+fn share_note(inout c: C, sid: u32, live: List[u32]) {
+    let mut ms: List[u32] = List.new()
+    for r in live {
+        if c.rf.refs[r as usize].rl != NONE && c.rf.refs[r as usize].mutable { ms.push(r) }
+    }
+    if ms.len() == 0 { return }
+    let mut all = ms.copy()
+    for r in live {
+        let ri = c.rf.refs[r as usize].copy()
+        if ri.rl == NONE || ri.mutable { continue }
+        for m in ms {
+            if shares_heap(c, ri.place, c.rf.refs[m as usize].place) {
+                all.push(r)
+                break
+            }
+        }
+    }
+    c.rf.share.insert(sid, all)
 }
 
 /// A loop: its body falls through, and `continue` goes, to the step, then the body again;
@@ -1706,9 +1800,22 @@ fn check_write(inout c: C, f: u32, w: u32, live: List[u32], inout seen: List[u64
         if moved.len() > 0 { c.rf.refresh.insert(w, moved) }
         return
     }
+    if wi.kind == W_ALIAS {
+        // the binding of a pointer alias made its path unique
+        for r in live {
+            let ri = c.rf.refs[r as usize].copy()
+            if r != wi.via && ri.rl != NONE && shares_heap(c, ri.place, wi.place) { moved.push(r) }
+        }
+        if moved.len() > 0 { c.rf.refresh.insert(w, moved) }
+        return
+    }
     for r in live {
         let ri = c.rf.refs[r as usize].copy()
-        if ri.rl != NONE && refresh_needed(c, ri.place, wi.place) { moved.push(r) }
+        if ri.rl == NONE || r == wi.via { continue }
+        // a write through a pointer alias moves no buffer on the alias's own path (they are
+        // unique): only those the written place goes through after it
+        if wi.via != NONE && !path_prefix(c, c.rf.refs[wi.via as usize].place, ri.place) { continue }
+        if refresh_needed(c, ri.place, wi.place) { moved.push(r) }
     }
     if moved.len() > 0 { c.rf.refresh.insert(w, moved) }
     let mut best = NONE
@@ -1832,19 +1939,33 @@ fn strip_notes(inout c: C) {
                 continue
             }
             out.push(sid)
-            if pend.len() > 0 {
-                // after the write the pointer references it may have moved are set again (the
-                // oldest first: they are in creation order)
-                let mut done: List[u32] = List.new()
-                while done.len() < pend.len() {
-                    let mut best = NONE
-                    for r in pend {
-                        if !done.contains(r) && (best == NONE || r < best) { best = r }
+            match c.rf.share.get(sid) {
+                Some(l) => {
+                    changed = true
+                    for r in l {
+                        if !pend.contains(r) { pend.push(r) }
                     }
-                    done.push(best)
-                    let ri = c.rf.refs[best as usize].copy()
-                    c.ir.stmts.push(ir.Stmt(ir.S_ADDR, ri.rl, ri.place, 0, 0, ri.ty, st.line))
-                    out.push((c.ir.stmts.len() - 1) as u32)
+                }
+                None => {}
+            }
+            if pend.len() > 0 {
+                // after the statement the pointer references it may have moved are set again:
+                // the mutable aliases first (each makes its path unique, which may move a buffer
+                // under a pointer set before it), then the read-only ones; the oldest first in
+                // each group (they are in creation order)
+                for pass in 0..2 {
+                    let mut done: List[u32] = List.new()
+                    while true {
+                        let mut best = NONE
+                        for r in pend {
+                            if c.rf.refs[r as usize].mutable == (pass == 0) && !done.contains(r) && (best == NONE || r < best) { best = r }
+                        }
+                        if best == NONE { break }
+                        done.push(best)
+                        let ri = c.rf.refs[best as usize].copy()
+                        c.ir.stmts.push(ir.Stmt(ir.S_ADDR, ri.rl, ri.place, if ri.mutable { 1 } else { 0 }, 0, ri.ty, st.line))
+                        out.push((c.ir.stmts.len() - 1) as u32)
+                    }
                 }
                 pend = List.new()
             }

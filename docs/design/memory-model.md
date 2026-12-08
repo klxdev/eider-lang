@@ -354,7 +354,7 @@ true?
    spelling with an automatic fix (`var x = place` became `let mut x = place.copy()`, `var x = fresh`
    `let mut x = fresh`; `eiderc migrate-var`) and is a syntax error since 0.7.5 (C897,
    [#2](https://github.com/klxdev/eider-lang/issues/2)). Read-only references
-   through heap memory are pointers (C8.54); open: pointers for mutable aliases.
+   through heap memory are pointers (C8.54), and so are mutable aliases (C8.113).
 3. ✅ `Ref[T]` on the existing handle machinery (C8.7).
 4. ✅ Non-escaping closures capture by reference (C8.53).
 5. ❓ Later: projections for std accessors; lints for real copies and `Ref` cycles
@@ -385,7 +385,7 @@ true?
 
 No design question is open. Work still to do on the model:
 
-- [#1](https://github.com/klxdev/eider-lang/issues/1) C pointer variables for references (done for read-only references; mutable aliases remain).
+- [#1](https://github.com/klxdev/eider-lang/issues/1) C pointer variables for references (done: read-only references in 0.5.0, mutable aliases in 0.10.3, #157).
 - [#2](https://github.com/klxdev/eider-lang/issues/2) Retire `var` (done in 0.7.5, C897).
 - [#3](https://github.com/klxdev/eider-lang/issues/3) `Ref[T]`: inout fn values and the export boundary.
 - [#4](https://github.com/klxdev/eider-lang/issues/4) Closures capture by reference (non-escaping ones).

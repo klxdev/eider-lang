@@ -4285,9 +4285,9 @@ A `let` reference (and a pattern binding of a place scrutinee) that is read-only
 goes through a buffer a List, a Box or a record with its own Drop owns (`orders[i]`,
 `h.shapes[1]`, `o.items`) is a pointer, no longer a place re-derived at each use (decision
 C764). A reference that only reaches into the variable's own storage (a field of a local, an
-array element, an enum payload) and every mutable alias (`let mut`, `mut x`) stay re-derived
-places, as C8.6 chose: there the C compiler computes the same address, and a mutable alias must
-un-share the buffer before each write it makes.
+array element, an enum payload) stays a re-derived
+place, as C8.6 chose: there the C compiler computes the same address. (Until 0.10.3 every
+mutable alias, `let mut` and `mut x`, was a re-derived place too: "C8.113".)
 
 - **IR.** A new local kind `L_REF` holds the address and `S_ADDR dst := place` sets it; the
   reference's place is `P_LOCAL(dst)`, so field and index steps on it start from the pointer,
@@ -4314,9 +4314,7 @@ un-share the buffer before each write it makes.
   writes to *other elements* of a List are E0308, so the buffers only move under writes to
   places the reference does not overlap), run at -O2 under the sanitizers by test-compiler.sh;
   `tests/bench/refs.ei`.
-- **Not done.** Mutable aliases as pointers: each write through one would have to un-share the
-  buffer on its path first (and so would the binding), and a buffer shared again later
-  would make a stale pointer write into data another variable sees.
+- **Mutable aliases** are pointers since 0.10.3: "C8.113".
 
 ## Testing
 
@@ -5658,3 +5656,51 @@ ordinary IR over an ordinary record, which is why generators work in `--wasm` bu
 
 `for x in e` takes a `std.iter.Seq` (`for_each`: `seq_key`, `impl_of`, `seq_instance`) as it takes an `Iter`.
 doc.ei shows a generator as written and leaves out the record and the impl.
+
+## C8.113: mutable aliases through heap memory are pointers (#157)
+
+Decision C950. A mutable alias (`let mut o = orders[i]`, a `mut x` pattern binding) whose place
+goes through a buffer a List, a Box or a record with its own Drop owns is an `L_REF` pointer
+like a read-only reference ("C8.54"), no longer a place re-derived, bounds-checked and
+un-shared at each use. Not in a generator, as there.
+
+The pointer may be written through, so the buffers on its path must belong to the variable
+alone at every write. The invariant: **while the alias is live, every buffer on its path is
+unique, except between a statement that may share one and the refresh that follows it.**
+
+- **Binding.** `S_ADDR` with `b = 1` (`addr unique` in the IR dump): the backend runs the
+  copy-on-write of the place first (`uniqs`, the same calls a store to the place makes), then
+  takes the address. Un-sharing may move the buffers under other pointers into them, so the
+  binding is a noted write of kind `W_ALIAS`: the live pointer references that go through a
+  buffer of its path (`shares_heap`) are set again after it.
+- **Sharing.** A buffer becomes shared only when a value that holds it is cloned, and a clone
+  happens in an `S_CLONE` or inside code the statement runs: a call, a closure or dyn call, a
+  builtin (not `len`, `is_empty`, `push`, `push_str`, `push_byte`, `byte`), `print`, `[x; n]`,
+  a comparison of non-scalars (`retains`). After each such statement, every live pointer alias
+  is set again with `b = 1` (`share_note`, kept per statement in `Refs.share`), and with it the
+  live read-only pointers that share a buffer with one. When nothing was shared this is a
+  reference-count test per buffer on the path. So a loop that only reads and writes fields
+  through the alias never tests anything after the binding.
+- **Writes through the alias** are noted as writes to the place it names (`write_note`:
+  `subst_ref_root`, and `WriteInfo.via` names the alias), so E0308 and E0301 are decided as
+  before. They move no buffer on the alias's own path, so only the live pointers whose place
+  the alias's is a prefix of (`path_prefix`) are refreshed after one, and never the alias itself.
+- **Order.** Where several pointers are set again, the mutable aliases come first (each may
+  still un-share a buffer below the common path), then the read-only ones, oldest first in
+  each group (`strip_notes`). Among aliases any order is right: the first that goes through a
+  shared buffer un-shares it, the others find it unique.
+- **Borrows.** A temporary that borrows the variable (`S_READ`) across such a refresh keeps
+  pointing at the buffer it read, which the other holder still owns; that is what a write
+  through a re-derived alias did before.
+- **LLVM.** `S_ADDR` with `b = 1` counts as a write of the place's root local for `scan`.
+  Stores, drops, `inout` arguments and mutating builtins on `P_LOCAL(alias)` and the places
+  under it need nothing new: `uniqs` stops at the root local, so only the buffers below the
+  pointer are tested at each write.
+- **Tests.** `tests/run/alias_pointer.ei` (a List shared before the binding and after it by
+  `.copy()` and by a callee that keeps a copy, a loop with `continue`, an alias of a List field
+  of a record with its own Drop with an alias of its element and a read-only pointer beside it,
+  a `mut` pattern binding), run at -O2 under the sanitizers by test-compiler.sh like every run
+  test; `tests/bench/alias.ei`.
+- **Measured** (this container, x86-64, -O2, median of 3): `tests/bench/alias.ei` 390 ms
+  before, 233 ms after; `tests/bench/refs.ei` 82 ms and 81 ms; `eiderc build compiler/main.ei`
+  9.1 s and 8.8 s, and the compiler built by itself reproduces its own LLVM IR.

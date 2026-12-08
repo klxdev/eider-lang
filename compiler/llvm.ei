@@ -1873,6 +1873,8 @@ fn stmt(inout e: E, p: lower.P, id: u32) {
     } else if k == ir.S_CLOSURE {
         closure(inout e, p, s)
     } else if k == ir.S_ADDR {
+        // (b = 1: a mutable alias's, whose path is made unique first; "C8.113")
+        if s.b == 1 { uniqs(inout e, p, s.a) }
         let ad = paddr(inout e, p, s.a)
         stmt_text(inout e, catb(lit("store ptr "), catb(ad, catb(lit(", ptr "), laddr(s.dst)))))
     } else if k == ir.S_FNREF {
@@ -3691,7 +3693,8 @@ fn sc_stmt(p: lower.P, inout sc: Scan, id: u32) {
     } else if k == ir.S_READ || k == ir.S_TAG || k == ir.S_CHECK {
         sc_place(p, inout sc, s.a)
     } else if k == ir.S_ADDR {
-        sc_place(p, inout sc, s.a)
+        let r = sc_place(p, inout sc, s.a)
+        if s.b == 1 { sc.wr[r as usize] = true }
         sc.placed[s.dst as usize] = true
     } else if k == ir.S_MOVE || k == ir.S_DROP {
         let r = sc_place(p, inout sc, s.a)

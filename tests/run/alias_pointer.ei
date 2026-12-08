@@ -1,0 +1,153 @@
+// A mutable alias through heap memory is a pointer ("C8.113", #157): its path is made unique
+// where it is bound and again after anything that may have shared a buffer on it, so a write
+// through it never reaches a value another variable holds.
+type Order = { id: i32, qty: i32, name: String }
+
+type Shelf = { label: String, orders: List[Order] }
+
+impl Drop for Shelf {
+    fn drop(inout self) {}
+}
+
+fn keep(inout into: List[List[Order]], xs: List[Order]) { into.push(xs.copy()) }
+
+fn total(xs: List[Order]) -> i32 {
+    let mut t = 0
+    for o in xs { t += o.qty }
+    t
+}
+
+fn bump(inout o: Order) { o.qty += 100 }
+
+fn shared_before() uses io {
+    let mut orders: List[Order] = List.new()
+    orders.push(Order(1, 5, "a".to_string()))
+    orders.push(Order(2, 7, "b".to_string()))
+    let snap = orders.copy()
+    let mut m = orders[0]
+    m.qty += 1
+    m.name.push_str("!")
+    print("{snap[0].qty} {snap[0].name} {orders[0].qty} {orders[0].name}")
+}
+
+fn shared_after() uses io {
+    let mut orders: List[Order] = List.new()
+    orders.push(Order(1, 5, "a".to_string()))
+    orders.push(Order(2, 7, "b".to_string()))
+    let mut m = orders[1]
+    m.qty += 1
+    let snap = orders.copy()
+    m.qty += 1
+    let mut kept: List[List[Order]] = List.new()
+    keep(inout kept, orders)
+    m.qty += 1
+    m.name = "c".to_string()
+    bump(inout m)
+    let again = orders.copy()
+    bump(inout m)
+    print("{snap[1].qty} {kept[0][1].qty} {kept[0][1].name} {again[1].qty} {orders[1].qty} {m.qty} {m.name}")
+    print(total(orders))
+}
+
+fn in_loop() uses io {
+    let mut orders: List[Order] = List.new()
+    for i in 0..4 { orders.push(Order(i, 0, "n".to_string())) }
+    let mut snaps: List[List[Order]] = List.new()
+    for i in 0..4 {
+        let mut o = orders[i as usize]
+        o.qty = i
+        snaps.push(orders.copy())
+        o.qty += 10
+        if i == 2 { continue }
+        o.name.push_str("x")
+    }
+    for s in snaps { print("{s[0].qty} {s[1].qty} {s[2].qty} {s[3].qty} {s[3].name}") }
+    print("{orders[0].qty} {orders[1].qty} {orders[2].qty} {orders[3].qty} {orders[2].name} {orders[3].name}")
+}
+
+fn nested() uses io {
+    let mut shelf = Shelf("top".to_string(), List.new())
+    shelf.orders.push(Order(1, 1, "a".to_string()))
+    shelf.orders.push(Order(2, 2, "b".to_string()))
+    let other = shelf.copy()
+    let label = shelf.label
+    let mut list = shelf.orders
+    let mut first = list[0]
+    first.qty = 50
+    let third = shelf.copy()
+    list.push(Order(3, 3, "c".to_string()))
+    let fourth = shelf.copy()
+    list[1].qty = 60
+    print("{label} {other.orders.len()} {other.orders[0].qty} {third.orders.len()} {third.orders[0].qty} {fourth.orders[1].qty}")
+    print("{shelf.orders.len()} {shelf.orders[0].qty} {shelf.orders[1].qty} {list.len()}")
+}
+
+type Job = | Pending(Order) | Done
+
+fn patterns() uses io {
+    let mut jobs: List[Job] = List.new()
+    jobs.push(Pending(Order(1, 1, "a".to_string())))
+    jobs.push(Done)
+    let before = jobs.copy()
+    match jobs[0] {
+        Pending(mut o) => {
+            o.qty += 1
+            let mid = jobs.copy()
+            o.qty += 1
+            match mid[0] {
+                Pending(x) => print(x.qty)
+                Done => {}
+            }
+        }
+        Done => {}
+    }
+    match before[0] {
+        Pending(x) => print(x.qty)
+        Done => {}
+    }
+    match jobs[0] {
+        Pending(x) => print(x.qty)
+        Done => {}
+    }
+}
+
+fn boxed() uses io {
+    let mut b: Box[Order] = Box.new(Order(1, 1, "a".to_string()))
+    let c = b.copy()
+    let mut o = b.get()
+    o.qty = 9
+    let d = b.copy()
+    o.qty = 10
+    print("{c.get().qty} {d.get().qty} {b.get().qty}")
+}
+
+type P = { a: i32, b: List[i32] }
+
+// (also at compile time: the evaluator resolves the alias to its place)
+fn build() -> i32 {
+    let mut ps: List[P] = List.new()
+    ps.push(P(1, List.new()))
+    ps.push(P(2, List.new()))
+    let snap = ps.copy()
+    let mut m = ps[1]
+    m.a += 5
+    m.b.push(4)
+    let s2 = ps.copy()
+    m.a += 10
+    let mut inner = m.b
+    inner.push(6)
+    inner[0] += 1
+    snap[1].a * 10000 + s2[1].a * 100 + ps[1].a + ps[1].b[0] * 1000000 + ps[1].b.len() as i32 * 10000000
+}
+
+const BUILT: i32 = comptime build()
+
+fn main() uses io {
+    shared_before()
+    shared_after()
+    in_loop()
+    nested()
+    patterns()
+    boxed()
+    print("{BUILT} {build()}")
+}

@@ -76,6 +76,8 @@
 //             heap memory is a pointer, set where it is bound and again after each write that
 //             may move the buffers its place goes through while it is live; P_LOCAL(dst)
 //             is the place afterwards
+//             b = 1: a mutable alias's ("C8.113"): the buffers the place goes through are made
+//             unique first (the copy-on-write a store to the place does)
 //   S_CHECK   the bounds checks of place a, and nothing else (a reference is bound to it:
 //             its indices are checked once, then)
 // Functions  {name text, def, ret, locals [lstart/lcount], nparams, body block+1 (0 = none),
@@ -907,7 +909,7 @@ fn put_stmt(inout o: Out, ir: Ir, t: types.Types, names: intern.Interner, id: u3
         }
         33 => {
             put_dst(inout o, s.dst)
-            put(inout o, "addr ")
+            put(inout o, if s.b == 1 { "addr unique " } else { "addr " })
             put_place(inout o, ir, t, names, s.a)
         }
         30 => {
