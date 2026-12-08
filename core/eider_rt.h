@@ -647,6 +647,7 @@ void ei_chan_send(ei_chan *c, const void *elem);
 /* Blocks until an element is available (copied to *out, returns true) or the channel is
    closed and empty (returns false). */
 bool ei_chan_recv(ei_chan *c, void *out);
+bool ei_chan_recv_timed(ei_chan *c, void *out, int64_t timeout_ms);
 void ei_chan_close(ei_chan *c);
 /* For std/sync's Lock (core/RUNTIME.md "Lock-like channels"): after a receive that took the one
    element of a lock channel, ei_guard_enter records that channel on the innermost ei_try frame;

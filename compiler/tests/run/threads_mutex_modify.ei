@@ -1,0 +1,61 @@
+// `Mutex.modify(f: fn(inout T) -> R) -> R`: the closure changes the value in place under the
+// lock and its result comes back; what it puts into the value and what it returns don't share
+// with the caller's values afterwards.
+
+type Stats = { hits: i64, names: List[String] }
+
+fn main() uses io, threads {
+    let k = Mutex.new(1)
+    print(k.modify(|inout x: i32| -> i32 { x += 41; x }))
+    k.modify(|inout x| { x += 1 })
+    print(k.get())
+
+    let l0: List[i64] = List.new()
+    let m = Mutex.new(l0)
+    let n = m.modify(|inout xs: List[i64]| -> usize {
+        xs.push(4)
+        xs.len()
+    })
+    print(n)
+    let label = "len".to_string()
+    let s = m.modify(|inout xs: List[i64]| -> String {
+        xs[0] = 10
+        "{label}:{xs.len()}"
+    })
+    print(s)
+    m.modify(|inout xs: List[i64]| { xs.push(5) })
+    print(m.get())
+
+    // a captured value put into the Mutex is the Mutex's own afterwards
+    let st = Mutex.new(Stats(0, List.new()))
+    let mut name = "first".to_string()
+    let before = st.modify(|inout t: Stats| -> List[String] {
+        let old = t.names.copy()
+        t.names.push(name)
+        t.hits += 1
+        old
+    })
+    name = "{name}!"
+    print(before)
+    print(st.get())
+    print(name)
+
+    // many tasks, exact totals
+    let mut ts: List[Task[()]] = List.new()
+    for i in 0..8 {
+        let s2 = st
+        ts.push(spawn(|| -> () {
+            for j in 0..250 {
+                let seen = s2.modify(|inout t: Stats| -> i64 {
+                    t.hits += 1
+                    if j == 0 { t.names.push("t{i}") }
+                    t.hits
+                })
+                if seen < 2 { panic("the count went backwards") }
+            }
+        }))
+    }
+    for t in ts { t.join() }
+    let end = st.get()
+    print("{end.hits} {end.names.len()}")
+}

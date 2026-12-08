@@ -1,0 +1,5 @@
+// expect: E0304 4:15
+fn main() {
+    let m = Mutex.new(0)
+    m.modify(|x: i32| -> i32 x + 1)
+}

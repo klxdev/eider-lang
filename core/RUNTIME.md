@@ -318,6 +318,7 @@ failure of the underlying primitive.
 | `ei_chan`, `ei_chan_init(c, elem_size)` | unbounded FIFO of `elem_size`-byte values (0 is allowed) |
 | `ei_chan_send(c, const void *elem)` | copies the element in and wakes a receiver; traps `send on a closed channel` (the lock is released first) |
 | `bool ei_chan_recv(c, void *out)` | blocks until a value (copied out, `true`) or closed and empty (`false`) |
+| `bool ei_chan_recv_timed(c, void *out, int64_t timeout_ms)` | as `ei_chan_recv`, waiting at most `timeout_ms` milliseconds (0 or less: not at all); `false` when nothing came in time. A task queues on the channel and sets a reactor timer; a thread uses `pthread_cond_timedwait` |
 | `ei_chan_close(c)` | wakes all receivers; idempotent |
 | `ei_chan_len(c)`, `ei_chan_at(c, i)` | queued values, oldest first, so the drop glue can drop them; sole owner only |
 | `ei_chan_destroy(c)` | frees the queue; does not drop queued values |

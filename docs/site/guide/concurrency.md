@@ -91,6 +91,8 @@ Stats { requests: 1000, errors: 20 }
 
 - `m.get()` returns a copy of the value, `m.set(v)` replaces it, and `m.update(f)` runs
   `f(old) -> new` under the lock.
+- `m.modify(f)` runs `f(inout value) -> result` under the lock: it changes the value in
+  place and hands back the closure's result.
 - An `update` closure that locks the same mutex again traps (`cannot lock a mutex`) instead
   of deadlocking.
 - `std/sync`'s `Lock[T]` adds `modify(f)`, whose closure changes the value in place

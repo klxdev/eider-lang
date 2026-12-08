@@ -1,0 +1,11 @@
+42
+43
+1
+len:1
+[10, 5]
+[]
+Stats { hits: 1, names: ["first"] }
+first!
+2001 9
+--- stderr
+--- exit 0

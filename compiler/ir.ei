@@ -128,6 +128,8 @@
 //   B_SPAWN(f) -> Task[T]    B_TASK_JOIN(t) -> T
 //   B_MUTEX_NEW(v) -> ty    B_MUTEX_GET(m) -> T    B_MUTEX_SET(m, v)    B_MUTEX_UPDATE(m, f)
 //   B_CHAN_NEW -> ty    B_CHAN_SEND(c, v)    B_CHAN_RECV(c) -> Option[T]    B_CHAN_CLOSE(c)
+//   B_CHAN_RECV(c, ms) -> Option[T]: waits at most ms milliseconds (an i64; 0 or less: not at
+//   all), None when nothing came (`try_recv`, `recv_timeout`)
 // Operation traits (C8.4; x borrowed): B_COPY(x) -> ty (`x.copy()`: a clone, except that a
 //   Mutex inside gets a new Mutex with a copy, a part with its own Copy is copied by it, and
 //   a record with its own Drop gets a buffer of its own)    B_COMPARE(a, b) -> ty = Ordering
@@ -313,6 +315,9 @@ pub const B_TEST_SKIP_NOW: u32 = 64
 /// ei_trace_reset, where an `Err(...)` starts a new error (docs/compiler.md, "Error traces")
 pub const B_TRACE_ADD: u32 = 65
 pub const B_TRACE_RESET: u32 = 66
+/// B_MUTEX_MODIFY(m, f) -> R (f: fn(inout T) -> R, borrowed: called on the Mutex's value itself
+/// with the lock held; the value and the result are made unique before the lock is released).
+pub const B_MUTEX_MODIFY: u32 = 67
 
 pub fn builtin_name(b: u32) -> str {
     match b {

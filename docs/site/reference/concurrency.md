@@ -140,11 +140,20 @@ Mutex.
 | `m.get()` | `T` | locks, copies the value out, unlocks |
 | `m.set(v)` | `()` | locks, replaces the value, unlocks; the old value is dropped after unlocking |
 | `m.update(f)` | `()` | locks, replaces the value with `f(value)`, unlocks |
+| `m.modify(f)` | `R` | locks, runs `f` on the value itself, unlocks, and returns `f`'s result |
 
 `update` takes exactly one closure of type `fn(T) -> T` (E0405 otherwise); it runs under the
 lock, so the read and the write are one atomic step. The closure receives the old value and
 returns the new one, and `update` returns nothing to the caller. The parameter is read-only like any parameter: to change the old value, bind a `.copy()` of it (a copy-on-write share; the first write to it copies the buffer). Using the same Mutex inside its own
 `update` closure traps (`cannot lock a mutex`) instead of deadlocking.
+
+`modify` takes exactly one closure of type `fn(inout T) -> R`: it changes the value in place
+under the lock (nothing is copied to hand it over) and whatever it returns is `modify`'s
+result, so "change the state and tell me what happened" is one atomic step:
+`let n = m.modify(|inout xs: List[i64]| -> usize { xs.push(4); xs.len() })`. The rules of
+`update` apply: the closure must not use the same Mutex, and a task can't wait inside it. If a
+trap inside the closure is contained (`Task.catch`), the lock is released and the value stays
+as the closure left it, possibly half changed; `std/sync`'s `Lock[T]` poisons itself instead.
 
 ```eider
 fn main() uses io, threads {
@@ -205,6 +214,8 @@ context (`let c: Chan[i32] = Chan.new()`; E0409 otherwise). `T` can't be `()` (E
 | `Chan.new()` | `Chan[T]` | a new, empty, open channel |
 | `c.send(v)` | `()` | queues `v` (moved in) and wakes a receiver; traps `send on a closed channel` if closed |
 | `c.recv()` | `Option[T]` | waits for a value: `Some(v)` with the oldest one, or `None` once the channel is closed and empty |
+| `c.try_recv()` | `Option[T]` | the oldest value if one is queued now, else `None`; never waits |
+| `c.recv_timeout(ms)` | `Option[T]` | as `recv`, waiting at most `ms` milliseconds (an `i64`; 0 or less doesn't wait): `None` when nothing came in time, or the channel is closed and empty |
 | `c.close()` | `()` | closes the channel; blocked receivers wake up |
 
 Values still queued when the last handle goes are dropped.

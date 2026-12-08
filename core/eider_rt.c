@@ -2251,6 +2251,61 @@ failed:
   return res;
 }
 
+/* As chan_wait, until dl (ns on the monotonic clock) at most: false when the deadline passed
+   first. A task queues on c and sets a timer on its reactor shard; whichever comes first
+   unparks it (a wake-up from the other one, if it comes later, leaves a permit, which every
+   park caller tolerates). A thread waits on the condition variable. */
+static bool chan_wait_until(ei_chan *c, int64_t dl) {
+  ei_task *me = task_self();
+  if (!me) {
+    int64_t left = dl - mono_ns();
+    if (left <= 0) return false;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    int64_t ns = (int64_t)ts.tv_nsec + left % 1000000000;
+    ts.tv_sec += (time_t)(left / 1000000000 + ns / 1000000000);
+    ts.tv_nsec = (long)(ns % 1000000000);
+    pthread_cond_timedwait(&c->cv, &c->mu.mu, &ts);
+    return true; /* the caller looks at the channel and the clock again */
+  }
+  if (held_get() > 1) {
+    ei_mutex_unlock(&c->mu);
+    ei_trap("cannot wait while holding a Mutex", 0);
+  }
+  ei_worker *cw = worker_self();
+  struct reactor *r = cw ? &RX[cw->home] : &RX[(unsigned)me->id % (unsigned)nshards];
+  ei_wait w;
+  memset(&w, 0, sizeof w);
+  w.task = me;
+  w.fd = w.fd2 = -1;
+  w.dl = dl;
+  w.hidx = -1;
+  w.rx = r;
+  wq_push(c, me);
+  wait_set(me, W_CHAN, (int64_t)(uintptr_t)c, -1, 0);
+  ei_mutex_unlock(&c->mu);
+  atomic_fetch_add_explicit(&r->nreg, 1, memory_order_relaxed);
+  if (atomic_fetch_add(&S.nwaits, 1) == 0 && atomic_load(&S.nidle) == 0) mon_wake();
+  pthread_mutex_lock(&r->mu);
+  bool armed = heap_push(r, &w);
+  if (armed && atomic_load(&S.polling) && dl < atomic_load(&S.poll_until)) poll_poke();
+  pthread_mutex_unlock(&r->mu);
+  if (armed) task_park(me);
+  wait_clear(me);
+  pthread_mutex_lock(&r->mu);
+  bool expired = w.done || !armed;
+  if (!w.done) {
+    w.done = true;
+    heap_remove(r, &w);
+  }
+  pthread_mutex_unlock(&r->mu);
+  atomic_fetch_sub(&S.nwaits, 1);
+  atomic_fetch_sub_explicit(&r->nreg, 1, memory_order_relaxed);
+  ei_mutex_lock(&c->mu);
+  if (me->in_wq) wq_remove(c, me);
+  return !expired;
+}
+
 #define EC_NOT_A_TASK INT64_MIN
 typedef struct {
   int64_t (*fd_wait)(int32_t fd, int32_t interest, int64_t timeout_ms);
@@ -2675,6 +2730,40 @@ bool ei_chan_recv(ei_chan *c, void *out) {
 #ifdef EI_RT_PROFILE
   if (waited) prof_wait(EI_PEV_RECV, waited);
 #endif
+  last_recv_set(c);
+  return true;
+}
+
+/* ei_chan_recv that waits at most timeout_ms milliseconds (0 or less: not at all): false when
+   nothing came in time, or the channel is closed and empty. */
+bool ei_chan_recv_timed(ei_chan *c, void *out, int64_t timeout_ms) {
+  ei_mutex_lock(&c->mu);
+  if (c->len == 0 && !c->closed && timeout_ms > 0) {
+#if defined(EI_TASKS)
+    int64_t now = mono_ns();
+    int64_t dl = timeout_ms > (INT64_MAX - now) / 1000000 ? INT64_MAX : now + timeout_ms * 1000000;
+    while (c->len == 0 && !c->closed) {
+      if (!chan_wait_until(c, dl) || mono_ns() >= dl) break;
+    }
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    int64_t ns = (int64_t)ts.tv_nsec + (timeout_ms % 1000) * 1000000;
+    ts.tv_sec += (time_t)(timeout_ms / 1000 + ns / 1000000000);
+    ts.tv_nsec = (long)(ns % 1000000000);
+    while (c->len == 0 && !c->closed) {
+      if (pthread_cond_timedwait(&c->cv, &c->mu.mu, &ts) != 0) break;
+    }
+#endif
+  }
+  if (c->len == 0) {
+    ei_mutex_unlock(&c->mu);
+    return false;
+  }
+  memcpy(out, slot(c, 0), (size_t)c->size);
+  c->head = (c->head + 1) % c->cap;
+  c->len--;
+  ei_mutex_unlock(&c->mu);
   last_recv_set(c);
   return true;
 }

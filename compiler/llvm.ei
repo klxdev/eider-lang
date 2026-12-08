@@ -3024,6 +3024,33 @@ fn builtin(inout e: E, p: lower.P, s: ir.Stmt) {
         map_lists(inout e, p, s)
         return
     }
+    if b == ir.B_MUTEX_MODIFY {
+        // the closure runs on the value itself with the lock held; what it left in the value
+        // and what it returns may share buffers with its captures, so both are made unique
+        // before another thread can see them
+        let ma = barg(p, s, 0)
+        let mt = arg_ty(p, ma)
+        let el = types.get(p.t, mt).a
+        let mp = argptr(inout e, p, ma)
+        let h = h_obj(inout e, p, mt, mp)
+        let fo = barg(p, s, 1)
+        let fty = arg_ty(p, fo)
+        let fv = argptr(inout e, p, fo)
+        let sg = fnval_sig(inout e, p, fty)
+        let env = load_ptr_field(inout e, p, fty, fv, 0)
+        let fp = load_ptr_field(inout e, p, fty, fv, 1)
+        h_void(inout e, p, "ei_h_lock", h)
+        let va = h_data(inout e, p, h)
+        let r_ty = types.get(p.t, fty).b
+        let mut d: List[u8] = List.new()
+        if !is_scalar(p, r_ty) { d = bdst(inout e, p, s) }
+        let r = call_sig(inout e, p, fp, sg, args2(env, va), d)
+        if !is_void(el) { own_at(inout e, p, el, va) }
+        if !is_scalar(p, r_ty) { own_at(inout e, p, r_ty, d) }
+        h_void(inout e, p, "ei_h_unlock", h)
+        if is_scalar(p, r_ty) && !is_void(r_ty) { bset(inout e, p, s, r) }
+        return
+    }
     if b == ir.B_CHAN_CLOSE {
         let c = argptr(inout e, p, barg(p, s, 0))
         let ct = arg_ty(p, barg(p, s, 0))
@@ -3039,9 +3066,23 @@ fn builtin(inout e: E, p: lower.P, s: ir.Stmt) {
         let el = types.get(p.t, ct).a
         let cv = argval(inout e, p, a)
         let v = temp(inout e, p, el)
-        gneed(inout e, lower.GK_CHRECV, ct)
-        let gn_ = gname(e, "recv_", ct)
-        let r = rt_call_b(inout e, p, gn_, tys2(ct, PTR + el), args2(cv, v), types.BOOL)
+        let mut r: List[u8] = List.new()
+        if s.c == 2 {
+            // try_recv / recv_timeout: the runtime waits at most that many milliseconds
+            let ms = argval(inout e, p, barg(p, s, 1))
+            let cp = argptr(inout e, p, a)
+            let q = load_ptr_field(inout e, p, ct, cp, 0)
+            let ch = rt_call(inout e, p, "ei_h_chan", tys1(types.STR), args1(q), types.STR)
+            let mut ts3 = tys2(types.STR, types.STR)
+            ts3.push(types.I64)
+            let mut as3 = args2(ch, v)
+            as3.push(ms)
+            r = rt_call(inout e, p, "ei_chan_recv_timed", ts3, as3, types.BOOL)
+        } else {
+            gneed(inout e, lower.GK_CHRECV, ct)
+            let gn_ = gname(e, "recv_", ct)
+            r = rt_call_b(inout e, p, gn_, tys2(ct, PTR + el), args2(cv, v), types.BOOL)
+        }
         let d = bdst(inout e, p, s)
         let ls = new_label(inout e)
         let ln = new_label(inout e)

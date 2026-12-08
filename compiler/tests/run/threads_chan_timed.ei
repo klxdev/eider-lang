@@ -1,0 +1,42 @@
+// `try_recv` and `recv_timeout` on the built-in channel: a value when there is one, None when
+// nothing came in time or the channel is closed and empty; from threads and from many tasks.
+
+fn main() uses io, threads {
+    let c: Chan[String] = Chan.new()
+    print(c.try_recv())
+    c.send("one".to_string())
+    c.send("two".to_string())
+    print(c.try_recv())
+    print(c.recv_timeout(50))
+    print(c.recv_timeout(20))
+    print(c.recv_timeout(0))
+    print(c.recv_timeout(-5))
+    let c2 = c
+    let t = spawn(|| -> () { c2.send("late".to_string()) })
+    print(c.recv_timeout(60000))
+    t.join()
+
+    // 200 tasks wait for 120 values: each value goes to exactly one, the rest time out
+    let n: Chan[i64] = Chan.new()
+    let got = Mutex.new(0 as i64)
+    let none = Mutex.new(0 as i64)
+    let mut ts: List[Task[()]] = List.new()
+    for i in 0..200 {
+        let n2 = n
+        let g = got
+        let z = none
+        ts.push(spawn(|| -> () {
+            match n2.recv_timeout(400) {
+                Some(v) => g.update(|x: i64| -> i64 x + v)
+                None => z.update(|x: i64| -> i64 x + 1)
+            }
+        }))
+    }
+    for i in 0..120 { n.send(1) }
+    for t in ts { t.join() }
+    print("got {got.get()} timed out {none.get()}")
+
+    c.close()
+    print(c.try_recv())
+    print(c.recv_timeout(60000))
+}

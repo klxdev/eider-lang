@@ -489,12 +489,11 @@ Pool numbers above come from threads; the Pool is the same code on tasks now.
    reaches descriptor waits: M3, C840 to C843). A pool job that waits for other
    jobs of the same pool can still exhaust the pool's own workers (they are tasks now, so
    only the pool's size, not the machine's thread limit, bounds it).
-4. Optional, smaller: `Chan.try_recv` and a timed `recv` on the built-in channel would let
-   std/chan drop the reserve-then-move indirection. `Mutex.update(f: fn(inout T) -> R)`
-   returning `f`'s result, with the glue making `f`'s captures and its result unique (not
-   the value), would let `Lock` be a Mutex and make a call O(1) for any value (today
-   `modify` copies nothing but still visits each buffer of the value once, to make it
-   unique); after the next seed.
+4. ~~`Chan.try_recv`, a timed `recv`, and a Mutex closure that returns a value~~ (done, #52,
+   C939): `Chan.try_recv()`, `Chan.recv_timeout(ms)` and `Mutex.modify(f: fn(inout T) -> R)`
+   are built in. std/chan and std/sync keep their shape: a `Channel` is bounded and selectable,
+   which needs the counted state whatever the queue offers, and a `Lock` poisons itself after
+   a contained trap and lets its closure wait, neither of which a Mutex does.
 
 ## Known limits
 

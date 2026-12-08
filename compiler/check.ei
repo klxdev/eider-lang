@@ -9231,7 +9231,7 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
     // a method of an error value: only its arguments are checked
     if tk == types.T_POISON { return fail_call(inout c, quiet(), n.c, n.d) }
     if want == 0 && builtin_method(c, tk, n.b) {
-        if types.is_handle(tk) { return thread_method(inout c, n, pv) }
+        if types.is_handle(tk) { return thread_method(inout c, n, pv, exp) }
         if tk == types.T_REF { return ref_method(inout c, n, pv, exp) }
         return heap_method(inout c, n, pv)
     }
@@ -9278,7 +9278,7 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
         }
     }
     // a handle's unknown method: thread_method's message
-    if !any && types.is_handle(tk) && lang_method(c, n.b) == NONE { return thread_method(inout c, n, pv) }
+    if !any && types.is_handle(tk) && lang_method(c, n.b) == NONE { return thread_method(inout c, n, pv, exp) }
     if !any && tk == types.T_REF && lang_method(c, n.b) == NONE { return ref_method(inout c, n, pv, exp) }
     // a field holding a function is called when the type has no method of that name: its
     // own, built-in and language-trait methods (derived ones too) win (docs/compiler.md,
@@ -9516,8 +9516,8 @@ fn builtin_method(c: C, tk: u32, name: u32) -> bool {
     if tk == types.T_MAP { return mi == M_LEN || mi == M_IS_EMPTY || mi == M_GET || mi == M_CONTAINS || mi == M_INSERT || mi == M_REMOVE || (mi >= M_KEYS && mi <= M_ENTRIES) }
     if tk == types.T_BOX { return mi == M_GET || mi == M_SET }
     if tk == types.T_TASK { return is_word(c, name, "join") }
-    if tk == types.T_MUTEX { return mi == M_GET || mi == M_SET || is_word(c, name, "update") }
-    if tk == types.T_CHAN { return is_word(c, name, "send") || is_word(c, name, "recv") || is_word(c, name, "close") }
+    if tk == types.T_MUTEX { return mi == M_GET || mi == M_SET || is_word(c, name, "update") || is_word(c, name, "modify") }
+    if tk == types.T_CHAN { return is_word(c, name, "send") || is_word(c, name, "recv") || is_word(c, name, "close") || is_word(c, name, "try_recv") || is_word(c, name, "recv_timeout") }
     if tk == types.T_REF { return mi == M_GET || mi == M_SET || is_word(c, name, "read") || is_word(c, name, "update") }
     false
 }
@@ -10734,7 +10734,7 @@ fn ref_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Diag]
 }
 
 /// Methods of Task, Mutex and Chan.
-fn thread_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
+fn thread_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Diag] {
     let ty = pv.ty
     let t = types.get(c.t, ty)
     let el = t.a
@@ -10768,6 +10768,33 @@ fn thread_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             // the closure is borrowed: its owner (a fresh temporary or a variable) drops it
             return Ok(v_of(types.UNIT, builtin_op(inout c, ir.B_MUTEX_UPDATE, two(ro, fv.op), types.UNIT, n.line)))
         }
+        if is_word(c, n.b, "modify") {
+            // `modify(f: fn(inout T) -> R) -> R`: f changes the value in place under the lock
+            if n.d != 1 { return Err(err("E0405", n.line, n.col, s("`modify` takes exactly one closure"))) }
+            let ro = recv_op(inout c, pv)
+            let pt = types.inout_of(inout c.t, el)
+            let mut rh = exp.copy()
+            let a0 = nd(c, arg_expr(c, at(c, n.c, 0)))
+            if rh == NONE && a0.kind == ast.ELambda && a0.g == 0 && is_value_form(c, a0.a) { rh = types.UNIT }
+            let fv = closure_arg(inout c, n, 0, one(pt), rh)?
+            let ae = nd(c, arg_expr(c, at(c, n.c, 0)))
+            if poisoned(c, fv.ty) || poisoned(c, el) { return Ok(poison_v(inout c)) }
+            let ft = types.get(c.t, fv.ty)
+            let mut ok = ft.kind == types.T_FN
+            if ok {
+                let ps = types.elems(c.t, fv.ty)
+                ok = ps.len() == 1 && ps[0] == pt
+            }
+            if !ok {
+                let mut m = s("`modify` needs a closure of type fn(inout ")
+                bytes.append(inout m, ts(c, el))
+                bytes.append(inout m, q(") -> R, found ", ts(c, fv.ty), ""))
+                return Err(err("E0401", ae.line, ae.col, m))
+            }
+            let r = ft.b
+            if r == types.NEVER { return Err(err("E0401", ae.line, ae.col, s("the closure never returns a value"))) }
+            return Ok(v_of(r, builtin_op(inout c, ir.B_MUTEX_MODIFY, two(ro, fv.op), r, n.line)))
+        }
     }
     if t.kind == types.T_CHAN {
         if is_word(c, n.b, "send") {
@@ -10786,6 +10813,20 @@ fn thread_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             eval_args(inout c, n, List.new(), label)?
             let opt = option_of(inout c, el, n)?
             return Ok(v_of(opt, builtin_op(inout c, ir.B_CHAN_RECV, one(ro), opt, n.line)))
+        }
+        let timed = is_word(c, n.b, "recv_timeout")
+        if timed || is_word(c, n.b, "try_recv") {
+            // one value if there is one now (`try_recv`) or within `ms` milliseconds
+            let ro = recv_op(inout c, pv)
+            let mut ms = ir.op_int(inout c.ir, types.I64, 0)
+            if timed {
+                let vs = eval_args(inout c, n, one(types.I64), label)?
+                ms = take(inout c, vs[0], n.line)
+            } else {
+                eval_args(inout c, n, List.new(), label)?
+            }
+            let opt = option_of(inout c, el, n)?
+            return Ok(v_of(opt, builtin_op(inout c, ir.B_CHAN_RECV, two(ro, ms), opt, n.line)))
         }
     }
     Err(err("E0115", n.line, n.col, q2("type ", ts(c, ty), " has no method `", nm(c, n.b), "`")))

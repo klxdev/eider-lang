@@ -702,7 +702,7 @@ fn builtin(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
     if b == ir.B_TRACE_ADD || b == ir.B_TRACE_RESET { return Ok(vunit()) }
     if b >= ir.B_REF_NEW && b <= ir.B_REF_UPDATE { return ref_op(p, inout st, inout fr, x) }
     if b == ir.B_SHOW || b == ir.B_TO_STRING || b == ir.B_COPY || b == ir.B_HASH || b == ir.B_COMPARE || b == ir.B_DEFAULT { return trait_op(p, inout st, inout fr, x) }
-    if b >= ir.B_SPAWN && b <= ir.B_CHAN_CLOSE { return cell_op(p, inout st, inout fr, x) }
+    if (b >= ir.B_SPAWN && b <= ir.B_CHAN_CLOSE) || b == ir.B_MUTEX_MODIFY { return cell_op(p, inout st, inout fr, x) }
     if b == ir.B_MAP_GET || b == ir.B_MAP_CONTAINS || b == ir.B_MAP_INSERT || b == ir.B_MAP_REMOVE || (b >= ir.B_MAP_KEYS && b <= ir.B_MAP_ENTRIES) { return map_op(p, inout st, inout fr, x) }
     if b == ir.B_LIST_PUSH || b == ir.B_LIST_POP || b == ir.B_LIST_CLEAR || b == ir.B_LIST_CONTAINS || b == ir.B_LIST_SUM { return list_op(p, inout st, inout fr, x) }
     if b == ir.B_STR_PUSH || b == ir.B_STR_APPEND || (b >= ir.B_STR_BYTE && b <= ir.B_STR_PUSH_BYTE) { return text_op(p, inout st, inout fr, x) }
@@ -1023,11 +1023,17 @@ fn cell_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
         if b == ir.B_MUTEX_NEW { v = arg(p, fr, barg(p, x, 0))? }
         return Ok(new_cell(inout st, v))
     }
-    if b == ir.B_MUTEX_GET || b == ir.B_MUTEX_SET || b == ir.B_MUTEX_UPDATE {
+    if b == ir.B_MUTEX_GET || b == ir.B_MUTEX_SET || b == ir.B_MUTEX_UPDATE || b == ir.B_MUTEX_MODIFY {
         let h = arg(p, fr, barg(p, x, 0))?
         let ci = h.n as usize
         if b == ir.B_MUTEX_GET { return Ok(st.heap[ci].v) }
         let v = arg(p, fr, barg(p, x, 1))?
+        if b == ir.B_MUTEX_MODIFY {
+            let mut ua = one(st.heap[ci].v.replace(undef()))
+            let r = call(p, inout st, v.n as u32, v.xs, inout ua)?
+            st.heap[ci].v = r.params[0]
+            return Ok(r.v)
+        }
         if b == ir.B_MUTEX_SET {
             st.heap[ci].v = v
             return Ok(vunit())
@@ -1057,7 +1063,7 @@ fn cell_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
             st.heap[ci].q = rest
             return Ok(some_of(p, x.ty, q[0]))
         }
-        if st.heap[ci].closed { return Ok(none_of(p, x.ty)) }
+        if st.heap[ci].closed || x.c == 2 { return Ok(none_of(p, x.ty)) }
         return Err(cannot("wait for a channel (recv would block forever)"))
     }
     if b == ir.B_SPAWN || b == ir.B_TASK_JOIN { return Err(cannot("start threads")) }
