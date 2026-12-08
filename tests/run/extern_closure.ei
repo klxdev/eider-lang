@@ -1,0 +1,10 @@
+// An `extern` function is not a value (E0802); a closure that calls it is (#6).
+
+extern "c" fn abs(x: i32) -> i32
+
+fn apply(f: fn(i32) -> i32 uses ffi, x: i32) -> i32 uses ffi { f(x) }
+
+fn main() uses io, ffi {
+    let f = |x: i32| -> i32 { unsafe { abs(x) } }
+    print(apply(f, -7))
+}

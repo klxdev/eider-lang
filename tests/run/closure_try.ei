@@ -1,0 +1,31 @@
+// `?` in a closure without a block body (#6): it returns from the closure when the closure's
+// return type is known, from an annotation or from the fn type it is passed as.
+
+fn parse(x: i64) -> Result[i64, str] {
+    if x > 0 { Ok(x) } else { Err("not positive") }
+}
+
+fn apply(f: fn(i64) -> Result[i64, str], x: i64) -> String {
+    match f(x) {
+        Ok(v) => "ok {v}"
+        Err(e) => "error: {e}"
+    }
+}
+
+fn find(xs: List[i64], i: usize) -> Option[i64] {
+    if i < xs.len() { Some(xs[i]) } else { None }
+}
+
+fn first(xs: List[i64]) -> Option[i64] {
+    let pick: fn(usize) -> Option[i64] = |i| Some(find(xs, i)? * 10)
+    pick(0)
+}
+
+fn main() uses io {
+    print(apply(|x| Ok(parse(x)? + 1), 4))
+    print(apply(|x| Ok(parse(x)? + 1), -4))
+    let g: fn(i64) -> Result[i64, str] = |x| Ok(parse(x)? * 2)
+    print(apply(g, 21))
+    match first(List[7]) { Some(v) => print(v), None => print("none") }
+    match first(List.new()) { Some(v) => print(v), None => print("none") }
+}

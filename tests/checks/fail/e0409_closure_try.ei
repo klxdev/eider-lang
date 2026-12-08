@@ -1,0 +1,8 @@
+// expect: E0409 6:30
+fn parse(x: i64) -> Result[i64, str] {
+    if x > 0 { Ok(x) } else { Err("not positive") }
+}
+fn main() uses io {
+    let g = |x: i64| parse(x)? + 1
+    print(1)
+}

@@ -2893,11 +2893,11 @@ pub fn pattern(inout p: P) -> Result[u32, diag.Diag] {
             }
             None => {}
         }
-        // `a.b.C` keeps only the last segment (kept for compatibility with tests/oracle)
+        // `Shape.Circle` and `shapes.Shape.Circle`: the variant is the last segment; a module's
+        // qualifier stays (the variant is that module's), the enum's own name is not needed
         while is(p, lex.Dot) {
             adv(inout p)
             nm = ident(inout p)?
-            qual = 0
         }
         if is(p, lex.LBrace) { return record_pat(inout p, nm, qual) }
         if eat(inout p, lex.LParen) {

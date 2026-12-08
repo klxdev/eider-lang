@@ -1,0 +1,6 @@
+// expect: E0502 4:10
+fn main() uses io {
+    let mut x = 4
+    x /= 0
+    print(x)
+}

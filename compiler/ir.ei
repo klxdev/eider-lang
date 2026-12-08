@@ -450,12 +450,15 @@ pub type Ir = {
     files: List[List[u8]],
     /// the module of the functions begun from now on (begin_fn)
     cur_file: u32,
+    /// the entry file as a trap names it, for traps during compile-time evaluation (the compiled
+    /// program gets it from ei_set_file)
+    entry: List[u8],
 }
 
 type Outer = { cur: u32, building: List[Local] }
 
 pub fn new() -> Ir {
-    Ir(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), 0, List.new(), List.new(), 0, false, Map.new(), List.new(), 0)
+    Ir(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), 0, List.new(), List.new(), 0, false, Map.new(), List.new(), 0, List.new())
 }
 
 // ---- building

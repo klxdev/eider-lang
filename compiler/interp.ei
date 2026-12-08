@@ -173,7 +173,10 @@ fn none_of(p: lower.P, oty: u32) -> Val { venum(lower.none_idx(p, oty), List.new
 // ---- traps
 
 fn file_of(p: lower.P, fr: Fr, line: u32) -> List[u8] {
-    if fr.file == 0 || line >= 1048576 || fr.file as usize >= p.ir.files.len() { return s("program") }
+    if fr.file == 0 || line >= 1048576 || fr.file as usize >= p.ir.files.len() {
+        if p.ir.entry.len() > 0 { return p.ir.entry.copy() }
+        return s("program")
+    }
     p.ir.files[fr.file as usize]
 }
 

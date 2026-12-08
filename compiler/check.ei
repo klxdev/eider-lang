@@ -4062,7 +4062,9 @@ fn new_checker(p: resolve.Program, lib: bool) -> C {
     let mut p2 = p.copy()
     let w = well_known(inout p2.names)
     let lt = new_lang(inout p2.names)
-    C(p2, types.new(), ir.new(), pats.new(), w, Map.new(), Map.new(), Map.new(), Map.new(), Map.new(),
+    let mut i0 = ir.new()
+    if p2.shown.len() > 0 { i0.entry = p2.shown[0].copy() }
+    C(p2, types.new(), i0, pats.new(), w, Map.new(), Map.new(), Map.new(), Map.new(), Map.new(),
         List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), List.new(),
         List.new(), List.new(), List.new(),
         no_subst(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(),
@@ -6608,6 +6610,10 @@ fn assign_in(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
         return Err(err("E0401", n.line, n.col, q2("operator ", s(ast.op_text(op)), "= needs integers, found ", ts(c, tv.ty), "")))
     }
     if (op == ast.OP_SHL || op == ast.OP_SHR) && types.is_int(c.t, tv.ty) { check_shift(c, vn, types.ik(c.t, tv.ty), vv)? }
+    // `x /= 0` and `x %= 0`: a compile error, as `x / 0` is
+    if (op == ast.OP_DIV || op == ast.OP_REM) && types.is_int(c.t, tv.ty) && vv.has_k && fold.is_zero(vv.k) {
+        return Err(err("E0502", vn.line, vn.col, s("division by zero")))
+    }
     let cur = read(inout c, tv.place, tv.ty, n.line)
     let r = emit_val(inout c, ir.S_BINARY, op, cur, vv.op, tv.ty, tv.ty, n.line)
     emit(inout c, ir.S_STORE, 0, tv.place, r, 0, tv.ty, n.line)
@@ -7438,7 +7444,8 @@ fn expr_raw(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
             if di != NONE {
                 let d = c.t.defs[di as usize]
                 if d.is_enum {
-                    let fk = resolve.key(0, n.b)
+                    // a variant's key has its module's prefix, as the enum's does
+                    let fk = resolve.key(resolve.key_pre(d.key), n.b)
                     match types.find_variant(c.t, d, fk) {
                         Some(_) => {
                             if c.rec.on {
@@ -8123,7 +8130,9 @@ fn tuple_lit(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
 
 /// `x?` on a Result or Option: on Err/None, drop everything and return it.
 fn try_op(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
-    if c.lam_expr { return Err(unsup(n.line, n.col, "`?` in a closure without a block body")) }
+    if c.lam_expr {
+        return Err(errh("E0409", n.line, n.col, s("cannot infer the return type of a closure that uses `?`"), r"write it: `|x| -> Result[i32, Error] { ... }`, or annotate the binding that receives the closure"))
+    }
     let hint = ct_try_hint(inout c, exp)
     // a binding's type reaches the operand call through the `?` ("C8.66")
     let on = nd(c, n.a)
@@ -9603,6 +9612,18 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
             let sfd = c.meths[sch as usize].fd.copy()
             return call_decl(inout c, n, label, sfd, no_subst(), no_recv(), exp, true)
         }
+        // `Shape.Circle(3)`: a variant with a payload, named through its enum (as `Shape.Dot` is)
+        if !heap_head {
+            let edi = mget(c.tmpl, static_head)
+            if edi != NONE && c.t.defs[edi as usize].is_enum {
+                let ed = c.t.defs[edi as usize]
+                let vk = resolve.key(resolve.key_pre(ed.key), n.b)
+                if types.find_variant(c.t, ed, vk).is_some() {
+                    if c.rec.on { note_variant(inout c, n, edi, vk) }
+                    return construct(inout c, n.line, n.col, edi, vk, n.c, n.d, exp)
+                }
+            }
+        }
         // a method of a derived trait (docs/compiler.md, "C8.42")
         if !heap_head {
             let st = static_head_ty(inout c, static_head, exp)
@@ -10632,7 +10653,10 @@ fn lambda_body(inout c: C, e: u32, ret_hint: u32) -> Result[u32, diag.Diag] {
         if ret_hint != types.UNIT && t != types.NEVER && !same(c, t, ret_hint) { return Err(mismatch(c, body.line, body.col, ret_hint, t)) }
         return Ok(ret_hint)
     }
-    c.lam_expr = true
+    // `|x| f(x)? + 1`: with the return type known (written, or the expected fn type's), `?` returns
+    // from the closure as it does in a block body; without it there is nothing to return into
+    c.lam_expr = ret_hint == NONE
+    if ret_hint != NONE { c.ret = ret_hint }
     let v = expr(inout c, e, ret_hint)?
     if ret_hint != NONE && !same(c, v.ty, ret_hint) && v.ty != types.NEVER { return Err(mismatch(c, body.line, body.col, ret_hint, v.ty)) }
     let mut ret = ret_hint.copy()
@@ -10791,8 +10815,11 @@ fn fn_as_value(inout c: C, n: ast.Node, k: u64, exp: u32) -> Result[V, diag.Diag
         if needs_cap(c, f.md, cap) { use_cap(inout c, cap) }
         if needs_cap(c, f.md, cap) && !has_sym(c.caps, cap) { return Err(cap_error(c, n.line, n.col, label, cap)) }
     }
-    // checking declared capabilities alone would pass these with neither `unsafe` nor `ffi`
-    if f.unsafe_fn { return Err(unsup(n.line, n.col, "`extern` and `unsafe` functions as values")) }
+    // a value could be called anywhere, with no `unsafe` at the call: such a function is not a value.
+    // A closure that calls it says `unsafe` where it is written (decision C948)
+    if f.unsafe_fn {
+        return Err(errh("E0802", n.line, n.col, q("`", label, "` is an `extern` or `unsafe` function, so it can't be used as a value"), r"wrap it in a closure that calls it: `|x| -> T { unsafe { f(x) } }`"))
+    }
     Ok(v_of(actual, emit_val(inout c, ir.S_FNREF, inst.ir, 0, 0, actual, actual, n.line)))
 }
 

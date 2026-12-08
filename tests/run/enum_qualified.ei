@@ -1,0 +1,30 @@
+// `Enum.Variant` for an enum of an imported module, and inside that module (#6): with and
+// without a payload, as a value and as a pattern. `shapes.Circle(2)` stays the short form.
+
+import mods.shapes
+
+type Light = | Red | Amber(secs: i64) | Green
+
+fn name(s: shapes.Shape) -> str {
+    match s {
+        shapes.Shape.Circle(_) => "circle"
+        shapes.Shape.Square(_) => "square"
+        shapes.Shape.Dot => "dot"
+    }
+}
+
+fn main() uses io {
+    let a = shapes.Shape.Circle(2)
+    let b = shapes.Shape.Dot
+    let c = shapes.Square(3)
+    print("{name(a)} {shapes.area(a)}")
+    print("{name(b)} {shapes.area(b)}")
+    print("{name(c)} {shapes.area(c)}")
+    print("{name(shapes.unit())} {name(shapes.dot())}")
+    let l = Light.Amber(3)
+    match l {
+        Light.Amber(secs) => print("amber for {secs}")
+        Light.Red => print("red")
+        Green => print("green")
+    }
+}

@@ -1,0 +1,6 @@
+// expect: E0802 4:29
+extern "c" fn abs(x: i32) -> i32
+fn main() uses io, ffi {
+    let f: fn(i32) -> i32 = abs
+    print(f(-1))
+}
