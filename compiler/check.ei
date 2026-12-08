@@ -6033,6 +6033,10 @@ fn assert_computed(inout c: C, n: ast.Node, cv: V) -> Result[u32, diag.Diag] {
         builtin_op(inout c, ir.B_TEST_FAIL, one(v.op), types.UNIT, n.line)
         drop_frames_from(inout c, 0)
         emit(inout c, ir.S_RETURN, 0, 0, 0, 0, 0, n.line)
+    } else if same(c, v.ty, types.STRING) {
+        // the trap owns the String (c = 1) and frees it, so a contained trap does not leak it
+        let o = take(inout c, v, n.line)
+        emit(inout c, ir.S_PANIC, 0, o, 0, 1, types.STRING, n.line)
     } else {
         emit(inout c, ir.S_PANIC, 0, v.op, 0, 0, v.ty, n.line)
     }
@@ -9234,6 +9238,12 @@ fn builtin(inout c: C, n: ast.Node, which: u32) -> Result[V, diag.Diag] {
         if !same(c, v.ty, types.STR) && !same(c, v.ty, types.STRING) {
             let x = nd(c, ae)
             return Err(mismatch(c, x.line, x.col, types.STR, v.ty))
+        }
+        if same(c, v.ty, types.STRING) {
+            // the trap owns the String (c = 1) and frees it, so a contained trap does not leak it
+            let o = take(inout c, v, n.line)
+            emit(inout c, ir.S_PANIC, 0, o, 0, 1, types.STRING, n.line)
+            return Ok(v_of(types.NEVER, ir.op_unit(inout c.ir)))
         }
         emit(inout c, ir.S_PANIC, 0, v.op, 0, 0, v.ty, n.line)
         return Ok(v_of(types.NEVER, ir.op_unit(inout c.ir)))
