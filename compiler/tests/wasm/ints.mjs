@@ -10,6 +10,7 @@ console.log(show(m.u8_next(254)));
 console.log(show(m.u32_max()));
 console.log(show(m.u64_big(18446744073n)));
 console.log(show(m.usize_len(1000n)));
+console.log(show(m.u64_top()));
 console.log(show(m.not(true)), show(m.not(false)));
 console.log(show(m.mixed(200, -1n, true)), show(m.mixed(200, -1n, false)));
 console.log(show(m.nothing(3)));

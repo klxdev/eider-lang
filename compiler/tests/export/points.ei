@@ -1,0 +1,5 @@
+// A second library with a record named `Pt` (nested.ei has one too): a C file can include both
+// headers when it defines EIDER_NESTED_PREFIXED and EIDER_POINTS_PREFIXED first (#6).
+type Pt = { x: i64, tag: i32 }
+
+export fn pt_sum(p: Pt) -> i64 { p.x + p.tag as i64 }

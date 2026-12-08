@@ -1,9 +1,10 @@
 number -7 number 2147483647
 bigint -9223372036854775808 bigint 42
 number 255
-number -1
-bigint -709551616
+number 4294967295
+bigint 18446744073000000000
 bigint 1000
+bigint 18446744073709551615
 boolean false boolean true
 bigint 199 bigint -201
 undefined undefined

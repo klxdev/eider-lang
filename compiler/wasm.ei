@@ -98,6 +98,17 @@ fn ts_ty(p: lower.P, ty: u32) -> str {
     "number"
 }
 
+/// How a result must be made unsigned in JavaScript: WebAssembly's i32 and i64 come out signed,
+/// so a `u32` above 2^31 would be a negative number and a `u64` or `usize` above 2^63 a negative
+/// BigInt. 1: `>>> 0`, 2: `BigInt.asUintN(64, ..)`, 0: nothing (u8 and u16 arrive zero-extended).
+fn unsigned_res(p: lower.P, ty: u32) -> u32 {
+    if ty == types.UNIT || ty == types.NEVER || types.kind(p.t, ty) != types.T_INT { return 0 }
+    let ik = types.ik(p.t, ty)
+    if ik == types.IK_U32 { return 1 }
+    if ik == types.IK_U64 || ik == types.IK_USIZE { return 2 }
+    0
+}
+
 fn param_name(p: lower.P, fd: ir.Fn, i: u32) -> List[u8] { intern.name(p.names, p.ir.locals[(fd.lstart + i) as usize].name) }
 
 /// The name an export has in the module without its `eider_` prefix (llvm.ei's).
@@ -184,6 +195,10 @@ fn marshalled(p: lower.P, fd: ir.Fn, name: List[u8], args: List[u8], o: List[u8]
         put(inout conv, "return $outBytes($r);")
     } else if fd.ret == types.BOOL {
         put(inout conv, "return !!$r;")
+    } else if unsigned_res(p, fd.ret) == 1 {
+        put(inout conv, "return $r >>> 0;")
+    } else if unsigned_res(p, fd.ret) == 2 {
+        put(inout conv, "return BigInt.asUintN(64, $r);")
     } else {
         put(inout conv, "return $r;")
     }
@@ -314,12 +329,16 @@ pub fn loader(p: lower.P, wasm_file: List[u8]) -> List[u8] {
             bytes.append(inout o, s("("))
             bytes.append(inout o, args.copy())
             bytes.append(inout o, s(") => "))
+            let ur = unsigned_res(p, fd.ret)
             if fd.ret == types.BOOL { bytes.append(inout o, s("!!")) }
+            if ur == 2 { bytes.append(inout o, s("BigInt.asUintN(64, ")) }
             bytes.append(inout o, s("$x.eider_"))
             bytes.append(inout o, x.name)
             o.push(40)
             bytes.append(inout o, args)
             bytes.append(inout o, s(")"))
+            if ur == 1 { bytes.append(inout o, s(" >>> 0")) }
+            if ur == 2 { bytes.append(inout o, s(")")) }
         }
         bytes.append(inout o, s(",\n"))
     }

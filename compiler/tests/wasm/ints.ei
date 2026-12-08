@@ -1,4 +1,4 @@
-// Every integer type and bool across the WebAssembly boundary, both ways, plus a () export.
+// Every integer type and bool across the WebAssembly boundary, both ways, plus a () export; unsigned results come back unsigned (#6).
 // (Trap messages name source lines, so this file keeps its line numbers.)
 // (A parameter named `x` is fine since 0.4.0: see strings.ei.)
 export fn i32_neg(v: i32) -> i32 { return 0 - v }
@@ -17,3 +17,4 @@ export fn mixed(a: u8, b: i64, c: bool) -> i64 {
     return b - (a as i64)
 }
 export fn nothing(v: i32) { if v > 0 { return } }
+export fn u64_top() -> u64 { return 18446744073709551615 }
