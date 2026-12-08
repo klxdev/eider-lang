@@ -1,0 +1,68 @@
+// Float bounds of `@[check(...)]` (#171): `fmin`/`fmax` (inclusive) and `above`/`below`
+// (exclusive) are f64 keys; `min`/`max` stay integers. An attribute of your own takes f64 keys too.
+import std.serialization
+
+attr scale { by: f64 = 1.0, unit: str = "" }
+
+@[derive(Serialize, Deserialize)]
+type Mix = {
+    @[check(fmin = 0.0, fmax = 0.5)] share: f64,
+    @[check(above = 0.0, below = 1.0)] p: f64,
+    @[check(fmin = -2.5)] offset: f64,
+    @[check(above = 0.25)] opt: Option[f64],
+    @[scale(by = 0.001, unit = "kg")] grams: f64,
+}
+
+// a float bound on a field that is not a float is a violation of its own
+@[derive(Serialize, Deserialize)]
+type Misuse = { @[check(fmax = 1.5)] n: i64 }
+
+fn text(b: List[u8]) -> String { String.from_bytes(b).unwrap_or(String.from("?")) }
+
+fn e(k: str, v: f64) -> serialization.Entry { serialization.Entry(k.bytes(), serialization.VFloat(v)) }
+
+fn mix(share: f64, p: f64, offset: f64, opt: f64) -> serialization.Value {
+    let mut es: List[serialization.Entry] = List.new()
+    es.push(e("share", share))
+    es.push(e("p", p))
+    es.push(e("offset", offset))
+    es.push(e("opt", opt))
+    es.push(e("grams", 1500.0))
+    serialization.VMap(es)
+}
+
+fn show(label: str, v: serialization.Value) uses io {
+    let r: Result[Mix, serialization.Error] = serialization.from_value(v)
+    print("-- {label}")
+    match r {
+        Ok(m) => print("ok {m.share} {m.p}")
+        Err(err) => print(text(serialization.error_text(err)))
+    }
+}
+
+fn main() uses io {
+    show("in range", mix(0.5, 0.5, -2.5, 0.3))
+    show("inclusive bounds hold at the bound", mix(0.0, 0.999, 10.0, 1.0))
+    show("above the inclusive maximum", mix(0.75, 0.5, 0.0, 1.0))
+    show("exclusive bounds fail at the bound", mix(0.25, 1.0, 0.0, 0.25))
+    show("every violation at once", mix(-0.1, 0.0, -3.0, 0.0))
+    let mut es: List[serialization.Entry] = List.new()
+    es.push(serialization.Entry("n".bytes(), serialization.VInt(1)))
+    let r: Result[Misuse, serialization.Error] = serialization.from_value(serialization.VMap(es))
+    match r {
+        Ok(_) => print("misuse: ok")
+        Err(err) => print(text(serialization.error_text(err)))
+    }
+    // the keys as data, and as `comptime if` conditions
+    comptime for f in fields(Mix) {
+        comptime if has_attr[scale](f) {
+            let sc = attr[scale](f)
+            print("{f.name}: {sc.by} {sc.unit}")
+            comptime if attr[scale](f).by < 0.01 && attr[scale](f).by != 0.0 { print("  a small scale") }
+            comptime if attr[scale](f).by >= 1.0 { print("  not reached") }
+        }
+        comptime if has_attr[check](f) {
+            comptime if attr[check](f).fmin == -2.5 { print("{f.name}: fmin is -2.5") }
+        }
+    }
+}

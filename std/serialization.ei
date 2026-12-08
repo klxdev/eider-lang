@@ -834,6 +834,9 @@ impl Deserializer for ValueDeserializer {
 ///
 /// - `min`, `max`: the least and greatest value (inclusive) of a number field. An `Option`
 ///   field is checked when present; a `List` or `Map` field checks each element.
+/// - `fmin`, `fmax`: the least and greatest value of an `f64` field, inclusive, as floats
+///   (`fmax = 0.5`); `above`, `below`: the same, exclusive (`above = 0.0` is "positive"). A NaN
+///   breaks every bound that is set. `min` and `max` stay integers, and work on floats too.
 /// - `min_len`, `max_len`: the fewest and most characters of a `String`, items of a `List`,
 ///   entries of a `Map` (the container itself, not its elements).
 /// - `format`: a name from `std/validate` (`email`, `uuid`, `uri`, `date`, `date-time`, `ipv4`,
@@ -848,6 +851,10 @@ impl Deserializer for ValueDeserializer {
 pub attr check {
     @[key(on = "number")] min: i64 = -9223372036854775807 - 1,
     @[key(on = "number")] max: i64 = 9223372036854775807,
+    @[key(on = "number")] fmin: f64 = -1.7976931348623157e308,
+    @[key(on = "number")] fmax: f64 = 1.7976931348623157e308,
+    @[key(on = "number")] above: f64 = -1.7976931348623157e308,
+    @[key(on = "number")] below: f64 = 1.7976931348623157e308,
     min_len: i64 = 0,
     max_len: i64 = -1,
     @[key(values = "email, uuid, uri, date, date-time, ipv4, hostname", on = "text")] format: str = "",
@@ -858,6 +865,9 @@ pub attr check {
 /// The value of `check.min` and `check.max` when they are not set.
 pub const NO_MIN: i64 = -9223372036854775807 - 1
 pub const NO_MAX: i64 = 9223372036854775807
+/// The value of `check.fmin` and `check.above`, and of `check.fmax` and `check.below`, when they are not set.
+pub const NO_FMIN: f64 = -1.7976931348623157e308
+pub const NO_FMAX: f64 = 1.7976931348623157e308
 
 fn violation(path: List[u8], msg: List[u8], inout errs: List[Error]) { errs.push(error_at(path.copy(), msg)) }
 
@@ -868,7 +878,16 @@ fn misapplied(path: List[u8], key: str, inout errs: List[Error]) {
     violation(path, m, inout errs)
 }
 
+/// The float bounds (`fmin`, `fmax`, `above`, `below`) on a value that is not a float.
+fn not_float_rules(r: check, path: List[u8], inout errs: List[Error]) {
+    if r.fmin != NO_FMIN { misapplied(path.copy(), "fmin", inout errs) }
+    if r.fmax != NO_FMAX { misapplied(path.copy(), "fmax", inout errs) }
+    if r.above != NO_FMIN { misapplied(path.copy(), "above", inout errs) }
+    if r.below != NO_FMAX { misapplied(path.copy(), "below", inout errs) }
+}
+
 fn range_violation(v: i64, r: check, path: List[u8], inout errs: List[Error]) {
+    not_float_rules(r, path.copy(), inout errs)
     if r.min != NO_MIN && v < r.min {
         let mut m = "must be at least ".bytes()
         bytes.append(inout m, bytes.from_i64(r.min))
@@ -987,6 +1006,7 @@ impl Checkable for String {
     fn check_value(self, r: check, path: List[u8], inout errs: List[Error]) {
         if r.min != NO_MIN { misapplied(path.copy(), "min", inout errs) }
         if r.max != NO_MAX { misapplied(path.copy(), "max", inout errs) }
+        not_float_rules(r, path.copy(), inout errs)
         let b = self.bytes()
         if r.format.len() > 0 {
             if !validate.known(r.format) {
@@ -1098,6 +1118,11 @@ impl Checkable for f64 {
             bytes.append(inout m, bytes.from_i64(r.max))
             violation(path.copy(), m, inout errs)
         }
+        // the float bounds (#171); a NaN breaks each bound that is set
+        if r.fmin != NO_FMIN && !(self >= r.fmin) { violation(path.copy(), "must be at least {r.fmin}".bytes(), inout errs) }
+        if r.fmax != NO_FMAX && !(self <= r.fmax) { violation(path.copy(), "must be at most {r.fmax}".bytes(), inout errs) }
+        if r.above != NO_FMIN && !(self > r.above) { violation(path.copy(), "must be greater than {r.above}".bytes(), inout errs) }
+        if r.below != NO_FMAX && !(self < r.below) { violation(path.copy(), "must be less than {r.below}".bytes(), inout errs) }
     }
 }
 
@@ -1420,7 +1445,7 @@ pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: Lis
     comptime for f in fields(T) {
         comptime if has_attr[check](f) && !attr[serialization](f).skip && !attr[json](f).skip && !attr[toml](f).skip {
             let cpath = path_field(d.path(), member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
-            comptime if attr[check](f).min != NO_MIN || attr[check](f).max != NO_MAX || attr[check](f).format != "" || attr[check](f).one_of != "" {
+            comptime if attr[check](f).min != NO_MIN || attr[check](f).max != NO_MAX || attr[check](f).fmin != NO_FMIN || attr[check](f).fmax != NO_FMAX || attr[check](f).above != NO_FMIN || attr[check](f).below != NO_FMAX || attr[check](f).format != "" || attr[check](f).one_of != "" {
                 out.[f].check_value(attr[check](f), cpath.copy(), inout bad)
             }
             comptime if attr[check](f).min_len != 0 || attr[check](f).max_len != -1 {

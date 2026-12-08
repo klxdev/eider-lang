@@ -174,6 +174,7 @@ type Product = {
 | Key | Meaning |
 |---|---|
 | `min`, `max` | the range of a number (inclusive); through `Option` and `Box`, and for each element of a `List` or `Map` |
+| `fmin`, `fmax`, `above`, `below` | float bounds of an `f64`: `fmin`/`fmax` inclusive, `above`/`below` exclusive (`@[check(above = 0.0, fmax = 0.5)]`) |
 | `min_len`, `max_len` | the size of the field: characters of a `String`, items of a `List`, entries of a `Map` (through `Option` and `Box` too) |
 | `format` | `email`, `uuid`, `uri`, `date`, `date-time`, `ipv4` or `hostname` (`std/validate`, no patterns) |
 | `one_of` | the allowed strings, comma separated |

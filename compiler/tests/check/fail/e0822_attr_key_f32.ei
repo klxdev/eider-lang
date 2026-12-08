@@ -1,0 +1,4 @@
+// expect: E0822 3:18
+// a float key of an attribute is an f64 (#171)
+attr scale { by: f32 = 1.0 }
+fn main() {}

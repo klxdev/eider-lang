@@ -24,7 +24,7 @@ fn main() {}
 
 The declaration is a record type named like the attribute (here `json`, with the fields
 `name`, `skip` and `depth`), whose fields are the attribute's keys. A key's type is an integer
-type, `bool` or `str`; anything else is E0822. A key with a default (`= literal`) may be left
+type, `f64`, `bool` or `str`; anything else is E0822. A key with a default (`= literal`) may be left
 out where the attribute is used; one without must be given. `attr` is a word with this
 meaning only at the start of an item followed by a name and `{`, so it stays usable as a name
 everywhere else.
@@ -113,7 +113,7 @@ Which attribute `name` in a group means:
 |---|---|
 | E0820 | no attribute of that name (the fix renames a close one) |
 | E0821 | the attribute has no such key (the fix renames a close one) |
-| E0822 | a key type that isn't an integer, bool or str; a value that isn't a constant; a key or an attribute given twice; a bare non-bool key; a required key left out |
+| E0822 | a key type that isn't an integer, f64, bool or str; a value that isn't a constant; a key or an attribute given twice; a bare non-bool key; a required key left out |
 | E0401 | a value of the wrong type |
 | E0801 | an attribute that is private to its module |
 

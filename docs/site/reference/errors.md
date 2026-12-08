@@ -2215,8 +2215,8 @@ Fix: use one of the declared keys.
 
 ## E0822
 
-**A bad attribute declaration or argument**: a key whose type isn't an integer type, `bool`
-or `str`; a value that isn't a literal or a constant; a key given twice, or an attribute
+**A bad attribute declaration or argument**: a key whose type isn't an integer type, `f64`,
+`bool` or `str`; a value that isn't a literal or a constant; a key given twice, or an attribute
 given twice on one item; a bare key (`@[json(skip)]`) that isn't a `bool`; a key without a
 default that the use leaves out. Reported at the declaration's type, the value, the key or
 the `@`.

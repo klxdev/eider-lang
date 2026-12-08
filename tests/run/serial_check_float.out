@@ -1,0 +1,18 @@
+-- in range
+ok 0.5 0.5
+-- inclusive bounds hold at the bound
+ok 0.0 0.999
+-- above the inclusive maximum
+share: must be at most 0.5
+-- exclusive bounds fail at the bound
+p: must be less than 1.0
+opt: must be greater than 0.25
+-- every violation at once
+share: must be at least 0.0
+p: must be greater than 0.0
+offset: must be at least -2.5
+opt: must be greater than 0.25
+n: @[check(fmax)] does not apply to this type
+offset: fmin is -2.5
+grams: 0.001 kg
+  a small scale

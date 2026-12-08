@@ -1,0 +1,9 @@
+// expect: E0822 6:13
+// a float bound is for numbers, as `min` and `max` are (#171)
+import std.serialization
+
+type User = {
+    @[check(fmax = 0.5)] name: String,
+}
+
+fn main() {}

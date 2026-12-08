@@ -7,6 +7,8 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 ## Unreleased (0.10.0)
 
+- **Float attribute keys, and float bounds for `check` (#171; decision C938).** An `attr` declaration may have `f64` keys (`attr scale { by: f64 = 1.0 }`); the value is a float literal or constant, `attr[scale](f).by` is an f64, and `comptime if` compares it (`< 0.01`). `check` has four new keys for `f64` fields: `fmin` and `fmax` (inclusive) and `above` and `below` (exclusive), so `@[check(above = 0.0, fmax = 0.5)]` can be said; the violations read "must be at most 0.5", "must be greater than 0.0". `min` and `max` stay integers. A float bound on a field that is not a number is E0822, as `min` on text is.
+
 - **A named function with `inout` parameters is a fn value (#3).** `fn bump(inout c: Counter) -> i64` can be passed where a `fn(inout Counter) -> i64` is expected, or bound with `let f: fn(inout Counter) -> i64 = bump`; it was E0304, and the callback had to be a closure. Its `inout` parameters are part of its type as a value: where the expected fn type differs, the error is E0401. A `Ref` in an `export fn` signature is E0803 (C) or E0806 (WebAssembly), like the other handles; that was already so, and is now tested.
 
 - **A constant can't share a name with a variant (#77).** `type E = | A | B` with `const A` in the same module was accepted, while `fn A()` was E0107. A variant's name is a value's name, so both are now E0107 "`A` is already defined". Rename the constant or the variant.

@@ -10891,6 +10891,8 @@ fn attr_value(inout c: C, m: u32, e: u32, ty: u32) -> Result[ALit, diag.Diag] {
     let o = c.ir.ops[v.op as usize]
     if o.kind == ir.O_BOOL { return Ok(ALit(ty, o.v, List.new())) }
     if o.kind == ir.O_STR { return Ok(ALit(ty, 0, c.ir.strs[o.a as usize])) }
+    // a float key (#171): the value's bits
+    if o.kind == ir.O_FLOAT { return Ok(ALit(ty, o.v, List.new())) }
     Err(errh("E0822", n.line, n.col, s("attribute values must be literals or constants"), "an attribute is data the compiler keeps; compute other values in code that reads it"))
 }
 
@@ -11011,9 +11013,9 @@ fn check_attr_decl(inout c: C, m: u32, node: u32) -> Result[bool, diag.Diag] {
             }
         }
         let k = types.kind(c.t, ft)
-        if k != types.T_INT && k != types.T_BOOL && k != types.T_STR && !poisoned(c, ft) {
+        if k != types.T_INT && k != types.T_BOOL && k != types.T_STR && ft != types.F64 && !poisoned(c, ft) {
             let tn = ndm(c, m, fnode.b)
-            res = Err(in_file(c, err("E0822", tn.line, tn.col, q("attribute keys are integers, bool or str, not ", ts(c, ft), "")), m))
+            res = Err(in_file(c, err("E0822", tn.line, tn.col, q("attribute keys are integers, f64, bool or str, not ", ts(c, ft), "")), m))
             has.push(false)
             vals.push(ALit(ft, 0, List.new()))
             continue
@@ -11948,6 +11950,8 @@ fn reflect_value(inout c: C, n: ast.Node) -> Result[V, diag.Diag] {
             ops.push(ir.op_bool(inout c.ir, v.n == 1))
         } else if k == types.T_STR {
             ops.push(ir.op_str(inout c.ir, v.s))
+        } else if k == types.T_FLOAT {
+            ops.push(ir.op_float(inout c.ir, ft, v.n))
         } else {
             ops.push(ir.op_int(inout c.ir, ft, v.n))
         }
@@ -11963,6 +11967,24 @@ const CV_INT: u32 = 1
 const CV_STR: u32 = 2
 const CV_ATTR: u32 = 3
 const CV_UNKNOWN: u32 = 4
+/// an f64 (`n` holds its bits): a float key of an attribute, a float literal or constant (#171)
+const CV_FLOAT: u32 = 5
+
+/// How two f64s (their bits) compare: 0 equal, -1 less, 1 greater, 2 unordered (a NaN).
+fn f64_order(a: u64, b: u64) -> i32 {
+    let mag: u64 = 9223372036854775807
+    let inf: u64 = 9218868437227405312
+    let am = a & mag
+    let bm = b & mag
+    if am > inf || bm > inf { return 2 }
+    if am == 0 && bm == 0 { return 0 }
+    let an = a != am
+    let bn = b != bm
+    if an != bn { return if an { -1 } else { 1 } }
+    if am == bm { return 0 }
+    // both negative: the larger magnitude is the smaller number
+    if (am < bm) != an { -1 } else { 1 }
+}
 
 /// A value `ct_eval` computes: a bool or integer (`n`), a str (`s`), attribute values
 /// (`di`, `vals`), or unknown (the bounds pass).
@@ -11978,6 +12000,7 @@ fn lit_cv(c: C, v: ALit) -> CV {
     let k = types.kind(c.t, v.ty)
     if k == types.T_BOOL { return cv(CV_BOOL, v.n) }
     if k == types.T_STR { return CV(CV_STR, 0, v.s, NONE, List.new()) }
+    if k == types.T_FLOAT { return cv(CV_FLOAT, v.n) }
     cv(CV_INT, v.n)
 }
 
@@ -11987,11 +12010,20 @@ fn ct_eval(inout c: C, e: u32) -> Result[CV, diag.Diag] {
         ast.EBool => Ok(cv(CV_BOOL, n.a as u64))
         ast.EInt => Ok(cv(CV_INT, fold.bits64(lit(c, n.a))))
         ast.EStr => Ok(CV(CV_STR, 0, c.p.mods[c.am as usize].strs[n.a as usize], NONE, List.new()))
+        ast.EFloat => {
+            let v = float_literal(inout c, n, types.F64, false)?
+            if v.ty != types.F64 { return Err(cv_err(n)) }
+            Ok(cv(CV_FLOAT, c.ir.ops[v.op as usize].v))
+        }
         ast.EUnary => {
             let x = ct_eval(inout c, n.b)?
             if x.k == CV_UNKNOWN { return Ok(x) }
             if n.a == 1 && x.k == CV_BOOL { return Ok(cv(CV_BOOL, 1 - x.n)) }
             if n.a == 0 && x.k == CV_INT { return Ok(cv(CV_INT, 0 -% x.n)) }
+            if n.a == 0 && x.k == CV_FLOAT {
+                let sign: u64 = 9223372036854775808
+                return Ok(cv(CV_FLOAT, x.n ^ sign))
+            }
             Err(cv_err(n))
         }
         ast.EBinary => {
@@ -12011,6 +12043,14 @@ fn ct_eval(inout c: C, e: u32) -> Result[CV, diag.Diag] {
                 // wrapping 64-bit arithmetic: indexes and small constants
                 let r = if n.a == ast.OP_ADD { a.n +% b.n } else if n.a == ast.OP_SUB { a.n -% b.n } else { a.n *% b.n }
                 return Ok(cv(CV_INT, r))
+            }
+            if a.k == CV_FLOAT {
+                // IEEE comparison: with a NaN only `!=` holds
+                if n.a < ast.OP_EQ || n.a > ast.OP_GE { return Err(cv_err(n)) }
+                let fo = f64_order(a.n, b.n)
+                let fr = if fo == 2 { n.a == ast.OP_NE } else if n.a == ast.OP_EQ { fo == 0 } else if n.a == ast.OP_NE { fo != 0 } else if n.a == ast.OP_LT { fo < 0 } else if n.a == ast.OP_LE { fo <= 0 } else if n.a == ast.OP_GT { fo > 0 } else { fo >= 0 }
+                let fv: u64 = if fr { 1 } else { 0 }
+                return Ok(cv(CV_BOOL, fv))
             }
             let mut ord: i32 = 0
             if a.k == CV_STR {
@@ -12066,6 +12106,7 @@ fn ct_eval(inout c: C, e: u32) -> Result[CV, diag.Diag] {
             if cd.has_k { return Ok(cv(CV_INT, fold.bits64(cd.k))) }
             let o = c.ir.ops[cd.op as usize]
             if o.kind == ir.O_BOOL { return Ok(cv(CV_BOOL, o.v)) }
+            if o.kind == ir.O_FLOAT && cd.ty == types.F64 { return Ok(cv(CV_FLOAT, o.v)) }
             if o.kind == ir.O_STR && cd.ty == types.STR { return Ok(CV(CV_STR, 0, c.ir.strs[o.a as usize], NONE, List.new())) }
             Err(cv_err(n))
         }
