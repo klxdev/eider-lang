@@ -623,8 +623,8 @@ fn main() uses io {
 `fn(A, B) -> R` is the type of a function value taking an A and a B and returning an R;
 `fn(A)` returns `()`. Named functions and closures (see
 [Expressions](expressions.md#closures)) are function values. A parameter of a fn type may be
-`inout` (`fn(inout List[i32])`); only closures make such values (a named function with
-`inout` parameters can't be used as a value, E0304).
+`inout` (`fn(inout List[i32])`): a closure written `|inout xs| ...` and a named function
+with an `inout` parameter in that position are such values.
 
 A fn type can list the capabilities calling it needs, `fn(A) -> R uses io + fs`, and a
 generic function can be polymorphic over them; see

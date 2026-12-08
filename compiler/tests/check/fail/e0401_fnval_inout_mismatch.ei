@@ -1,0 +1,4 @@
+// expect: E0401 4:37
+// a named function's `inout` parameter is part of its type as a value (#3)
+fn bump(inout x: i32) -> i32 { x }
+fn main() { let f: fn(i32) -> i32 = bump }

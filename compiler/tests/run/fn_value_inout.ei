@@ -1,0 +1,29 @@
+// A named function with `inout` parameters is a fn value of type `fn(inout T) -> R` (#3).
+type Counter = { n: i64 }
+
+fn bump(inout c: Counter) -> i64 {
+    c.n += 1
+    c.n
+}
+
+fn add(inout c: Counter, by: i64) { c.n += by }
+
+fn twice(f: fn(inout Counter) -> i64, inout c: Counter) -> i64 { f(inout c) + f(inout c) }
+
+fn apply(f: fn(inout Counter, i64), inout c: Counter) { f(inout c, 10) }
+
+fn main() uses io {
+    let mut c = Counter(0)
+    print(twice(bump, inout c))
+    apply(add, inout c)
+    print(c.n)
+    let g: fn(inout Counter) -> i64 = bump
+    print(g(inout c))
+    let mut xs: List[i64] = List.new()
+    let push: fn(inout List[i64], i64) = add_item
+    push(inout xs, 4)
+    push(inout xs, 5)
+    print(xs)
+}
+
+fn add_item(inout xs: List[i64], x: i64) { xs.push(x) }

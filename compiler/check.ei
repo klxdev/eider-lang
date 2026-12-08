@@ -10315,13 +10315,27 @@ fn fn_as_value(inout c: C, n: ast.Node, k: u64, exp: u32) -> Result[V, diag.Diag
         return Err(err("E0409", n.line, n.col, q("generic function `", label, "` can't be used as a value; wrap it in a closure")))
     }
     let ii = instantiate(inout c, fi, no_subst())?
+    // an `inout` parameter is one of the value's type too: `fn(inout T) -> R` (#3)
     let fnode = ndm(c, f.md, f.node)
-    for i in 0..fnode.f {
-        if ndm(c, f.md, atm(c, f.md, fnode.e, i)).c == 1 {
-            return Err(err("E0304", n.line, n.col, q("`", label, "` has `inout` parameters and can't be used as a value")))
+    let inst0 = c.insts[ii as usize].copy()
+    let mut ps: List[u32] = List.new()
+    let mut any_inout = false
+    for i in 0..inst0.plen {
+        let pt = c.ptys[(inst0.pstart + i) as usize]
+        if i < fnode.f && ndm(c, f.md, atm(c, f.md, fnode.e, i)).c == 1 {
+            any_inout = true
+            ps.push(types.inout_of(inout c.t, pt))
+        } else {
+            ps.push(pt)
         }
     }
     let mut actual = inst_fn_type(inout c, ii)
+    if any_inout {
+        let mut cs: List[u32] = List.new()
+        for i in 0..inst0.clen { cs.push(c.capl[(inst0.cstart + i) as usize]) }
+        let cm = syms_mask(c, cs)
+        actual = types.fn_caps_of(inout c.t, ps, inst0.ret, cm)
+    }
     if !same(c, actual, exp) { return Err(mismatch(c, n.line, n.col, exp, actual)) }
     // (the value has the expected type when it fits, so plain fn types stay plain)
     if fn_sub(c, actual, exp) { actual = exp }

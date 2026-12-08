@@ -2429,8 +2429,9 @@ only through their own `inout` parameters or a `Ref`"):
   protection rule (S_CALLV now notes its place arguments).
 - In C the parameter is a pointer (`T *`), in the fn value's `call` and in the closure body,
   which accesses it like a named function's `inout` parameter.
-- A named function with `inout` parameters still can't be used as a value (E0304, as
-  before): only closures make such fn values for now.
+- A named function with `inout` parameters is a fn value too (#3, 0.10.0): its type as a
+  value has `inout` where the function does, the thunk of S_FNREF passes the pointers on,
+  and a mismatch with the expected fn type is E0401. (Before 0.10.0 it was E0304.)
 
 **Lowering.** `Ref[T]` is `struct tr_<h> { struct tr_<h>_c *p; }`; p points at a shared
 buffer of the core (core/RUNTIME.md, "Shared buffers": the holder count in the header, not

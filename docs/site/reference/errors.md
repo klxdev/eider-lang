@@ -911,9 +911,9 @@ fn main() uses io {
 **`inout` missing or misplaced at a call.** An argument for an `inout` parameter must be
 written `inout place`, and `inout` is not allowed for an ordinary parameter. The same holds
 for fn values with `inout` parameters and for closures: where the expected fn type has an
-`inout` parameter the closure must write `|inout x|`, and the reverse. A named function
-with `inout` parameters can't be used as a value. The compiler offers a fix where it adds
-or removes the word.
+`inout` parameter the closure must write `|inout x|`, and the reverse. (A named function
+used as a value has its `inout` parameters in its type: one that does not match the
+expected fn type is E0401.) The compiler offers a fix where it adds or removes the word.
 
 ```eider,compile_fail=E0304
 fn bump(inout n: i32) { n += 1 }

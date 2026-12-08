@@ -1,0 +1,4 @@
+// expect: E0803 3:13
+// a Ref can't cross the C boundary, like the other handles (#3)
+export fn f(r: Ref[i64]) -> i64 { r.get() }
+fn main() {}
