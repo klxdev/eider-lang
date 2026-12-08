@@ -116,7 +116,7 @@ it has no `Default` (a resource is not made from nothing, E0601), it cannot be c
 call: `Drop` is the only way) and a copy of it is the same descriptor, not another. What it does not give: use after
 close of the *number* you took with `raw()` (do not keep it past the `Owned`), and release on a trap (no drops run).
 
-A package writes such a type for its own C library the same way (since 0.10.3; decision C949): `drop` may declare
+A package writes such a type for its own C library the same way (since 0.10.2; decision C949): `drop` may declare
 `uses ffi`, and only that, so it can call the library's release function.
 
 ```eider

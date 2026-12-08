@@ -1886,7 +1886,7 @@ in another file. Grants are per edge, so a dependency's dependency is held to th
 own eider.toml gives (in the store or .vendor copy). Imports from files in no package are not
 held to grants (such a file is a program of its own; it can import packages only by path).
 
-*Per reachable module (#60, 0.10.3).* "Each capability P uses" means: uses in the modules of P
+*Per reachable module (#60, 0.10.2).* "Each capability P uses" means: uses in the modules of P
 that D's code can reach (`resolve.reached`), not everything the program loads of P. Those are
 the modules of P that D's modules import, the modules of P these import, and any module of P
 that holds an `impl` for a type or trait declared in a module already reached (a holder of the
@@ -4286,7 +4286,7 @@ goes through a buffer a List, a Box or a record with its own Drop owns (`orders[
 `h.shapes[1]`, `o.items`) is a pointer, no longer a place re-derived at each use (decision
 C764). A reference that only reaches into the variable's own storage (a field of a local, an
 array element, an enum payload) stays a re-derived
-place, as C8.6 chose: there the C compiler computes the same address. (Until 0.10.3 every
+place, as C8.6 chose: there the C compiler computes the same address. (Until 0.10.2 every
 mutable alias, `let mut` and `mut x`, was a re-derived place too: "C8.113".)
 
 - **IR.** A new local kind `L_REF` holds the address and `S_ADDR dst := place` sets it; the
@@ -4314,7 +4314,7 @@ mutable alias, `let mut` and `mut x`, was a re-derived place too: "C8.113".)
   writes to *other elements* of a List are E0308, so the buffers only move under writes to
   places the reference does not overlap), run at -O2 under the sanitizers by test-compiler.sh;
   `tests/bench/refs.ei`.
-- **Mutable aliases** are pointers since 0.10.3: "C8.113".
+- **Mutable aliases** are pointers since 0.10.2: "C8.113".
 
 ## Testing
 
@@ -4668,7 +4668,7 @@ document (`lines[2].qty: must be at least 1`). `serialization.Error` is `{path, 
 violation and the others in `more` (`serialization.errors(e)` and `messages(e)` list them, `error_text`
 prints one line each). A list or map reads all its elements and reports the failures of all of
 them. A field that can't be read (a nested record with violations, a value of the wrong kind, a
-missing member) does not hide its siblings (#170, 0.10.3): the record is not built, and
+missing member) does not hide its siblings (#170, 0.10.2): the record is not built, and
 `record_errors` reads each plain field again by itself, judges the ones that read and reports
 everything together, in field order (tests/run/serial_siblings.ei). A record that reads is not
 read twice; fields with a `with` adapter or `flatten` are not read again. A key that does not fit

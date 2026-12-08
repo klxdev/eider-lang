@@ -5,19 +5,9 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
-## 0.10.3
-
-- **Grants are checked per reachable module (#60).** A package's grant to a dependency (`uses = [...]` in `[deps.<name>]`) now has to cover only the modules of the dependency that the package's own code can reach: the ones it imports, what those import inside the dependency, and modules holding an `impl` for a type or trait of those. Before, it had to cover everything the whole program loaded of the dependency, so a pure package that imported `http`'s types had to grant `net, io, clock, threads` because the application used `http.server`. Existing grants stay valid; ones that are no longer needed can be removed.
-
-- **A package can write a typed handle for its own C resource (#193; decision C949).** `fn drop(inout self) uses ffi` is accepted in an `impl Drop`: the package releases its C resource there, once, when the last holder goes, and the code that holds the value needs neither `ffi` nor `unsafe`. Any other capability on `drop` stays E0606. Before, only std's `fd.Owned` could do this, and a library had to offer an explicit `close`. See docs/site/reference/unsafe-contract.md, "Owning a C resource".
-
-- **Validation reports sibling fields across nested records (#170).** When a field of a record can't be read (a nested record with violations, a value of the wrong kind, a missing member), the derived `Deserialize` now also judges the record's other fields and reports everything in one error: `address.zip: must be at least 1000`, `age: must be at least 18` and `missing field \`email\`` come together. Before, the first field that failed hid its siblings, so a form had to be submitted once per broken nested record. A record that reads costs what it did; only a failed read looks at the fields a second time. Fields with a `with` adapter or `flatten` are not read again.
-
-- **Mutable aliases through heap memory are pointers (#157; decision C950).** `let mut o = orders[i]` and a `mut x` pattern binding into a List element, a Box or a record with its own `Drop` were the place computed again at each use: a bounds check, a copy-on-write test and the address, at every read and write. The alias is now one pointer, made unique where it is bound and again after a statement that could have shared the buffer (a call, a copy). Nothing changes in what a program prints; a loop that updates several fields through an alias runs faster (`tests/bench/alias.ei`: 390 ms to 233 ms). This closes #1.
-
-- **Two lints for hidden costs of the memory model (#11).** `eiderc lint` now reports `escape_copy`: a write that copies a whole buffer because the variable's value was stored, passed on or is being iterated, and the two values still share it (the finding names the line of the copy; the usual fix is `.take()` where the value is stored). And `ref_cycle`: a record or enum that can hold a `Ref` leading back to a value of its own type, whose cycles are never freed. Both are warnings by default and can be set in `[lints]` or silenced with `@[allow(...)]`. Accessors that return a reference (the third part of #11) are still open.
-
 ## 0.10.2
+
+### Bugs and rough edges
 
 - **`Enum.Variant` works everywhere (#6).** `Shape.Circle(3)` (a variant with a payload, named through its enum) compiles; before it was E0115 "no method". `shapes.Shape.Dot` and `shapes.Shape.Circle(3)` work for an enum of an imported module, as values and as patterns, and so does `Shape.Dot` inside that module; before these were E0114. `shapes.Circle(3)` stays the short form.
 - **`x /= 0` and `x %= 0` are compile errors (#6)**, E0502, as `x / 0` always was. Before, they compiled and trapped when run.
@@ -28,6 +18,18 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 - **WebAssembly: unsigned results are unsigned (#6).** The generated loader returns a `u32` as a number up to 2^32-1 and a `u64` or `usize` as a BigInt up to 2^64-1; before, values in the top half came back negative.
 - **WebAssembly: typed host imports (#139).** A module's `extern "c"` functions are declared in the `.d.ts` (`EiderImports`) with their TypeScript signatures, `load` requires them, and a missing one is a `TypeError` naming it instead of the engine's `LinkError`. Documented in docs/site/guide/wasm.md, "Host imports".
 - **WebAssembly: an unresolved core import is a build error (#151).** A module that needs a function of the native C core which a module does not have no longer builds and fails at load: `build --wasm` reports E0806 and names the functions.
+
+### References and handles
+
+- **Grants are checked per reachable module (#60).** A package's grant to a dependency (`uses = [...]` in `[deps.<name>]`) now has to cover only the modules of the dependency that the package's own code can reach: the ones it imports, what those import inside the dependency, and modules holding an `impl` for a type or trait of those. Before, it had to cover everything the whole program loaded of the dependency, so a pure package that imported `http`'s types had to grant `net, io, clock, threads` because the application used `http.server`. Existing grants stay valid; ones that are no longer needed can be removed.
+
+- **A package can write a typed handle for its own C resource (#193; decision C949).** `fn drop(inout self) uses ffi` is accepted in an `impl Drop`: the package releases its C resource there, once, when the last holder goes, and the code that holds the value needs neither `ffi` nor `unsafe`. Any other capability on `drop` stays E0606. Before, only std's `fd.Owned` could do this, and a library had to offer an explicit `close`. See docs/site/reference/unsafe-contract.md, "Owning a C resource".
+
+- **Validation reports sibling fields across nested records (#170).** When a field of a record can't be read (a nested record with violations, a value of the wrong kind, a missing member), the derived `Deserialize` now also judges the record's other fields and reports everything in one error: `address.zip: must be at least 1000`, `age: must be at least 18` and `missing field \`email\`` come together. Before, the first field that failed hid its siblings, so a form had to be submitted once per broken nested record. A record that reads costs what it did; only a failed read looks at the fields a second time. Fields with a `with` adapter or `flatten` are not read again.
+
+- **Mutable aliases through heap memory are pointers (#157; decision C950).** `let mut o = orders[i]` and a `mut x` pattern binding into a List element, a Box or a record with its own `Drop` were the place computed again at each use: a bounds check, a copy-on-write test and the address, at every read and write. The alias is now one pointer, made unique where it is bound and again after a statement that could have shared the buffer (a call, a copy). Nothing changes in what a program prints; a loop that updates several fields through an alias runs faster (`tests/bench/alias.ei`: 390 ms to 233 ms). This closes #1.
+
+- **Two lints for hidden costs of the memory model (#11).** `eiderc lint` now reports `escape_copy`: a write that copies a whole buffer because the variable's value was stored, passed on or is being iterated, and the two values still share it (the finding names the line of the copy; the usual fix is `.take()` where the value is stored). And `ref_cycle`: a record or enum that can hold a `Ref` leading back to a value of its own type, whose cycles are never freed. Both are warnings by default and can be set in `[lints]` or silenced with `@[allow(...)]`. Accessors that return a reference (the third part of #11) are still open.
 
 ## 0.10.1
 

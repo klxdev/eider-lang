@@ -243,7 +243,7 @@ fn first(orders: List[Order]) -> Order {
 ```
 
 ✅ Decided: escapes that force a real copy are silent; the `escape_copy` lint points them out
-(`eiderc lint`, since 0.10.3: the write that copies a buffer an earlier escape still shares).
+(`eiderc lint`, since 0.10.2: the write that copies a buffer an earlier escape still shares).
 
 ### Copy-on-write values ✅
 
@@ -388,7 +388,7 @@ true?
 
 No design question is open. Work still to do on the model:
 
-- [#1](https://github.com/klxdev/eider-lang/issues/1) C pointer variables for references (done: read-only references in 0.5.0, mutable aliases in 0.10.3, #157).
+- [#1](https://github.com/klxdev/eider-lang/issues/1) C pointer variables for references (done: read-only references in 0.5.0, mutable aliases in 0.10.2, #157).
 - [#2](https://github.com/klxdev/eider-lang/issues/2) Retire `var` (done in 0.7.5, C897).
 - [#3](https://github.com/klxdev/eider-lang/issues/3) `Ref[T]`: inout fn values and the export boundary.
 - [#4](https://github.com/klxdev/eider-lang/issues/4) Closures capture by reference (non-escaping ones).
