@@ -10,14 +10,14 @@ grants = ["io"]
 
 [[package]]
 name = "json"
-version = "0.9.0"
+version = "0.10.0"
 source = "path+../../.vendor/json"
 deps = []
 grants = []
 
 [[package]]
 name = "toml"
-version = "0.9.0"
+version = "0.10.0"
 source = "path+../../.vendor/toml"
 deps = []
 grants = []
