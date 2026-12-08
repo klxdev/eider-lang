@@ -50,6 +50,7 @@ Every soundness bug found since the policy exists, and the ones found before it 
 | S0 | A pointer reference into a shared List was not set again when `List.swap` un-shared the List, so it read freed memory (#250, found by the written soundness argument) | not determined | 0.8.1 | `tests/safety/run/s9_swap_shared_list.ei` |
 | S0 | A place read earlier in a call (an argument or the receiver) was read through a pointer without a count, so a later argument that took `inout` of the same variable and grew it left it dangling (#251, found by the written soundness argument) | not determined | 0.8.1 | `tests/safety/run/s9_earlier_read_later_inout.ei` |
 | S2 | A `let` of a scalar aliased the variable, so a later write showed through a live reference: the rule was too weak (#183; whether it was exploitable was not established) | not determined | 0.7.7 | `tests/safety/fail/s9_*` |
+| S1 | When a task ended, its joiners were readied after the join lock was released; a joiner woken early (a pending wake-up from a wait with a deadline) could by then be in a second task's joiner list, and the late write to its link dropped the joiners behind it or touched a freed task (found by ThreadSanitizer in eider-http's server test, about once in 200 runs) | lightweight tasks | 0.10.0 | `tests/safety/run/s11_join_after_early_wake.ei` (also under TSan) |
 
 The table is kept by the person who fixes a soundness bug (point 3 of "What a fix must contain").
 

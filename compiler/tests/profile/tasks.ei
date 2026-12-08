@@ -14,7 +14,14 @@ fn worker(c: Chan[i64], r: i32, k: i64) -> i64 uses io, clock {
     }
 }
 
+// still asleep when main joins it, however slowly main gets there: the join wait the test looks for
+fn slow() -> i64 uses clock {
+    time.sleep_ms(300)
+    0
+}
+
 fn main() uses io, threads, clock {
+    let late = spawn(|| -> i64 slow())
     let p = fd.pipe().unwrap()
     let c: Chan[i64] = Chan.new()
     let mut ts: List[Task[i64]] = List.new()
@@ -26,7 +33,7 @@ fn main() uses io, threads, clock {
     }
     time.sleep_ms(50)
     for k in 0..20 { c.send(1) }
-    let mut sum: i64 = 0
+    let mut sum: i64 = late.join()
     for t in ts { sum += t.join() }
     print(sum)
 }

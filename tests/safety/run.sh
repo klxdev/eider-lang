@@ -18,13 +18,14 @@ for f in tests/safety/run/*.ei; do
 done
 
 # S11 under ThreadSanitizer, where TSan works (the release container; Fedora 45's TSan cannot follow longjmp, so it skips there):
-# every crossing point of a value to another thread, run several times, must report nothing and give the recorded output
+# every crossing point of a value to another thread, and tasks that join two tasks after an early wake-up (the runtime's
+# joiner lists), run several times, must report nothing and give the recorded output
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 printf '#include <setjmp.h>\nstatic jmp_buf j;\nstatic void jump(void) { longjmp(j, 1); }\nint main(void) { if (setjmp(j) == 0) jump(); return 0; }\n' > "$T/probe.c"
 if [ "${EIDER_SANITIZERS:-1}" = 0 ]; then
   :
 elif ${CC:-cc} -fsanitize=thread -o "$T/probe" "$T/probe.c" 2>/dev/null && "$T/probe" >/dev/null 2>&1; then
-  f=tests/safety/run/s11_crossing_points
+  for f in tests/safety/run/s11_crossing_points tests/safety/run/s11_join_after_early_wake; do
   if EIDER_CFLAGS="-fsanitize=thread -g" $E build $f.ei -o "$T/s11" > "$T/build.log" 2>&1; then
     bad=0
     for i in 1 2 3 4 5 6; do
@@ -33,6 +34,7 @@ elif ${CC:-cc} -fsanitize=thread -o "$T/probe" "$T/probe.c" 2>/dev/null && "$T/p
     done
     if [ $bad = 0 ]; then echo "ok   safety: $f under ThreadSanitizer (6 runs, no report)"; else echo "FAIL safety: $f under ThreadSanitizer"; fail=1; fi
   else echo "FAIL safety: $f does not build with -fsanitize=thread"; cat "$T/build.log" | head -5; fail=1; fi
+  done
 else
   echo "skip safety: the thread crossing points under ThreadSanitizer: ${CC:-cc} cannot run a TSan program that uses longjmp"
 fi

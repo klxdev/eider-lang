@@ -1,0 +1,42 @@
+// A task that joins one task and then another, having been woken early: several tasks join the same two tasks, and
+// each first waits on a channel with a deadline, where the value and the deadline arrive together, so the wake-up
+// that loses is still pending when the task parks in its first join. When a task ended, the runtime used to ready
+// its joiners after it released the join lock; a joiner woken early could by then be linked into the second task's
+// joiners, and the late write to its link dropped the joiners behind it (they never woke) or touched a task already
+// freed. Every joiner must come back, in every round; the ThreadSanitizer run of this test sees the race itself.
+import std.time
+
+fn joiner(c: Chan[i64], a: Task[i64], b: Task[i64]) -> i64 uses io, clock {
+    let got = match c.recv_timeout(1) {
+        Some(v) => v
+        None => 0
+    }
+    a.join() + b.join() + got * 0
+}
+
+fn short(ms: i64, v: i64) -> i64 uses clock {
+    time.sleep_ms(ms)
+    v
+}
+
+fn main() uses io, threads, clock {
+    let mut total: i64 = 0
+    for round in 0..40 {
+        let c: Chan[i64] = Chan.new()
+        let a = spawn(|| -> i64 short(1, 1))
+        let b = spawn(|| -> i64 short(2, 2))
+        let mut js: List[Task[i64]] = List.new()
+        for k in 0..12 {
+            let cc = c
+            let aa = a
+            let bb = b
+            js.push(spawn(|| -> i64 joiner(cc, aa, bb)))
+        }
+        time.sleep_ms(1)
+        for k in 0..12 { c.send(1) }
+        for j in js { total += j.join() }
+        total += a.join() + b.join()
+        c.close()
+    }
+    print(total)
+}

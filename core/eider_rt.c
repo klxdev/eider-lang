@@ -1638,14 +1638,18 @@ static void task_published(ei_task *t) {
   t->done = true;
   ei_task *j = t->joiners;
   t->joiners = NULL;
-  if (thread_joiners > 0) pthread_cond_broadcast(&join_cv);
-  pthread_mutex_unlock(&join_mu);
+  /* the joiners are readied with join_mu held, as a channel's waiters are under its lock: a joiner
+     that a stale permit woke early takes join_mu before it goes on, and may then link itself (its
+     wnext) into another task's joiners or end and be freed; walking the list after the unlock
+     raced with both */
   while (j) {
     ei_task *n = j->wnext;
     j->wnext = NULL;
     task_unpark(j);
     j = n;
   }
+  if (thread_joiners > 0) pthread_cond_broadcast(&join_cv);
+  pthread_mutex_unlock(&join_mu);
   atomic_fetch_sub(&S.live, 1);
 }
 
