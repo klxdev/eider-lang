@@ -868,12 +868,13 @@ fn clang_machine() -> List[u8] uses io, fs, net {
 /// What a program is built for, as core/sys's `ARCH` and `OS` say it (#264): `wasm32` and `none` for a
 /// WebAssembly build, the triple's for `--target`, else the machine this compiler runs on. That one is
 /// the compiler's own `sys.ARCH` and `sys.OS` (both empty here: the checker uses its own); only a
-/// compiler the seed built doesn't know them, and asks clang (still empty without clang).
+/// compiler that doesn't know them, or is itself WebAssembly (the seed, which runs on any machine),
+/// asks clang (still empty without clang).
 pub fn target_names(tgt: List[u8], wasm: bool) -> (List[u8], List[u8]) uses io, fs, net {
     if wasm { return (s("wasm32"), s("none")) }
     let mut m = tgt.copy()
     if m.len() == 0 {
-        if !bytes.eq(s(sys.ARCH), s("unknown")) { return (List.new(), List.new()) }
+        if !bytes.eq(s(sys.ARCH), s("unknown")) && !bytes.eq(s(sys.ARCH), s("wasm32")) { return (List.new(), List.new()) }
         m = clang_machine()
         if m.len() == 0 { return (List.new(), List.new()) }
     }

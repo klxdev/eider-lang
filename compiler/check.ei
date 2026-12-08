@@ -4524,6 +4524,8 @@ fn target_const(c: C, m: u32, name: u32) -> List[u8] {
         v = if c.p.os.len() > 0 { c.p.os.copy() } else { s(sys.OS) }
     }
     if bytes.eq(v, s("unknown")) { return List.new() }
+    // a WebAssembly compiler (the seed) runs on any machine: its own names say nothing about this one
+    if c.p.arch.len() == 0 && (bytes.eq(v, s("wasm32")) || bytes.eq(v, s("none"))) { return List.new() }
     v
 }
 
