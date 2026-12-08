@@ -1287,7 +1287,12 @@ fn trait_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
             assocs.push(add(inout p, a))
             continue
         }
-        methods.push(fn_decl(inout p, true, 0)?)
+        // a method may carry attributes, for `attr[A](m)` over `methods(T)` ("C8.111")
+        let mats = attributes(inout p)?
+        skip_nl(inout p)
+        let mid = fn_decl(inout p, true, 0)?
+        attach(inout p, mid, mats)
+        methods.push(mid)
     }
     let mut n = mk(ast.ITrait, name.line, name.col)
     n.a = name.sym
@@ -1332,7 +1337,11 @@ fn impl_decl(inout p: P) -> Result[u32, diag.Diag] {
             assocs.push(add(inout p, a))
             continue
         }
-        methods.push(fn_decl(inout p, false, 0)?)
+        let mats = attributes(inout p)?
+        skip_nl(inout p)
+        let mid = fn_decl(inout p, false, 0)?
+        attach(inout p, mid, mats)
+        methods.push(mid)
     }
     n.c = list(inout p, gs)
     n.d = gs.len() as u32
@@ -2015,10 +2024,22 @@ fn postfix(inout p: P) -> Result[u32, diag.Diag] {
             let f = expr(inout p)?
             skip_nl(inout p)
             expect(inout p, lex.RBracket)?
-            let mut n = mk(ast.EFieldAt, bt.line, bt.col)
-            n.a = e
-            n.b = f
-            e = add(inout p, n)
+            if is(p, lex.LParen) {
+                // `x.[m](args)`: a call of the method a `comptime for` variable names ("C8.111")
+                adv(inout p)
+                let a = args(inout p)?
+                let mut mn = mk(ast.EMethod, bt.line, bt.col)
+                mn.a = e
+                mn.c = list(inout p, a)
+                mn.d = a.len() as u32
+                mn.g = f + 1
+                e = add(inout p, mn)
+            } else {
+                let mut n = mk(ast.EFieldAt, bt.line, bt.col)
+                n.a = e
+                n.b = f
+                e = add(inout p, n)
+            }
         } else if is(p, lex.Dot) {
             adv(inout p)
             let ft = cur(p)
@@ -2261,8 +2282,9 @@ fn ct_for(inout p: P) -> Result[u32, diag.Diag] {
     let mut w: List[u8] = List.new()
     if it.kind == lex.Ident { w = intern.name(p.names, it.val as u32) }
     let fields = bytes.eq(w, sys.lit("fields"))
-    if !(fields || bytes.eq(w, sys.lit("variants"))) || kind_at(p, p.i + 1) != lex.LParen {
-        return Err(err(p, "`comptime for` goes over `fields(T)` or `variants(T)`"))
+    let meths = bytes.eq(w, sys.lit("methods"))
+    if !(fields || meths || bytes.eq(w, sys.lit("variants"))) || kind_at(p, p.i + 1) != lex.LParen {
+        return Err(err(p, "`comptime for` goes over `fields(T)`, `variants(T)` or `methods(T)`"))
     }
     adv(inout p)
     adv(inout p)
@@ -2271,7 +2293,7 @@ fn ct_for(inout p: P) -> Result[u32, diag.Diag] {
     skip_nl(inout p)
     expect(inout p, lex.RParen)?
     let mut r = mk(ast.EReflect, it.line, it.col)
-    r.a = if fields { ast.R_FIELDS } else { ast.R_VARIANTS }
+    r.a = if fields { ast.R_FIELDS } else if meths { ast.R_METHODS } else { ast.R_VARIANTS }
     r.b = target
     let mut n = mk(ast.SForEach, t.line, t.col)
     n.a = v.sym

@@ -1,0 +1,20 @@
+0 hello params=1 route=true path=/hello
+  0 name
+1 add params=2 route=false path=
+  0 a
+  1 b
+2 bump params=1 route=true path=/bump
+  0 by
+twice/0 /own
+scaled/1 
+hello -> hello 
+add -> 43
+9
+6
+15
+arg 0 = 0
+arg 1 = false
+result 
+42
+--- stderr
+--- exit 0

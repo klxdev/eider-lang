@@ -74,9 +74,10 @@ impl_item   = "impl" [generics] type ["for" type] "{" { sep } { fn_item { sep } 
 test_item   = "test" string block
 ```
 
-- `comptime for x in fields(T) { ... }` and `comptime for v in variants(T) { ... }` are
-  statements (and, over `fields`, the only argument of a constructor call: one argument per
-  field); `comptime if` is an `if` whose condition is evaluated while checking; `x.[f]`
+- `comptime for x in fields(T) { ... }`, `comptime for v in variants(T) { ... }` and
+  `comptime for m in methods(T) { ... }` are
+  statements (and, over `fields`, the only argument of a constructor call or of `x.[m](...)`,
+  the call of the method `m` names: one argument per field or parameter); `comptime if` is an `if` whose condition is evaluated while checking; `x.[f]`
   reads the field a `comptime for` variable names; `attr[A](x)` and `has_attr[A](x)` read
   attributes (`attr` and `has_attr` followed by `[`); see [Comptime reflection](reflection.md).
 - `attr` is not a keyword: it starts an `attr_item` only when an identifier and `{` follow

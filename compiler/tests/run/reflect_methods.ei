@@ -1,0 +1,95 @@
+// "C8.111" (#154): methods of a trait and of a type as comptime items.
+attr route { path: str = "", streaming: bool = false }
+
+trait Greeter {
+    @[route(path = "/hello")]
+    fn hello(self, name: String) -> String
+    fn add(self, a: i64, b: i64) -> i64
+    @[route(path = "/bump", streaming = true)]
+    fn bump(inout self, by: i64)
+}
+
+type English = { n: i64 }
+
+impl Greeter for English {
+    fn hello(self, name: String) -> String { "hello {name}" }
+    fn add(self, a: i64, b: i64) -> i64 { a + b + self.n }
+    fn bump(inout self, by: i64) { self.n += by }
+}
+
+impl English {
+    @[route(path = "/own")]
+    fn twice(self) -> i64 { self.n * 2 }
+    fn scaled(self, k: i64) -> i64 { self.n * k }
+    fn fresh() -> English { English(0) }
+}
+
+fn zero[T: Default](name: str) -> T { T.default() }
+
+fn list_trait() uses io {
+    comptime for m in methods(Greeter) {
+        print("{m.index} {m.name} params={m.params} route={has_attr[route](m)} path={attr[route](m).path}")
+        comptime for p in fields(m) {
+            print("  {p.index} {p.name}")
+        }
+    }
+}
+
+fn list_own[T]() uses io {
+    comptime for m in methods(T) {
+        print("{m.name}/{m.params} {attr[route](m).path}")
+    }
+}
+
+/// Calls every method of the trait with default arguments.
+fn call_all(g: dyn Greeter) uses io {
+    comptime for m in methods(dyn Greeter) {
+        comptime if m.params == 1 && m.name != "bump" {
+            let r: m.Result = g.[m](comptime for p in fields(m) { zero[p.Type](p.name) })
+            print("{m.name} -> {r}")
+        }
+        comptime if m.name == "add" {
+            let r: m.Result = g.[m](20, 22)
+            print("add -> {r}")
+        }
+    }
+}
+
+fn call_generic[D](d: D) uses io {
+    comptime for m in methods(D) {
+        comptime if m.name == "add" {
+            print(d.[m](comptime for p in fields(m) { 4 }))
+        }
+    }
+}
+
+fn own_calls(e: English) uses io {
+    comptime for m in methods(English) {
+        comptime if m.params == 0 { print(e.[m]()) }
+        comptime if m.params == 1 { print(e.[m](comptime for p in fields(m) { 5 + p.index as i64 })) }
+    }
+}
+
+fn fn_shape[F]() uses io {
+    comptime for a in fields(F) {
+        let z: a.Type = zero[a.Type]("")
+        print("arg {a.index} = {z}")
+    }
+    let r: F.Result = zero[F.Result]("")
+    print("result {r}")
+}
+
+fn main() uses io {
+    list_trait()
+    list_own[English]()
+    let g: dyn Greeter = English(1)
+    call_all(g)
+    call_generic[dyn Greeter](g)
+    own_calls(English(3))
+    fn_shape[fn(i64, bool) -> String]()
+    let mut e = English(1)
+    comptime for m in methods(Greeter) {
+        comptime if m.name == "bump" { e.[m](41) }
+    }
+    print(e.n)
+}

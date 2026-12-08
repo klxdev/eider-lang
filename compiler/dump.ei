@@ -190,8 +190,9 @@ pub fn node(inout out: List[u8], p: parse.P, id: u32, depth: u32) {
             kids(inout out, p, "arg", n.c, n.d, d)
         }
         ast.EMethod => {
-            sym(inout out, p, "name", n.b)
+            if n.g == 0 { sym(inout out, p, "name", n.b) }
             child(inout out, p, "recv", n.a, d)
+            if n.g != 0 { child(inout out, p, "method", n.g - 1, d) }
             kids(inout out, p, "targ", n.e, n.f, d)
             kids(inout out, p, "arg", n.c, n.d, d)
         }
@@ -429,7 +430,7 @@ pub fn node(inout out: List[u8], p: parse.P, id: u32, depth: u32) {
             opt(inout out, p, "value", n.b, d)
         }
         ast.EReflect => {
-            let what = ["fields", "variants", "attr", "has_attr", "is_enum_type"]
+            let what = ["fields", "variants", "attr", "has_attr", "is_enum_type", "methods"]
             put(inout out, " what=")
             put(inout out, what[n.a as usize])
             opt(inout out, p, "attr", n.c, d)

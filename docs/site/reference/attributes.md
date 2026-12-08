@@ -1,7 +1,7 @@
 # Attributes
 
-An attribute is a piece of typed data attached to an item, a record field, a variant or a
-variant's payload field (`| Circle(@[check(above = 0.0)] r: f64)`):
+An attribute is a piece of typed data attached to an item, a method of a trait or an impl, a
+record field, a variant or a variant's payload field (`| Circle(@[check(above = 0.0)] r: f64)`):
 `@[json(name = "user_id")]`. Attributes do nothing by themselves. The compiler checks them
 against the attribute's declaration and keeps their values, and only code that reads them
 with [comptime reflection](reflection.md) gives them a meaning: a JSON codec renames a field,

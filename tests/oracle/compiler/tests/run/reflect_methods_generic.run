@@ -1,0 +1,6 @@
+get 5
+5
+get s
+s
+--- stderr
+--- exit 0

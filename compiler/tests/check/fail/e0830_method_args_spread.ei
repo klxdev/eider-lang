@@ -1,0 +1,10 @@
+// expect: E0830 8:39
+trait G { fn hi(self, n: i64) -> i64 }
+type E = { n: i64, k: i64 }
+impl G for E { fn hi(self, n: i64) -> i64 { n } }
+fn main() uses io {
+    let e = E(1, 2)
+    comptime for m in methods(G) {
+        print(e.[m](comptime for f in fields(E) { 1 }))
+    }
+}

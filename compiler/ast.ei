@@ -11,7 +11,7 @@
 //                h=1: has `uses`, [i/j]=Cap (`fn() -> T uses io + E`; docs/compiler.md, "C8.46")
 // exprs      EInt a=tok   EFloat a=tok (its text is in the source; the token's val is the f32/f64 suffix: 0, 32, 64)   EStr a=str   EBool a=0/1   EIdent a=sym b=qual+1
 //            EUnary a=op (0 neg, 1 not, 2 bitwise not `~`) b=operand  EBinary a=op (OP_*) b=lhs c=rhs
-//            ECall a=callee sym b=qual+1 [c/d]=args [e/f]=type arguments written out (`f[T](x)`; f=0: none)  EMethod a=recv b=name sym [c/d]=args [e/f]=type arguments (`x.f[T](y)`, `Type.f[T]()`; f=0: none)
+//            ECall a=callee sym b=qual+1 [c/d]=args [e/f]=type arguments written out (`f[T](x)`; f=0: none)  EMethod a=recv b=name sym [c/d]=args [e/f]=type arguments (`x.f[T](y)`, `Type.f[T]()`; f=0: none) g=reflected method+1 (`x.[m](y)`, b unused)
 //            EField a=recv b=name sym              EIndex a=recv b=index
 //            ECast a=expr b=type                   EArray [c/d] (e=1: `List[a, b]`, a List literal)   ERepeat a=elem b=count
 //            ETuple [c/d]   ETry a   EUnsafe a=block   EBlock a=block
@@ -123,6 +123,8 @@ pub const R_ATTR: u32 = 2
 pub const R_HAS_ATTR: u32 = 3
 /// `is_enum_type[T]`: whether the type is an enum (a record otherwise), in a `comptime if`
 pub const R_IS_ENUM: u32 = 4
+/// `methods(T)`: the methods of a trait, a `dyn Trait` or a type's own impl ("C8.111")
+pub const R_METHODS: u32 = 5
 
 pub const OP_ADD: u32 = 0
 pub const OP_SUB: u32 = 1

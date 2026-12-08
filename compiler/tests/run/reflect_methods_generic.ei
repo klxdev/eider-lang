@@ -1,0 +1,21 @@
+type Box2[T] = { v: T }
+impl[T] Box2[T] {
+    fn get(self) -> T { self.v }
+    fn or(self, d: T) -> T { d }
+}
+fn show[X](x: X) uses io {
+    comptime for m in methods(X) {
+        comptime if m.params == 0 {
+            let r: m.Result = x.[m]()
+            print("{m.name} {r}")
+        }
+        comptime for p in fields(m) {
+            let d: p.Type = x.[m](comptime for q in fields(m) { x.v })
+            print(d)
+        }
+    }
+}
+fn main() uses io {
+    show(Box2(5))
+    show(Box2("s"))
+}

@@ -1,6 +1,6 @@
 # Comptime reflection
 
-Reflection lets generic code look at a type's fields, variants and
+Reflection lets generic code look at a type's fields, variants, methods and
 [attributes](attributes.md) while the compiler specializes it, and generate code from them:
 a JSON codec, a schema, a pretty-printer, written once for every record. It is typed and
 read-only. A reflected field is not a string to look up: `x.[f]` is a typed access that the
@@ -8,9 +8,10 @@ compiler checks like `x.name`. Nothing is generated as text, so the code is ordi
 that the checker, the analyzer and the backends already understand.
 
 ```text
-stmt     = ... | "comptime" "for" IDENT "in" ("fields" | "variants") "(" type ")" block
+stmt     = ... | "comptime" "for" IDENT "in" ("fields" | "variants" | "methods") "(" type ")" block
 expr     = ... | "comptime" if_expr
              | expr ".[" IDENT "]"
+             | expr ".[" IDENT "]" "(" args ")"
              | ("attr" | "has_attr") "[" type "]" "(" type ")"
 argument = ... | "comptime" "for" IDENT "in" "fields" "(" type ")" block
 ```
@@ -164,6 +165,103 @@ false
 the body, `?` may return an error from the enclosing function, and an expression whose type
 comes from what is expected (`zero_of()` above, or `decode(inout r)?`) gets the field's type.
 
+## Methods
+
+`comptime for m in methods(X)` goes over methods, in declaration order, so code can be written
+once for every method of a service: a table of routes, a dispatcher, a wrapper that logs each
+call. What `X` is decides which methods:
+
+| `X` | The methods |
+|---|---|
+| a trait (`methods(Greeter)`) | the trait's methods that take `self` |
+| `dyn Trait`, also through a type parameter | the same, callable on a value of that type |
+| any other type | the methods with `self` of the type's own `impl` blocks (not those of its trait impls) |
+
+| Expression | Value |
+|---|---|
+| `m.name`, `m.index` | the method's name (a `str`) and position |
+| `m.params` | how many parameters it has after `self`, a `usize` |
+| `m.Result` | its result type (a type: `let r: m.Result = ...`) |
+| `fields(m)` | its parameters after `self`: `p.name`, `p.index`, and the type `p.Type` |
+| `attr[A](m)`, `has_attr[A](m)` | the attributes written before the method (also on a parameter: `attr[A](p)` gives the defaults) |
+| `x.[m](args)` | a call of method m on x, checked like `x.name(args)` |
+
+An attribute goes before a method of a trait or an impl as it goes before a function:
+`@[route(path = "/hello")] fn hello(self, ...)`. The attributes of a trait's method are read
+from the trait, whatever implements it.
+
+`x.[m](...)` is an ordinary call: the arguments are checked against the method's parameters,
+`inout self` needs a mutable `x`, and a method that came from a trait is called through that
+trait. As with a constructor, a `comptime for` over the parameters can be the argument list,
+one argument per parameter, each with the parameter's type expected:
+`x.[m](comptime for p in fields(m) { decode[p.Type](inout r)? })`.
+
+```eider
+attr route { path: str = "" }
+
+trait Greeter {
+    @[route(path = "/hello")]
+    fn hello(self, name: String) -> String
+    @[route(path = "/add")]
+    fn add(self, a: i64, b: i64) -> i64
+    fn ping(self) -> bool
+}
+
+type English = { greeting: str }
+
+impl Greeter for English {
+    fn hello(self, name: String) -> String { "{self.greeting}, {name}" }
+    fn add(self, a: i64, b: i64) -> i64 { a + b }
+    fn ping(self) -> bool { true }
+}
+
+trait Arg { fn arg(text: str) -> Self }
+
+impl Arg for String {
+    fn arg(text: str) -> String { String.from(text) }
+}
+
+impl Arg for i64 {
+    fn arg(text: str) -> i64 { text.len() as i64 }
+}
+
+fn make[T: Arg](text: str) -> T { T.arg(text) }
+
+/// Calls the method that serves `path`, each argument made from `text`.
+fn serve(g: dyn Greeter, path: str, text: str) uses io {
+    comptime for m in methods(dyn Greeter) {
+        comptime if has_attr[route](m) {
+            if path == attr[route](m).path {
+                let r: m.Result = g.[m](comptime for p in fields(m) { make[p.Type](text) })
+                print("{m.name}/{m.params}: {r}")
+            }
+        }
+    }
+}
+
+fn main() uses io {
+    let g: dyn Greeter = English("hello")
+    serve(g, "/hello", "world")
+    serve(g, "/add", "four")
+    serve(g, "/ping", "")
+}
+```
+
+```output
+hello/1: hello, world
+add/2: 8
+```
+
+A function type has a shape too: `fields(F)` goes over the parameters of function type `F`
+(`a.index`, `a.Type`), and `F.Result` is its result type.
+
+What reflection over methods does not do: it reads methods, it doesn't declare them. Code can
+call every method of a trait, but it can't make a type that implements the trait (a client
+stub with one method per trait method); that still takes a [generated
+module](comptime.md#generated-modules). Methods without `self` and methods with type
+parameters of their own are listed only when they take `self`; a generic method is called with
+its type arguments inferred, like any call.
+
 ## Cost and limits
 
 Reflection costs what writing the code by hand would: each specialization is checked and
@@ -177,7 +275,7 @@ leave a `comptime for`.
 
 | Code | When |
 |---|---|
-| E0830 | `fields` of a non-record, `variants` of a non-enum, `x.[f]` on a value of another type, a member other than `name`, `index`, `matches`, a `comptime for` argument list that doesn't go over the fields it builds |
+| E0830 | `fields` of a non-record, `variants` of a non-enum, `x.[f]` on a value of another type, a member other than `name`, `index`, `matches` (a method: `params`), a `comptime for` argument list that doesn't go over the fields it builds or the parameters of the method it calls, `x.[m]` of a method without a call, `x.[f](...)` of a field |
 | E0831 | a reflected name used as a value, `x.[e]` where e isn't a `comptime for` variable |
 | E0832 | a `comptime if` condition that isn't known while checking, `break` in a `comptime for` |
 

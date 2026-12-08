@@ -5596,3 +5596,23 @@ computed `str` is. A String holds no NUL, so the text is a valid `str`. Nothing 
 expression is a `str`, and any other mismatch is reported as before. The conversion exists only here: the literal
 lives in the program image, so the reasons of #218 against a run-time `String` to `str` don't apply. Structured
 constants are unchanged (a `str` field is still made from a `str`). Test: compiler/tests/run/comptime_text.ei.
+
+## C8.111: methods as comptime items (#154)
+
+`comptime for m in methods(X)` (parse.ei: `EReflect` with `ast.R_METHODS`), `x.[m](args)` (an `EMethod` whose `g`
+is the reflected expression + 1) and attributes before a method of a trait or an impl (`attach` on the method's
+IFn). check.ei: a `CtBind` of kind `B_METHOD` names the method's IFn (`xm`, `xn`), the trait's key (`tk`, 0 for a
+type's own method, then `fd` is its declaration) and the type it is a method of (`ty`, NONE for a trait named
+outright); `B_PARAM` is a parameter after `self` of one, `B_ARG` a parameter of a function type. `ct_items` lists
+a trait's methods (`trait_methods`) for a trait name or a `dyn` type, and for any other type the entries of
+`c.meths` with the type's head and no trait. Types come through `assoc_ty`, which looks the owner up among the
+bindings first: `m.Result` and `p.Type` resolve the signature's type nodes in the declaring module with `Self`
+(and, for a generic impl, the impl's parameters unified against the type) substituted (`bind_sig_ty`).
+
+`method_at_call` turns `x.[m](args)` into the call `x.name(args)` on a copy of the node and checks it through
+`method_call_w` with the trait wanted, so everything a written call does applies. For
+`x.[m](comptime for p in fields(m) { body })` it makes one `EArg` -> `EBlock(body)` pair of nodes per parameter in
+the module's AST and records each block in `c.rx.iters`; `expr` and `compile_value` look a node up there and, on
+a hit, evaluate it with the parameter's binding pushed (the same block node is checked once per parameter, each
+time with another `p` and another expected type). The entries are dropped after the call. Nothing reaches lowering
+or the backends: what is emitted is the plain call.
