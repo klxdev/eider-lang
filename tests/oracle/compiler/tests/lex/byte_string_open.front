@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/lex/byte_string_open.ei","line":2,"col":13},"message":"unterminated byte string literal"}

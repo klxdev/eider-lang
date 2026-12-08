@@ -1,0 +1,15 @@
+test a computed message ... FAILED
+    xs has 3 items (compiler/tests/run/assert_computed.ei:22)
+the defer runs
+test a str value ... FAILED
+    from a str (compiler/tests/run/assert_computed.ei:28)
+test a call ... building the message for FOUR
+FAILED
+    FOUR: got 4 (compiler/tests/run/assert_computed.ei:32)
+test in a called function it is a trap ... FAILED
+    checked: -2 is not positive (compiler/tests/run/assert_computed.ei:11)
+test passes ... ok
+
+5 tests, 4 failed
+--- stderr
+--- exit 1

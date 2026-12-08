@@ -1,0 +1,5 @@
+3
+building the message for n
+--- stderr
+eider: runtime error: n: got 3 (compiler/tests/run/assert_computed.ei:51)
+--- exit 101

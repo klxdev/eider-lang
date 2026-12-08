@@ -82,6 +82,8 @@ compile-fail tests (tests/checks/fail)
   ok   e0308_truncate_list_while_referenced.ei E0308 at 7:12 (fix compiles)
   ok   e0309_return_in_defer.ei     E0309 at 3:13
   ok   e0310_errdefer_without_result.ei E0310 at 3:5 (fix compiles)
+  ok   e0401_assert_message.ei      E0401 at 4:20
+  ok   e0401_byte_string.ei         E0401 at 4:18
   ok   e0401_closure_wrong_return.ei E0401 at 4:28
   ok   e0401_comptime_value_pattern.ei E0401 at 7:9
   ok   e0401_default_type.ei        E0401 at 2:15
@@ -228,5 +230,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-226 passed, 0 failed; error-code coverage 78/78
+228 passed, 0 failed; error-code coverage 78/78
 --- exit 0

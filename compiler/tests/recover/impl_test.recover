@@ -1,7 +1,6 @@
 {"error":"E0001","span":{"file":"compiler/tests/recover/impl_test.src","line":5,"col":21},"message":"expected a type"}
 {"error":"E0001","span":{"file":"compiler/tests/recover/impl_test.src","line":12,"col":13},"message":"expected `,` or `]`"}
 {"error":"E0001","span":{"file":"compiler/tests/recover/impl_test.src","line":16,"col":37},"message":"expected an expression"}
-{"error":"E0001","span":{"file":"compiler/tests/recover/impl_test.src","line":22,"col":26},"message":"expected message string"}
 {"error":"E0001","span":{"file":"compiler/tests/recover/impl_test.src","line":23,"col":28},"message":"expected an expression"}
 {"error":"E0001","span":{"file":"compiler/tests/recover/impl_test.src","line":26,"col":5},"message":"`pub` doesn't apply to tests"}
 (IType 2:6 name=Counter
@@ -43,7 +42,12 @@
       init (ECall 21:13 name=Counter
         arg (EArg 21:21
           expr (EInt 21:21 value=1))))
-    stmt (SError 22:5 end=22:27)
+    stmt (SAssert 22:5
+      cond (EBinary 22:20 op=`==`
+        lhs (EMethod 22:14 name=get
+          recv (EIdent 22:12 name=c))
+        rhs (EInt 22:23 value=1))
+      message (EInt 22:26 value=7))
     stmt (SFor 23:5 var=i
       lo (EInt 23:14 value=0)
       hi (EInt 23:17 value=3)

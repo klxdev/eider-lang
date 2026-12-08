@@ -780,6 +780,18 @@ for san in $(echo $profsans); do
 done
 if [ $pfail = 0 ]; then echo "ok   profile: --profile programs record CPU, labels, allocation, copy-on-write, .copy(), growth, Drop, lock, channel, thread and Ref events at their sites (also under the sanitizers)"; else fail=1; fi
 
+# front-end time (#262): the compiler's own front end and IR, the largest program here. A checker that
+# copies its tables (the cause of #8, which made a large program take minutes) shows as system time
+# far above user time, so that is what is bounded, not the wall clock of a loaded machine.
+ft=$( ($new emit-llvm compiler/main.ei >/dev/null 2>&1; times) | tail -1 )
+fsecs() { echo "$1" | awk '{ split($0, a, "m"); sub(/s$/, "", a[2]); printf "%d", a[1] * 60 + a[2] }'; }
+fu=$(fsecs "${ft%% *}"); fsy=$(fsecs "${ft##* }")
+if [ "$fsy" -le $((fu * 2 + 5)) ] && [ "$fu" -le 120 ]; then
+  echo "ok   front end: emit-llvm of the compiler takes ${fu}s user and ${fsy}s system (system time bounded by twice the user time + 5s, user by 120s)"
+else
+  echo "FAIL front end: emit-llvm compiler/main.ei took ${fu}s user and ${fsy}s system: system time should stay under twice the user time + 5s, user under 120s (#262)"; fail=1
+fi
+
 # cache: EIDER_CACHE=<dir> (driver.ei "Cache", build.ei; docs/compiler.md "C8.27: incremental
 # builds"): unit objects (obj/), linked programs (bin/), hits and misses, what the keys cover,
 # -j, concurrent builds into one cache, LRU eviction (trim, the automatic trim, clean, size)

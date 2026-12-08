@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/lex_ok/byte_strings.ei","line":2,"col":27},"message":"expected a newline or `;` after statement"}

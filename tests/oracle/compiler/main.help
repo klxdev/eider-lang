@@ -11,6 +11,8 @@ usage:
                                              only the C core's ABI (env.ec_*; the seed: seed/README.md)
   eiderc run|test <file.ei> --watch          run again (stopping the program first) whenever a file it loads changes
   eiderc build --no-opt <file.ei>            compile at -O0 (what run and test do)
+  eiderc build <file.ei> --object [--target <triple>]  only the program's object file (<file>.o), to link with the C core on the
+                                             target machine; also for x86_64-linux-gnu and aarch64-linux-gnu (needs only clang)
   eiderc build <file.ei> --target <triple>   a static executable for x86_64-linux-musl or aarch64-linux-musl: clang ($CC, else clang)
                                              with --target, -static and --sysroot=$EIDER_SYSROOT (docs/site/tooling/cross.md)
   eiderc run <file.ei> [--release] [-l lib] [--] [args...]  build and run (-O0 unless --release);

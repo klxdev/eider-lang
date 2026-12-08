@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/lex/byte_string_hex.ei","line":2,"col":15},"message":"`\\x` needs two hex digits, like `\\x1b`"}
