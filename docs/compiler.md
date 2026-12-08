@@ -214,20 +214,8 @@ seed supports:
   `compiler/tests/ir`. `scripts/fuzz-check.sh` (packages/fuzz) mutates v0 programs; it holds
   eiderc to crash and consistency invariants and compares `check --json` with the seed ("C7:
   recording the oracle"); run it after checker changes.
-- **Quirks kept for compatibility with the recorded expectations** (C8 candidates, see "C8
-  candidates"):
-  `Enum.Variant` fails (E0114) for an enum of an imported module, or inside one, because
-  variant names are prefixed but the field name isn't; errors in an imported module's test
-  blocks, and E0801 for a private field type checked while constructing from another module,
-  name the wrong file; that E0801 itself (a public record with a private field type can't be
-  built outside its module) is checked against the constructing module; in a module's test
-  block, a local named like one of the module's items is shadowed by the item; `x /= 0` is
-  not a compile error although `x / 0` is. Since C5: a name in an impl target that isn't
-  a type parameter matches every type (check.ei `unify_ast`), so `impl Area for Sq` meets
-  `T: Area` for any T (the instance body then fails) and `impl W[i32]`'s methods apply to
-  every `W`; registering an impl compares signatures as text after replacing every `Self`,
-  also inside names like `MySelf`; impls on fn types never match a receiver (the receiver's
-  head is spelled as the whole type).
+- **Quirks once kept for compatibility with the recorded expectations** are settled: see "C8
+  candidates" (#6, 0.10.2).
 
 ## C5: checking S1–S3
 
@@ -929,40 +917,28 @@ first diagnostic, so its output, tests/checks' 74/74 and the 42/42 coverage are 
 
 ## C8 candidates: parity quirks to fix deliberately
 
-eiderc keeps these behaviours for compatibility with the recorded expectations in
-`tests/oracle/`. Each can
-now be fixed on purpose: change the compiler, regenerate the expectations with `BLESS=1`,
-review the oracle diff, add a test, and regenerate the seed.
+eiderc kept a list of behaviours only for compatibility with the recorded expectations in
+`tests/oracle/`. They are settled (#6, decision C948; 0.10.2 fixed the last of them):
 
-- Checker: `Enum.Variant` is E0114 for an enum of an imported module, or inside one; errors in
-  an imported module's test blocks, and E0801 for a private field type checked while
-  constructing from another module, name the wrong file, and that E0801 is checked against
-  the constructing module; in a module's test block a local named like one of the module's
-  items is shadowed by the item; `x /= 0` is not a compile error although `x / 0` is
-  ("C3: checking").
-- Checker (S1–S3): registering an impl replaces `Self` textually, also inside `MySelf`;
-  impls on fn types never match a receiver. (A name in an impl target or a generic signature
-  that isn't a type parameter no longer matches every type: "C8.16".)
-- Comptime: any error in the rest of the program is found by the first evaluator, and an
-  E0201 there loses its fix; traps during evaluation in the evaluated file name the file
-  `program` ("C7: comptime"; a trap in an imported module or the prelude names its file
-  since "C8.16"). (Constants in any order, and plain constants and functions naming comptime
-  constants, are fixed: "C8.11: the comptime interpreter".)
-- Threads: `contains` on a List of handles compares them as equal ("C7: threads").
-- Library header: header type names keep the recorded spelling (`R_<mangled name>`, "C7:
-  FFI"), so two libraries exporting records of one name can't be included together. (The
-  shared include guard `EIDER_EXPORTS_H` is fixed: each header's guard is
-  `EIDER_<NAME>_H`, from the library's name, C302; compiler/tests/export/consumer.c
-  includes two headers.)
-- WebAssembly loader (kept byte-identical to `tests/oracle/compiler/tests/wasm/*.js`,
-  core/wasm/README.md): `u32` results above the signed range come back as negative numbers and
-  `u64`/`usize` results as negative BigInts, because the loader passes the raw wasm values
-  through. (The `x` parameter clash is fixed in 0.4.0, C703.)
+- `Enum.Variant` names a variant of any enum, with or without a payload, as a value and as a
+  pattern, also for an enum of an imported module and inside it (tests/run/enum_qualified.ei).
+- `x /= 0` and `x %= 0` are E0502, as `x / 0` is.
+- A trap during compile-time evaluation names the entry file, not `program` (`ir.Ir.entry`).
+- `?` in a closure without a block body returns from the closure when its return type is known,
+  else E0409 (tests/run/closure_try.ei).
+- An `extern "c"` or `unsafe fn` is not a value: E0802 (tests/run/extern_closure.ei shows the
+  closure to write instead).
+- Library header: a record is `R_<mangled name>`, or `<library>_R_<mangled name>` for a C file
+  that defines `EIDER_<LIBRARY>_PREFIXED` before the include, so two libraries exporting records
+  of one name can be included together (compiler/tests/export/clash.c).
+- WebAssembly loader: `u32` results are numbers up to 2^32-1, and `u64`/`usize` results BigInts
+  up to 2^64-1 (`>>> 0`, `BigInt.asUintN`).
+- Fixed earlier: errors in an imported module's test blocks and E0801 name the right file; a
+  local in a test block shadows the module's item; registering an impl no longer replaces `Self`
+  inside other names and impls on fn types match receivers; constants in any order; `contains`
+  on a List of handles is E0401 (handles have no equality); a program that shadows a language
+  trait can still implement it; the header include guard; the `x` parameter clash in the loader.
 - Runtime: `ei_now_ms` is the monotonic clock in ms (it was processor time, `clock()`, until layer/core-os; core/RUNTIME.md).
-- Answered `unsupported` where the recorded behaviour is wrong, waiting for a language
-  decision: `?` in an expression-bodied closure (recorded: checked against the enclosing
-  function's return type), and an `extern "c"` or `unsafe fn` used as a function value
-  (recorded: accepted with neither `unsafe` nor `uses ffi`).
 
 ## C4: lowering
 

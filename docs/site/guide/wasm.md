@@ -3,7 +3,7 @@
 `scripts/ei build --wasm` turns a file's `export fn`s into a WebAssembly module, with
 TypeScript declarations and a small JavaScript loader, for Node or the browser. The module
 is self-contained: Eider's runtime and a tiny freestanding C library are compiled in, and
-it imports only two host functions (writing text, and the time).
+it imports only two host functions (writing text, and the time), and the ones the program declares itself ("Host imports").
 
 ## Requirements
 
@@ -117,6 +117,41 @@ trapped: RuntimeError
   its memory consistent; treat a trap as fatal, as in a native program.
 - In a browser, pass `fetch("calc.wasm")`'s bytes (or a compiled `WebAssembly.Module`) to
   `load`.
+
+## Host imports
+
+A module gets what it can't do itself (reading a file, asking the page, a database) from the
+host, through a function it declares `extern "c"` and does not define. Such a function is an
+import of the module from `env`; the host supplies it in `load`'s second argument:
+
+```eider
+extern "c" fn host_scale(v: i32) -> i32
+
+export fn scaled_sum(n: i32) -> i32 uses ffi {
+    let mut t: i32 = 0
+    for i in 0..n { t = t + unsafe { host_scale(i) } }
+    t
+}
+```
+
+```js
+const m = await load(wasm, { host_scale: (v) => v * 10 });
+```
+
+- The `.d.ts` declares each host import in `EiderImports` with its TypeScript signature, and
+  `load`'s `imports` argument is then required. Integers of 64 bits are `bigint`, the other
+  integers and the floats `number`, `bool` is `boolean`; a `str` argument arrives as the address
+  of its NUL-terminated text in the module's memory (read it through `memory`). Parameters are
+  named `a0`, `a1`, ... in the declaration.
+- A host import that is missing when `load` runs is a `TypeError` that names it
+  (`imports.host_scale is missing: ...`), before the module is instantiated.
+- The call is `unsafe` and needs `ffi`, as any call to C does: the compiler can't check what the
+  host's function does.
+- Nothing else is imported. A module that reaches for a function of the native C core (files,
+  sockets, processes, the environment) does not build: `error[E0806]: a WebAssembly module can't
+  use ...` names the functions. Before 0.10.2 such a module built and failed when it was loaded.
+- Unsigned results are unsigned in JavaScript: a `u32` is a number up to 2^32-1, a `u64` or
+  `usize` a BigInt up to 2^64-1 (before 0.10.2 the top half came back negative).
 
 ## Rules
 

@@ -5,6 +5,18 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## 0.10.2
+
+- **`Enum.Variant` works everywhere (#6).** `Shape.Circle(3)` (a variant with a payload, named through its enum) compiles; before it was E0115 "no method". `shapes.Shape.Dot` and `shapes.Shape.Circle(3)` work for an enum of an imported module, as values and as patterns, and so does `Shape.Dot` inside that module; before these were E0114. `shapes.Circle(3)` stays the short form.
+- **`x /= 0` and `x %= 0` are compile errors (#6)**, E0502, as `x / 0` always was. Before, they compiled and trapped when run.
+- **`?` in a closure without a block body (#6).** `|x| Ok(parse(x)? + 1)` compiles when the closure's return type is known (it is passed or bound as a fn type): the `?` returns from the closure. Without a known return type it is E0409 with the fix; before, both were "not yet supported".
+- **An `extern` or `unsafe` function is not a value (#6; decision C948).** `let f: fn(i32) -> i32 = abs` for an `extern "c" fn abs` is E0802 with the fix (a closure that calls it in an `unsafe` block); before it was "not yet supported".
+- **A trap during compile-time evaluation names the file (#6).** `comptime evaluation of C failed: ... index out of bounds (app.ei:12)`; before, the entry file was called `program`.
+- **Two libraries with a record of one name in one C file (#6).** A library header's record `Point` is `R_Point`; a C file that defines `EIDER_<NAME>_PREFIXED` before including `<name>.h` gets `<name>_R_Point` instead, so the headers of two libraries that both export a `Point` can be included together. Nothing changes for a file that doesn't define the macro.
+- **WebAssembly: unsigned results are unsigned (#6).** The generated loader returns a `u32` as a number up to 2^32-1 and a `u64` or `usize` as a BigInt up to 2^64-1; before, values in the top half came back negative.
+- **WebAssembly: typed host imports (#139).** A module's `extern "c"` functions are declared in the `.d.ts` (`EiderImports`) with their TypeScript signatures, `load` requires them, and a missing one is a `TypeError` naming it instead of the engine's `LinkError`. Documented in docs/site/guide/wasm.md, "Host imports".
+- **WebAssembly: an unresolved core import is a build error (#151).** A module that needs a function of the native C core which a module does not have no longer builds and fails at load: `build --wasm` reports E0806 and names the functions.
+
 ## 0.10.1
 
 - **A destructuring `let` takes an `if`, `match` or block on its right side (#267).** `let (a, b) = if c { f() } else { (0, 0) }` and `let Some(x) = match k { ... } else { return }` compile, as a plain `let x = if ...` always did. Before, the pattern form was E0103 and needed a name for the value first.
