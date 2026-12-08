@@ -762,6 +762,9 @@ In test mode a failed test's values leak and a lock it held stays held, except f
 written directly in a `test` block's own body (not in a function it calls, and not in a closure) reports
 the failure and then returns, so the test's `defer`s and drops run and the next test starts clean.
 
+`eiderc lint` points at the two costs this model hides ([lints](../tooling/compiler.md#lints)):
+`escape_copy` reports a write that copies a whole buffer because an earlier escape still
+shares it, and `ref_cycle` reports a type whose values can form a cycle of `Ref`s.
+
 > **Note:** planned and not implemented: std accessors that
-> return references ("projections", 8.15), and lints for silent copies at escapes and for
-> `Ref` cycles. See the [roadmap](../../design/roadmap.md).
+> return references ("projections", 8.15). See the [roadmap](../../design/roadmap.md).

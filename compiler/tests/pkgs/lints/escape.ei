@@ -1,0 +1,93 @@
+// pkgtest: lint
+// escape_copy: a write that copies a whole buffer, because the variable's value was stored,
+// passed on or iterated earlier and still shares it.
+type Token = { kind: i32, text: String }
+
+// each push after the first copies `cur`: `out` holds the value stored the round before
+fn rows(n: i32) -> List[List[i32]] {
+    let mut out: List[List[i32]] = List.new()
+    let mut cur: List[i32] = List.new()
+    for i in 0..n {
+        cur.push(i)
+        out.push(cur)
+    }
+    out
+}
+
+// moved out with take(): nothing is shared
+fn rows_moved(n: i32) -> List[List[i32]] {
+    let mut out: List[List[i32]] = List.new()
+    let mut cur: List[i32] = List.new()
+    for i in 0..n {
+        cur.push(i)
+        if i % 3 == 0 { out.push(cur.take()) }
+    }
+    out
+}
+
+// a String inside a record that was stored
+fn toks() -> List[Token] {
+    let mut out: List[Token] = List.new()
+    let mut buf = String.from("ab")
+    out.push(Token(1, buf))
+    buf.push_str("cd")
+    out.push(Token(2, buf))
+    out
+}
+
+// a scalar field of the variable, and a new value for it: no buffer is copied
+fn plain() -> List[Token] {
+    let mut out: List[Token] = List.new()
+    let mut t = Token(1, "a".to_string())
+    out.push(t)
+    t.kind = 2
+    out.push(t)
+    t = Token(3, "b".to_string())
+    t.text.push_str("c")
+    out.push(t)
+    out
+}
+
+// a `for` over a List holds it until the loop ends: a write in the body copies it, one after does not
+fn each(xs: List[i32]) -> i32 {
+    let mut ys = xs.copy()
+    let mut n = 0
+    for y in ys {
+        ys[0] += y
+        n += 1
+    }
+    for y in ys { n += y }
+    ys.push(n)
+    n + ys[0]
+}
+
+// an explicit `.copy()` is asked for: not reported
+fn asked() -> List[List[i32]] {
+    let mut out: List[List[i32]] = List.new()
+    let mut cur: List[i32] = List.new()
+    out.push(cur.copy())
+    cur.push(1)
+    out.push(cur.copy())
+    out
+}
+
+@[allow(escape_copy)]
+fn quiet() -> List[List[i32]] {
+    let mut out: List[List[i32]] = List.new()
+    let mut cur: List[i32] = List.new()
+    out.push(cur)
+    cur.push(1)
+    out
+}
+
+fn main() uses io {
+    print(rows(3).len())
+    print(rows_moved(3).len())
+    print(toks().len())
+    print(plain().len())
+    let mut l: List[i32] = List.new()
+    l.push(4)
+    print(each(l))
+    print(asked().len())
+    print(quiet().len())
+}

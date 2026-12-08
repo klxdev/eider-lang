@@ -30,6 +30,8 @@ pub fn defs() -> List[Def] {
     out.push(Def("undeclared_ffi", "caps", WARN, "an `extern \"c\"` function in a package whose eider.toml has no `[ffi]` table"))
     out.push(Def("unused_result", "correctness", WARN, "a `Result` computed in a statement and dropped"))
     out.push(Def("needless_copy", "perf", WARN, "`.copy()` of a value that is already a fresh copy"))
+    out.push(Def("escape_copy", "perf", WARN, "a write that copies a whole buffer because the variable's value was stored or passed on earlier and still shares it"))
+    out.push(Def("ref_cycle", "correctness", WARN, "a type that can hold a `Ref` leading back to a value of the same type: a cycle of them is never freed"))
     out
 }
 

@@ -1,0 +1,33 @@
+--- stderr
+warning[ref_cycle]: `Node` can hold a `Ref` that leads back to another `Node`: values linked in a cycle are never freed
+  --> compiler/tests/pkgs/lints/cycle.ei:3:24
+  |
+3 | type Node = { id: i32, next: Option[Ref[Node]] }
+  |                        ^
+  help: a `Ref` is freed when the last holder drops it, and each value of a cycle holds the next; keep one direction as an index or a key into a List or Map the owner holds, or clear the link (`set`) before the last holder goes
+warning[ref_cycle]: `Dept` can hold a `Ref` that leads back to another `Dept`: values linked in a cycle are never freed
+  --> compiler/tests/pkgs/lints/cycle.ei:9:15
+  |
+9 | type Dept = { people: List[Ref[Person]] }
+  |               ^
+  help: a `Ref` is freed when the last holder drops it, and each value of a cycle holds the next; keep one direction as an index or a key into a List or Map the owner holds, or clear the link (`set`) before the last holder goes
+warning[ref_cycle]: `Person` can hold a `Ref` that leads back to another `Person`: values linked in a cycle are never freed
+  --> compiler/tests/pkgs/lints/cycle.ei:10:31
+   |
+10 | type Person = { name: String, depts: Map[String, Dept] }
+   |                               ^
+  help: a `Ref` is freed when the last holder drops it, and each value of a cycle holds the next; keep one direction as an index or a key into a List or Map the owner holds, or clear the link (`set`) before the last holder goes
+warning[ref_cycle]: `Link` can hold a `Ref` that leads back to another `Link`: values linked in a cycle are never freed
+  --> compiler/tests/pkgs/lints/cycle.ei:16:24
+   |
+16 | type Link = | End | To(Ref[Link])
+   |                        ^
+  help: a `Ref` is freed when the last holder drops it, and each value of a cycle holds the next; keep one direction as an index or a key into a List or Map the owner holds, or clear the link (`set`) before the last holder goes
+warning[ref_cycle]: `Cell[i32]` can hold a `Ref` that leads back to another `Cell[i32]`: values linked in a cycle are never freed
+  --> compiler/tests/pkgs/lints/cycle.ei:17:28
+   |
+17 | type Cell[T] = { value: T, peer: Option[Ref[Cell[T]]] }
+   |                            ^
+  help: a `Ref` is freed when the last holder drops it, and each value of a cycle holds the next; keep one direction as an index or a key into a List or Map the owner holds, or clear the link (`set`) before the last holder goes
+0 denied, 5 warnings
+--- exit 0

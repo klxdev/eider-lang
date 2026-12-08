@@ -1,1 +1,1 @@
-{"error":"E0821","span":{"file":"tests/checks/fail/e0821_allow_unknown_lint.ei","line":3,"col":9},"message":"`allow` names no lint or group `unused_use`","help":"lints: unused_uses, undeclared_ffi, unused_result, needless_copy, caps, correctness, perf, all"}
+{"error":"E0821","span":{"file":"tests/checks/fail/e0821_allow_unknown_lint.ei","line":3,"col":9},"message":"`allow` names no lint or group `unused_use`","help":"lints: unused_uses, undeclared_ffi, unused_result, needless_copy, escape_copy, ref_cycle, caps, correctness, perf, all"}

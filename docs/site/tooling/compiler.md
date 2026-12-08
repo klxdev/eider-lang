@@ -132,6 +132,8 @@ meant, or more than it needs. A lint has a name, a group and a default level.
 | `undeclared_ffi` | `caps` | warn | an `extern "c"` function in a package whose `eider.toml` has no `[ffi]` table: add one listing the C symbols the package binds (the compiler then rejects any other, E0814). `core` and `std` are not held to it |
 | `unused_result` | `correctness` | warn | a `Result` computed in a statement and dropped; write `let _ = f()` to drop it on purpose |
 | `needless_copy` | `perf` | warn | `.copy()` of a value that is already fresh (a call's result or a literal) |
+| `escape_copy` | `perf` | warn | a write that copies a whole buffer because the variable's value was copied earlier, without `.copy()`, and the two still share it: stored in a field or a collection, passed to a constructor, kept as an earlier argument of the same call, or being iterated by the `for` the write is in. Reported at the write, naming the line of the copy. The usual fix is to move the value with `.take()` where it is stored, or to write after the loop |
+| `ref_cycle` | `correctness` | warn | a record or enum that can hold a `Ref` leading back to a value of its own type (directly, or through other types, Lists, Maps and Options). Values linked in a cycle are never freed. Reported once at the field, for the type; a generic type is reported for one of its instances |
 
 A level is `allow` (not reported), `warn` or `deny` (reported; the exit code is 1). A package
 sets them in `eider.toml`; a setting names a lint, a group, or `all`, a lint beats its group

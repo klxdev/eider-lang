@@ -1,0 +1,21 @@
+--- stderr
+warning[escape_copy]: this write copies `cur` whole: its value was copied on line 12 (stored, passed on or iterated), and the two share one buffer until one is written
+  --> compiler/tests/pkgs/lints/escape.ei:11:13
+   |
+11 |         cur.push(i)
+   |             ^
+  help: if `cur` is not needed as it is after that line, move it there with `.take()`; in a `for` over it, write after the loop or loop over its indices; if both values are needed, this copy is their cost
+warning[escape_copy]: this write copies `buf` whole: its value was copied on line 32 (stored, passed on or iterated), and the two share one buffer until one is written
+  --> compiler/tests/pkgs/lints/escape.ei:33:9
+   |
+33 |     buf.push_str("cd")
+   |         ^
+  help: if `buf` is not needed as it is after that line, move it there with `.take()`; in a `for` over it, write after the loop or loop over its indices; if both values are needed, this copy is their cost
+warning[escape_copy]: this write copies `ys` whole: its value was copied on line 55 (stored, passed on or iterated), and the two share one buffer until one is written
+  --> compiler/tests/pkgs/lints/escape.ei:56:9
+   |
+56 |         ys[0] += y
+   |         ^
+  help: if `ys` is not needed as it is after that line, move it there with `.take()`; in a `for` over it, write after the loop or loop over its indices; if both values are needed, this copy is their cost
+0 denied, 3 warnings
+--- exit 0

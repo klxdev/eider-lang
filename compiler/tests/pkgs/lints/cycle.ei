@@ -1,0 +1,36 @@
+// pkgtest: lint
+// ref_cycle: a type that can hold a `Ref` leading back to a value of its own type.
+type Node = { id: i32, next: Option[Ref[Node]] }
+
+// (a tree of values has no Ref: nothing to report)
+type Tree = { kids: List[Box[Tree]] }
+
+// through another type, a List and a Map
+type Dept = { people: List[Ref[Person]] }
+type Person = { name: String, depts: Map[String, Dept] }
+
+// a Ref to a type that does not lead back
+type Graph = { nodes: List[Ref[Node]], names: Ref[List[String]] }
+
+// an enum, and a generic type (reported once, for its instances)
+type Link = | End | To(Ref[Link])
+type Cell[T] = { value: T, peer: Option[Ref[Cell[T]]] }
+
+fn main() uses io {
+    let a = Ref.new(Node(1, None))
+    let mut nodes: List[Ref[Node]] = List.new()
+    nodes.push(a)
+    let g = Graph(nodes, Ref.new(List.new()))
+    let c: Cell[i32] = Cell(1, None)
+    let d: Cell[bool] = Cell(true, None)
+    let t = Tree(List.new())
+    let l = To(Ref.new(End))
+    let p = Person("p".to_string(), Map.new())
+    print(g.nodes.len() + t.kids.len() + p.depts.len())
+    print(c.value)
+    print(d.value)
+    match l {
+        End => print(0)
+        To(_) => print(1)
+    }
+}

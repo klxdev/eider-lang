@@ -1197,7 +1197,42 @@ fn take(inout c: C, v: V, line: u32) -> u32 {
         cancel(inout c, l)
         return v.op
     }
+    c.rf.last_share = NONE
+    share_at(inout c, v.op, line)
     emit_val(inout c, ir.S_CLONE, v.op, 0, 0, v.ty, v.ty, line)
+}
+
+/// Note the implicit copy of operand o, about to be cloned because it escapes, when it is a
+/// variable's value (or fields of one) just read: lint `escape_copy` reports the write that
+/// later copies the buffer the two then share.
+fn share_at(inout c: C, o: u32, line: u32) {
+    if c.mute || line == 0 || !ir.op_is_local(c.ir, o) { return }
+    let l = ir.op_local_id(c.ir, o)
+    let n = c.ir.stmts.len()
+    let mut i = n
+    while i > 0 && n - i < 8 {
+        i -= 1
+        let st = c.ir.stmts[i].copy()
+        if st.kind != ir.S_READ || st.dst != l { continue }
+        let mut place = st.a.copy()
+        let rk = c.ir.building[place_root(c, place) as usize].kind
+        if rk == ir.L_REF { place = subst_ref_root(inout c, place) }
+        if rk == ir.L_TEMP || has_index(c, place) { return }
+        let root = place_root(c, place)
+        let mut roots: List[u32] = match c.rf.shroots.get(c.ir.cur) {
+            Some(r) => r
+            None => List.new()
+        }
+        if !roots.contains(root) {
+            roots.push(root)
+            c.rf.shroots.insert(c.ir.cur, roots)
+        }
+        c.rf.shares.push(ShareInfo(place, line, c.rf.writes.len() as u32, NONE))
+        c.rf.last_share = (c.rf.shares.len() - 1) as u32
+        c.rf.fns.insert(c.ir.cur, true)
+        ref_note(inout c, N_SHARE, (c.rf.shares.len() - 1) as u32)
+        return
+    }
 }
 
 /// Declare a pattern binding's storage: clones owned data out of the scrutinee.
@@ -1236,6 +1271,10 @@ fn bind_value(inout c: C, l: u32, ty: u32, place: u32) {
 const N_DEF: u32 = 0
 const N_USE: u32 = 1
 const N_WRITE: u32 = 2
+// an implicit copy of a variable's value where it escapes (lint `escape_copy`): b = its index in Refs.shares
+const N_SHARE: u32 = 3
+/// In the liveness lists of the protection rule, a noted write that is still ahead (for `escape_copy`): WBASE + its index.
+const WBASE: u32 = 1073741824
 
 const W_ASSIGN: u32 = 0
 const W_RESIZE: u32 = 1
@@ -1255,7 +1294,13 @@ type RefInfo = { place: u32, key: u64, line: u32, col: u32, mutable: bool, fix: 
 /// A write that may invalidate a reference: of `place`, an assignment, an `inout` argument
 /// or a resizing builtin (`what`), at (line, col) of module m. `via`: the pointer alias the
 /// write goes through ("C8.113"; `place` is then the variable's own place), else NONE.
-type WriteInfo = { place: u32, kind: u32, what: List[u8], line: u32, col: u32, m: u32, via: u32 }
+/// `item`: the fn item it is in (for `@[allow]`), NOSYM in a body whose lints are dropped.
+type WriteInfo = { place: u32, kind: u32, what: List[u8], line: u32, col: u32, m: u32, via: u32, item: u32 }
+
+/// An implicit copy of the value in `place` (a variable, or fields of one) made on `line` because it escapes.
+/// `wlo..whi`: the noted writes during which the copy is alive, when that is known (a `for` loop's hidden copy of
+/// its List: the writes of the loop); `whi` NONE: any later write.
+type ShareInfo = { place: u32, line: u32, wlo: u32, whi: u32 }
 
 /// The checker's reference state: every reference and noted write of the program, the IR
 /// functions that have references, the stack of source positions writes are reported at
@@ -1268,9 +1313,14 @@ type Refs = {
     /// per statement that may share a buffer (`retains`): the pointer references to set again
     /// after it, because a live mutable alias makes its path unique again there ("C8.113")
     share: Map[u32, List[u32]],
+    /// the implicit copies at escapes, and per function the root locals of their places (`escape_copy`)
+    shares: List[ShareInfo],
+    shroots: Map[u32, List[u32]],
+    /// the share the last `take` noted, NONE if it noted none
+    last_share: u32,
 }
 
-fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new()) }
+fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new(), List.new(), Map.new(), NONE) }
 
 fn ref_note(inout c: C, kind: u32, i: u32) { ir.emit(inout c.ir, ir.S_NOTE, 0, kind, i, 0, 0, 0) }
 
@@ -1383,7 +1433,7 @@ fn new_ref(inout c: C, key: u64, ty: u32, place0: u32, mutable: bool, rk: u64, l
         // makes the buffers on its path unique first (b = 1), which may move them under the
         // other pointers into them: a noted write (W_ALIAS)
         if mutable {
-            c.rf.writes.push(WriteInfo(place, W_ALIAS, List.new(), line, col, c.am, rid))
+            c.rf.writes.push(WriteInfo(place, W_ALIAS, List.new(), line, col, c.am, rid, resolve.NOSYM))
             ref_note(inout c, N_WRITE, (c.rf.writes.len() - 1) as u32)
         }
         ir.emit(inout c.ir, ir.S_ADDR, rl, place, if mutable { 1 } else { 0 }, 0, ty, line)
@@ -1534,7 +1584,6 @@ fn place_root(c: C, p: u32) -> u32 {
 
 /// Note the writes of statement (kind, a, b, x) that may invalidate a reference in scope.
 fn note_writes(inout c: C, kind: u32, a: u32, b: u32, x: u32) {
-    if !refs_in_scope(c) { return }
     // swap moves elements without freeing or resizing anything: a reference is its place, so it
     // reads the element now there (docs/compiler.md "C8.49"); but it un-shares a shared List, which moves
     // the buffer a reference points into, so the references are refreshed (W_SWAP)
@@ -1582,7 +1631,8 @@ fn write_note(inout c: C, place0: u32, kind: u32, what: List[u8]) {
         line = (pos / 4294967296) as u32
         col = (pos % 4294967296) as u32
     }
-    c.rf.writes.push(WriteInfo(place, kind, what, line, col, c.am, via))
+    let item = if c.mute { resolve.NOSYM } else { c.lint.cur.copy() }
+    c.rf.writes.push(WriteInfo(place, kind, what, line, col, c.am, via, item))
     let wi = (c.rf.writes.len() - 1) as u32
     ref_note(inout c, N_WRITE, wi)
 }
@@ -1668,7 +1718,10 @@ fn without(a: List[u32], x: u32) -> List[u32] {
 /// The protection rule over every function with references (see the top of this section),
 /// then the notes are removed from the IR.
 fn protect(inout c: C) {
-    if c.rf.refs.len() == 0 { return }
+    if c.rf.refs.len() == 0 && c.rf.shares.len() == 0 {
+        strip_notes(inout c)
+        return
+    }
     let mut seen: List[u64] = List.new()
     for f in 0..c.ir.fns.len() {
         if !c.rf.fns.contains(f as u32) { continue }
@@ -1717,11 +1770,29 @@ fn lv_block(inout c: C, f: u32, b: u32, after: List[u32], brk: List[List[u32]], 
                 if !live.contains(st.b) { live.push(st.b) }
             } else if st.a == N_DEF {
                 live = without(live, st.b)
-            } else if report {
-                check_write(inout c, f, st.b, live, inout seen, inout found)
+            } else if st.a == N_SHARE {
+                if report { check_share(inout c, f, st.b, live) }
+            } else {
+                if report { check_write(inout c, f, st.b, refs_of(live), inout seen, inout found) }
+                // (a write of a variable this function also copies at an escape stays in the list)
+                let wi = c.rf.writes[st.b as usize]
+                if wi.kind == W_ASSIGN && c.ir.places[wi.place as usize].kind == ir.P_LOCAL {
+                    // the variable gets a new value: the writes ahead are to that one
+                    live = kill_root(c, live, c.ir.places[wi.place as usize].a)
+                } else if wi.kind != W_ALIAS && wi.item != resolve.NOSYM && !live.contains(WBASE + st.b) {
+                    match c.rf.shroots.get(f) {
+                        Some(roots) => {
+                            if roots.contains(place_root(c, wi.place)) { live.push(WBASE + st.b) }
+                        }
+                        None => {}
+                    }
+                }
             }
         } else if report && live.len() > 0 && retains(c, st) {
-            share_note(inout c, c.ir.extra[(bl.start + i) as usize], live)
+            share_note(inout c, c.ir.extra[(bl.start + i) as usize], refs_of(live))
+            if st.dst != NONE && k != ir.S_PRINT && k != ir.S_YIELD { live = kill_root(c, live, st.dst) }
+        } else if k == ir.S_COPY || k == ir.S_RECORD || k == ir.S_VARIANT || k == ir.S_ARRAY || k == ir.S_TUPLE || k == ir.S_MOVE || k == ir.S_CLOSURE || k == ir.S_DYN {
+            if st.dst != NONE { live = kill_root(c, live, st.dst) }
         } else if k == ir.S_IF {
             let t = lv_block(inout c, f, st.b, live, brk, cont, report, inout seen, inout found)
             let e = lv_block(inout c, f, st.c, live, brk, cont, report, inout seen, inout found)
@@ -1738,6 +1809,151 @@ fn lv_block(inout c: C, f: u32, b: u32, after: List[u32], brk: List[List[u32]], 
         }
     }
     live
+}
+
+/// The liveness list without the writes ahead (kept there for `escape_copy`) of the variable in local `root`.
+fn kill_root(c: C, live: List[u32], root: u32) -> List[u32] {
+    let mut any = false
+    for x in live {
+        if x >= WBASE && place_root(c, c.rf.writes[(x - WBASE) as usize].place) == root { any = true }
+    }
+    if !any { return live }
+    let mut out: List[u32] = List.new()
+    for x in live {
+        if x >= WBASE && place_root(c, c.rf.writes[(x - WBASE) as usize].place) == root { continue }
+        out.push(x)
+    }
+    out
+}
+
+/// The references in a liveness list (without the writes kept there for `escape_copy`).
+fn refs_of(live: List[u32]) -> List[u32] {
+    let mut all = true
+    for x in live {
+        if x >= WBASE { all = false }
+    }
+    if all { return live }
+    let mut out: List[u32] = List.new()
+    for x in live {
+        if x < WBASE { out.push(x) }
+    }
+    out
+}
+
+/// Whether write wi copies a buffer that the value copied from place p shares: the write is to
+/// p's value, through a buffer of it (a List element, a field of a record with its own Drop, a
+/// Box's contents) or by resizing, swapping or lending `inout` an owned part of it.
+fn real_copy(c: C, p: u32, wi: WriteInfo) -> bool {
+    if !path_prefix(c, p, wi.place) { return false }
+    let mut ps: List[Step] = List.new()
+    let mut ws: List[Step] = List.new()
+    path(c, p, inout ps)
+    path(c, wi.place, inout ws)
+    for i in ps.len()..ws.len() {
+        if ws[i].heap && ws[i].kind != ir.P_PAYLOAD { return true }
+    }
+    if wi.kind == W_RESIZE || wi.kind == W_SWAP { return true }
+    wi.kind == W_INOUT && owns(c, c.ir.places[wi.place as usize].ty)
+}
+
+/// Lint `escape_copy`: share sh (an implicit copy at an escape, in function f) is followed by a
+/// write that copies the buffer the two values share; reported at the first such write.
+fn check_share(inout c: C, f: u32, sh: u32, live: List[u32]) {
+    let si = c.rf.shares[sh as usize]
+    let mut best = NONE
+    for x in live {
+        if x < WBASE { continue }
+        let w = x - WBASE
+        let wi = c.rf.writes[w as usize]
+        if wi.line == 0 || !real_copy(c, si.place, wi) { continue }
+        if si.whi != NONE && (w < si.wlo || w >= si.whi) { continue }
+        if best == NONE {
+            best = w
+        } else {
+            let bi = c.rf.writes[best as usize]
+            if wi.line < bi.line || (wi.line == bi.line && wi.col < bi.col) { best = w }
+        }
+    }
+    if best == NONE { return }
+    let wi = c.rf.writes[best as usize].copy()
+    let pn = place_name(c, f, si.place)
+    let mut msg = q("this write copies `", pn, "` whole: its value was copied on line ")
+    bytes.append(inout msg, num(si.line as u64))
+    bytes.append(inout msg, s(" (stored, passed on or iterated), and the two share one buffer until one is written"))
+    let mut d = diag.new("escape_copy", wi.line, wi.col, msg)
+    d.help = q("if `", pn, "` is not needed as it is after that line, move it there with `.take()`; in a `for` over it, write after the loop or loop over its indices; if both values are needed, this copy is their cost")
+    let cur0 = c.lint.cur.copy()
+    c.lint.cur = wi.item
+    lint.note(inout c.lint, "escape_copy", wi.m, d)
+    c.lint.cur = cur0
+}
+
+/// Lint `ref_cycle`: a record or enum that can hold a `Ref` leading back to a value of its own
+/// type. Such values can form a cycle, and a cycle of Refs is never freed.
+fn lint_ref_cycles(inout c: C) {
+    for di in 0..c.t.defs.len() {
+        let d = c.t.defs[di].copy()
+        if d.generic > 0 || !d.filled { continue }
+        let mut fs: List[types.Field] = List.new()
+        if d.is_enum {
+            for i in 0..d.len {
+                let v = types.variant(c.t, d, i)
+                for j in 0..v.flen { fs.push(types.field(c.t, v.fstart, j)) }
+            }
+        } else {
+            for i in 0..d.len { fs.push(types.field(c.t, d.start, i)) }
+        }
+        for f in fs {
+            let mut seen: List[u32] = List.new()
+            if f.line == 0 || !reaches_ref(c, f.ty, d.ty, false, inout seen) { continue }
+            let tn = types.show(c.t, c.p.names, d.ty)
+            let mut dd = diag.new("ref_cycle", f.line, f.col, q2("`", tn, "` can hold a `Ref` that leads back to another `", tn, "`: values linked in a cycle are never freed"))
+            dd.help = s("a `Ref` is freed when the last holder drops it, and each value of a cycle holds the next; keep one direction as an index or a key into a List or Map the owner holds, or clear the link (`set`) before the last holder goes")
+            let cur0 = c.lint.cur.copy()
+            c.lint.cur = resolve.NOSYM
+            lint.note(inout c.lint, "ref_cycle", d.md, dd)
+            c.lint.cur = cur0
+            break
+        }
+    }
+}
+
+/// Whether type ty holds (in its fields, elements, payloads, and through shared handles) a
+/// value of type `target` behind at least one `Ref` (`inref`: one was passed already).
+fn reaches_ref(c: C, ty: u32, target: u32, inref: bool, inout seen: List[u32]) -> bool {
+    if ty == target && inref { return true }
+    let bit: u32 = if inref { 1 } else { 0 }
+    let key = ty * 2 + bit
+    if seen.contains(key) { return false }
+    seen.push(key)
+    let x = types.get(c.t, ty)
+    let k = x.kind
+    if k == types.T_REF { return reaches_ref(c, x.a, target, true, inout seen) }
+    if k == types.T_LIST || k == types.T_BOX || k == types.T_ARRAY || k == types.T_MUTEX || k == types.T_CHAN { return reaches_ref(c, x.a, target, inref, inout seen) }
+    if k == types.T_MAP { return reaches_ref(c, x.a, target, inref, inout seen) || reaches_ref(c, x.b, target, inref, inout seen) }
+    if k == types.T_TUPLE {
+        for e in types.elems(c.t, ty) {
+            if reaches_ref(c, e, target, inref, inout seen) { return true }
+        }
+        return false
+    }
+    if k == types.T_RECORD || k == types.T_ENUM {
+        let d = types.def_of(c.t, ty)
+        if !d.filled { return false }
+        if d.is_enum {
+            for i in 0..d.len {
+                let v = types.variant(c.t, d, i)
+                for j in 0..v.flen {
+                    if reaches_ref(c, types.field(c.t, v.fstart, j).ty, target, inref, inout seen) { return true }
+                }
+            }
+        } else {
+            for i in 0..d.len {
+                if reaches_ref(c, types.field(c.t, d.start, i).ty, target, inref, inout seen) { return true }
+            }
+        }
+    }
+    false
 }
 
 /// After statement sid, which may share a buffer, every live mutable alias that is a pointer
@@ -4601,6 +4817,7 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
     }
     // the protection rule (E0308), over every body ("References")
     protect(inout c)
+    lint_ref_cycles(inout c)
     // generators: their bodies as state machines ("C8.112")
     gen_finish(inout c)
     // generic bodies against their bounds (E0605)
@@ -5776,7 +5993,7 @@ fn begin_body(inout c: C, m: u32, ret: u32, caps: List[u32], line: u32, col: u32
     c.loops = 0
     c.scopes = List.new()
     c.marks = List.new()
-    c.rf.any = false
+    c.rf.any = true
     push_scope(inout c)
 }
 
@@ -6483,10 +6700,13 @@ fn for_each(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
     // in the body makes its own buffer), owned by the loop and dropped after it on every exit:
     // seq := e; i := 0; loop { if !(i < len(seq)) break; x := clone(seq[i]); body } step { i = i +% 1 }
     let mut seq = pv.place.copy()
+    let mut loop_share = NONE
     if is_list && !snapshot {
         let mut o = pv.op.copy()
         if o == NONE { o = read(inout c, pv.place, pv.ty, 0) }
+        c.rf.last_share = NONE
         let owned = take(inout c, v_of(pv.ty, o), n.line)
+        loop_share = c.rf.last_share.copy()
         let sl = tmp(inout c, pv.ty, n.line)
         emit(inout c, ir.S_COPY, sl, owned, 0, 0, pv.ty, n.line)
         register(inout c, sl, pv.ty)
@@ -6542,6 +6762,8 @@ fn for_each(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
     emit(inout c, ir.S_STORE, 0, ip, next, 0, types.USIZE, 0)
     let step = ir.close(inout c.ir, sm)
     emit(inout c, ir.S_LOOP, 0, body, step, 0, 0, n.line)
+    // (the loop's copy of the List is dropped here: only the loop's writes can copy it, for `escape_copy`)
+    if loop_share != NONE { c.rf.shares[loop_share as usize].whi = c.rf.writes.len() as u32 }
     Ok(types.UNIT)
 }
 

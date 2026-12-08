@@ -5704,3 +5704,48 @@ unique, except between a statement that may share one and the refresh that follo
 - **Measured** (this container, x86-64, -O2, median of 3): `tests/bench/alias.ei` 390 ms
   before, 233 ms after; `tests/bench/refs.ei` 82 ms and 81 ms; `eiderc build compiler/main.ei`
   9.1 s and 8.8 s, and the compiler built by itself reproduces its own LLVM IR.
+
+## C8.114: the `escape_copy` and `ref_cycle` lints (#11)
+
+Two lints of `eiderc lint` ("C8.56") for the costs the memory model leaves silent
+(docs/design/memory-model.md, "Escaping a scope" and "`Ref[T]`").
+
+**`escape_copy`** (group `perf`, warn). An escape copies a value by sharing its buffers; the
+real copy is made by the first write to one of them while both values are alive. The lint
+reports that write.
+
+- **Shares.** `take` (check.ei), which clones a borrowed operand that is about to be stored,
+  notes a share when the operand was just read from a variable's place without an element step
+  (`share_at`: the `S_READ` among the last statements; `N_SHARE`, `Refs.shares`). That covers a
+  value pushed or inserted, a constructor argument, a field assignment, an earlier argument
+  kept while a later one is evaluated (`snap_read`), and the hidden copy of the List a `for`
+  runs over. An explicit `.copy()` is a builtin, not a `take`: asked for, not reported.
+- **Writes.** Every write is noted now, in every body (`Refs.any` is always on), where before
+  only a body with a reference noted them. In the backward pass of the protection rule
+  (`lv_block`) a noted write of a variable the function shares stays in the liveness list as
+  `WBASE + its index` until a statement that gives the variable a new value (an assignment to
+  the variable, a statement whose destination it is: `kill_root`). The pass's users of the
+  list take the references only (`refs_of`).
+- **The finding.** At a share, the writes ahead that copy a buffer the copy shares
+  (`real_copy`: the write's place extends the shared place through a List element, a field of
+  a record with its own Drop or a Box, or resizes, swaps or lends `inout` an owned part) are the
+  candidates, and the first in the source is reported (`check_share`), with the line of the
+  share. A `for` loop's copy is dropped when the loop ends, so only the writes noted while its
+  body was checked count (`ShareInfo.wlo..whi`).
+- **Limits.** The copy's lifetime is not tracked otherwise: a value stored in a temporary that
+  is dropped before the write is still reported (`@[allow(escape_copy)]`). A share of an
+  element (`kept.push(orders[i])`) is not followed.
+- **Cost.** Noting every write makes the front end 3% slower on the compiler's own source
+  (`emit-llvm compiler/main.ei`: 1.39 s to 1.43 s).
+- **Found in the compiler:** 7 places, all of the same kind: `f(c, g(x))` keeps a copy of `c`
+  for the rest of the block (`snap_read`: a later argument is a call), and the next write to a
+  part of `c` copies it. Left as they are; the general cost of `snap_read` is #270.
+
+**`ref_cycle`** (group `correctness`, warn). `lint_ref_cycles`, after the bodies are checked:
+for every filled record and enum definition (instances of generic ones included), the first
+field from which the type itself is reached again behind at least one `Ref` (`reaches_ref`:
+through fields, variant payloads, List, Box, array, Map, tuple, Mutex and Chan elements; a `fn`
+type and a `dyn` value are opaque). One finding per type, at the field; the instances of a
+generic type share the position, so one is reported.
+
+Tests: compiler/tests/pkgs/lints/escape.ei and cycle.ei.

@@ -15,7 +15,8 @@ and where (docs/compiler.md's C8 sections); what is not yet is listed in
 | `for` over a List, an array or a Map | implemented: a snapshot taken before the loop (C8.20, C303) |
 | Closures | implemented: a closure that is run before its call returns (the argument of a List combinator, `Ref.read`/`update`, `Mutex.update`) captures by **reference**; every other closure captures a **snapshot** (by value, copy-on-write), C8.53 |
 | Threads: `Mutex`, `Chan`, `select` | implemented (C7 threads; std/chan's channels with deadlines and `select`, docs/runtime.md) |
-| Projections, copy and cycle lints | open ([#11](https://github.com/klxdev/eider-lang/issues/11)) |
+| Copy and cycle lints | implemented: `escape_copy`, `ref_cycle` (C8.114) |
+| Projections | open ([#11](https://github.com/klxdev/eider-lang/issues/11)) |
 
 ## Goal ✅
 
@@ -241,7 +242,8 @@ fn first(orders: List[Order]) -> Order {
 }
 ```
 
-✅ Decided: escapes that force a real copy are silent; a lint may point them out later.
+✅ Decided: escapes that force a real copy are silent; the `escape_copy` lint points them out
+(`eiderc lint`, since 0.10.3: the write that copies a buffer an earlier escape still shares).
 
 ### Copy-on-write values ✅
 
@@ -357,7 +359,8 @@ true?
    through heap memory are pointers (C8.54), and so are mutable aliases (C8.113).
 3. ✅ `Ref[T]` on the existing handle machinery (C8.7).
 4. ✅ Non-escaping closures capture by reference (C8.53).
-5. ❓ Later: projections for std accessors; lints for real copies and `Ref` cycles
+5. ✅ Lints for real copies and `Ref` cycles (`escape_copy`, `ref_cycle`: docs/compiler.md,
+   "C8.114"). ❓ Later: projections for std accessors
    ([#11](https://github.com/klxdev/eider-lang/issues/11)).
 
 ## Decisions
@@ -374,7 +377,7 @@ true?
 | First set of operation traits | All seven: `Copy`, `Eq`, `Ord`, `Hash`, `Show`, `Iter`, `Drop` |
 | `Drop` with copy-on-write | Runs once, when the last holder of a shared buffer goes |
 | Opting out of a derived trait | Not allowed: a type lacks a trait only when one of its parts does |
-| Warn when an escape forces a real copy | No: silent; a lint later |
+| Warn when an escape forces a real copy | No: silent; the `escape_copy` lint reports it |
 | Name of the shared handle | `Ref[T]` |
 | `mut` parameters | Not now; `let mut x = x.copy()` |
 | Closure captures | Non-escaping by reference, escaping by value (implemented, C8.53) |

@@ -15,6 +15,8 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 - **Mutable aliases through heap memory are pointers (#157; decision C950).** `let mut o = orders[i]` and a `mut x` pattern binding into a List element, a Box or a record with its own `Drop` were the place computed again at each use: a bounds check, a copy-on-write test and the address, at every read and write. The alias is now one pointer, made unique where it is bound and again after a statement that could have shared the buffer (a call, a copy). Nothing changes in what a program prints; a loop that updates several fields through an alias runs faster (`tests/bench/alias.ei`: 390 ms to 233 ms). This closes #1.
 
+- **Two lints for hidden costs of the memory model (#11).** `eiderc lint` now reports `escape_copy`: a write that copies a whole buffer because the variable's value was stored, passed on or is being iterated, and the two values still share it (the finding names the line of the copy; the usual fix is `.take()` where the value is stored). And `ref_cycle`: a record or enum that can hold a `Ref` leading back to a value of its own type, whose cycles are never freed. Both are warnings by default and can be set in `[lints]` or silenced with `@[allow(...)]`. Accessors that return a reference (the third part of #11) are still open.
+
 ## 0.10.2
 
 - **`Enum.Variant` works everywhere (#6).** `Shape.Circle(3)` (a variant with a payload, named through its enum) compiles; before it was E0115 "no method". `shapes.Shape.Dot` and `shapes.Shape.Circle(3)` work for an enum of an imported module, as values and as patterns, and so does `Shape.Dot` inside that module; before these were E0114. `shapes.Circle(3)` stays the short form.
