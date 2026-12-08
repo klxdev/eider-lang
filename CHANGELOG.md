@@ -9,6 +9,8 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 - **Grants are checked per reachable module (#60).** A package's grant to a dependency (`uses = [...]` in `[deps.<name>]`) now has to cover only the modules of the dependency that the package's own code can reach: the ones it imports, what those import inside the dependency, and modules holding an `impl` for a type or trait of those. Before, it had to cover everything the whole program loaded of the dependency, so a pure package that imported `http`'s types had to grant `net, io, clock, threads` because the application used `http.server`. Existing grants stay valid; ones that are no longer needed can be removed.
 
+- **A package can write a typed handle for its own C resource (#193; decision C949).** `fn drop(inout self) uses ffi` is accepted in an `impl Drop`: the package releases its C resource there, once, when the last holder goes, and the code that holds the value needs neither `ffi` nor `unsafe`. Any other capability on `drop` stays E0606. Before, only std's `fd.Owned` could do this, and a library had to offer an explicit `close`. See docs/site/reference/unsafe-contract.md, "Owning a C resource".
+
 ## 0.10.2
 
 - **`Enum.Variant` works everywhere (#6).** `Shape.Circle(3)` (a variant with a payload, named through its enum) compiles; before it was E0115 "no method". `shapes.Shape.Dot` and `shapes.Shape.Circle(3)` work for an enum of an imported module, as values and as patterns, and so does `Shape.Dot` inside that module; before these were E0114. `shapes.Circle(3)` stays the short form.

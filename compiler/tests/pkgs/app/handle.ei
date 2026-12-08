@@ -1,0 +1,21 @@
+// pkgtest: run
+// A typed handle for a C resource (#193): cffi.Handle closes its descriptor in `Drop`, which
+// declares `uses ffi`. The program holds, copies and drops it with no `ffi` and no `unsafe`;
+// the descriptor is closed exactly once, when the last copy goes (the next one opened gets the
+// same number again).
+import cffi
+
+fn first() -> i32 {
+    let h = cffi.open()
+    let again = h
+    again.number()
+}
+
+fn main() uses io {
+    let a = first()
+    let b = first()
+    print(a == b)
+    let keep = cffi.open()
+    let c = first()
+    print(c != keep.number())
+}

@@ -116,8 +116,26 @@ it has no `Default` (a resource is not made from nothing, E0601), it cannot be c
 call: `Drop` is the only way) and a copy of it is the same descriptor, not another. What it does not give: use after
 close of the *number* you took with `raw()` (do not keep it past the `Owned`), and release on a trap (no drops run).
 
-> **Note:** a package cannot yet write such a type for its own C library: `Drop` can't declare capabilities (E0606), and
-> a `Drop` that calls a function with `uses ffi` is E0201. std's `fd.Owned` closes through a core function that has no
-> capability of its own. Until `Drop` may use `ffi` inside its own package (a language decision,
-> [#193](https://github.com/klxdev/eider-lang/issues/193)), a package that binds a C library with handles wraps them
-> in an explicit `close` function and a documented `with`-style helper that closes on every path.
+A package writes such a type for its own C library the same way (since 0.10.3; decision C949): `drop` may declare
+`uses ffi`, and only that, so it can call the library's release function.
+
+```eider
+extern "c" fn lib_open() -> i32
+extern "c" fn lib_close(h: i32) -> i32
+
+pub type Session = { h: i32 }
+
+impl Drop for Session {
+    fn drop(inout self) uses ffi {
+        if self.h >= 0 { let r = unsafe { lib_close(self.h) } }
+    }
+}
+
+pub fn open() -> Session uses ffi { Session(unsafe { lib_open() }) }
+```
+
+The code that holds a `Session`, in the package or outside it, needs neither `ffi` nor `unsafe` for the value to
+go: a drop asks nothing of the place where it runs. That is sound for `ffi` because `ffi` is a property of the
+package, not of a call chain: whoever depends on the package grants it `ffi` as a whole, and that grant covers its
+`Drop`. No other capability is allowed on `drop` (E0606): `io`, `fs`, `net` and the rest are authority the caller
+must have declared, and a drop has no caller.

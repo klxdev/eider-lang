@@ -6,3 +6,24 @@ pub fn magnitude(x: i32) -> i32 uses ffi { unsafe { abs(x) } }
 
 /// Callers in other packages still need `unsafe` around it, but not `ffi`.
 pub unsafe fn raw(x: i32) -> i32 uses ffi { abs(x) }
+
+// A typed handle for a C resource (#193): a record whose `Drop` releases it. `drop` may declare
+// `uses ffi` (and only that), so the package can call its own C function there; the code where
+// the value goes needs neither `ffi` nor `unsafe`.
+extern "c" fn dup(fd: i32) -> i32
+extern "c" fn close(fd: i32) -> i32
+
+pub type Handle = { fd: i32 }
+
+impl Drop for Handle {
+    fn drop(inout self) uses ffi {
+        if self.fd >= 0 { let r = unsafe { close(self.fd) } }
+    }
+}
+
+/// A new descriptor (a duplicate of standard output), closed when the Handle goes.
+pub fn open() -> Handle uses ffi { Handle(unsafe { dup(1) }) }
+
+impl Handle {
+    fn number(self) -> i32 { self.fd }
+}
