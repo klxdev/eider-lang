@@ -4515,7 +4515,9 @@ Markdown file's ```eider blocks) with each bare attribute in the new form, joini
 a line into one group; `scripts/migrate-attrs.sh` runs it over directories. No other code in
 compiler/, core/ or std/ used an attribute, so the seed needed no staging (seed/README.md,
 "Bootstrapping a change in what source means"). `eiderc fmt` works on tokens and needed no change: a
-group is an open bracket like any other. Attributes on enum variant payload fields stay unsupported.
+group is an open bracket like any other. Attributes on enum variant payload fields came in 0.10.0
+(#173): the parser attaches the group to the VField node, `bind_owner` gives that node for a
+payload field of `fields(v)`, and a key's `@[key(on = ...)]` is checked against its type.
 
 ## C8.61: std/serialization, the data model and its traits (#100)
 
@@ -4597,8 +4599,9 @@ Default), and an unknown member is an error unless `unknown = "ignore"` for the 
 
 Escape hatches. (1) the per-format attributes above; (2) a per-field adapter module,
 `serialization(with = module)` (C8.63); (3) a hand-written `impl Serialize for T` (or Deserialize) that
-branches on `s.format()`. Limits found: a variant's payload fields take no attributes (the syntax
-allows none); there is no reflected type name, so the data model's `begin_record` takes only the
+branches on `s.format()`. Limits found: a variant's payload fields took no attributes until 0.10.0
+(#173: `name`, `with` and `check` now apply to them; `skip`, `default` and `flatten` do not, a
+variant is built from all of its fields); there is no reflected type name, so the data model's `begin_record` takes only the
 number of fields. Unknown members: a record rejects the ones neither its own nor taken by a flattened
 field (C8.63), an enum the ones neither the tag nor a field of the variant.
 

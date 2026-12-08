@@ -11258,7 +11258,7 @@ fn check_attr_use(inout c: C, m: u32, owner: u32, an: ast.Node, inout seen: List
         // the key's `@[key(on = ...)]`: a field that holds another kind of value (#172)
         let want = ad.on[fi as usize]
         let onn = ndm(c, m, owner)
-        if want != 0 && onn.kind == ast.Field {
+        if want != 0 && (onn.kind == ast.Field || onn.kind == ast.VField) {
             let have = field_kind(c, m, onn.b)
             if have != 0 && have != want {
                 let what = if want == 1 { "numbers" } else { "text" }
@@ -11562,8 +11562,11 @@ fn bind_owner(c: C, b: CtBind) -> Owner {
     let td = tmpl_of(c, b.ty)
     let tn = ndm(c, td.md, td.node)
     if b.kind == B_VARIANT { return Owner(td.md, atm(c, td.md, tn.e, b.idx)) }
-    // (a payload field has no attributes)
-    if b.vi != NONE { return Owner(td.md, NONE) }
+    // a payload field of a variant: its VField node (#173)
+    if b.vi != NONE {
+        let vn = ndm(c, td.md, atm(c, td.md, tn.e, b.vi))
+        return Owner(td.md, atm(c, td.md, vn.c, b.idx))
+    }
     Owner(td.md, atm(c, td.md, tn.e, b.idx))
 }
 

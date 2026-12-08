@@ -1,0 +1,20 @@
+-- a circle
+circle 1.5
+-- a circle that is not above 0
+Circle.r: must be greater than 0.0
+-- a rect by its renamed field
+rect 4 2
+-- the old name is unknown
+Rect: unknown field `w`
+-- every violation of the variant
+Rect.width: must be at most 100
+Rect.h: must be even
+-- a label too long
+Label.text: must have at most 5 characters
+-- no fields
+dot
+round trip 7 2
+Circle.r: unit m
+Rect.w: max 100
+--- stderr
+--- exit 0

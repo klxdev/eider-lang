@@ -1,0 +1,74 @@
+// Attributes on a variant's payload fields (#173): `name`, `with` and `@[check(...)]` apply to
+// them as to a record's fields, and reflection reads them (`attr[A](f)` over `fields(v)`).
+import adapt.even
+import std.serialization
+
+attr unit { of: str = "" }
+
+@[derive(Serialize, Deserialize)]
+type Shape =
+    | Circle(@[check(above = 0.0)] @[unit(of = "m")] r: f64)
+    | Rect(@[check(min = 1, max = 100)] @[serialization(name = "width")] w: i64, @[check(min = 1, by = even)] h: i64)
+    | Label(@[check(min_len = 1, max_len = 5)] text: String)
+    | Dot
+
+fn text(b: List[u8]) -> String { String.from_bytes(b).unwrap_or(String.from("?")) }
+
+fn one(variant: str, body: serialization.Value) -> serialization.Value {
+    let mut es: List[serialization.Entry] = List.new()
+    es.push(serialization.Entry(variant.bytes(), body))
+    serialization.VMap(es)
+}
+
+fn m2(a: str, av: serialization.Value, b: str, bv: serialization.Value) -> serialization.Value {
+    let mut es: List[serialization.Entry] = List.new()
+    es.push(serialization.Entry(a.bytes(), av))
+    if b.len() > 0 { es.push(serialization.Entry(b.bytes(), bv)) }
+    serialization.VMap(es)
+}
+
+fn show(label: str, v: serialization.Value) uses io {
+    let r: Result[Shape, serialization.Error] = serialization.from_value(v)
+    print("-- {label}")
+    match r {
+        Ok(sh) => {
+            match sh {
+                Circle(r) => print("circle {r}")
+                Rect(w, h) => print("rect {w} {h}")
+                Label(t) => print("label {t}")
+                Dot => print("dot")
+            }
+        }
+        Err(err) => print(text(serialization.error_text(err)))
+    }
+}
+
+fn main() uses io {
+    let none = serialization.VInt(0)
+    show("a circle", one("Circle", m2("r", serialization.VFloat(1.5), "", none)))
+    show("a circle that is not above 0", one("Circle", m2("r", serialization.VFloat(0.0), "", none)))
+    show("a rect by its renamed field", one("Rect", m2("width", serialization.VInt(4), "h", serialization.VInt(2))))
+    show("the old name is unknown", one("Rect", m2("w", serialization.VInt(4), "h", serialization.VInt(2))))
+    show("every violation of the variant", one("Rect", m2("width", serialization.VInt(500), "h", serialization.VInt(3))))
+    show("a label too long", one("Label", m2("text", serialization.VStr("abcdefgh".bytes()), "", none)))
+    show("no fields", serialization.VStr("Dot".bytes()))
+    // written with the renamed field
+    match serialization.to_value(Rect(7, 2)) {
+        Ok(v) => {
+            let back: Result[Shape, serialization.Error] = serialization.from_value(v)
+            match back {
+                Ok(Rect(w, h)) => print("round trip {w} {h}")
+                Ok(_) => print("another variant")
+                Err(err) => print(text(serialization.error_text(err)))
+            }
+        }
+        Err(err) => print(text(serialization.error_text(err)))
+    }
+    // reflection reads a payload field's attributes
+    comptime for v in variants(Shape) {
+        comptime for f in fields(v) {
+            comptime if has_attr[unit](f) { print("{v.name}.{f.name}: unit {attr[unit](f).of}") }
+            comptime if has_attr[check](f) { comptime if attr[check](f).max == 100 { print("{v.name}.{f.name}: max 100") } }
+        }
+    }
+}

@@ -1,0 +1,19 @@
+// Attributes on payload fields, named and positional (#173): reflection reads them.
+attr col { name: str = "", width: i64 = 0 }
+
+type Cell =
+    | Num(@[col(name = "n", width = 8)] i64)
+    | Pair(@[col(name = "left")] a: i64, b: i64)
+    | Blank
+
+fn main() uses io {
+    comptime for v in variants(Cell) {
+        comptime for f in fields(v) {
+            comptime if has_attr[col](f) {
+                print("{v.name}.{f.name}: {attr[col](f).name} {attr[col](f).width}")
+            } else {
+                print("{v.name}.{f.name}: none")
+            }
+        }
+    }
+}

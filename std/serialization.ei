@@ -1323,9 +1323,19 @@ pub fn serialize_enum[T, S: Serializer](x: T, inout s: S) -> Result[(), Error] {
             comptime for f in fields(v) { n += 1 }
             if n == 0 { return s.string(name) }
             s.begin_variant(name, tag.bytes(), n)?
+            // a payload field's `name` and `with` keys apply as a record field's do (#173)
             comptime for f in fields(v) {
-                s.field(member_name(f.name, "", rule))?
-                x.[f].serialize(inout s)?
+                s.field(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                let w = which(fmt, attr[json](f).with != "", attr[toml](f).with != "", attr[serialization](f).with != "")
+                if w == 1 {
+                    comptime if attr[json](f).with != "" { attr[json](f).with.serialize(x.[f], inout s)? } else { panic("serialization: no adapter") }
+                } else if w == 2 {
+                    comptime if attr[toml](f).with != "" { attr[toml](f).with.serialize(x.[f], inout s)? } else { panic("serialization: no adapter") }
+                } else if w == 3 {
+                    comptime if attr[serialization](f).with != "" { attr[serialization](f).with.serialize(x.[f], inout s)? } else { panic("serialization: no adapter") }
+                } else {
+                    comptime if attr[serialization](f).with == "" { x.[f].serialize(inout s)? } else { panic("serialization: no adapter") }
+                }
             }
             return s.end_variant()
         }
@@ -1507,10 +1517,51 @@ pub fn deserialize_enum[T, D: Deserializer](d: D) -> Result[T, Error] {
             if !bytes.eq(policy.bytes(), "ignore".bytes()) && body.kind() == KMap {
                 let mut known: List[List[u8]] = List.new()
                 if tag.len() > 0 { known.push(tag.bytes()) }
-                comptime for f in fields(v) { known.push(member_name(f.name, "", rule)) }
+                comptime for f in fields(v) { known.push(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule)) }
                 reject_unknown(body, known)?
             }
-            return Ok(v(comptime for f in fields(v) { member_value(body, member_name(f.name, "", rule))? }))
+            // a payload field's `name`, `with` and `@[check(...)]` apply as a record field's do (#173)
+            let out: T = v(comptime for f in fields(v) {
+                    comptime if attr[serialization](f).with != "" || attr[json](f).with != "" || attr[toml](f).with != "" {
+                        match body.get(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule)) {
+                            Some(c) => {
+                                let w = which(fmt, attr[json](f).with != "", attr[toml](f).with != "", attr[serialization](f).with != "")
+                                if w == 1 {
+                                    comptime if attr[json](f).with != "" { attr[json](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
+                                } else if w == 2 {
+                                    comptime if attr[toml](f).with != "" { attr[toml](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
+                                } else if w == 3 {
+                                    comptime if attr[serialization](f).with != "" { attr[serialization](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
+                                } else {
+                                    comptime if attr[serialization](f).with == "" { read_one(c)? } else { panic("serialization: no adapter") }
+                                }
+                            }
+                            None => member_value(body, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                        }
+                    } else {
+                        member_value(body, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                    }
+                })
+            let mut bad: List[Error] = List.new()
+            comptime for f in fields(v) {
+                comptime if has_attr[check](f) {
+                    let cpath = path_field(body.path(), member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
+                    comptime if attr[check](f).min != NO_MIN || attr[check](f).max != NO_MAX || attr[check](f).fmin != NO_FMIN || attr[check](f).fmax != NO_FMAX || attr[check](f).above != NO_FMIN || attr[check](f).below != NO_FMAX || attr[check](f).format != "" || attr[check](f).one_of != "" {
+                        out.[f].check_value(attr[check](f), cpath.copy(), inout bad)
+                    }
+                    comptime if attr[check](f).min_len != 0 || attr[check](f).max_len != -1 {
+                        check_size(out.[f], attr[check](f), cpath.copy(), inout bad)
+                    }
+                    comptime if attr[check](f).by != "" {
+                        match attr[check](f).by.validate(out.[f]) {
+                            Ok(_) => {}
+                            Err(msg) => bad.push(error_at(cpath.copy(), msg.bytes()))
+                        }
+                    }
+                }
+            }
+            if bad.len() > 0 { return Err(combine(bad)) }
+            return Ok(out)
         }
     }
     let mut m = "unknown variant `".bytes()

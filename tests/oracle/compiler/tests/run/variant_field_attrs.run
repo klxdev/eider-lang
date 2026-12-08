@@ -1,0 +1,5 @@
+Num.0: n 8
+Pair.a: left 0
+Pair.b: none
+--- stderr
+--- exit 0

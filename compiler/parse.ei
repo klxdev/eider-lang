@@ -624,7 +624,7 @@ fn item(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
     let attrs = attributes(inout p)?
     if attrs.len() == 0 { return item_body(inout p, inout items) }
     if is_kw(p, intern.K_MODULE) || is_kw(p, intern.K_IMPORT) || is_kw(p, intern.K_TEST) {
-        return Err(err(p, "attributes go on a `type`, `attr`, `fn`, `const`, `trait` or `impl`, a record field or a variant"))
+        return Err(err(p, "attributes go on a `type`, `attr`, `fn`, `const`, `trait` or `impl`, a record field, a variant or a variant's field"))
     }
     let before = items.len()
     item_body(inout p, inout items)?
@@ -953,6 +953,8 @@ fn type_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
                 while true {
                     skip_nl(inout p)
                     if eat(inout p, lex.RParen) { break }
+                    // attributes of a payload field (#173): `Circle(@[check(above = 0.0)] r: f64)`
+                    let pattrs = attributes(inout p)?
                     let named = is(p, lex.Ident) && kind_at(p, p.i + 1) == lex.Colon
                     let t0 = cur(p)
                     let mut vf = mk(ast.VField, t0.line, t0.col)
@@ -965,7 +967,9 @@ fn type_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
                         vf.a = fields.len() as u32
                     }
                     vf.b = ty(inout p)?
-                    fields.push(add(inout p, vf))
+                    let vfid = add(inout p, vf)
+                    attach(inout p, vfid, pattrs)
+                    fields.push(vfid)
                     skip_nl(inout p)
                     if !eat(inout p, lex.Comma) && !is(p, lex.RParen) { return Err(err(p, "expected `,` or `)`")) }
                 }
