@@ -270,10 +270,15 @@ with the register used by the `held_n` read in the loop; after the change none o
 that way at `-O1`, `-O2` and `-O3` and fails if a function that calls `swapcontext` reads
 `TPIDR_EL0`, other than `worker_main`; it fails on the old source. Validated on x86-64: the
 change is a no-op there (the TSan, ASan, gcc and clang legs, the task tests also with
-`-DEI_TASK_UCONTEXT` under TSan and ASan, which is the context switch AArch64 uses). Not
-validated until it runs on AArch64: that `tests/std/tasks.ei`, `sync.ei`, `chan.ei` and
-`tests/core/task_test.c` pass under TSan there. If a race is left after this, it is not this
-one.
+`-DEI_TASK_UCONTEXT` under TSan and ASan, which is the context switch AArch64 uses).
+
+*Validated on AArch64 (0.8.1; #204 closed in 0.10.2).* On AWS Graviton (Ubuntu 24.04, clang
+18.1.3) the compiler was built natively and `tests/core` (with its TSan and ASan+UBSan runs,
+`task_test.c` among them), `tests/safety` and the task tests ran with no report: the races the
+arm64 CI run of PR 200 reported on `held_n` were the stale thread pointer above, and they do not
+occur after the fix. arm64 is not part of `scripts/verify.sh` (no arm64 CI yet: docs/site/
+tooling/cross.md), so a later change to the wait loops is guarded by `tests/core/tls_park.sh`,
+not by a run on hardware.
 
 ## Costs and what proves them
 
