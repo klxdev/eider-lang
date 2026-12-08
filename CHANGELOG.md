@@ -5,7 +5,7 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
-## Unreleased (0.10.1)
+## 0.10.1
 
 - **A destructuring `let` takes an `if`, `match` or block on its right side (#267).** `let (a, b) = if c { f() } else { (0, 0) }` and `let Some(x) = match k { ... } else { return }` compile, as a plain `let x = if ...` always did. Before, the pattern form was E0103 and needed a name for the value first.
 - **The build cache links again when a C library changed (#265).** The key of a linked program now holds the contents of the libraries it links: for each `-l<name>` (from the command line, `EIDER_CFLAGS` or a package's `[ffi] libs`) the `lib<name>.so` or `lib<name>.a` found along the `-L` directories, and any `.a`, `.o` or `.so` named by path. Before, only the names were in the key, so after a C library was rebuilt `eider build`, `run` and `test` kept using the program linked with the old one, and tests ran against C code that no longer existed. System libraries the linker finds itself are still known by name.
