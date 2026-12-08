@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"compiler/tests/check/fail/e0401_range_cast.ei","line":5,"col":15},"message":"`as` can't check a value against the range of Port (1..=65535)","help":"`Port.try_from(x)` gives `Some` when x (a u16) is in the range, `None` otherwise"}

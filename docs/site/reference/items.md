@@ -10,7 +10,10 @@ item = import | module_line
      | ["pub"] fn_item | ["pub"] type_item | ["pub"] const_item | ["pub"] trait_item
      | impl_item | test_item
      | ["pub"] "extern" "\"c\"" fn_signature | "export" fn_item | ["pub"] "unsafe" fn_item
+     | ["pub"] "gen" fn_item
 ```
+
+(`gen fn`: a [generator](generators.md).)
 
 Items are separated by newlines (or `;`). A keyword can't be used as the name of an item
 (E0001 "`fn` is a keyword and can't be used as a name"; the keywords are listed in

@@ -5616,3 +5616,51 @@ the module's AST and records each block in `c.rx.iters`; `expr` and `compile_val
 a hit, evaluate it with the parameter's binding pushed (the same block node is checked once per parameter, each
 time with another `p` and another expected type). The entries are dropped after the call. Nothing reaches lowering
 or the backends: what is emitted is the plain call.
+
+Visibility: while `x.[m](...)` is checked and while `p.Type`/`m.Result` are resolved, `Reflect.open` is the
+module that declares the method, and `alias_ty`/`inst_type` let that module's private types through. Without it a
+library could not serve a trait whose parameter records are private to the program (eider-rpc's
+`service.mount_trait`); a field's type was always readable this way (`f.Type` takes the resolved type). Names
+written in the arguments of the reflected call see those types too, which is accepted: only the types of the
+method's own module open, and the call passes their values anyway (`compiler/tests/run/reflect_methods_private.ei`).
+
+## C8.112: generators (#259)
+
+`gen fn name[G](params) -> T uses caps { body }` (decision C943). parse.ei `gen_decl` makes three items: the
+record type `name__gen[G] = { st: u32 }` (IType `i` = 2); an impl for it of `std.iter.Seq` (through an import of
+std/iter under the alias `std.iter`, which nothing written can name) with `type Item = T`, or of the language's
+`Iter` when the function has `uses`, whose one method `next(inout self) -> Option[T] uses caps` (ast.FN_GEN) has
+the generator's body, preceded by an `SGenParams` that lists the parameters; and the function itself
+(ast.FN_GENCTOR), returning the record, its body an `SGenLink` to that `next`. `yield e` is an `SYield`, a
+statement only while a generator's body is parsed.
+
+check.ei checks `next` like any body (`gen_next_body`), with `()` as the type to return, the parameters declared
+as owned variables (registered in the outermost frame, so every exit drops them) and `c.g.on` set: no pointer
+references (`new_ref`) and no by-reference captures are made there, `defer` and `return value` are E0834, and
+`yield e` (`yield_stmt`) emits `S_YIELD value [the locals that own a value here]`, the list being the checker's
+frames at that point. The function's body is left empty (`gen_ctor_body`), and its `next` is instantiated with
+it, so a generator that exists has a checked `next`. Until `gen_finish` the record has only `st`: `owns` says a
+generator type owns memory and `lacks` that it has Copy and no other derived trait, whatever its fields will be.
+
+`gen_finish`, after `protect` (so the IR has no notes left), rewrites each `next` (`gen_next`):
+
+1. `gn_block` numbers the yields and notes which statements and blocks contain some; a `return` becomes
+   `return None`.
+2. `gl_block` is a backward liveness pass over the structured IR (loops to a fixed point): the locals alive after
+   each `yield` are what that state keeps. One that owns memory but is not in the `yield`'s list is a value of an
+   enclosing expression nobody would own while the generator waits: E0834.
+3. The record gets a field per kept local: its type, or `Option` of it for a local that owns memory, so that the
+   derived drop and copy of the record are right in every state: `Some` exactly for the values alive there.
+4. The new body: read `st`; over (`0xFFFFFFFF`): `return None`. Store "over" (a `return`, the end and a trap
+   leave it so). State 0 loads the parameters. Then the old body, with a flag `go` that is false while the call is
+   on its way to the `yield` it resumes after: statements without a yield are wrapped in `if go`, one with yields
+   is entered when `go` or when the state lies in its range, an `S_IF` takes the branch the state is in, and a
+   `yield` is `if go { store the kept locals; st = k; return Some(value) } else if st == k { load them; go = true }`.
+   Loading leaves `None` in each Option field, so the record never shares a value with the running body.
+
+`gen_ctor` then builds each generator function: a zeroed record, `st` = 0, `None` in every Option field and a
+copy of each parameter in its field. Nothing new reaches lowering, the interpreter or the backends: the result is
+ordinary IR over an ordinary record, which is why generators work in `--wasm` builds and at comptime as they are.
+
+`for x in e` takes a `std.iter.Seq` (`for_each`: `seq_key`, `impl_of`, `seq_instance`) as it takes an `Iter`.
+doc.ei shows a generator as written and leaves out the record and the impl.

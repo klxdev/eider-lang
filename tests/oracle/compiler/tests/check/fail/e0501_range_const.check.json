@@ -1,0 +1,1 @@
+{"error":"E0501","span":{"file":"compiler/tests/check/fail/e0501_range_const.ei","line":4,"col":18},"message":"110 is outside the range of Pct (0..=100)"}

@@ -1,0 +1,1 @@
+{"error":"E0501","span":{"file":"compiler/tests/check/fail/e0501_range_literal.ei","line":4,"col":19},"message":"0 is outside the range of Port (1..=65535)"}

@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"compiler/tests/check/fail/e0401_range_compound.ei","line":5,"col":5},"message":"operator += can't keep a value in the range of Pct (0..=100)","help":"arithmetic on a ranged value gives its base type; compute, then check: `Pct.try_from(...)`"}

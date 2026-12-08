@@ -558,6 +558,14 @@ fn fn_sig(b: B, m: u32, id: u32, bare: bool) -> FnSig {
             bytes.append(inout flags, s("unsafe"))
         }
     }
+    // a generator ("C8.112") reads as it is written: `gen fn name(...) -> T uses caps`, T and the
+    // capabilities being those of the `next` the parser made
+    let mut gnext = NONE
+    if ast.has(n.b, ast.FN_GENCTOR) && n.h > 0 {
+        let blk = node(b, m, n.h - 1)
+        if blk.d > 0 && node(b, m, at(b, m, blk.c, 0)).kind == ast.SGenLink { gnext = node(b, m, at(b, m, blk.c, 0)).a }
+    }
+    if gnext != NONE { put(inout g, "gen ") }
     put(inout g, "fn ")
     putb(inout g, nm(b, n.a))
     let gens = generics(b, m, n.c, n.d, inout g)
@@ -579,13 +587,19 @@ fn fn_sig(b: B, m: u32, id: u32, bare: bool) -> FnSig {
         }
     }
     put(inout g, ")")
-    if n.g > 0 {
+    let mut cn = n.copy()
+    if gnext != NONE {
+        cn = node(b, m, gnext)
+        let ot = node(b, m, cn.g - 1)
+        put(inout g, " -> ")
+        ty(b, m, at(b, m, ot.c, 0), inout g)
+    } else if n.g > 0 {
         put(inout g, " -> ")
         ty(b, m, n.g - 1, inout g)
     }
     let mut caps: List[List[u8]] = List.new()
-    for i in 0..n.j {
-        let c = node(b, m, at(b, m, n.i, i))
+    for i in 0..cn.j {
+        let c = node(b, m, at(b, m, cn.i, i))
         if i == 0 { put(inout g, " uses ") } else { put(inout g, ", ") }
         putb(inout g, nm(b, c.a))
         caps.push(nm(b, c.a))
@@ -736,7 +750,8 @@ fn module_api(inout b: B, m: u32) -> Module {
                 out.push(add(inout b, it))
             }
             ast.IType => {
-                if !shown { continue }
+                // (a generator's state record is not something to read about)
+                if !shown || n.i == 2 { continue }
                 out.push(type_item(inout b, m, iid, anchor, lines, public))
             }
             ast.ITrait => {
@@ -776,6 +791,7 @@ fn module_api(inout b: B, m: u32) -> Module {
                 out.push(add(inout b, it))
             }
             ast.IImpl => {
+                if n.f == 1 && ast.has(node(b, m, at(b, m, n.e, 0)).b, ast.FN_GEN) { continue }
                 let r = impl_item(inout b, m, iid, lines, types, pubs)
                 if r != NONE { out.push(r) }
             }

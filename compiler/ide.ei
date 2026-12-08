@@ -670,6 +670,8 @@ fn item_symbols(inout b: B, m: u32, id: u32, first: u32, last: u32, inout tys: M
     if ti == NONE { return }
     match n.kind {
         ast.IType => {
+            // the record behind a `gen fn`: the function is its symbol
+            if n.i == 2 { return }
             let mut dlast = find_tok(b, m, ti, lex.Eq, last + 1)
             if dlast == NONE { dlast = ti } else { dlast -= 1 }
             let name = nm(b, n.a)
@@ -730,6 +732,8 @@ fn item_symbols(inout b: B, m: u32, id: u32, first: u32, last: u32, inout tys: M
             }
         }
         ast.IImpl => {
+            // the `next` of a `gen fn`: its locals are the function's (fn_symbols)
+            if n.f == 1 && ast.has(node(b, m, at(b, m, n.e, 0)).b, ast.FN_GEN) { return }
             let mut container: u32 = 0
             let target = node(b, m, n.b)
             if (target.kind == ast.TName || target.kind == ast.TGeneric) && target.b == 0 {
@@ -794,7 +798,18 @@ fn fn_symbols(inout b: B, m: u32, id: u32, ti: u32, first: u32, last: u32, kind:
         let detail = text(b, m, pf, pl)
         sym_at(inout b, m, pt, name, SK_PARAM, pf, pl, fs + 1, detail, pn)
     }
-    if n.h > 0 { locals_block(inout b, m, n.h - 1, fs + 1) }
+    if n.h > 0 {
+        let mut body = n.h - 1
+        // a `gen fn`: the body is its `next`'s
+        if ast.has(n.b, ast.FN_GENCTOR) {
+            let bl = node(b, m, body)
+            if bl.d == 1 {
+                let nx = node(b, m, node(b, m, at(b, m, bl.c, 0)).a)
+                if nx.h > 0 { body = nx.h - 1 }
+            }
+        }
+        locals_block(inout b, m, body, fs + 1)
+    }
 }
 
 // ---- locals (as resolve.ei's collect_*, with declaration positions)
@@ -836,6 +851,7 @@ fn locals_stmt(inout b: B, m: u32, st: u32, container: u32) {
         }
         ast.SExpr => locals_expr(inout b, m, n.a, container)
         ast.SAssert => locals_expr(inout b, m, n.a, container)
+        ast.SYield => locals_expr(inout b, m, n.a, container)
         ast.SDefer => locals_stmt(inout b, m, n.a, container)
         ast.SWhile => {
             locals_expr(inout b, m, n.a, container)

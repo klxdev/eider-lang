@@ -1,0 +1,4 @@
+price: 75 cents
+double: 150 cents
+--- stderr
+--- exit 0

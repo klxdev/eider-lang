@@ -1,0 +1,1 @@
+{"error":"E0111","span":{"file":"compiler/tests/check/fail/e0111_range_float.ei","line":2,"col":19},"message":"a `range` is for a distinct integer type, not f64","help":"floats have no range types; check the value where it is made"}

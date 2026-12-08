@@ -1,0 +1,7 @@
+// expect: E0834 3:5
+gen fn a(n: i64) -> i64 {
+    defer print_nothing()
+    yield n
+}
+fn print_nothing() {}
+fn main() {}

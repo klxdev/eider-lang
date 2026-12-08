@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"compiler/tests/check/fail/e0401_method_at_arg.ei","line":8,"col":21},"message":"expected i64, found str","help":"in the `comptime for` iteration over method `hi`; while specializing `main` (`eiderc expand` prints it)"}

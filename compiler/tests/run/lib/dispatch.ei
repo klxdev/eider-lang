@@ -1,0 +1,22 @@
+// a library that serves any trait by reflection (reflect_methods_private.ei)
+
+pub trait Show { fn show(self) -> String }
+
+impl Show for i64 { fn show(self) -> String { "{self}" } }
+
+pub trait Make { fn make(n: i64) -> Self }
+
+/// Calls every one-parameter method of D with a value made from `n`, and names the results.
+pub fn each[D](x: D, n: i64) -> List[String] {
+    let mut out: List[String] = List.new()
+    comptime for m in methods(D) {
+        comptime for p in fields(m) {
+            let f = |a: p.Type| -> m.Result x.[m](a)
+            let r: m.Result = f(made[p.Type](n))
+            out.push("{m.name}: {r.show()}")
+        }
+    }
+    out
+}
+
+fn made[T: Make](n: i64) -> T { T.make(n) }

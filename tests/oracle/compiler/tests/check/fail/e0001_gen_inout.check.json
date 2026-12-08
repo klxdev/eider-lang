@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"compiler/tests/check/fail/e0001_gen_inout.ei","line":2,"col":16},"message":"a generator can't take an `inout` parameter: it runs after the call has returned"}

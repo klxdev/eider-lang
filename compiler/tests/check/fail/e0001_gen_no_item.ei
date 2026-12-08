@@ -1,0 +1,5 @@
+// expect: E0001 2:17
+gen fn a(n: i64) {
+    yield n
+}
+fn main() {}

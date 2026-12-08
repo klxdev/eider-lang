@@ -2,12 +2,16 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0001_clo_list_of_fn.ei      E0001 at 4:15
   ok   e0001_float_exponent.ei      E0001 at 3:13
   ok   e0001_float_pattern.ei       E0001 at 5:9
+  ok   e0001_gen_inout.ei           E0001 at 2:16
+  ok   e0001_gen_no_item.ei         E0001 at 2:17
   ok   e0001_literal_past_u128.ei   E0001 at 5:13
   ok   e0001_mod_parse_error_in_module.ei E0001 at 2:14
   ok   e0001_precision_digits.ei    E0001 at 4:18
   ok   e0001_precision_max.ei       E0001 at 4:20
+  ok   e0001_range_not_distinct.ei  E0001 at 2:14
   ok   e0001_var_removed.ei         E0001 at 3:5
   ok   e0001_var_removed_pattern.ei E0001 at 3:5
+  ok   e0001_yield_outside.ei       E0001 at 3:5
   ok   e0002_add_and.ei             E0002 at 3:11 (fix compiles)
   ok   e0002_and_eq.ei              E0002 at 3:11 (fix compiles)
   ok   e0002_and_or.ei              E0002 at 3:11 (fix compiles)
@@ -51,6 +55,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0107_comptime_mod_main.ei   E0107 at 4:4
   ok   e0107_comptime_twice.ei      E0107 at 3:7
   ok   e0107_const_named_like_fn.ei E0107 at 3:7
+  ok   e0107_const_named_like_variant.ei E0107 at 4:7
   ok   e0107_duplicate_const.ei     E0107 at 3:7
   ok   e0107_duplicate_field.ei     E0107 at 2:28
   ok   e0107_duplicate_type.ei      E0107 at 3:6
@@ -74,7 +79,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0107_variant_twice.ei       E0107 at 2:20
   ok   e0108_array_recursion.ei     E0108 at 2:6
   ok   e0108_enum_recursion.ei      E0108 at 2:6
-  ok   e0108_gen_recursive.ei       E0108 at 2:6
+  ok   e0108_gen_recursive.ei       E0108 at 2:8
   ok   e0108_mutual_recursion.ei    E0108 at 2:6
   ok   e0110_assign_to_variant.ei   E0110 at 4:5
   ok   e0110_comptime_cycle.ei      E0110 at 2:25
@@ -118,6 +123,9 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0111_order_const_call_resolves_params.ei E0111 at 2:9
   ok   e0111_order_signature_before_body.ei E0111 at 5:9
   ok   e0111_order_types_before_fns.ei E0111 at 3:15
+  ok   e0111_range_bound.ei         E0111 at 2:19
+  ok   e0111_range_empty.ei         E0111 at 2:19
+  ok   e0111_range_float.ei         E0111 at 2:19
   ok   e0111_self_outside.ei        E0111 at 2:9
   ok   e0111_self_outside_impl.ei   E0111 at 2:9
   ok   e0111_sig_error_generic.ei   E0111 at 3:12
@@ -260,10 +268,10 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0304_closure_param_inout.ei E0304 at 4:15 (fix resolves it; next: E0401)
   ok   e0304_closure_param_not_inout.ei E0304 at 4:27
   ok   e0304_fix_position.ei        E0304 at 6:15 (fix compiles)
-  ok   e0304_fnval_inout.ei         E0304 at 3:37
   ok   e0304_heap_list_push_inout.ei E0304 at 4:18
   ok   e0304_inout_in_constructor.ei E0304 at 5:21
   ok   e0304_inout_to_print.ei      E0304 at 4:17
+  ok   e0304_mutex_modify_closure.ei E0304 at 4:15 (fix compiles)
   ok   e0304_thr_spawn_inout.ei     E0304 at 4:25
   ok   e0304_trait_call_inout_extra.ei E0304 at 8:31
   ok   e0304_trait_call_inout_missing.ei E0304 at 9:18 (fix compiles)
@@ -364,6 +372,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0401_float_int_literal.ei   E0401 at 3:18
   ok   e0401_float_int_mix.ei       E0401 at 4:19
   ok   e0401_float_wrapping.ei      E0401 at 4:15
+  ok   e0401_fnval_inout_mismatch.ei E0401 at 4:37
   ok   e0401_fnval_mismatch.ei      E0401 at 3:37
   ok   e0401_fold_wrong.ei          E0401 at 3:30
   ok   e0401_fold_wrong2.ei         E0401 at 3:27
@@ -411,6 +420,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0401_map_unit.ei            E0401 at 3:19
   ok   e0401_match_branches_differ.ei E0401 at 5:14
   ok   e0401_match_on_unit.ei       E0401 at 4:11
+  ok   e0401_method_at_arg.ei       E0401 at 8:21
   ok   e0401_missing_return_after_while.ei E0401 at 4:1
   ok   e0401_mixed_array.ei         E0401 at 3:17
   ok   e0401_mod_bad_generic_body.ei E0401 at 24:32
@@ -431,6 +441,9 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0401_prelude_variant_pattern.ei E0401 at 4:9
   ok   e0401_print_payload_enum.ei  E0401 at 4:13
   ok   e0401_print_record.ei        E0401 at 4:11
+  ok   e0401_range_arith.ei         E0401 at 5:20
+  ok   e0401_range_cast.ei          E0401 at 5:15
+  ok   e0401_range_compound.ei      E0401 at 5:5
   ok   e0401_range_mixed.ei         E0401 at 5:17
   ok   e0401_range_not_int.ei       E0401 at 3:14
   ok   e0401_range_on_str.ei        E0401 at 4:9
@@ -480,6 +493,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0401_variant_wrong_generic.ei E0401 at 2:39
   ok   e0401_while_condition.ei     E0401 at 3:11
   ok   e0401_wrong_return_type.ei   E0401 at 3:12
+  ok   e0401_yield_type.ei          E0401 at 3:11
   ok   e0405_clo_arity.ei           E0405 at 3:30
   ok   e0405_clo_call_arity.ei      E0405 at 3:13
   ok   e0405_heap_box_new_args.ei   E0405 at 2:25
@@ -569,6 +583,8 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0501_order_two_generic.ei   E0501 at 4:34
   ok   e0501_pattern_range.ei       E0501 at 4:9
   ok   e0501_range_bound.ei         E0501 at 4:9
+  ok   e0501_range_const.ei         E0501 at 4:18
+  ok   e0501_range_literal.ei       E0501 at 4:19
   ok   e0501_rem_help.ei            E0501 at 3:25
   ok   e0501_u64_literal.ei         E0501 at 3:18
   ok   e0501_unsigned_sub.ei        E0501 at 3:20
@@ -608,6 +624,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0601_default_enum.ei        E0601 at 4:19
   ok   e0601_default_part.ei        E0601 at 4:17
   ok   e0601_ord_without_eq.ei      E0601 at 3:1
+  ok   e0601_range_default.ei       E0601 at 4:18
   ok   e0601_ref_copy_chan.ei       E0601 at 5:16
   ok   e0602_assoc_inherent_impl.ei E0602 at 4:10
   ok   e0602_assoc_missing.ei       E0602 at 7:1
@@ -679,6 +696,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0803_ffi_export_nested_bad.ei E0803 at 4:13
   ok   e0803_ffi_export_record_ret.ei E0803 at 3:11
   ok   e0803_ffi_export_record_string.ei E0803 at 3:17
+  ok   e0803_ffi_export_ref.ei      E0803 at 3:13
   ok   e0803_ffi_extern_array_ret.ei E0803 at 2:15
   ok   e0803_ffi_extern_fn_type.ei  E0803 at 2:17
   ok   e0803_ffi_extern_inout.ei    E0803 at 2:26
@@ -689,6 +707,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0803_ffi_first_of_two.ei    E0803 at 3:19
   ok   e0803_ffi_mod_extern.ei      E0803 at 3:19
   ok   e0803_ffi_param_before_ret.ei E0803 at 2:25
+  ok   e0803_range_extern.ei        E0803 at 3:15
   ok   e0804_mod_missing_nested.ei  E0804 at 2:1
   ok   e0805_ffi_generic_export_bounded.ei E0805 at 3:11
   ok   e0805_ffi_generic_export_mod.ei E0805 at 2:11
@@ -716,6 +735,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0821_attr_key.ei            E0821 at 4:12 (fix compiles)
   ok   e0821_derive_unknown_trait.ei E0821 at 7:10
   ok   e0822_attr_bare_key.ei       E0822 at 3:8
+  ok   e0822_attr_key_f32.ei        E0822 at 3:18
   ok   e0822_attr_key_twice.ei      E0822 at 3:21
   ok   e0822_attr_key_type.ei       E0822 at 2:17
   ok   e0822_attr_not_const.ei      E0822 at 3:16
@@ -725,6 +745,8 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0830_field_of_other_type.ei E0830 at 6:9
   ok   e0830_field_unknown_member.ei E0830 at 5:17
   ok   e0830_fields_of_enum.ei      E0830 at 4:30
+  ok   e0830_method_args_spread.ei  E0830 at 8:39
+  ok   e0830_method_at_uncalled.ei  E0830 at 8:18
   ok   e0830_spread_other_fields.ei E0830 at 4:35
   ok   e0830_variants_of_record.ei  E0830 at 4:32
   ok   e0831_field_at_not_reflected.ei E0831 at 4:8
@@ -732,6 +754,9 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0832_break.ei               E0832 at 5:9
   ok   e0832_runtime_condition.ei   E0832 at 3:17
   ok   e0833_variant_part.ei        E0833 at 14:14
+  ok   e0834_gen_defer.ei           E0834 at 3:5
+  ok   e0834_gen_return_value.ei    E0834 at 4:12
+  ok   e0834_yield_closure.ei       E0834 at 3:23
 
 compile-pass tests (compiler/tests/check/pass)
   ok   attrs.ei
@@ -818,6 +843,6 @@ compile-pass tests (compiler/tests/check/pass)
   ok   v0_modules.ei
   ok   var_is_a_name.ei
 
-816 passed, 0 failed; error-code coverage 63/77
+841 passed, 0 failed; error-code coverage 64/78
 codes without a compile-fail test: E0118 E0120 E0121 E0122 E0302 E0310 E0402 E0607 E0608 E0806 E0808 E0812 E0813 E0814
 --- exit 0

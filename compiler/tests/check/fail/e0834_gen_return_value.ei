@@ -1,0 +1,6 @@
+// expect: E0834 4:12
+gen fn a(n: i64) -> i64 {
+    yield n
+    return 3
+}
+fn main() {}

@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/check/fail/e0001_gen_no_item.ei","line":2,"col":17},"message":"a generator says what it yields: `gen fn name(...) -> T`","help":"the type after `->` is the type of each `yield`ed value, not of the call (which is the generator)"}

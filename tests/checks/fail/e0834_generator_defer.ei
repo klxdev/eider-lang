@@ -1,0 +1,9 @@
+// expect: E0834 3:5
+gen fn lines(n: i64) -> i64 {
+    defer {}
+    yield n
+}
+
+fn main() uses io {
+    for x in lines(1) { print(x) }
+}

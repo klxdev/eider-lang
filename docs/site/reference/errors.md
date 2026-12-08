@@ -2316,3 +2316,26 @@ fn main() {}
 ```
 
 Fix: derive it for `Session` (`@[derive(Describe)]`), implement it, or skip the field.
+
+## E0834
+
+**Something a generator's body can't do.** A [generator](generators.md) (`gen fn`) runs in
+steps, between which it is only a value, so its body has rules of its own: `return` takes no
+value (the values are `yield`ed), `yield` can't be inside a closure (a closure is another
+function), `defer` can't be used (the generator may be dropped before it finishes), and a
+`yield` can't sit in the middle of an expression that already holds a value.
+
+```eider,compile_fail=E0834
+gen fn evens(n: i64) -> i64 {
+    let mut i: i64 = 0
+    while i < n {
+        yield i
+        i += 2
+    }
+    return n
+}
+
+fn main() {}
+```
+
+Fix: end the sequence with a plain `return` (or by reaching the end), and `yield` every value.

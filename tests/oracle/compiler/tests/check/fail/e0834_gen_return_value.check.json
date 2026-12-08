@@ -1,0 +1,1 @@
+{"error":"E0834","span":{"file":"compiler/tests/check/fail/e0834_gen_return_value.ei","line":4,"col":12},"message":"a generator's `return` takes no value","help":"`return` ends the sequence; give values with `yield`"}

@@ -185,6 +185,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0822_adapter_not_imported.ei E0822 at 7:41
   ok   e0822_allow_value.ei         E0822 at 3:9
   ok   e0822_attribute_argument.ei  E0822 at 3:3
+  ok   e0822_check_float_on_text.ei E0822 at 6:13
   ok   e0822_check_format.ei        E0822 at 5:22 (fix compiles)
   ok   e0822_check_on_number.ei     E0822 at 5:13
   ok   e0822_check_on_text.ei       E0822 at 5:13
@@ -226,5 +227,6 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-224 passed, 0 failed; error-code coverage 77/77
+225 passed, 0 failed; error-code coverage 77/78
+codes without a compile-fail test: E0834
 --- exit 0

@@ -1,0 +1,8 @@
+// expect: E0108 2:8
+gen fn walk(n: i64) -> i64 {
+    if n > 0 {
+        for x in walk(n - 1) { yield x }
+    }
+    yield n
+}
+fn main() uses io { for x in walk(3) { print(x) } }

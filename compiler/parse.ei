@@ -41,6 +41,8 @@ pub type P = {
     // set while the result type of a `fn` declaration is parsed: a `uses` after a fn type in
     // that position belongs to the declaration, not to the type (docs/compiler.md, "C8.46")
     in_ret: bool,
+    // set while the body of a `gen fn` is parsed: `yield e` is a statement there ("C8.112")
+    in_gen: bool,
 }
 
 /// The result of `parse_all`: the tree, with error nodes (ast.ei) where parts failed, and
@@ -830,6 +832,9 @@ fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
         items.push(fn_decl(inout p, false, ff + ast.FN_UNSAFE)?)
     } else if is_kw(p, intern.K_FN) {
         items.push(fn_decl(inout p, false, ff)?)
+    } else if word_at(p, p.i, "gen") && kw_at(p, p.i + 1, intern.K_FN) {
+        adv(inout p)
+        gen_decl(inout p, pf, ff, inout items)?
     } else if is_kw(p, intern.K_CONST) {
         items.push(const_decl(inout p, pf)?)
     } else if is_kw(p, intern.K_TEST) {
@@ -1268,6 +1273,182 @@ fn fn_decl(inout p: P, allow_no_body: bool, flags: u32) -> Result[u32, diag.Diag
     Ok(add(inout p, n))
 }
 
+/// Whether token i is the word `w` (not a keyword).
+fn word_at(p: P, i: usize, w: str) -> bool {
+    if i >= p.toks.len() { return false }
+    let t = p.toks[i]
+    t.kind == lex.Ident && t.val > intern.LAST_KEYWORD as u64 && bytes.eq(intern.name(p.names, t.val as u32), sys.lit(w))
+}
+
+fn sym_of(inout p: P, w: str) -> u32 {
+    let b = sys.lit(w)
+    intern.intern(inout p.names, b, 0, b.len())
+}
+
+fn tname(inout p: P, sym: u32, at: ast.Node) -> u32 {
+    let mut t = mk(ast.TName, at.line, at.col)
+    t.a = sym
+    add(inout p, t)
+}
+
+/// `gen fn name[G](params) -> T uses caps { body }` ("C8.112"; ast.FN_GEN): the type, the impl and the function,
+/// in that order (the function last: the attributes before the declaration are its).
+fn gen_decl(inout p: P, pf: u32, ff: u32, inout items: List[u32]) -> Result[bool, diag.Diag] {
+    let saved = p.in_gen.copy()
+    p.in_gen = true
+    let r = fn_decl(inout p, false, ff + ast.FN_GENCTOR)
+    p.in_gen = saved
+    let fid = r?
+    let f = p.ast.nodes[fid as usize].copy()
+    if f.g == 0 {
+        let mut d = err_at(f.end_line, f.end_col, sys.lit("a generator says what it yields: `gen fn name(...) -> T`"))
+        d.help = sys.lit("the type after `->` is the type of each `yield`ed value, not of the call (which is the generator)")
+        return Err(d)
+    }
+    for i in 0..f.f {
+        let pn = p.ast.nodes[p.ast.extra[(f.e + i) as usize] as usize]
+        if pn.c == 1 { return Err(err_at(pn.line, pn.col, sys.lit("a generator can't take an `inout` parameter: it runs after the call has returned"))) }
+        if pn.a == intern.S_SELF { return Err(err_at(pn.line, pn.col, sys.lit("a generator is a function, not a method: pass the value as an ordinary parameter"))) }
+        if pn.d != 0 { return Err(err_at(pn.line, pn.col, sys.lit("a generator's parameters have no defaults"))) }
+    }
+    let item_ty = f.g - 1
+    // the type: `name__gen[G] = { st: u32 }` (type parameters without their bounds)
+    let mut tn = intern.name(p.names, f.a).copy()
+    bytes.append(inout tn, sys.lit("__gen"))
+    let tsym = intern.intern(inout p.names, tn, 0, tn.len())
+    let mut tgs: List[u32] = List.new()
+    let mut targs: List[u32] = List.new()
+    for i in 0..f.d {
+        let g = p.ast.nodes[p.ast.extra[(f.c + i) as usize] as usize].copy()
+        if g.e == 1 { return Err(err_at(g.line, g.col, sys.lit("a generator can't have a `uses` parameter"))) }
+        let mut g2 = mk(ast.GParam, g.line, g.col)
+        g2.a = g.a
+        tgs.push(add(inout p, g2))
+        targs.push(tname(inout p, g.a, g))
+    }
+    let mut fld = mk(ast.Field, f.line, f.col)
+    fld.a = sym_of(inout p, "st")
+    let u32s = sym_of(inout p, "u32")
+    fld.b = tname(inout p, u32s, f)
+    let mut flds: List[u32] = List.new()
+    flds.push(add(inout p, fld))
+    let mut ty = mk(ast.IType, f.line, f.col)
+    ty.a = tsym
+    ty.b = pf
+    ty.c = list(inout p, tgs)
+    ty.d = tgs.len() as u32
+    ty.e = list(inout p, flds)
+    ty.f = 1
+    ty.i = 2
+    ty.end_line = f.end_line
+    ty.end_col = f.end_col
+    items.push(add(inout p, ty))
+    // the type as the function's result and the impl's target
+    let mut gref = mk(if f.d > 0 { ast.TGeneric } else { ast.TName }, f.line, f.col)
+    gref.a = tsym
+    gref.c = list(inout p, targs)
+    gref.d = targs.len() as u32
+    let gid = add(inout p, gref)
+    // `next(inout self) -> Option[T] uses caps { params; body }`
+    let mut selft = mk(ast.TName, f.line, f.col)
+    selft.a = intern.S_SELF_TYPE
+    let mut selfp = mk(ast.Param, f.line, f.col)
+    selfp.a = intern.S_SELF
+    selfp.b = add(inout p, selft)
+    selfp.c = 1
+    let mut sps: List[u32] = List.new()
+    sps.push(add(inout p, selfp))
+    let mut opt = mk(ast.TGeneric, f.line, f.col)
+    opt.a = sym_of(inout p, "Option")
+    let mut oargs: List[u32] = List.new()
+    oargs.push(item_ty)
+    opt.c = list(inout p, oargs)
+    opt.d = 1
+    let mut gp = mk(ast.SGenParams, f.line, f.col)
+    gp.c = f.e
+    gp.d = f.f
+    let body = p.ast.nodes[(f.h - 1) as usize].copy()
+    let mut sts: List[u32] = List.new()
+    sts.push(add(inout p, gp))
+    for i in 0..body.d { sts.push(p.ast.extra[(body.c + i) as usize]) }
+    let mut body2 = body.copy()
+    body2.c = list(inout p, sts)
+    body2.d = sts.len() as u32
+    p.ast.nodes[(f.h - 1) as usize] = body2
+    let mut nx = mk(ast.IFn, f.line, f.col)
+    nx.a = sym_of(inout p, "next")
+    nx.b = ast.FN_GEN
+    nx.e = list(inout p, sps)
+    nx.f = 1
+    nx.g = add(inout p, opt) + 1
+    nx.h = f.h
+    nx.i = f.i
+    nx.j = f.j
+    nx.end_line = f.end_line
+    nx.end_col = f.end_col
+    let nid = add(inout p, nx)
+    let mut ms: List[u32] = List.new()
+    ms.push(nid)
+    let mut im = mk(ast.IImpl, f.line, f.col)
+    let mut assocs: List[u32] = List.new()
+    if f.j > 0 {
+        // with capabilities: the language's Iter (a `for` loop takes it; `iter.Seq.next` can't use any)
+        im.a = tname(inout p, sym_of(inout p, "Iter"), f) + 1
+    } else {
+        // `std.iter.Seq`, through an import of its own under a name nobody can write
+        let al = sym_of(inout p, "std.iter")
+        if !p.implied_syms.contains(al) {
+            p.implied_syms.push(al)
+            p.strs.push(sys.lit("std/iter"))
+            // (in effect from the top of the file)
+            let mut imp = mk(ast.IImport, 1, 1)
+            imp.a = (p.strs.len() - 1) as u32
+            imp.b = al + 1
+            imp.c = IMPORT_DOTTED
+            imp.d = 1
+            imp.e = 1
+            imp.end_line = 1
+            imp.end_col = 1
+            p.aliases.push(al)
+            items.push(add(inout p, imp))
+        }
+        let mut tr = mk(ast.TName, f.line, f.col)
+        tr.a = sym_of(inout p, "Seq")
+        tr.b = al + 1
+        im.a = add(inout p, tr) + 1
+        let mut a = mk(ast.IAssoc, f.line, f.col)
+        a.a = sym_of(inout p, "Item")
+        a.b = item_ty + 1
+        assocs.push(add(inout p, a))
+    }
+    im.b = gid
+    im.c = f.c
+    im.d = f.d
+    im.e = list(inout p, ms)
+    im.f = 1
+    im.g = list(inout p, assocs)
+    im.h = assocs.len() as u32
+    items.push(add(inout p, im))
+    // the function: `name[G](params) -> name__gen[G]`, its body the link to `next`
+    let mut lk = mk(ast.SGenLink, f.line, f.col)
+    lk.a = nid
+    let mut ls: List[u32] = List.new()
+    ls.push(add(inout p, lk))
+    let mut cb = mk(ast.Block, body.line, body.col)
+    cb.c = list(inout p, ls)
+    cb.d = 1
+    cb.end_line = body.end_line
+    cb.end_col = body.end_col
+    let mut f2 = f.copy()
+    f2.g = gid + 1
+    f2.h = add(inout p, cb) + 1
+    f2.i = 0
+    f2.j = 0
+    p.ast.nodes[fid as usize] = f2
+    items.push(fid)
+    Ok(true)
+}
+
 fn trait_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
     expect_kw(inout p, intern.K_TRAIT)?
     let name = ident(inout p)?
@@ -1558,6 +1739,21 @@ fn exit_label(inout p: P, inout n: ast.Node) {
 fn stmt(inout p: P) -> Result[u32, diag.Diag] {
     let t = cur(p)
     if is_kw(p, intern.K_COMPTIME) && kw_at(p, p.i + 1, intern.K_FOR) { return ct_for(inout p) }
+    // `yield e` in a generator ("C8.112"): a word only there, at the start of a statement, before an expression
+    if p.in_gen && word_at(p, p.i, "yield") && p.i + 1 < p.toks.len() && p.toks[p.i + 1].line == t.line && kind_at(p, p.i + 1) != lex.Eq && kind_at(p, p.i + 1) != lex.Dot {
+        adv(inout p)
+        let mut n = mk(ast.SYield, t.line, t.col)
+        n.a = expr(inout p)?
+        let e = prev_end(p)
+        n.end_line = e.line
+        n.end_col = e.col
+        return Ok(add(inout p, n))
+    }
+    if !p.in_gen && word_at(p, p.i, "yield") && p.i + 1 < p.toks.len() && p.toks[p.i + 1].line == t.line && (kind_at(p, p.i + 1) == lex.Ident || kind_at(p, p.i + 1) == lex.Int || kind_at(p, p.i + 1) == lex.Str) {
+        let mut d = err_at(t.line, t.col, sys.lit("`yield` belongs in a generator"))
+        d.help = sys.lit("declare the function with `gen fn name(...) -> T`: each `yield` gives one T")
+        return Err(d)
+    }
     if at_label(p) {
         // the loop keeps its label in h (sym + 1) and the label's position in i, j
         adv(inout p)
@@ -2908,7 +3104,7 @@ pub fn parse(lx: lex.Lexed, names: intern.Interner) -> Result[P, diag.Diag] {
 /// declaring module's imports, "C8.106"): `alias.name` is a qualified name from the first line.
 pub fn parse_seeded(lx: lex.Lexed, names: intern.Interner, aliases: List[u32]) -> Result[P, diag.Diag] {
     let mut p = P(lx.toks, lx.strs, 0, ast.new(), names, aliases, List.new(), lx.src, List.new(), List.new(), List.new(), 0,
-        List.new(), List.new(), false)
+        List.new(), List.new(), false, false)
     program(inout p)
     if p.errs.len() > 0 { return Err(p.errs[0]) }
     Ok(p)
@@ -2918,7 +3114,7 @@ pub fn parse_seeded(lx: lex.Lexed, names: intern.Interner, aliases: List[u32]) -
 /// error ("recovery"): Parsed.
 pub fn parse_all(lx: lex.Lexed, names: intern.Interner) -> Parsed {
     let mut p = P(lx.toks, lx.strs, 0, ast.new(), names, List.new(), List.new(), lx.src, List.new(), List.new(), List.new(), 0,
-        List.new(), List.new(), false)
+        List.new(), List.new(), false, false)
     program(inout p)
     let ds = p.errs
     Parsed(p, ds)

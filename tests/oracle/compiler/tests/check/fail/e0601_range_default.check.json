@@ -1,0 +1,1 @@
+{"error":"E0601","span":{"file":"compiler/tests/check/fail/e0601_range_default.ei","line":4,"col":18},"message":"type Port doesn't implement trait `Default`","help":"an integer's default is 0, which is outside this type's range; write the value you mean"}

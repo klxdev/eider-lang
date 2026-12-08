@@ -1,0 +1,1 @@
+{"error":"E0834","span":{"file":"compiler/tests/check/fail/e0834_yield_closure.ei","line":3,"col":23},"message":"`yield` in a closure","help":"a closure is a function of its own: only the generator's own body can `yield`; use a loop instead of a closure here"}

@@ -1,0 +1,1 @@
+{"error":"E0822","span":{"file":"compiler/tests/check/fail/e0822_attr_key_f32.ei","line":3,"col":18},"message":"attribute keys are integers, f64, bool or str, not f32"}

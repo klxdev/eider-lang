@@ -20,8 +20,8 @@
 //! ```
 //!
 //! Sources: `iter.range(lo, hi)`, `iter.list(xs)`, `iter.repeat(x)`, `iter.from_fn(f)`, or any
-//! type of your own with `impl iter.Seq for T`. A `for` loop takes a sequence through `each`:
-//! `for x in seq.each() { ... }`.
+//! type of your own with `impl iter.Seq for T`, or a generator (`gen fn`, which is a Seq). A `for`
+//! loop takes a sequence directly: `for x in seq { ... }` (`each` is from before it did).
 
 /// A lazy sequence: `next` gives the following item, or None when there are no more (and
 /// keeps giving None afterwards). The other methods are built on it; an impl writes `next` and

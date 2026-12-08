@@ -192,7 +192,9 @@ from the trait, whatever implements it.
 
 `x.[m](...)` is an ordinary call: the arguments are checked against the method's parameters,
 `inout self` needs a mutable `x`, and a method that came from a trait is called through that
-trait. As with a constructor, a `comptime for` over the parameters can be the argument list,
+trait. The method's signature may name types that are private to the module that declares it: a
+library's reflective code reads them through `p.Type`, `m.Result` and the call, as `f.Type`
+reads the type of a private record's field. As with a constructor, a `comptime for` over the parameters can be the argument list,
 one argument per parameter, each with the parameter's type expected:
 `x.[m](comptime for p in fields(m) { decode[p.Type](inout r)? })`.
 

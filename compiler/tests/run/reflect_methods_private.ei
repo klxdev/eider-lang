@@ -1,0 +1,26 @@
+// reflection reads the methods of a trait whose signatures name types private to the trait's
+// module: a library's `x.[m](...)`, `p.Type` and `m.Result` reach them as `f.Type` reaches a field's
+import eiderc.tests.run.lib.dispatch
+
+type Order = { qty: i64 }
+type Bill = { cents: i64 }
+
+impl dispatch.Make for Order { fn make(n: i64) -> Order { Order(n) } }
+impl dispatch.Show for Bill { fn show(self) -> String { "{self.cents} cents" } }
+
+trait Shop {
+    fn price(self, o: Order) -> Bill
+    fn double(self, o: Order) -> Bill
+}
+
+type Stall = { each: i64 }
+
+impl Shop for Stall {
+    fn price(self, o: Order) -> Bill { Bill(o.qty * self.each) }
+    fn double(self, o: Order) -> Bill { Bill(o.qty * self.each * 2) }
+}
+
+fn main() uses io {
+    let s: dyn Shop = Stall(25)
+    for line in dispatch.each(s, 3) { print(line) }
+}

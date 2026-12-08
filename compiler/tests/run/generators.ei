@@ -1,0 +1,170 @@
+// "C8.112" (#259): generators. `gen fn` is a state record and a `next`; a `for` loop and std/iter take it.
+import std.iter
+
+gen fn pairs(n: i64) -> (i64, i64) {
+    for i in 0..n {
+        for j in 0..n {
+            if i == j { continue }
+            if i + j > 3 { break }
+            yield (i, j)
+        }
+    }
+}
+
+gen fn kinds(xs: List[i64]) -> String {
+    for x in xs {
+        match x {
+            0 => { yield String.from("zero") }
+            1..=9 => {
+                yield "small {x}"
+                yield "again {x}"
+            }
+            _ => {
+                if x < 0 {
+                    yield String.from("negative")
+                    return
+                } else {
+                    yield "big {x}"
+                }
+            }
+        }
+    }
+    yield String.from("end")
+}
+
+gen fn chunks[T](xs: List[T], n: usize) -> List[T] {
+    let mut cur: List[T] = List.new()
+    for x in xs {
+        cur.push(x)
+        if cur.len() == n {
+            yield cur
+            cur = List.new()
+        }
+    }
+    if cur.len() > 0 { yield cur }
+}
+
+gen fn flat(xss: List[List[String]]) -> String {
+    for xs in xss {
+        let label = "n={xs.len()}"
+        for x in xs {
+            yield "{label}:{x}"
+        }
+    }
+}
+
+gen fn fib() -> u64 {
+    let mut a: u64 = 0
+    let mut b: u64 = 1
+    while true {
+        yield a
+        let t = a + b
+        a = b
+        b = t
+    }
+}
+
+gen fn lines_of(texts: List[String]) -> String uses io {
+    for t in texts {
+        print("reading {t}")
+        yield t
+    }
+}
+
+gen fn inner_twice(n: i64) -> i64 {
+    for x in count_to(n) {
+        yield x
+        yield x * 10
+    }
+}
+
+gen fn count_to(n: i64) -> i64 {
+    let mut i: i64 = 1
+    while i <= n {
+        yield i
+        i += 1
+    }
+}
+
+gen fn empty() -> i64 {
+}
+
+gen fn with_closure(xs: List[i64]) -> i64 {
+    let k: i64 = 3
+    let scaled = xs.map(|x| x * k)
+    for s in scaled { yield s }
+    let f = |v: i64| v + k
+    yield f(100)
+}
+
+fn total[S: iter.Seq](s: S) -> usize { s.count() }
+
+gen fn count(n: i64) -> i64 {
+    let mut i: i64 = 0
+    while i < n {
+        yield i
+        i += 1
+    }
+}
+
+gen fn words(text: String) -> String {
+    let mut cur = String.from("")
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 32 {
+            if cur.len() > 0 {
+                yield cur
+                cur = String.from("")
+            }
+        } else {
+            cur.push_byte(b)
+        }
+    }
+    if cur.len() > 0 { yield cur }
+}
+
+gen fn three() -> str {
+    yield "a"
+    yield "b"
+    yield "c"
+}
+
+fn main() uses io {
+    for p in pairs(4) { print(p) }
+    for k in kinds(List[0, 5, 100, -1, 7]) { print(k) }
+    for ch in chunks(List[1, 2, 3, 4, 5], 2) { print(ch) }
+    for ch in chunks(List["a", "b", "c"], 2) { print(ch) }
+    for s in flat(List[List[String.from("a"), String.from("b")], List[String.from("c")]]) { print(s) }
+    print(fib().skip(10).take(5).collect())
+    for l in lines_of(List[String.from("x"), String.from("y")]) { print(l) }
+    print(inner_twice(3).collect())
+    print(empty().count())
+    print(with_closure(List[1, 2]).collect())
+    print(total(count_to(7)))
+    // a copy goes on from where the original is
+    let mut g = flat(List[List[String.from("p"), String.from("q"), String.from("r")]])
+    print(g.next())
+    let mut h = g.copy()
+    print(g.next())
+    print(h.next())
+    print(h.next())
+    print(g.next())
+    print(g.next())
+    print(h.next())
+    // dropped half way
+    let mut d = kinds(List[5, 5, 5])
+    print(d.next())
+    print(d.next())
+
+    for x in count(3) { print(x) }
+    for w in words(String.from("the quick  brown fox")) { print(w) }
+    for s in three() { print(s) }
+    let mut cg = count(2)
+    print(cg.next())
+    print(cg.next())
+    print(cg.next())
+    print(cg.next())
+    print(count(10).map(|x| x * x).filter(|x| x % 2 == 0).collect())
+    // a `for` loop takes any Seq
+    for x in iter.range(0, 3).map(|v| v * 2) { print(x) }
+}

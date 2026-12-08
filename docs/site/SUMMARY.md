@@ -34,6 +34,7 @@
   - [Patterns](reference/patterns.md)
   - [Memory model](reference/memory.md)
   - [Traits and generics](reference/traits.md)
+  - [Generators](reference/generators.md)
   - [Capabilities](reference/capabilities.md)
   - [Concurrency](reference/concurrency.md)
   - [C interop (FFI)](reference/ffi.md)

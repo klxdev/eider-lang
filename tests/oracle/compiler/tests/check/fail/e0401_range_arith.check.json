@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"compiler/tests/check/fail/e0401_range_arith.ei","line":5,"col":20},"message":"expected Pct, found i32","help":"there are no implicit conversions; use an explicit cast: `value as Pct`"}

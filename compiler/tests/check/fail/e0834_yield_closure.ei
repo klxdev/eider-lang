@@ -1,0 +1,5 @@
+// expect: E0834 3:23
+gen fn a(xs: List[i64]) -> i64 {
+    xs.for_each(|x| { yield x })
+}
+fn main() {}

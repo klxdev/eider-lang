@@ -1,0 +1,6 @@
+// expect: E0001 3:5
+fn f() -> i64 {
+    yield 3
+    1
+}
+fn main() {}

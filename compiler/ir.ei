@@ -212,6 +212,9 @@ pub const S_CHECK: u32 = 30
 pub const S_DYN: u32 = 31
 pub const S_DYNCALL: u32 = 32
 pub const S_ADDR: u32 = 33
+/// `yield` in a generator's body ("C8.112"), only until the checker has made the body a state machine (check.ei,
+/// `gen_finish`): a = the value (owned), [b/c] = the locals that own a value there, dst = its number
+pub const S_YIELD: u32 = 34
 
 pub const B_STR_FROM: u32 = 0
 pub const B_STR_FROM_INT: u32 = 1
@@ -582,6 +585,9 @@ pub fn list(inout ir: Ir, ids: List[u32]) -> u32 {
     for x in ids { ir.extra.push(x) }
     start
 }
+
+/// Append an existing statement to the innermost open block.
+pub fn reuse(inout ir: Ir, sid: u32) { ir.pending.push(sid) }
 
 /// Open a block: statements emitted from now on belong to it. Returns its mark.
 pub fn open(ir: Ir) -> u32 { ir.pending.len() as u32 }

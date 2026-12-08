@@ -32,6 +32,7 @@ item        = import | module_line
             | ["pub"] type_item
             | ["pub"] attr_item
             | ["pub"] fn_item
+            | ["pub"] "gen" fn_item
             | ["pub"] "unsafe" fn_item
             | ["pub"] "extern" "\"c\"" fn_signature
             | ["pub"] "export" fn_item
@@ -80,6 +81,8 @@ test_item   = "test" string block
   the call of the method `m` names: one argument per field or parameter); `comptime if` is an `if` whose condition is evaluated while checking; `x.[f]`
   reads the field a `comptime for` variable names; `attr[A](x)` and `has_attr[A](x)` read
   attributes (`attr` and `has_attr` followed by `[`); see [Comptime reflection](reflection.md).
+- `gen fn` declares a [generator](generators.md), in whose body `yield expr` is a statement;
+  `gen` and `yield` are words only there.
 - `attr` is not a keyword: it starts an `attr_item` only when an identifier and `{` follow
   it at the start of an item. Attributes go before `type`, `attr`, `fn`, `const`, `trait`
   and `impl` items (not `import`, `module` or `test`); see [Attributes](attributes.md).

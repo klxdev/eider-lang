@@ -99,6 +99,7 @@ pub type Kind =
     | TAssoc | IAssoc
     | EFloat
     | TDyn
+    | SYield | SGenParams | SGenLink
 
 pub type Node = {
     kind: Kind,
@@ -165,6 +166,14 @@ pub const FN_EXPORT: u32 = 8
 /// `pub(pkg) fn`: visible in the modules of its package only (#112). A type, trait, constant or
 /// attribute says the same with b = PKG_ONLY.
 pub const FN_PKG: u32 = 16
+/// A generator ("C8.112"): `gen fn name(params) -> T { ... yield e ... }` is parsed into three items. The record
+/// type `name__gen` (one field, the state; the checker adds the rest); the function itself (FN_GENCTOR), whose
+/// body is one SGenLink naming the `next` below; and an impl of `iter.Seq` (of `Iter` when the function has
+/// `uses`) for the type, whose `next` (FN_GEN) has the generator's body, with an SGenParams as its first
+/// statement: [c/d] = the generator's Param nodes, which the body sees as variables.
+///   SYield a=expr      SGenParams [c/d]=Param      SGenLink a=the `next` IFn
+pub const FN_GENCTOR: u32 = 32
+pub const FN_GEN: u32 = 64
 pub const PKG_ONLY: u32 = 2
 
 pub fn op_text(op: u32) -> str {
@@ -241,6 +250,9 @@ pub fn kind_text(k: Kind) -> str {
         IAssoc => "IAssoc"
         EInt => "EInt"
         EFloat => "EFloat"
+        SYield => "SYield"
+        SGenParams => "SGenParams"
+        SGenLink => "SGenLink"
         EStr => "EStr"
         EBool => "EBool"
         EIdent => "EIdent"

@@ -1,0 +1,1 @@
+{"error":"E0830","span":{"file":"compiler/tests/check/fail/e0830_method_at_uncalled.ei","line":8,"col":18},"message":"`m` is a reflected method; call it: `x.[m](...)`","help":"in the `comptime for` iteration over method `hi`; while specializing `main` (`eiderc expand` prints it)"}

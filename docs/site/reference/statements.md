@@ -344,7 +344,9 @@ fn main() uses io {
 - a `Map[K, V]`: `x` is each `(K, V)` pair, in the Map's slot order (see
   [Types](types.md#mapk-v));
 - any value whose type implements `Iter` (see [Traits](traits.md#iter)): the loop calls
-  `next` on its own copy of the value until it returns `None`.
+  `next` on its own copy of the value until it returns `None`;
+- any value whose type implements `std/iter`'s `Seq`, the same way: a lazy sequence, an
+  adapter chain, a [generator](generators.md).
 
 Anything else is E0401. The loop variable is a copy of the element (it owns its value; it
 is not a reference into the sequence). Instead of a name, the loop may take an irrefutable

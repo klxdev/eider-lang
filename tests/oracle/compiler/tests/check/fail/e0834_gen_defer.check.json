@@ -1,0 +1,1 @@
+{"error":"E0834","span":{"file":"compiler/tests/check/fail/e0834_gen_defer.ei","line":3,"col":5},"message":"`defer` can't be used in a generator","help":"a generator may be dropped between two `yield`s, before the deferred code has run; release what it holds in a type with its own `Drop`"}

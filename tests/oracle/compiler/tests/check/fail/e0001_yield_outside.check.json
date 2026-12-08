@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"compiler/tests/check/fail/e0001_yield_outside.ei","line":3,"col":5},"message":"`yield` belongs in a generator","help":"declare the function with `gen fn name(...) -> T`: each `yield` gives one T"}

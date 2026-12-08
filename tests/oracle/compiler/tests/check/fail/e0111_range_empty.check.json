@@ -1,0 +1,1 @@
+{"error":"E0111","span":{"file":"compiler/tests/check/fail/e0111_range_empty.ei","line":2,"col":19},"message":"the range 9..=1 is empty","help":"write the smaller bound first"}

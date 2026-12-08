@@ -1,0 +1,25 @@
+// "C8.112": a generator runs at compile time like any code.
+gen fn squares(n: i64) -> i64 {
+    let mut i: i64 = 1
+    while i <= n {
+        yield i * i
+        i += 1
+    }
+}
+fn sum_sq(n: i64) -> i64 {
+    let mut t: i64 = 0
+    for x in squares(n) { t += x }
+    t
+}
+fn names() -> List[String] {
+    labels(3).collect()
+}
+gen fn labels(n: i64) -> String {
+    for i in 0..n { yield "item {i}" }
+}
+const S: i64 = comptime sum_sq(10)
+const L: List[String] = comptime names()
+fn main() uses io {
+    print(S)
+    print(L)
+}

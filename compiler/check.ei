@@ -337,7 +337,22 @@ pub type C = {
     /// above 0: an `Err(...)` built here continues the error trace instead of starting a new one: the function
     /// takes a Result, or this is an arm of a `match` on one (docs/compiler.md, "Error traces")
     trace_keep: u32,
+    /// generators ("C8.112")
+    g: Gen,
 }
+
+/// A generator's `next` whose body was checked: IR function f, the generator's type, what `next` returns
+/// (Option[item]), how many parameters the generator has (locals 1..=np of f), its module and position.
+type GenNext = { f: u32, ty: u32, opt: u32, np: u32, m: u32, line: u32, col: u32 }
+/// A generator function (IR function f) that makes a value of type ty from its np parameters.
+type GenCtor = { f: u32, ty: u32, np: u32 }
+/// The state record of generator type ty: the field of each parameter (0: none, a `()`), whether it is an
+/// Option (the parameter owns memory), and the Option fields.
+type GenInfo = { ty: u32, pf: List[u32], po: List[bool], opts: List[u32], otys: List[u32] }
+/// `on`: the body being checked is a generator's, whose `yield`s give `item`.
+type Gen = { on: bool, item: u32, nexts: List[GenNext], ctors: List[GenCtor], infos: List[GenInfo] }
+
+fn no_gen() -> Gen { Gen(false, 0, List.new(), List.new(), List.new()) }
 
 /// `impl From[Source] for Target` (module md, IImpl node) and its `from` method (FnDef fd).
 type FromImpl = { md: u32, node: u32, fd: u32, target: List[u8], source: List[u8] }
@@ -1054,6 +1069,8 @@ fn owns(c: C, ty: u32) -> bool {
     if t.kind != types.T_ENUM && t.kind != types.T_RECORD { return false }
     // a record with its own Drop lives in a shared buffer ("Operation traits")
     if has_drop(c, ty) { return true }
+    // a generator's state: its fields are known only once its body is checked ("C8.112")
+    if is_gen_ty(c, ty) { return true }
     let d = c.t.defs[t.a as usize]
     if d.is_enum {
         for i in 0..d.len {
@@ -1343,7 +1360,8 @@ fn new_ref(inout c: C, key: u64, ty: u32, place0: u32, mutable: bool, rk: u64, l
     // (the place of a reference to a pointer reference is rooted at the variable, not at the pointer)
     let place = subst_ref_root(inout c, place0)
     let mut rl = NONE
-    if !mutable && ty != types.UNIT && ptr_path(c, place) {
+    // (not in a generator: a pointer would not survive the generator being copied between two `next`s)
+    if !mutable && ty != types.UNIT && ptr_path(c, place) && !c.g.on {
         rl = ir.local(inout c.ir, resolve.key_sym(key), ty, ir.L_REF, line)
     }
     c.rf.refs.push(RefInfo(place, key, line, col, mutable, fix, c.am, generic_body(c), rl, c.ir.cur, ty))
@@ -2091,7 +2109,7 @@ fn alias_ty(inout c: C, ai: u32, args: List[u32], line: u32, col: u32) -> Result
     let a = c.al.defs[ai as usize].copy()
     let n = ndm(c, a.m, a.node)
     let k = resolve.item_key(c.p, a.m, n.a)
-    if !vis(c, a.m, n.b == 1, a.node) {
+    if !vis(c, a.m, n.b == 1, a.node) && a.m != c.rx.open {
         let path = mod_shown(c, a.m)
         return Err(priv_err(c, errh("E0801", line, col, q2("type `", kt(c, k), "` is private to module `", path, "`"), "mark it `pub` in its own file to use it from other modules"), a.m, a.node))
     }
@@ -2266,7 +2284,7 @@ fn eq_without_hash(c: C, ty: u32, inout seen: Map[u32, bool]) -> u32 {
 /// (memoized per instance).
 fn inst_type(inout c: C, di: u32, args: List[u32], line: u32, col: u32) -> Result[u32, diag.Diag] {
     let d = c.t.defs[di as usize].copy()
-    if !vis(c, d.md, d.public, d.node) {
+    if !vis(c, d.md, d.public, d.node) && d.md != c.rx.open {
         let path = mod_shown(c, d.md)
         return Err(priv_err(c, errh("E0801", line, col, q2("type `", kt(c, d.key), "` is private to module `", path, "`"), "mark it `pub` in its own file to use it from other modules"), d.md, d.node))
     }
@@ -3218,6 +3236,11 @@ fn lacks(c: C, tr: u32, ty: u32, inout seen: Map[u32, bool]) -> u32 {
     if k == types.T_RECORD || k == types.T_ENUM {
         if custom(c, tr, ty) { return NONE }
         if tr == TR_ITER || tr == TR_DROP { return ty }
+        // a generator is copied (its state is values); it has no other derived trait
+        if is_gen_ty(c, ty) {
+            if tr == TR_COPY { return NONE }
+            return ty
+        }
         seen.insert(ty, true)
         let d = types.def_of(c.t, ty)
         if d.is_enum {
@@ -3391,6 +3414,51 @@ fn impl_instance(inout c: C, tr: u32, ix: u32, ty: u32) -> Result[u32, diag.Diag
     let key = (tr as u64) * 4294967296 + ty as u64
     c.ir.impls.insert(key, c.insts[ii as usize].ir)
     Ok(ii)
+}
+
+/// The key of `std.iter`'s trait Seq, or 0 when the program doesn't have that module.
+fn seq_key(c: C) -> u64 {
+    for tr in c.trs {
+        let trn = ndm(c, tr.m, tr.node)
+        if !bytes.eq(nm(c, trn.a), s("Seq")) { continue }
+        let path = c.p.mods[tr.m as usize].path
+        let want = s("std/iter.ei")
+        if path.len() >= want.len() && bytes.eq(bytes.slice(path, path.len() - want.len(), path.len()), want) { return resolve.item_key(c.p, tr.m, trn.a) }
+    }
+    0
+}
+
+/// custom_impl for any trait: the impl of trait tk (index into C.timpls) that applies to ty, or NONE.
+fn impl_of(c: C, tk: u64, ty: u32) -> u32 {
+    let h = head_of(c, ty)
+    for i in 0..c.timpls.len() {
+        let im = c.timpls[i]
+        if im.tkey != tk { continue }
+        let n = ndm(c, im.md, im.node)
+        let gs = gparams(c, im.md, n.c, n.d)
+        if head_key(c, im.md, n.b, gs) != h { continue }
+        let mut sb = no_subst()
+        if !unify_ast(c, im.md, n.b, ty, inout sb, gs) { continue }
+        if impl_bounds_hold(c, im.md, n, sb) { return i as u32 }
+    }
+    NONE
+}
+
+/// The instance for ty of the `next` of Seq impl ix (NONE: the impl has none).
+fn seq_instance(inout c: C, ix: u32, ty: u32) -> Result[u32, diag.Diag] {
+    let im = c.timpls[ix as usize]
+    let n = ndm(c, im.md, im.node)
+    let gs = gparams(c, im.md, n.c, n.d)
+    let mut fd = NONE
+    for m in c.meths {
+        let f = c.fdefs[m.fd as usize]
+        if f.inode == im.node && f.md == im.md && m.name == c.lt.meths[TR_ITER as usize] { fd = m.fd }
+    }
+    if fd == NONE { return Ok(NONE) }
+    let mut sb = no_subst()
+    unify_ast(c, im.md, n.b, ty, inout sb, gs)
+    subst_set(inout sb, intern.S_SELF_TYPE, ty)
+    instantiate(inout c, fd, sb)
 }
 
 /// Instantiate the language-trait impls of every concrete record and enum that has one, so
@@ -4000,7 +4068,7 @@ fn new_checker(p: resolve.Program, lib: bool) -> C {
         no_subst(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(),
         0, Map.new(), true, resolve.NOMOD, resolve.NOMOD, types.UNIT, List.new(), 0, 0, 0, 0, no_hint(), 0, false, lib, 0, false, Rec(false, List.new(), List.new(), List.new()),
         List.new(), List.new(), false, Map.new(), false, false, Map.new(), List.new(), lt, no_refs(),
-        Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0, 0)
+        Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0, 0, no_gen())
 }
 
 /// Every item of the program in load order (resolve.ei), as (module, node) pairs.
@@ -4401,6 +4469,8 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
     }
     // the protection rule (E0308), over every body ("References")
     protect(inout c)
+    // generators: their bodies as state machines ("C8.112")
+    gen_finish(inout c)
     // generic bodies against their bounds (E0605)
     abstract_bodies(inout c)
     c.err_mod = resolve.NOMOD
@@ -5719,6 +5789,8 @@ fn check_fn_body(inout c: C, ii: u32) -> Result[bool, diag.Diag] {
         let r = declare(inout c, local_plain(resolve.key(0, pn.a), ty, pn.c == 1, pn.line, pn.col, l))
         recover(inout c, r)?
     }
+    if ast.has(n.b, ast.FN_GENCTOR) { return gen_ctor_body(inout c, inst, f, n) }
+    if ast.has(n.b, ast.FN_GEN) { return gen_next_body(inout c, inst, f, n) }
     let dest = if inst.ret == types.UNIT { Dest(D_DISCARD, 0) } else { Dest(D_RETURN, 0) }
     let body = n.h - 1
     // a syntax error in the body: what was skipped may have declared names or ended it
@@ -5832,7 +5904,13 @@ fn stmt(inout c: C, st: u32) -> Result[u32, diag.Diag] {
             Ok(types.UNIT)
         }
         ast.SLetPat => let_pat(inout c, n)
-        ast.SDefer => defer_stmt(inout c, n)
+        ast.SYield => yield_stmt(inout c, n)
+        ast.SGenParams => Ok(types.UNIT)
+        ast.SGenLink => Ok(types.UNIT)
+        ast.SDefer => {
+            if c.g.on { return Err(errh("E0834", n.line, n.col, s("`defer` can't be used in a generator"), "a generator may be dropped between two `yield`s, before the deferred code has run; release what it holds in a type with its own `Drop`")) }
+            defer_stmt(inout c, n)
+        }
         ast.SAssign => assign(inout c, n)
         ast.SExpr => compile_value(inout c, n.a, Dest(D_DISCARD, 0), NONE)
         ast.SWhile => {
@@ -5871,6 +5949,7 @@ fn stmt(inout c: C, st: u32) -> Result[u32, diag.Diag] {
                 emit(inout c, ir.S_RETURN, 0, 0, 0, 0, 0, n.line)
                 return Ok(types.NEVER)
             }
+            if c.g.on { return Err(errh("E0834", e.line, e.col, s("a generator's `return` takes no value"), "`return` ends the sequence; give values with `yield`")) }
             if c.ret == types.UNIT { return Err(err("E0401", e.line, e.col, s("this function returns (), it can't return a value"))) }
             let ret = c.ret.copy()
             let t = compile_value(inout c, n.a - 1, Dest(D_RETURN, 0), ret)?
@@ -6192,12 +6271,18 @@ fn for_each(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
     }
     let t = types.get(c.t, pv.ty)
     // (over a type parameter, with the bound, the body is checked as over an error value)
-    let err_seq = t.kind == types.T_POISON || (t.kind == types.T_PARAM && has_trait(c, TR_ITER, pv.ty))
+    let seqk = seq_key(c)
+    let err_seq = t.kind == types.T_POISON || (t.kind == types.T_PARAM && (has_trait(c, TR_ITER, pv.ty) || (seqk != 0 && param_has(c, pv.ty, seqk))))
     if t.kind == types.T_PARAM && !err_seq {
         let itn = nd(c, n.b)
         return Err(bound_err(c, itn.line, itn.col, s("`for`"), trait_names(c, iter_only()), pv.ty))
     }
-    if (t.kind == types.T_RECORD || t.kind == types.T_ENUM) && custom(c, TR_ITER, pv.ty) { return for_iter(inout c, n, pv) }
+    if (t.kind == types.T_RECORD || t.kind == types.T_ENUM) && custom(c, TR_ITER, pv.ty) { return for_iter(inout c, n, pv, NONE) }
+    // a `std.iter` Seq ("C8.112"): the loop asks its `next`, as for an Iter
+    if (t.kind == types.T_RECORD || t.kind == types.T_ENUM) && seqk != 0 {
+        let six = impl_of(c, seqk, pv.ty)
+        if six != NONE { return for_iter(inout c, n, pv, six) }
+    }
     if t.kind != types.T_ARRAY && t.kind != types.T_LIST && !err_seq {
         let itn = nd(c, n.b)
         return Err(errh("E0401", itn.line, itn.col, q("can't iterate over a value of type ", ts(c, pv.ty), ""), "iterate over a List, an array, a Map, a range (`for i in 0..n`) or a type that implements `Iter`"))
@@ -6310,10 +6395,9 @@ fn for_pat(inout c: C, n: ast.Node, et: u32, acc: u32) -> Result[bool, diag.Diag
 /// `for x in e` over a type with its own Iter ("Operation traits"): the loop runs on a copy
 /// of e, owned by the loop and dropped after it:
 /// it := e; loop { r := it.next(); if !(r is Some) break; x := r's item; body }
-fn for_iter(inout c: C, n: ast.Node, pv: PV) -> Result[u32, diag.Diag] {
+fn for_iter(inout c: C, n: ast.Node, pv: PV, six: u32) -> Result[u32, diag.Diag] {
     let ty = pv.ty
-    let ix = custom_impl(c, TR_ITER, ty)
-    let ii = impl_instance(inout c, TR_ITER, ix, ty)?
+    let ii = if six != NONE { seq_instance(inout c, six, ty)? } else { impl_instance(inout c, TR_ITER, custom_impl(c, TR_ITER, ty), ty)? }
     // (an impl without `next` was reported)
     if ii == NONE { return Err(quiet()) }
     let inst = c.insts[ii as usize].copy()
@@ -9166,7 +9250,11 @@ fn method_at_call(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         n2.c = ast.list(inout c.p.mods[am as usize].ast, ids)
         n2.d = np
     }
+    // the method's signature may name types private to its module: reflection reads them, as it reads a field's type
+    let was = c.rx.open
+    c.rx.open = b.xm
     let r = method_call_w(inout c, n2, exp, b.tk)
+    c.rx.open = was
     while c.rx.iters.len() > base { c.rx.iters.pop() }
     r
 }
@@ -10354,7 +10442,7 @@ fn lambda(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         let li = lookup(c, k)
         if li != NONE {
             let v = c.scopes[li as usize]
-            caps.push(Capture(k, v.ty, v.ir, v.aline, v.acol, v.alias, v.refid, noesc && v.ty != types.UNIT))
+            caps.push(Capture(k, v.ty, v.ir, v.aline, v.acol, v.alias, v.refid, noesc && v.ty != types.UNIT && !c.g.on))
             ckeys.push(k)
         }
     }
@@ -10364,6 +10452,8 @@ fn lambda(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     bytes.append(inout fname, num(c.closures as u64))
     let f = ir.declare_fn(inout c.ir, fname, false)
     let saved = Saved(c.scopes, c.marks, c.frames, c.fmarks, c.firs, c.fresh, c.ret, c.loops, c.loop_bases, c.loop_labels, c.lam_expr)
+    let gen_on = c.g.on.copy()
+    c.g.on = false
     let ctext = caps_text(c, c.caps)
     ir.begin_nested(inout c.ir, f, types.UNIT, ctext)
     c.scopes = List.new()
@@ -10388,6 +10478,7 @@ fn lambda(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     }
     ir.set_ret(inout c.ir, rty)
     ir.end_nested(inout c.ir, n.d, b)
+    c.g.on = gen_on
     c.scopes = saved.scopes
     c.marks = saved.marks
     c.frames = saved.frames
@@ -11141,9 +11232,10 @@ type AttrDef = { def: u32, has: List[bool], vals: List[ALit], mods: List[bool], 
 
 /// What reflection keeps: declared attributes, the attribute uses, the comptime bindings in
 /// scope ("Reflection" below).
-type Reflect = { defs: List[AttrDef], found: List[AttrUse], binds: List[CtBind], cur: u32, iters: List[IterAt] }
+/// `open`: the module whose private types the signature of a reflected method may name ("C8.111"), or NONE.
+type Reflect = { defs: List[AttrDef], found: List[AttrUse], binds: List[CtBind], cur: u32, iters: List[IterAt], open: u32 }
 
-fn no_reflect() -> Reflect { Reflect(List.new(), List.new(), List.new(), NONE, List.new()) }
+fn no_reflect() -> Reflect { Reflect(List.new(), List.new(), List.new(), NONE, List.new(), NONE) }
 
 /// Whether type definition di is an attribute's declaration.
 fn is_attr_def(c: C, di: u32) -> bool {
@@ -11929,7 +12021,11 @@ fn bind_sig_ty(inout c: C, b: CtBind, tn: u32) -> Result[u32, diag.Diag] {
             unify_ast(c, f.md, im.b, b.ty, inout sb, gs)
         }
     }
-    resolve_with(inout c, b.xm, tn, sb)
+    let was = c.rx.open
+    c.rx.open = b.xm
+    let r = resolve_with(inout c, b.xm, tn, sb)
+    c.rx.open = was
+    r
 }
 
 /// The type of the parameter a B_PARAM binding names, or of the result of a B_METHOD's method.
@@ -13195,4 +13291,740 @@ fn guard_cond(inout c: C, arm: ast.Node, cond: u32, binds: List[Bind], pre: List
     let els = ir.empty_block(inout c.ir)
     emit(inout c, ir.S_IF, 0, cond, then, els, 0, g.line)
     Ok(hv)
+}
+
+// ---- generators (docs/compiler.md, "C8.112")
+//
+// `gen fn name(params) -> T { ... yield e ... }` is three items after parsing (ast.FN_GEN): the record type
+// `name__gen`, an impl whose `next(inout self) -> Option[T]` has the generator's body, and the function, which
+// makes the record. The body is checked like any other, with the generator's parameters as variables it owns and
+// `yield e` an S_YIELD statement that lists the locals owning a value at that point. When every body is checked,
+// `gen_finish` makes each `next` a state machine (`gen_next`): the record gets a field for every local that is
+// alive after some `yield`, a `yield` stores those and returns, and the next call loads them and goes on after it.
+
+fn is_gen_ty(c: C, ty: u32) -> bool {
+    if types.kind(c.t, ty) != types.T_RECORD { return false }
+    let d = types.def_of(c.t, ty)
+    if d.node == NONE || d.md == resolve.NOMOD { return false }
+    let n = ndm(c, d.md, d.node)
+    n.kind == ast.IType && n.i == 2
+}
+
+/// The body of a generator function: nothing yet (gen_finish builds it); its `next` is asked for.
+fn gen_ctor_body(inout c: C, inst: Inst, f: FnDef, n: ast.Node) -> Result[bool, diag.Diag] {
+    let m = f.md.copy()
+    let lk = ndm(c, m, atm(c, m, ndm(c, m, n.h - 1).c, 0))
+    let mut nfd = NONE
+    for i in 0..c.fdefs.len() {
+        if c.fdefs[i].md == m && c.fdefs[i].node == lk.a { nfd = i as u32 }
+    }
+    let mark = ir.open(c.ir)
+    let b = ir.close(inout c.ir, mark)
+    ir.end_fn(inout c.ir, n.f, b)
+    let mut r: Result[bool, diag.Diag] = Ok(true)
+    if nfd != NONE && !c.lt.abs && !poisoned(c, inst.ret) {
+        let mut sb = c.tsubst.copy()
+        subst_set(inout sb, intern.S_SELF_TYPE, inst.ret)
+        match instantiate(inout c, nfd, sb) {
+            Ok(_) => c.g.ctors.push(GenCtor(inst.ir, inst.ret, n.f))
+            Err(d) => { r = Err(d) }
+        }
+    }
+    c.tsubst = no_subst()
+    r
+}
+
+/// The body of a generator's `next`: the generator's body, with its parameters as variables.
+fn gen_next_body(inout c: C, inst: Inst, f: FnDef, n: ast.Node) -> Result[bool, diag.Diag] {
+    let m = f.md.copy()
+    let body = n.h - 1
+    let bn = ndm(c, m, body)
+    let gty = subst_get(c.tsubst, intern.S_SELF_TYPE)
+    let mut item = poison(inout c)
+    if types.kind(c.t, inst.ret) == types.T_ENUM && !poisoned(c, inst.ret) {
+        let od = types.def_of(c.t, inst.ret)
+        for i in 0..od.len {
+            let v = types.variant(c.t, od, i)
+            if v.flen == 1 { item = types.field(c.t, v.fstart, 0).ty }
+        }
+    }
+    c.ret = types.UNIT
+    c.g.on = true
+    c.g.item = item
+    push_frame(inout c)
+    let gp = ndm(c, m, atm(c, m, bn.c, 0))
+    for i in 0..gp.d {
+        let pn = ndm(c, m, atm(c, m, gp.c, i))
+        let ty = match resolve_ty(inout c, m, pn.b) {
+            Ok(t) => t
+            Err(d) => {
+                record(inout c, d)
+                poison(inout c)
+            }
+        }
+        let l = ir.local(inout c.ir, pn.a, ty, ir.L_LET, pn.line)
+        register(inout c, l, ty)
+        let r = declare(inout c, local_plain(resolve.key(0, pn.a), ty, false, pn.line, pn.col, l))
+        match recover(inout c, r) {
+            Ok(_) => {}
+            Err(d) => {
+                c.g.on = false
+                return Err(d)
+            }
+        }
+    }
+    c.body_err = resolve.syntax_in(c.p, m, n.line, bn.end_line)
+    let mark = ir.open(c.ir)
+    let r = block_body(inout c, body, Dest(D_DISCARD, 0), NONE)
+    c.g.on = false
+    let t = r?
+    pop_frame(inout c, t != types.NEVER)
+    let b = ir.close(inout c.ir, mark)
+    ir.end_fn(inout c.ir, 1, b)
+    if !c.lt.abs && gty != NONE && !poisoned(c, gty) { c.g.nexts.push(GenNext(inst.ir, gty, inst.ret, gp.d, m, n.line, n.col)) }
+    c.tsubst = no_subst()
+    Ok(true)
+}
+
+/// `yield e`: the value, owned, and the locals that own a value here.
+fn yield_stmt(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
+    if !c.g.on {
+        return Err(errh("E0834", n.line, n.col, s("`yield` in a closure"), "a closure is a function of its own: only the generator's own body can `yield`; use a loop instead of a closure here"))
+    }
+    let item = c.g.item.copy()
+    let v = expr(inout c, n.a, item)?
+    if !same(c, v.ty, item) && v.ty != types.NEVER && !poisoned(c, v.ty) && !poisoned(c, item) {
+        let e = nd(c, n.a)
+        return Err(mismatch(c, e.line, e.col, item, v.ty))
+    }
+    let o = take(inout c, v, n.line)
+    let mut live: List[u32] = List.new()
+    for x in c.frames {
+        if x.l != NONE && x.l != DEFER { live.push(x.l) }
+    }
+    let st = ir.list(inout c.ir, live)
+    emit(inout c, ir.S_YIELD, 0, o, st, live.len() as u32, item, n.line)
+    Ok(types.UNIT)
+}
+
+/// What the rewrite of one `next` knows: per local whether it is live (the set the backward walk carries), per
+/// `yield` the locals alive after it, per statement and block the yields inside (lo * 2^32 + hi, numbers
+/// lo..hi-1), and the locals of the new code.
+type GenX = {
+    live: List[bool], after: List[List[bool]], rng: Map[u32, u64], brng: Map[u32, u64], ny: u32,
+    gty: u32, opt: u32, fld: List[u32], fty: List[u32], own: List[bool], some: u32, none: u32,
+    lst: u32, lgo: u32, lnone: u32, sets: List[List[u32]], owned: List[List[u32]],
+}
+
+const GEN_DONE: u64 = 4294967295
+
+fn g_e(inout c: C, kind: u32, dst: u32, a: u32, b: u32, x: u32, ty: u32) { ir.emit(inout c.ir, kind, dst, a, b, x, ty, 0) }
+
+fn g_v(inout c: C, kind: u32, a: u32, b: u32, x: u32, ty: u32, rty: u32) -> u32 {
+    let t = ir.temp(inout c.ir, rty, 0)
+    g_e(inout c, kind, t, a, b, x, ty)
+    ir.op_local(inout c.ir, t, rty)
+}
+
+fn g_rd(inout c: C, l: u32, ty: u32) -> u32 {
+    let p = ir.place_local(inout c.ir, l, ty)
+    g_v(inout c, ir.S_READ, p, 0, 0, ty, ty)
+}
+
+fn g_if(inout c: C, cond: u32, tb: u32, eb: u32) { g_e(inout c, ir.S_IF, 0, cond, tb, eb, 0) }
+
+fn g_var(inout c: C, ty: u32) -> u32 { ir.local(inout c.ir, 0, ty, ir.L_VAR, 0) }
+
+/// Number the yields of block b (in S_YIELD's dst, from 1) and note which statements and blocks have some.
+fn gn_block(inout c: C, inout x: GenX, b: u32) {
+    let lo = x.ny.copy()
+    let bl = c.ir.blocks[b as usize].copy()
+    for i in 0..bl.len {
+        let sid = c.ir.extra[(bl.start + i) as usize].copy()
+        let mut st = c.ir.stmts[sid as usize].copy()
+        let s0 = x.ny.copy()
+        if st.kind == ir.S_YIELD {
+            x.ny += 1
+            st.dst = x.ny
+            c.ir.stmts[sid as usize] = st
+        } else if st.kind == ir.S_IF {
+            gn_block(inout c, inout x, st.b)
+            gn_block(inout c, inout x, st.c)
+        } else if st.kind == ir.S_LOOP {
+            gn_block(inout c, inout x, st.a)
+            gn_block(inout c, inout x, st.b)
+        } else if st.kind == ir.S_RETURN && st.a == 0 {
+            // `return`, or the end of a path: the sequence is over
+            st.a = ir.op_local(inout c.ir, x.lnone, x.opt) + 1
+            c.ir.stmts[sid as usize] = st
+        }
+        if x.ny > s0 { x.rng.insert(sid, ((s0 + 1) as u64) * 4294967296 + (x.ny + 1) as u64) }
+    }
+    if x.ny > lo { x.brng.insert(b, ((lo + 1) as u64) * 4294967296 + (x.ny + 1) as u64) }
+}
+
+fn gl_op(c: C, inout x: GenX, o: u32) {
+    let p = c.ir.ops[o as usize]
+    if p.kind == ir.O_LOCAL { x.live[p.a as usize] = true }
+}
+
+fn gl_place(c: C, inout x: GenX, id: u32) {
+    let p = c.ir.places[id as usize]
+    if p.kind == ir.P_LOCAL {
+        x.live[p.a as usize] = true
+        return
+    }
+    if p.kind == ir.P_INDEX { gl_op(c, inout x, p.b) }
+    gl_place(c, inout x, p.a)
+}
+
+fn gl_args(c: C, inout x: GenX, st: ir.Stmt) {
+    for i in 0..st.c {
+        let a = c.ir.extra[(st.b + i) as usize]
+        if a >= ir.ARG_PLACE { gl_place(c, inout x, a - ir.ARG_PLACE) } else { gl_op(c, inout x, a) }
+    }
+}
+
+fn g_clear(inout x: GenX) {
+    for i in 0..x.live.len() { x.live[i] = false }
+}
+
+fn g_union(inout into: List[bool], from: List[bool]) -> bool {
+    let mut changed = false
+    for i in 0..from.len() {
+        if from[i] && !into[i] {
+            into[i] = true
+            changed = true
+        }
+    }
+    changed
+}
+
+/// Liveness, backwards through block b: x.live is what is alive after it on entry, before it on return.
+/// `brk` and `cont`: what is alive where a `break` and a `continue` of each enclosing loop go.
+fn gl_block(c: C, inout x: GenX, b: u32, brk: List[List[bool]], cont: List[List[bool]]) {
+    let bl = c.ir.blocks[b as usize]
+    let mut i = bl.len.copy()
+    while i > 0 {
+        i -= 1
+        gl_stmt(c, inout x, c.ir.extra[(bl.start + i) as usize], brk, cont)
+    }
+}
+
+fn gl_stmt(c: C, inout x: GenX, sid: u32, brk: List[List[bool]], cont: List[List[bool]]) {
+    let st = c.ir.stmts[sid as usize]
+    let k = st.kind
+    if k == ir.S_IF {
+        let after = x.live.copy()
+        gl_block(c, inout x, st.b, brk, cont)
+        let t = x.live.copy()
+        x.live = after
+        gl_block(c, inout x, st.c, brk, cont)
+        g_union(inout x.live, t)
+        gl_op(c, inout x, st.a)
+        return
+    }
+    if k == ir.S_LOOP {
+        let after = x.live.copy()
+        let mut head: List[bool] = List.new()
+        for i in 0..after.len() { head.push(false) }
+        let mut brk2 = brk.copy()
+        brk2.push(after)
+        while true {
+            x.live = head.copy()
+            let mut cont1 = cont.copy()
+            cont1.push(head.copy())
+            gl_block(c, inout x, st.b, brk2, cont1)
+            let step = x.live.copy()
+            let mut cont2 = cont.copy()
+            cont2.push(step)
+            gl_block(c, inout x, st.a, brk2, cont2)
+            if !g_union(inout head, x.live) { break }
+        }
+        x.live = head
+        return
+    }
+    if k == ir.S_BREAK {
+        x.live = brk[brk.len() - 1 - st.a as usize].copy()
+        return
+    }
+    if k == ir.S_CONTINUE {
+        x.live = cont[cont.len() - 1 - st.a as usize].copy()
+        return
+    }
+    if k == ir.S_RETURN {
+        g_clear(inout x)
+        if st.a > 0 { gl_op(c, inout x, st.a - 1) }
+        return
+    }
+    if k == ir.S_PANIC {
+        g_clear(inout x)
+        gl_op(c, inout x, st.a)
+        return
+    }
+    if k == ir.S_YIELD {
+        g_union(inout x.after[(st.dst - 1) as usize], x.live)
+        gl_op(c, inout x, st.a)
+        for i in 0..st.c { x.live[c.ir.extra[(st.b + i) as usize] as usize] = true }
+        return
+    }
+    let has_dst = k == ir.S_COPY || k == ir.S_READ || k == ir.S_UNARY || k == ir.S_BINARY || k == ir.S_CAST || k == ir.S_CALL || k == ir.S_RECORD || k == ir.S_VARIANT || k == ir.S_ARRAY || k == ir.S_REPEAT || k == ir.S_TAG || k == ir.S_NOWMS || k == ir.S_TUPLE || k == ir.S_CLONE || k == ir.S_MOVE || k == ir.S_BUILTIN || k == ir.S_CLOSURE || k == ir.S_FNREF || k == ir.S_CALLV || k == ir.S_DYN || k == ir.S_DYNCALL || k == ir.S_ADDR
+    // (List.sum accumulates in its destination)
+    if has_dst && st.dst != NONE && !(k == ir.S_BUILTIN && st.a == ir.B_LIST_SUM) { x.live[st.dst as usize] = false }
+    if k == ir.S_COPY || k == ir.S_CAST || k == ir.S_REPEAT || k == ir.S_PRINT || k == ir.S_ASSERT || k == ir.S_CLONE {
+        gl_op(c, inout x, st.a)
+    } else if k == ir.S_UNARY {
+        gl_op(c, inout x, st.b)
+    } else if k == ir.S_BINARY {
+        gl_op(c, inout x, st.b)
+        gl_op(c, inout x, st.c)
+    } else if k == ir.S_READ || k == ir.S_TAG || k == ir.S_CHECK || k == ir.S_ADDR || k == ir.S_MOVE || k == ir.S_DROP {
+        gl_place(c, inout x, st.a)
+    } else if k == ir.S_STORE {
+        let pl = c.ir.places[st.a as usize]
+        if pl.kind == ir.P_LOCAL { x.live[pl.a as usize] = false } else { gl_place(c, inout x, st.a) }
+        gl_op(c, inout x, st.b)
+    } else if k == ir.S_CALL || k == ir.S_RECORD || k == ir.S_VARIANT || k == ir.S_ARRAY || k == ir.S_TUPLE || k == ir.S_CLOSURE || k == ir.S_DYN || k == ir.S_BUILTIN {
+        gl_args(c, inout x, st)
+    } else if k == ir.S_CALLV || k == ir.S_DYNCALL {
+        gl_op(c, inout x, st.a)
+        gl_args(c, inout x, st)
+    } else if k == ir.S_NOWMS || k == ir.S_FNREF || k == ir.S_NOTE {
+    } else {
+        // a statement this walk doesn't know: everything may be used
+        for i in 0..x.live.len() { x.live[i] = true }
+    }
+}
+
+/// field i of the state record, as a place of `self`.
+fn g_fld(inout c: C, x: GenX, l: u32) -> u32 {
+    let sp = ir.place_local(inout c.ir, 0, x.gty)
+    ir.place_field(inout c.ir, sp, x.fld[l as usize], x.fty[l as usize])
+}
+
+fn g_none(inout c: C, oty: u32) -> u32 {
+    let st = ir.list(inout c.ir, List.new())
+    g_v(inout c, ir.S_VARIANT, variant_of(c, oty, 0), st, 0, oty, oty)
+}
+
+/// The variant of Option type oty with `n` fields (0: None, 1: Some).
+fn variant_of(c: C, oty: u32, n: u32) -> u32 {
+    let od = types.def_of(c.t, oty)
+    for i in 0..od.len {
+        if types.variant(c.t, od, i).flen == n { return i }
+    }
+    0
+}
+
+/// Store the locals of set `set` into the state record: one that owns its value as `Some(value)`.
+fn g_save(inout c: C, x: GenX, set: List[u32]) {
+    for l in set {
+        let ty = c.ir.building[l as usize].ty
+        let o = g_rd(inout c, l, ty)
+        let fp = g_fld(inout c, x, l)
+        if x.own[l as usize] {
+            let oty = x.fty[l as usize]
+            let st = ir.list(inout c.ir, one(o))
+            let sv = g_v(inout c, ir.S_VARIANT, variant_of(c, oty, 1), st, 1, oty, oty)
+            g_e(inout c, ir.S_STORE, 0, fp, sv, 0, oty)
+        } else {
+            g_e(inout c, ir.S_STORE, 0, fp, o, 0, ty)
+        }
+    }
+}
+
+/// Load the locals of `set` from the state record, leaving None where a value was taken.
+fn g_restore(inout c: C, x: GenX, set: List[u32]) {
+    for l in set {
+        let ty = c.ir.building[l as usize].ty
+        let fp = g_fld(inout c, x, l)
+        if x.own[l as usize] {
+            let oty = x.fty[l as usize]
+            let pp = ir.place_payload(inout c.ir, fp, variant_of(c, oty, 1), 0, ty)
+            g_e(inout c, ir.S_READ, l, pp, 0, 0, ty)
+            let nv = g_none(inout c, oty)
+            let fp2 = g_fld(inout c, x, l)
+            g_e(inout c, ir.S_STORE, 0, fp2, nv, 0, oty)
+        } else {
+            g_e(inout c, ir.S_READ, l, fp, 0, 0, ty)
+        }
+    }
+}
+
+/// Whether the state the call started in is one of lo..hi-1, as an operand.
+fn g_within(inout c: C, x: GenX, r: u64) -> u32 {
+    let lo = r / 4294967296
+    let hi = r % 4294967296
+    let s0 = g_rd(inout c, x.lst, types.U32)
+    let lo_op = ir.op_int(inout c.ir, types.U32, lo)
+    if hi == lo + 1 { return g_v(inout c, ir.S_BINARY, ast.OP_EQ, s0, lo_op, types.U32, types.BOOL) }
+    let v = g_var(inout c, types.BOOL)
+    g_e(inout c, ir.S_COPY, v, ir.op_bool(inout c.ir, false), 0, 0, types.BOOL)
+    let t1 = g_v(inout c, ir.S_BINARY, ast.OP_GE, s0, lo_op, types.U32, types.BOOL)
+    let m = ir.open(c.ir)
+    let s1 = g_rd(inout c, x.lst, types.U32)
+    let hi_op = ir.op_int(inout c.ir, types.U32, hi)
+    let t2 = g_v(inout c, ir.S_BINARY, ast.OP_LT, s1, hi_op, types.U32, types.BOOL)
+    g_e(inout c, ir.S_COPY, v, t2, 0, 0, types.BOOL)
+    let tb = ir.close(inout c.ir, m)
+    let eb = ir.empty_block(inout c.ir)
+    g_if(inout c, t1, tb, eb)
+    g_rd(inout c, v, types.BOOL)
+}
+
+/// The statements of block b into the open block. The block may be entered while the call is still on its way
+/// to the `yield` it resumes after (`go` false): then statements without a yield are skipped and one with yields
+/// is entered only when that `yield` is inside. `sure`: entered that way, the `yield` is in this block (so what
+/// follows its last statement with a yield runs normally).
+fn gx_stmts(inout c: C, x: GenX, b: u32, sure: bool) {
+    let bl = c.ir.blocks[b as usize].copy()
+    let mut last: u32 = 0
+    for i in 0..bl.len {
+        if x.rng.contains(c.ir.extra[(bl.start + i) as usize]) { last = i + 1 }
+    }
+    let mut i: u32 = 0
+    while i < bl.len {
+        let mut j = i.copy()
+        while j < bl.len && !x.rng.contains(c.ir.extra[(bl.start + j) as usize]) { j += 1 }
+        if j > i {
+            if sure && i >= last {
+                for k in i..j { ir.reuse(inout c.ir, c.ir.extra[(bl.start + k) as usize]) }
+            } else {
+                let gm = ir.open(c.ir)
+                for k in i..j { ir.reuse(inout c.ir, c.ir.extra[(bl.start + k) as usize]) }
+                let gb = ir.close(inout c.ir, gm)
+                let eb = ir.empty_block(inout c.ir)
+                let g = g_rd(inout c, x.lgo, types.BOOL)
+                g_if(inout c, g, gb, eb)
+            }
+            i = j
+            continue
+        }
+        gx_stmt(inout c, x, c.ir.extra[(bl.start + i) as usize])
+        i += 1
+    }
+}
+
+/// Block b for a place it may be entered while resuming (see gx_stmts).
+fn gx_block(inout c: C, x: GenX, b: u32, sure: bool) -> u32 {
+    let m = ir.open(c.ir)
+    if x.brng.contains(b) {
+        gx_stmts(inout c, x, b, sure)
+    } else {
+        let eb = ir.empty_block(inout c.ir)
+        let g = g_rd(inout c, x.lgo, types.BOOL)
+        g_if(inout c, g, b, eb)
+    }
+    ir.close(inout c.ir, m)
+}
+
+/// A statement with yields inside.
+fn gx_stmt(inout c: C, x: GenX, sid: u32) {
+    let st = c.ir.stmts[sid as usize].copy()
+    let r = mget64(x.rng, sid)
+    if st.kind == ir.S_YIELD {
+        let k = st.dst.copy()
+        // running: store what is alive, note where, give the value
+        let tm = ir.open(c.ir)
+        g_save(inout c, x, x.sets[k as usize])
+        let sp = ir.place_local(inout c.ir, 0, x.gty)
+        let stp = ir.place_field(inout c.ir, sp, 0, types.U32)
+        g_e(inout c, ir.S_STORE, 0, stp, ir.op_int(inout c.ir, types.U32, k as u64), 0, types.U32)
+        let vl = ir.list(inout c.ir, one(st.a))
+        let sv = g_v(inout c, ir.S_VARIANT, variant_of(c, x.opt, 1), vl, 1, x.opt, x.opt)
+        g_e(inout c, ir.S_RETURN, 0, sv + 1, 0, 0, 0)
+        let tb = ir.close(inout c.ir, tm)
+        // resuming here: load it and run on
+        let em = ir.open(c.ir)
+        let here = g_within(inout c, x, r)
+        let im = ir.open(c.ir)
+        g_restore(inout c, x, x.sets[k as usize])
+        g_e(inout c, ir.S_COPY, x.lgo, ir.op_bool(inout c.ir, true), 0, 0, types.BOOL)
+        let ib = ir.close(inout c.ir, im)
+        let ie = ir.empty_block(inout c.ir)
+        g_if(inout c, here, ib, ie)
+        let eb = ir.close(inout c.ir, em)
+        let g = g_rd(inout c, x.lgo, types.BOOL)
+        g_if(inout c, g, tb, eb)
+        return
+    }
+    // entered when running, or when the `yield` to resume after is inside
+    let enter = g_var(inout c, types.BOOL)
+    let g0 = g_rd(inout c, x.lgo, types.BOOL)
+    g_e(inout c, ir.S_COPY, enter, g0, 0, 0, types.BOOL)
+    let nm0 = ir.open(c.ir)
+    let w = g_within(inout c, x, r)
+    g_e(inout c, ir.S_COPY, enter, w, 0, 0, types.BOOL)
+    let nb = ir.close(inout c.ir, nm0)
+    let ne = ir.empty_block(inout c.ir)
+    g_if(inout c, g0, ne, nb)
+    let bm = ir.open(c.ir)
+    if st.kind == ir.S_IF {
+        // the branch: the condition when running, else the one the `yield` is in
+        let cv = g_var(inout c, types.BOOL)
+        let g1 = g_rd(inout c, x.lgo, types.BOOL)
+        let am = ir.open(c.ir)
+        g_e(inout c, ir.S_COPY, cv, st.a, 0, 0, types.BOOL)
+        let ab = ir.close(inout c.ir, am)
+        let rm = ir.open(c.ir)
+        if x.brng.contains(st.b) {
+            let w2 = g_within(inout c, x, mget64(x.brng, st.b))
+            g_e(inout c, ir.S_COPY, cv, w2, 0, 0, types.BOOL)
+        } else {
+            g_e(inout c, ir.S_COPY, cv, ir.op_bool(inout c.ir, false), 0, 0, types.BOOL)
+        }
+        let rb = ir.close(inout c.ir, rm)
+        g_if(inout c, g1, ab, rb)
+        let mut tb = st.b.copy()
+        if x.brng.contains(st.b) { tb = gx_block(inout c, x, st.b, true) }
+        let mut eb = st.c.copy()
+        if x.brng.contains(st.c) { eb = gx_block(inout c, x, st.c, true) }
+        let cvo = g_rd(inout c, cv, types.BOOL)
+        g_if(inout c, cvo, tb, eb)
+    } else {
+        // S_LOOP: the body may be passed on the way to a `yield` in the step
+        let body = gx_block(inout c, x, st.a, !x.brng.contains(st.b))
+        let mut step = st.b.copy()
+        if x.brng.contains(st.b) { step = gx_block(inout c, x, st.b, true) }
+        g_e(inout c, ir.S_LOOP, 0, body, step, 0, 0)
+    }
+    let bb = ir.close(inout c.ir, bm)
+    let be = ir.empty_block(inout c.ir)
+    let eo = g_rd(inout c, enter, types.BOOL)
+    g_if(inout c, eo, bb, be)
+}
+
+fn mget64(m: Map[u32, u64], k: u32) -> u64 {
+    match m.get(k) {
+        Some(v) => v
+        None => 0
+    }
+}
+
+/// Make `next` function g.f a state machine and give its type its fields. None: an error was recorded.
+fn gen_next(inout c: C, g: GenNext) -> Option[GenInfo] {
+    let fd = c.ir.fns[g.f as usize].copy()
+    let body = fd.body - 1
+    let n = fd.lcount as usize
+    let mut olds: List[ir.Local] = List.new()
+    for i in 0..n { olds.push(c.ir.locals[fd.lstart as usize + i]) }
+    c.ir.cur_file = fd.file
+    ir.begin_fn(inout c.ir, g.f, fd.ret, fd.caps)
+    for l in olds { c.ir.building.push(l) }
+    let mut x = GenX(List.new(), List.new(), Map.new(), Map.new(), 0, g.ty, g.opt, List.new(), List.new(), List.new(), 0, 0, 0, 0, 0, List.new(), List.new())
+    x.lst = g_var(inout c, types.U32)
+    x.lgo = g_var(inout c, types.BOOL)
+    x.lnone = ir.local(inout c.ir, 0, g.opt, ir.L_VAR, 0)
+    gn_block(inout c, inout x, body)
+    let nall = c.ir.building.len()
+    for i in 0..nall { x.live.push(false) }
+    for k in 0..x.ny {
+        let mut e: List[bool] = List.new()
+        for i in 0..nall { e.push(false) }
+        x.after.push(e)
+    }
+    gl_block(c, inout x, body, List.new(), List.new())
+    // what each state keeps: 0, the parameters; k, what is alive after yield k
+    let mut is_field: List[bool] = List.new()
+    for i in 0..n { is_field.push(false) }
+    let mut ysts: List[ir.Stmt] = List.new()
+    for i in 0..x.ny { ysts.push(ir.Stmt(0, 0, 0, 0, 0, 0, 0)) }
+    for sid in 0..c.ir.stmts.len() {
+        let st = c.ir.stmts[sid]
+        if st.kind == ir.S_YIELD && x.rng.contains(sid as u32) { ysts[(st.dst - 1) as usize] = st }
+    }
+    let mut set0: List[u32] = List.new()
+    let mut own0: List[u32] = List.new()
+    for i in 0..g.np {
+        let ty = olds[(1 + i) as usize].ty
+        if ty == types.UNIT { continue }
+        set0.push(1 + i)
+        is_field[(1 + i) as usize] = true
+        if owns(c, ty) { own0.push(1 + i) }
+    }
+    x.sets.push(set0)
+    x.owned.push(own0)
+    let mut bad = false
+    for k in 0..x.ny {
+        let st = ysts[k as usize]
+        let mut ow: List[u32] = List.new()
+        for i in 0..st.c { ow.push(c.ir.extra[(st.b + i) as usize]) }
+        let mut set: List[u32] = List.new()
+        for l in 1..n {
+            let ty = olds[l].ty
+            let alive = x.after[k as usize][l] || ow.contains(l as u32)
+            if !alive || ty == types.UNIT || ty == types.NEVER { continue }
+            if owns(c, ty) && !ow.contains(l as u32) {
+                // a value of an expression around the `yield`: nothing says who owns it while the generator waits
+                if !bad {
+                    c.err_mod = g.m
+                    let d = errh("E0834", st.line, 1, s("this `yield` is inside an expression that already holds a value"), "an argument or operand evaluated before the `yield` would have to wait with the generator; bind it with `let` before the `yield`, or give the `yield` a statement of its own")
+                    record(inout c, d)
+                }
+                bad = true
+                continue
+            }
+            set.push(l as u32)
+            is_field[l] = true
+        }
+        x.sets.push(set)
+        x.owned.push(ow)
+    }
+    // the state record: `st`, then a field per kept local (an Option of one that owns its value)
+    let di = c.t.tys[g.ty as usize].a
+    let mut d = c.t.defs[di as usize].copy()
+    let f0 = types.field(c.t, d.start, 0)
+    let mut nf: u32 = 1
+    let mut flds: List[types.Field] = List.new()
+    flds.push(f0)
+    let mut info = GenInfo(g.ty, List.new(), List.new(), List.new(), List.new())
+    let dummy = ast.node(ast.TUnit, g.line, g.col)
+    for l in 0..n {
+        x.fld.push(0)
+        x.fty.push(0)
+        x.own.push(false)
+        if !is_field[l] { continue }
+        let ty = olds[l].ty
+        let mut fty = ty.copy()
+        let own = owns(c, ty)
+        if own {
+            c.cur_all = true
+            match option_of(inout c, ty, dummy) {
+                Ok(t) => { fty = t }
+                Err(e) => {
+                    record(inout c, e)
+                    bad = true
+                }
+            }
+        }
+        x.fld[l] = nf
+        x.fty[l] = fty
+        x.own[l] = own
+        let mut nmb = s("f")
+        bytes.append(inout nmb, bytes.from_u64(nf as u64))
+        let fsym = intern.intern(inout c.p.names, nmb, 0, nmb.len())
+        flds.push(types.Field(fsym, fty, f0.tnode, f0.line, f0.col))
+        if own {
+            info.opts.push(nf)
+            info.otys.push(fty)
+        }
+        nf += 1
+    }
+    for i in 0..g.np {
+        info.pf.push(x.fld[(1 + i) as usize])
+        info.po.push(x.own[(1 + i) as usize])
+    }
+    // (together: making an Option type above added fields of its own)
+    let fstart = c.t.fields.len() as u32
+    for fl in flds { c.t.fields.push(fl) }
+    d.start = fstart
+    d.len = nf
+    c.t.defs[di as usize] = d
+    let mut seen: Map[u32, bool] = Map.new()
+    for j in 0..nf {
+        if reaches(c, types.field(c.t, fstart, j).ty, di, inout seen) {
+            c.err_mod = g.m
+            let e = errh("E0108", g.line, g.col, s("this generator keeps a generator of its own kind alive across a `yield`: its state would contain itself"), "a generator can't run itself inside itself; collect the inner sequence first (`.collect()`) and go over the List, or use an explicit stack")
+            record(inout c, e)
+            bad = true
+            break
+        }
+    }
+    // the new body
+    let m = ir.open(c.ir)
+    let sp = ir.place_local(inout c.ir, 0, g.ty)
+    let stp = ir.place_field(inout c.ir, sp, 0, types.U32)
+    let s0 = g_v(inout c, ir.S_READ, stp, 0, 0, types.U32, types.U32)
+    g_e(inout c, ir.S_COPY, x.lst, s0, 0, 0, types.U32)
+    let nl = ir.list(inout c.ir, List.new())
+    g_e(inout c, ir.S_VARIANT, x.lnone, variant_of(c, g.opt, 0), nl, 0, g.opt)
+    // over: None again and again
+    let done = g_v(inout c, ir.S_BINARY, ast.OP_EQ, s0, ir.op_int(inout c.ir, types.U32, GEN_DONE), types.U32, types.BOOL)
+    let dm = ir.open(c.ir)
+    g_e(inout c, ir.S_RETURN, 0, ir.op_local(inout c.ir, x.lnone, g.opt) + 1, 0, 0, 0)
+    let db = ir.close(inout c.ir, dm)
+    let de = ir.empty_block(inout c.ir)
+    g_if(inout c, done, db, de)
+    // (while the body runs the record says "over": a `return`, the end and a trap leave it so)
+    let stp2 = ir.place_field(inout c.ir, sp, 0, types.U32)
+    g_e(inout c, ir.S_STORE, 0, stp2, ir.op_int(inout c.ir, types.U32, GEN_DONE), 0, types.U32)
+    let first = g_v(inout c, ir.S_BINARY, ast.OP_EQ, s0, ir.op_int(inout c.ir, types.U32, 0), types.U32, types.BOOL)
+    g_e(inout c, ir.S_COPY, x.lgo, first, 0, 0, types.BOOL)
+    let fm = ir.open(c.ir)
+    g_restore(inout c, x, x.sets[0])
+    let fb = ir.close(inout c.ir, fm)
+    let fe = ir.empty_block(inout c.ir)
+    g_if(inout c, first, fb, fe)
+    if x.ny > 0 {
+        gx_stmts(inout c, x, body, true)
+    } else {
+        let bl = c.ir.blocks[body as usize].copy()
+        for i in 0..bl.len { ir.reuse(inout c.ir, c.ir.extra[(bl.start + i) as usize]) }
+    }
+    g_e(inout c, ir.S_RETURN, 0, ir.op_local(inout c.ir, x.lnone, g.opt) + 1, 0, 0, 0)
+    let nb = ir.close(inout c.ir, m)
+    ir.end_fn(inout c.ir, fd.nparams, nb)
+    if bad { return None }
+    Some(info)
+}
+
+/// The body of generator function g.f: the state record with state 0 and a copy of each parameter.
+fn gen_ctor(inout c: C, g: GenCtor, info: GenInfo) {
+    let fd = c.ir.fns[g.f as usize].copy()
+    let mut olds: List[ir.Local] = List.new()
+    for i in 0..g.np { olds.push(c.ir.locals[(fd.lstart + i) as usize]) }
+    c.ir.cur_file = fd.file
+    ir.begin_fn(inout c.ir, g.f, fd.ret, fd.caps)
+    for l in olds { c.ir.building.push(l) }
+    let lg = g_var(inout c, g.ty)
+    let m = ir.open(c.ir)
+    let gp = ir.place_local(inout c.ir, lg, g.ty)
+    let stp = ir.place_field(inout c.ir, gp, 0, types.U32)
+    g_e(inout c, ir.S_STORE, 0, stp, ir.op_int(inout c.ir, types.U32, 0), 0, types.U32)
+    for i in 0..info.opts.len() {
+        let nv = g_none(inout c, info.otys[i])
+        let fp = ir.place_field(inout c.ir, gp, info.opts[i], info.otys[i])
+        g_e(inout c, ir.S_STORE, 0, fp, nv, 0, info.otys[i])
+    }
+    for i in 0..g.np {
+        let f = info.pf[i as usize]
+        if f == 0 { continue }
+        let ty = olds[i as usize].ty
+        let o = g_rd(inout c, i, ty)
+        let fty = types.field(c.t, types.def_of(c.t, g.ty).start, f).ty
+        let fp = ir.place_field(inout c.ir, gp, f, fty)
+        if info.po[i as usize] {
+            let cl = g_v(inout c, ir.S_CLONE, o, 0, 0, ty, ty)
+            let st = ir.list(inout c.ir, one(cl))
+            let sv = g_v(inout c, ir.S_VARIANT, variant_of(c, fty, 1), st, 1, fty, fty)
+            g_e(inout c, ir.S_STORE, 0, fp, sv, 0, fty)
+        } else {
+            g_e(inout c, ir.S_STORE, 0, fp, o, 0, ty)
+        }
+    }
+    let r = g_rd(inout c, lg, g.ty)
+    g_e(inout c, ir.S_RETURN, 0, r + 1, 0, 0, 0)
+    let b = ir.close(inout c.ir, m)
+    ir.end_fn(inout c.ir, g.np, b)
+}
+
+/// Every generator checked: the `next`s as state machines, then the functions that make them.
+fn gen_finish(inout c: C) {
+    if c.g.nexts.len() == 0 && c.g.ctors.len() == 0 { return }
+    // (with errors nothing is built, and a body may be half checked)
+    if c.diags.len() > 0 { return }
+    let nexts = c.g.nexts.copy()
+    for g in nexts {
+        match gen_next(inout c, g) {
+            Some(info) => c.g.infos.push(info)
+            None => {}
+        }
+    }
+    let ctors = c.g.ctors.copy()
+    for g in ctors {
+        for info in c.g.infos.copy() {
+            if info.ty == g.ty { gen_ctor(inout c, g, info) }
+        }
+    }
+    c.err_mod = resolve.NOMOD
 }
