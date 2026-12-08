@@ -11,11 +11,11 @@
 cd "$(dirname "$0")/../.." || exit 1
 fail=0
 
-CROSSING="B_SPAWN B_TASK_JOIN B_MUTEX_NEW B_MUTEX_GET B_MUTEX_SET B_MUTEX_UPDATE B_CHAN_NEW B_CHAN_SEND"
+CROSSING="B_SPAWN B_TASK_JOIN B_MUTEX_NEW B_MUTEX_GET B_MUTEX_SET B_MUTEX_UPDATE B_MUTEX_MODIFY B_CHAN_NEW B_CHAN_SEND"
 # not crossing: operate on the calling thread's own values. B_CHAN_RECV moves a value that send already made
-# unique; B_CHAN_CLOSE carries no value; B_TASK_CATCH runs its closure on the calling thread. B_TRACE_ADD and
+# unique; B_RANGE_TRY (#260) compares integers; B_CHAN_CLOSE carries no value; B_TASK_CATCH runs its closure on the calling thread. B_TRACE_ADD and
 # B_TRACE_RESET write a line number to the calling task's own error trace (#108) and take no value.
-NONCROSSING="B_STR_FROM B_STR_FROM_INT B_LEN B_IS_EMPTY B_STR_PUSH B_STR_APPEND B_LIST_NEW B_MAP_NEW B_LIST_PUSH B_LIST_POP B_LIST_CLEAR B_LIST_CONTAINS B_LIST_SUM B_MAP_INSERT B_MAP_CONTAINS B_MAP_REMOVE B_MAP_GET B_BOX_NEW B_CHAN_RECV B_CHAN_CLOSE B_STR_BYTE B_STR_SLICE B_STR_BYTES B_STR_FROM_BYTES B_STR_PUSH_BYTE B_COPY B_COMPARE B_HASH B_SHOW B_TO_STRING B_MAP_KEYS B_MAP_VALUES B_MAP_ENTRIES B_REF_NEW B_REF_GET B_REF_SET B_REF_READ B_REF_UPDATE B_DEFAULT B_STR_PAD B_FMT_INT B_STR_IS B_FMT_FLOAT B_LIST_INSERT B_LIST_REMOVE B_LIST_TRUNCATE B_LIST_EXTEND B_LIST_SWAP B_LIST_REMOVE_RANGE B_LIST_SLICE B_LIST_FILLED B_MAP_DETERMINISTIC B_TASK_CATCH B_BYTES_LIT B_TEST_FAIL B_TEST_SKIP B_TEST_SKIP_NOW B_TRACE_ADD B_TRACE_RESET"
+NONCROSSING="B_STR_FROM B_STR_FROM_INT B_LEN B_IS_EMPTY B_STR_PUSH B_STR_APPEND B_LIST_NEW B_MAP_NEW B_LIST_PUSH B_LIST_POP B_LIST_CLEAR B_LIST_CONTAINS B_LIST_SUM B_MAP_INSERT B_MAP_CONTAINS B_MAP_REMOVE B_MAP_GET B_BOX_NEW B_CHAN_RECV B_CHAN_CLOSE B_STR_BYTE B_STR_SLICE B_STR_BYTES B_STR_FROM_BYTES B_STR_PUSH_BYTE B_COPY B_COMPARE B_HASH B_SHOW B_TO_STRING B_MAP_KEYS B_MAP_VALUES B_MAP_ENTRIES B_REF_NEW B_REF_GET B_REF_SET B_REF_READ B_REF_UPDATE B_DEFAULT B_STR_PAD B_FMT_INT B_STR_IS B_FMT_FLOAT B_LIST_INSERT B_LIST_REMOVE B_LIST_TRUNCATE B_LIST_EXTEND B_LIST_SWAP B_LIST_REMOVE_RANGE B_LIST_SLICE B_LIST_FILLED B_MAP_DETERMINISTIC B_TASK_CATCH B_BYTES_LIT B_TEST_FAIL B_TEST_SKIP B_TEST_SKIP_NOW B_TRACE_ADD B_TRACE_RESET B_RANGE_TRY"
 
 all=$(grep -o 'pub const B_[A-Z0-9_]*' compiler/ir.ei | awk '{print $3}')
 for b in $all; do
@@ -34,7 +34,12 @@ for k in GK_SPAWN GK_JOIN GK_MXNEW GK_MXGET GK_MXSET GK_CHSEND; do
   elif printf '%s' "$body" | grep -q 'own_at('; then :
   else echo "FAIL crossing: the $k branch of g_thread does not call own_at"; fail=1; fi
 done
-[ $fail = 0 ] && echo "ok   crossing: spawn, join, Mutex new/get/set/update and send each own their values (own_at)"
+# Mutex.modify (#52) runs its closure on the value in place; its generator (not in g_thread) owns the value and the result
+# before it unlocks
+body=$(awk '/if b == ir.B_MUTEX_MODIFY \{/{f=1} f{print} f&&/ei_h_unlock/{exit}' compiler/llvm.ei)
+n=$(printf '%s' "$body" | grep -c 'own_at(')
+[ "$n" = 2 ] || { echo "FAIL crossing: the B_MUTEX_MODIFY generator calls own_at $n times before ei_h_unlock (expected 2: the value and the result)"; fail=1; }
+[ $fail = 0 ] && echo "ok   crossing: spawn, join, Mutex new/get/set/update/modify and send each own their values (own_at)"
 
 # 3. the places a thread starts
 n=$(grep -c 'ei_h_start' compiler/llvm.ei)
