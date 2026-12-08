@@ -140,7 +140,125 @@ pub fn version() -> List[u8] uses io, fs {
 pub fn target_triple(t: List[u8]) -> List[u8] {
     if bytes.eq(t, s("x86_64-linux-musl")) || bytes.eq(t, s("x86_64-unknown-linux-musl")) { return s("x86_64-linux-musl") }
     if bytes.eq(t, s("aarch64-linux-musl")) || bytes.eq(t, s("aarch64-unknown-linux-musl")) { return s("aarch64-linux-musl") }
+    // an object for a glibc machine (`build --object`, #263): nothing is linked here
+    if bytes.eq(t, s("x86_64-linux-gnu")) || bytes.eq(t, s("x86_64-unknown-linux-gnu")) { return s("x86_64-linux-gnu") }
+    if bytes.eq(t, s("aarch64-linux-gnu")) || bytes.eq(t, s("aarch64-unknown-linux-gnu")) { return s("aarch64-linux-gnu") }
     List.new()
+}
+
+/// Whether `tgt` (a `target_triple`) is a glibc target: built only as an object (`build --object`).
+pub fn target_gnu(tgt: List[u8]) -> bool { bytes.ends_with(tgt, s("-linux-gnu")) }
+
+/// Stop now, with what is missing, when this machine can't build a static program for `tgt` (#263):
+/// a small C program is compiled and linked with the command a build uses for the C core (`$CC` or
+/// clang, the target, `-static`, lld, `--sysroot=$EIDER_SYSROOT`). Without the check the first sign
+/// was a C header error from the core, after the whole front end had run.
+pub fn cross_check(tgt: List[u8]) uses io, fs, net, clock {
+    let dir = work_dir()
+    let src = fs.join(dir, s("probe.c"))
+    let _w = fs.write(src, s("#include <stdio.h>\n#include <pthread.h>\nint main(void) {{ long double x = 1.5L; printf(\"%Lf\\n\", x * 2); return 0; }}\n"))
+    let mut argv = cc_argv(fs.join(root(), s("core")), false, tgt)
+    argv.push(s("-o"))
+    argv.push(fs.join(dir, s("probe")))
+    argv.push(src)
+    let mut why: List[u8] = List.new()
+    let mut ok = false
+    match proc.run_with(argv, proc.captured()) {
+        Ok(o) => {
+            ok = o.code == 0
+            why = o.err
+        }
+        Err(_) => {
+            why = s("cannot run `")
+            bytes.append(inout why, argv[0])
+            bytes.append(inout why, s("`"))
+        }
+    }
+    fs.remove_all(dir)
+    if ok { return }
+    let mut m = s("eiderc: this machine can't build a program for ")
+    bytes.append(inout m, tgt)
+    bytes.append(inout m, s(": a C test program does not compile and link for it\n"))
+    let mut shown = 0
+    for line in bytes.lines(why) {
+        if line.len() == 0 { continue }
+        if shown == 6 { break }
+        bytes.append(inout m, s("    "))
+        bytes.append(inout m, line)
+        m.push(10)
+        shown += 1
+    }
+    // what the error most likely means
+    if has(why, "file not found") && !has(why, "unable to find library") {
+        bytes.append(inout m, s("the target's C headers were not found: a cross build needs the musl C library for the target\n"))
+    } else if has(why, "invalid linker name") || has(why, "ld.lld") {
+        bytes.append(inout m, s("lld was not found: a cross build links with lld\n"))
+    } else if has(why, "-lgcc") || has(why, "clang_rt.builtins") {
+        bytes.append(inout m, s("the target's compiler runtime was not found (libgcc or compiler-rt's builtins for the target)\n"))
+    } else if has(why, "unable to find library") || has(why, "crt1.o") {
+        bytes.append(inout m, s("the target's C library was not found: a cross build needs musl's static libraries for the target\n"))
+    }
+    bytes.append(inout m, s("a cross build needs clang, lld and the target's musl headers, libraries and compiler runtime; EIDER_SYSROOT names where they are ("))
+    match env.get(s("EIDER_SYSROOT")) {
+        Some(r) => {
+            if r.len() > 0 {
+                bytes.append(inout m, s("now `"))
+                bytes.append(inout m, r)
+                bytes.append(inout m, s("`"))
+            } else {
+                bytes.append(inout m, s("now not set"))
+            }
+        }
+        None => bytes.append(inout m, s("now not set"))
+    }
+    bytes.append(inout m, s("): docs/site/tooling/cross.md, \"What the build host provides\"\n"))
+    bytes.append(inout m, s("or build only the object here and link it on the target machine: `eiderc build --object --target "))
+    bytes.append(inout m, if bytes.starts_with(tgt, s("aarch64")) { s("aarch64-linux-gnu") } else { s("x86_64-linux-gnu") })
+    bytes.append(inout m, s("` (cross.md, \"An object to link on the target\")"))
+    io.errln(m)
+    env.exit(1)
+}
+
+fn has(text: List[u8], what: str) -> bool { bytes.find(text, s(what), 0).is_some() }
+
+/// `eiderc build --object` (#263): the whole program's IR compiled to one object file, `out` (else the
+/// source's name with `.o`), by clang for `tgt` (the host's without one). Nothing is linked: the object
+/// goes with the C core (core/eider_rt.c, core/eider_core.c) on the machine that links it, so the host
+/// needs no C library for the target.
+pub fn build_object(ll: List[u8], file: List[u8], out: List[u8], debug: bool, release: bool, tgt: List[u8]) uses io, fs, net, clock {
+    let mut dest = out.copy()
+    if dest.len() == 0 {
+        dest = stem(file)
+        bytes.append(inout dest, s(".o"))
+    }
+    let _ = fs.mkdir_all(fs.dirname(dest))
+    let dir = work_dir()
+    let src = fs.join(dir, s("prog.ll"))
+    let _w = fs.write(src, ll)
+    let mut argv: List[List[u8]] = List.new()
+    argv.push(llvm_cc(17))
+    if release { argv.push(s("-O2")) } else { argv.push(s("-O0")) }
+    if debug { argv.push(s("-g")) }
+    if tgt.len() > 0 {
+        let mut tf = s("--target=")
+        bytes.append(inout tf, tgt)
+        argv.push(tf)
+    }
+    match env.get(s("EIDER_CFLAGS")) {
+        Some(f) => {
+            for x in bytes.split(f, 32) {
+                if bytes.starts_with(x, s("-fsanitize")) || bytes.starts_with(x, s("-fno-sanitize")) || bytes.eq(x, s("-g")) || bytes.starts_with(x, s("-O")) { argv.push(x) }
+            }
+        }
+        None => {}
+    }
+    argv.push(s("-Wno-override-module"))
+    argv.push(s("-c"))
+    argv.push(s("-o"))
+    argv.push(dest)
+    argv.push(src)
+    tool(argv, "compiling the program's object failed")
+    fs.remove_all(dir)
 }
 
 /// The flags a cross build (`tgt` not empty) gives every clang that compiles or links:

@@ -1078,5 +1078,31 @@ done
 $newabs check --sanitize $sa/p.ei >/dev/null 2>&1
 [ $? = 2 ] || { echo "FAIL usage: check --sanitize is not a usage error"; uok=0; }
 rm -rf $sa
-if [ $uok = 1 ]; then echo "ok   usage: --help lists every command and equals the oracle; unknown options, commands and stray arguments exit 2; --version is VERSION; run passes program arguments; an eiderc below <root>/bin finds the toolchain"; else fail=1; fi
+# `build --object` (#263): only the program's object; linked by hand with the C core it runs. For a
+# `-linux-gnu` target it is the way to build (without it: a usage error); `--object` goes with build only.
+# A cross build this machine can't link stops before the front end, naming cross.md.
+ob=$tmp/object
+mkdir -p $ob
+if EIDER_CACHE=off $newabs build --object tests/run/adt.ei -o $ob/adt.o >$ob/log 2>&1 \
+  && ${CC:-cc} -std=c11 -O2 -pthread -I core -c -o $ob/rt.o core/eider_rt.c 2>>$ob/log \
+  && ${CC:-cc} -std=c11 -O2 -pthread -I core -c -o $ob/core.o core/eider_core.c 2>>$ob/log \
+  && ${CC:-cc} -pthread -o $ob/adt $ob/adt.o $ob/rt.o $ob/core.o -lm 2>>$ob/log; then
+  $ob/adt 2>&1 | cmp -s - tests/run/adt.out || { echo "FAIL usage: a program linked by hand from build --object gives the wrong output"; uok=0; }
+else
+  echo "FAIL usage: build --object, then a link with the C core:"; head -5 $ob/log; uok=0
+fi
+if EIDER_CACHE=off $newabs build --object --target aarch64-linux-gnu tests/run/adt.ei -o $ob/a64.o >$ob/log 2>&1; then
+  # an ELF relocatable (e_type 1) for AArch64 (e_machine 183 = b7)
+  [ "$(od -A n -t x1 -j 16 -N 4 $ob/a64.o | tr -d ' ')" = 0100b700 ] || { echo "FAIL usage: build --object --target aarch64-linux-gnu is not an AArch64 object"; uok=0; }
+else
+  echo "FAIL usage: build --object --target aarch64-linux-gnu:"; head -5 $ob/log; uok=0
+fi
+$newabs build --target aarch64-linux-gnu tests/run/adt.ei -o $ob/x >$ob/log 2>&1
+[ $? = 2 ] && grep -q -- '--object' $ob/log || { echo "FAIL usage: a -linux-gnu target without --object is not a usage error that names --object"; uok=0; }
+$newabs run --object tests/run/adt.ei >/dev/null 2>&1
+[ $? = 2 ] || { echo "FAIL usage: run --object is not a usage error"; uok=0; }
+CC=$ob/no-such-cc $newabs build --target aarch64-linux-musl $ob/no-such-file.ei -o $ob/x >$ob/log 2>&1
+[ $? = 1 ] && grep -q "can't build a program for aarch64-linux-musl" $ob/log && grep -q 'cross.md' $ob/log || { echo "FAIL usage: a cross build without a C compiler for the target should stop first, naming cross.md:"; head -3 $ob/log; uok=0; }
+rm -rf $ob
+if [ $uok = 1 ]; then echo "ok   usage: --help lists every command and equals the oracle; unknown options, commands and stray arguments exit 2; --version is VERSION; run passes program arguments; an eiderc below <root>/bin finds the toolchain; build --object links by hand and cross-compiles; a cross build that can't link stops first"; else fail=1; fi
 exit $fail

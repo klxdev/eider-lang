@@ -38,6 +38,12 @@ the backends are built per target.
 In the program, `sys.ARCH` and `sys.OS` (`import core.sys`) name the target, so code can choose by
 them at compile time; see [the compiler's page](compiler.md#the-target-sysarch-and-sysos).
 
+`eider build --target` checks this before it compiles anything: it builds a small C program with
+the same compiler, flags and sysroot, and when that fails it stops at once, shows the compiler's
+error and says which of the parts is missing (the headers, lld, the C library or the compiler
+runtime). A machine without them can still build [an object to link on the
+target](#an-object-to-link-on-the-target).
+
 ## What differs in a static musl binary
 
 - `getaddrinfo` reads `/etc/hosts` and `/etc/resolv.conf` and asks DNS: there is no NSS (no
@@ -46,6 +52,36 @@ them at compile time; see [the compiler's page](compiler.md#the-target-sysarch-a
   Raise a thread's stack where a program needs it (the probe in `tests/cross` runs a task with the
   defaults).
 - `dlopen` does not work in a static executable.
+
+## An object to link on the target
+
+`--object` stops a build at the program's object file. Nothing is linked, so the build machine
+needs only clang, and no C library for the target:
+
+```
+eiderc build app.ei --object --target aarch64-linux-gnu -o app.o
+```
+
+The object holds the whole Eider program (your code, std and the packages it uses). It becomes
+an executable on the target machine, or anywhere with a C compiler and C library for it, by
+compiling the C core from the same toolchain version and linking the three:
+
+```
+F="-std=c11 -O2 -pthread -I <toolchain>/core"
+cc $F -c -o rt.o   <toolchain>/core/eider_rt.c
+cc $F -c -o core.o <toolchain>/core/eider_core.c
+cc $F -o app app.o rt.o core.o -lm
+```
+
+`<toolchain>` is an installed Eider of the same version (`~/.eider/toolchains/<version>`), or a
+checkout of eider-lang. Add the `-l` libraries the program's packages name (`[ffi] libs`), and
+for a program that imports `core/crypto` the crypto backend built for the target.
+
+With `--object`, `--target` also takes the glibc triples `x86_64-linux-gnu` and
+`aarch64-linux-gnu` (which, without `--object`, are a usage error: Eider does not link against a
+foreign glibc). Without `--target` the object is for the build machine. `-g`, `--no-opt` and the
+`-O`, `-g` and sanitizer flags of `EIDER_CFLAGS` apply; the object is compiled as one unit and is
+not cached.
 
 ## AArch64
 

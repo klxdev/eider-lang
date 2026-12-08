@@ -96,6 +96,8 @@ type Args = {
     lint_deps: bool,
     /// `expand --generated`: the text of the modules `import name = comptime ...` made
     generated: bool,
+    /// `build --object`: stop at the program's object file; nothing is linked (#263)
+    object: bool,
 }
 
 /// Comparisons go through a function so no owned temporary sits in an `else if` condition
@@ -127,6 +129,8 @@ fn usage_text() -> List[u8] {
         "                                             only the C core's ABI (env.ec_*; the seed: seed/README.md)",
         "  eiderc run|test <file.ei> --watch          run again (stopping the program first) whenever a file it loads changes",
         "  eiderc build --no-opt <file.ei>            compile at -O0 (what run and test do)",
+        "  eiderc build <file.ei> --object [--target <triple>]  only the program's object file (<file>.o), to link with the C core on the",
+        "                                             target machine; also for x86_64-linux-gnu and aarch64-linux-gnu (needs only clang)",
         "  eiderc build <file.ei> --target <triple>   a static executable for x86_64-linux-musl or aarch64-linux-musl: clang ($CC, else clang)",
         "                                             with --target, -static and --sysroot=$EIDER_SYSROOT (docs/site/tooling/cross.md)",
         "  eiderc run <file.ei> [--release] [-l lib] [--] [args...]  build and run (-O0 unless --release);",
@@ -346,6 +350,7 @@ fn parse_args() -> Args uses io, fs {
     let mut check = false
     let mut ir_text = false
     let mut generated = false
+    let mut object = false
     let mut coverage = false
     let mut watch = false
     let mut no_opt = false
@@ -384,9 +389,9 @@ fn parse_args() -> Args uses io, fs {
         } else if is(a, "--wasm") {
             wasm = true
         } else if is(a, "--target") {
-            if i >= argv.len() { usage_error(sys.lit("`--target` needs a triple (x86_64-linux-musl or aarch64-linux-musl)")) }
+            if i >= argv.len() { usage_error(sys.lit("`--target` needs a triple (x86_64-linux-musl or aarch64-linux-musl; with `--object` also x86_64-linux-gnu or aarch64-linux-gnu)")) }
             target = driver.target_triple(argv[i])
-            if target.len() == 0 { usage_error(quoted("unsupported target (x86_64-linux-musl and aarch64-linux-musl are): ", argv[i])) }
+            if target.len() == 0 { usage_error(quoted("unsupported target (x86_64-linux-musl and aarch64-linux-musl are; with `--object` also x86_64-linux-gnu and aarch64-linux-gnu): ", argv[i])) }
             i += 1
         } else if is(a, "--wasm-core") {
             wasm_core = true
@@ -453,6 +458,8 @@ fn parse_args() -> Args uses io, fs {
             watch = true
         } else if is(a, "--no-opt") {
             no_opt = true
+        } else if is(a, "--object") {
+            object = true
         } else if is(a, "--coverage") {
             coverage = true
         } else if is(a, "--lcov") {
@@ -555,11 +562,14 @@ fn parse_args() -> Args uses io, fs {
     if watch && (compile_fail || lib || wasm || wasm_core) { usage_error(sys.lit("`--watch` runs programs and tests: not with --compile-fail, --lib or --wasm")) }
     if target.len() > 0 && !(is(cmd, "build") || is(cmd, "emit-llvm")) { usage_error(sys.lit("`--target` goes with `build` or `emit-llvm`: a cross-built program runs on another machine")) }
     if target.len() > 0 && (lib || wasm || wasm_core) { usage_error(sys.lit("`--target` builds a program: not with --lib, --wasm or --wasm-core")) }
+    if object && !is(cmd, "build") { usage_error(sys.lit("`--object` goes with `build`")) }
+    if object && (lib || wasm || wasm_core || profile > 0) { usage_error(sys.lit("`--object` builds a program's object file: not with --lib, --wasm, --wasm-core or --profile")) }
+    if driver.target_gnu(target) && is(cmd, "build") && !object { usage_error(sys.lit("a `-linux-gnu` target is built as an object file and linked on the target machine: add `--object` (docs/site/tooling/cross.md, \"An object to link on the target\")")) }
     if no_opt && !is(cmd, "build") { usage_error(sys.lit("`--no-opt` goes with `build`")) }
     if coverage && !is(cmd, "test") { usage_error(sys.lit("`--coverage`, `--lcov` and `--coverage-data` go with `test`")) }
     if coverage && compile_fail { usage_error(sys.lit("`--coverage` measures `test` blocks, not a compile-fail suite")) }
     if coverage && (profile > 0) { usage_error(sys.lit("`--coverage` and `--profile` don't go together")) }
-    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, watch, no_opt, target, test_jobs, lint_deps, generated)
+    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, watch, no_opt, target, test_jobs, lint_deps, generated, object)
 }
 
 /// Print `d` as tests/oracle records: JSON on stdout, or the rendered form (against the source of
@@ -968,6 +978,8 @@ fn main() uses io, fs, net, clock {
         env.exit(migrate_all(a.file, a.write, a.check))
         return
     }
+    // a cross build that this machine can't link says so now, not after the front end (#263)
+    if is(a.cmd, "build") && a.target.len() > 0 && !a.object { driver.cross_check(a.target) }
     let src = match fs.read(a.file) {
         Ok(s) => s
         Err(e) => {
@@ -1143,7 +1155,9 @@ fn main() uses io, fs, net, clock {
                     lls.push(u.text)
                 }
             }
-            if is(a.cmd, "build") {
+            if is(a.cmd, "build") && a.object {
+                driver.build_object(llvm.whole(out), a.file, a.out, a.debug, !a.no_opt, a.target)
+            } else if is(a.cmd, "build") {
                 driver.build_llvm(lnames, lls, a.file, a.out, libs, a.debug, a.profile > 0, a.jobs, !a.no_opt, a.target)
             } else if a.coverage {
                 let r = driver.run_llvm_ran(lnames, lls, a.file, a.release, libs, a.debug, a.profile > 0, a.pargs, test_env(a), a.jobs, true)

@@ -108,6 +108,7 @@ fn main() uses io {
 | `--coverage`, `--lcov FILE` | `test` | report line coverage; write an lcov tracefile (see [Testing](../guide/testing.md#coverage)). `--coverage-data FILE` is what a package run gives each file's run: it writes the file's lines there instead of printing |
 | `--watch` | `run`, `test` | rebuild and run again when a file changes (see [Watching](#watching)) |
 | `--no-opt` | `build` | compile at `-O0`, as `run` and `test` do (the watch uses it) |
+| `--object` | `build` | stop at the program's object file (`<file>.o`, or `-o`): nothing is linked; see [cross-compiling](cross.md#an-object-to-link-on-the-target) |
 | `--ir` | `expand` | print the typed IR of the specializations instead of Eider source |
 | `--write`, `--check` | `fmt` | rewrite the files in place; list the files whose layout would change (see [Formatting](#formatting)) |
 | `--json` | every command that reports errors | diagnostics as JSON, one object per line on stdout |
