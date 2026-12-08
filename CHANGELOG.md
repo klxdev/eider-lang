@@ -5,7 +5,7 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
-## Unreleased (0.10.0)
+## 0.10.0
 
 - **Generators (#259; decision C943).** `gen fn count(n: i64) -> i64 { ... yield i ... }` declares a function that gives a lazy sequence: its body runs to the next `yield` each time a value is asked for. A generator is a plain value (a compiler-made state record: no allocation, no thread; it works in `--wasm` builds and at compile time), it is a `std/iter` `Seq` (`map`, `filter`, `take`, `collect`, ...), and a `for` loop takes it directly. A `for` loop now takes any `Seq` (`for x in iter.range(0, 9).filter(...)`), so `.each()` is no longer needed. With `uses`, a generator is an `Iter` for `for` loops. New error E0834 for what a generator's body can't do (`return value`, `defer`, `yield` in a closure). `gen` and `yield` are words only in these positions. See docs/site/reference/generators.md.
 

@@ -256,7 +256,7 @@ This makes `greet/eider.toml` and a `greet/main.ei` that prints a line:
 name = "greet"
 version = "0.1.0"
 main = "main.ei"
-eider = "0.9"
+eider = "0.10"
 ```
 
 Run it like any file: `scripts/ei run greet/main.ei`. (`-C dir` runs eider-pkg in `dir`; you
@@ -269,7 +269,7 @@ Add [eider-json](https://github.com/klxdev/eider-json) as a git dependency (its 
 0.8.1, the tag `v0.8.1`):
 
 ```sh
-$EIDER/scripts/eider-pkg add json --git https://github.com/klxdev/eider-json.git --version 0.9.0
+$EIDER/scripts/eider-pkg add json --git https://github.com/klxdev/eider-json.git --version 0.10.0
 ```
 
 ```text

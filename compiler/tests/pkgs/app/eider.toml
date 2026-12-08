@@ -2,7 +2,7 @@
 name = "app"
 version = "0.1.0"
 main = "main.ei"
-eider = "0.9"
+eider = "0.10"
 
 [deps.geo]
 path = "../geo"
