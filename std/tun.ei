@@ -17,6 +17,7 @@
 
 import core.sys
 import core.os
+import core.osadmin
 import std.stream
 import std.strings
 
@@ -67,7 +68,7 @@ fn open_at[T: strings.Text](name: T, kind: Kind, o: Options, ns: i32) -> Result[
         if c == 0 || c == 47 || c == 32 { return Err(stream.error(stream.InvalidInput, "tun.open: an interface name has no NUL, `/` or space")) }
     }
     sys.send(b)
-    let r = os.tun_open(flags_of(kind, o), ns)
+    let r = osadmin.tun_open(flags_of(kind, o), ns)
     if r < 0 {
         let mut what = String.from("tun.open ")
         what.append(n)
@@ -95,7 +96,7 @@ pub fn open_in[T: strings.Text](ns: i32, name: T, kind: Kind, o: Options) -> Res
 
 /// Whether the interface of descriptor `fd` (from `open`) stays when its last descriptor is closed.
 pub fn set_persistent(fd: i32, on: bool) -> Result[(), stream.Error] uses sysadmin {
-    let r = os.tun_persist(fd, on)
+    let r = osadmin.tun_persist(fd, on)
     if r < 0 { return Err(stream.os_error("tun.set_persistent", r)) }
     Ok(())
 }

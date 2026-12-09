@@ -467,7 +467,7 @@ caller's event loop.
 
 Linux only; on every other system each function below, and those of "TUN/TAP" and "Netlink",
 answers `-ENOSYS` after its argument checks. They change how the operating system is set up, so
-their `core/os.ei` wrappers declare the capability `sysadmin` (with `io, fs, net` for
+their `core/osadmin.ei` wrappers declare the capability `sysadmin` (with `io, fs, net` for
 `spawn_ns`, as for any spawn, and with `net` for `sock_open_in`); std/namespace, std/tun and
 std/netlink are built on them.
 
@@ -505,9 +505,10 @@ the call's result (`-EPERM`, or `-EINVAL` for a descriptor that is not a network
 |---|---|---|
 | `int64_t ec_netlink_open(int32_t protocol, int32_t nsfd)` | | a netlink socket (`AF_NETLINK`, `SOCK_RAW`, close-on-exec, blocking) of `protocol` (the kernel's number, 0 to 31, else `-EINVAL`; `0` is rtnetlink), bound with port id 0 (the kernel assigns one) and no groups, with extended acknowledgements asked for (`NETLINK_EXT_ACK`; a kernel without them is not an error). `nsfd >= 0`: made in that network namespace ("Namespaces", Threads) and talking about it; `-1`: the caller's |
 
-A netlink socket is written with `ec_sock_send` (one request per call; its peer is the kernel)
-and read with `ec_sock_recv` (one datagram per call, which can hold several messages), and closed
-with `ec_fd_close`. `core/os.ei` binds those three a second time for it, as `nl_send`, `nl_recv`
+A netlink socket is written with `ec_netlink_send(fd)` (`ec_sock_send`: one request per call; its
+peer is the kernel), read with `ec_netlink_recv(fd, max)` (`ec_sock_recv`: one datagram per call,
+which can hold several messages) and closed with `ec_netlink_close(fd)` (`ec_fd_close`). The
+three exist under these names so that `core/osadmin.ei` can bind them, as `nl_send`, `nl_recv`
 and `nl_close` under `sysadmin`: the conversation is with the kernel about its own
 configuration, not with the network. Messages are built and read in Eider (std/netlink); the
 core knows nothing of their format.

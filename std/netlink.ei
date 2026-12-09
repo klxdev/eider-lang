@@ -39,6 +39,7 @@
 
 import core.sys
 import core.os
+import core.osadmin
 import std.bytes
 import std.net
 import std.stream
@@ -727,7 +728,7 @@ const RECV_MAX: i64 = 262144
 
 /// A socket for the network namespace of the caller.
 pub fn open() -> Result[Socket, stream.Error] uses sysadmin {
-    let n = os.netlink_open(0, -1)
+    let n = osadmin.netlink_open(0, -1)
     if n < 0 { return Err(stream.os_error("netlink.open", n)) }
     Ok(Socket(n as i32, 0))
 }
@@ -736,7 +737,7 @@ pub fn open() -> Result[Socket, stream.Error] uses sysadmin {
 /// lists and changes that namespace. Safe from any task (std/namespace, "Threads and tasks").
 pub fn open_in(ns: i32) -> Result[Socket, stream.Error] uses sysadmin {
     if ns < 0 { return Err(bad_input("open_in: not a namespace descriptor")) }
-    let n = os.netlink_open(0, ns)
+    let n = osadmin.netlink_open(0, ns)
     if n < 0 { return Err(stream.os_error("netlink.open_in", n)) }
     Ok(Socket(n as i32, 0))
 }
@@ -760,7 +761,7 @@ impl Socket {
     fn raw(self) -> i32 { self.fd }
 
     fn close(self) -> Result[(), stream.Error] uses sysadmin {
-        let n = os.nl_close(self.fd)
+        let n = osadmin.nl_close(self.fd)
         if n < 0 { return Err(stream.os_error("netlink close", n)) }
         Ok(())
     }
@@ -772,11 +773,11 @@ impl Socket {
     fn request(inout self, m: Message, dump: bool, what: String) -> Result[Reply, stream.Error] uses sysadmin {
         self.seq = if self.seq >= 2147483647 { 1 } else { self.seq + 1 }
         sys.send(m.bytes(self.seq))
-        let n = os.nl_send(self.fd)
+        let n = osadmin.nl_send(self.fd)
         if n < 0 { return Err(stream.os_error(what, n)) }
         let mut r = reply(self.seq, dump)
         while !r.done {
-            let got = os.nl_recv(self.fd, RECV_MAX)
+            let got = osadmin.nl_recv(self.fd, RECV_MAX)
             if got < 0 { return Err(stream.os_error(what, got)) }
             r.feed(sys.take(), what.copy())?
         }

@@ -2674,6 +2674,12 @@ EC_FN(int64_t, ec_netlink_open, (int32_t protocol, int32_t nsfd)) {
 #endif
 }
 
+/* The three calls a netlink conversation needs after ec_netlink_open, under their own names so that
+   core/osadmin.ei can bind them (an Eider module can't bind a C function another module binds). */
+EC_FN(int64_t, ec_netlink_send, (int32_t fd)) { return ec_sock_send(fd); }
+EC_FN(int64_t, ec_netlink_recv, (int32_t fd, int64_t max)) { return ec_sock_recv(fd, max, 0); }
+EC_FN(int64_t, ec_netlink_close, (int32_t fd)) { return ec_fd_close(fd); }
+
 /* ec_sock_open in network namespace `nsfd`. */
 EC_FN(int64_t, ec_sock_open_in, (int32_t nsfd, int32_t family, int32_t type, int32_t nonblock)) {
   if (nsfd < 0) return -EBADF;

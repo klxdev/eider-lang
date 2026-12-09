@@ -35,6 +35,7 @@
 
 import core.sys
 import core.os
+import core.osadmin
 import std.bytes
 import std.child
 import std.stream
@@ -82,7 +83,14 @@ pub fn start(argv: List[List[u8]], o: child.Spawn, kinds: i32, as_root: bool) ->
     if kinds <= 0 || kinds > 127 { return Err(stream.error(stream.InvalidInput, "namespace.start: no such namespace kinds")) }
     if as_root && (kinds & USER) == 0 { return Err(stream.error(stream.InvalidInput, "namespace.start: as_root needs a new user namespace (USER)")) }
     let ns = if as_root { kinds | 256 } else { kinds }
-    match child.start_ns(argv, o, ns) {
+    let started = match child.ns_prepare(argv, o, ns) {
+        Ok(p) => {
+            let n = osadmin.spawn_ns(p.specs[0], p.specs[1], p.specs[2], p.flags, argv.len() as i32, p.envc, ns)
+            child.ns_finish(argv, o, n)
+        }
+        Err(e) => Err(e)
+    }
+    match started {
         Ok(c) => Ok(c)
         Err(e) => {
             let k = if e.status < 0 { stream.kind_of(os.err_kind(e.status)) } else { stream.InvalidInput }
@@ -95,7 +103,7 @@ pub fn start(argv: List[List[u8]], o: child.Spawn, kinds: i32, as_root: bool) ->
 /// and tasks" above first: USER always fails here (use `start`), and the other kinds are safe
 /// only in `main` before the first `spawn`. PID applies to the children started afterwards.
 pub fn unshare(kinds: i32) -> Result[(), stream.Error] uses sysadmin {
-    let n = os.unshare(kinds)
+    let n = osadmin.unshare(kinds)
     if n < 0 { return Err(stream.os_error("unshare", n)) }
     Ok(())
 }
@@ -103,7 +111,7 @@ pub fn unshare(kinds: i32) -> Result[(), stream.Error] uses sysadmin {
 /// The calling thread joins the namespace that descriptor `ns` refers to (setns(2); `open` gives
 /// such a descriptor). `kind` is the one kind it must be, or ANY. The same limits as `unshare`.
 pub fn setns(ns: i32, kind: i32) -> Result[(), stream.Error] uses sysadmin {
-    let n = os.setns(ns, kind)
+    let n = osadmin.setns(ns, kind)
     if n < 0 { return Err(stream.os_error("setns", n)) }
     Ok(())
 }
@@ -141,7 +149,7 @@ pub fn open(pid: i32, kind: i32) -> Result[i32, stream.Error] uses fs {
 /// binds, connects to and sees is that namespace's network, wherever the descriptor is used. Use
 /// it with std/net and std/stream like any socket. Safe at any time, from any task.
 pub fn socket_in(ns: i32, family: i32, kind: i32) -> Result[i32, stream.Error] uses sysadmin, net {
-    let n = os.sock_open_in(ns, family, kind, false)
+    let n = osadmin.sock_open_in(ns, family, kind, false)
     if n < 0 { return Err(stream.os_error("socket in namespace", n)) }
     Ok(n as i32)
 }
