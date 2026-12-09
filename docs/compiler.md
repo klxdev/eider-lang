@@ -1266,6 +1266,37 @@ directory `compiler`; now once per path, 59 calls (41 ms; `resolve.canon_of`).
 
 (build-bench: one run each, the no-op the median of 3; 71 units compiled cold, 1 after each edit.)
 
+**With the program manifest, 2026-12-09** ("C8.118: the program manifest"; the same machine and
+day). A build of a program that did not change no longer loads, checks or emits it. Medians of
+11 runs, two rounds each (three on 9p), the three compilers run in turn within a round; `before`
+is the compiler of the tables above, `off` this compiler with `EIDER_MANIFEST=0`. "Local": the
+tree, the compilers and the cache on ext4. "9p": all three on the 9p checkout.
+
+| no-op | local: before | local: manifest | local: off | 9p: before | 9p: manifest | 9p: off |
+|---|---|---|---|---|---|---|
+| `build compiler/main.ei` | 0.856-0.897 s | 0.076-0.077 s | 0.868-0.886 s | 1.127-1.185 s | 0.215-0.234 s | 1.155-1.177 s |
+| `build --no-opt compiler/main.ei` | 0.848-0.881 s | 0.062-0.063 s | 0.891-0.905 s | 1.126-1.146 s | 0.214-0.225 s | 1.146-1.204 s |
+| `run compiler/main.ei -- --version` | 0.880-0.894 s | 0.062-0.065 s | 0.889 s | 1.139-1.181 s | 0.186-0.198 s | 1.094-1.270 s |
+| `build fib.ei` (5 lines, the prelude) | 0.074-0.077 s | 0.063-0.064 s | 0.077-0.079 s | 0.129-0.143 s | 0.102-0.113 s | 0.132-0.137 s |
+| `build --no-opt fib.ei` | 0.060-0.066 s | 0.050-0.051 s | 0.064-0.065 s | 0.110-0.118 s | 0.085-0.091 s | 0.110-0.117 s |
+| `run fib.ei` | 0.062-0.064 s | 0.047-0.048 s | 0.060-0.064 s | 0.108-0.113 s | 0.082-0.086 s | 0.108-0.114 s |
+
+So a no-op build of eiderc is 11 to 14 times shorter on a local disk and 5 times on 9p, and a
+small program's about a fifth shorter. What a hit still does is what the keys need: it hashes its own
+binary (2.8 MB, 13 ms) and every source (2.15 MB for the compiler), asks clang for `--version`
+and `-dumpmachine` (14 ms each here) and `cc --version` (2 ms), hashes the C core, and copies
+the program out of the cache; on 9p the rest is the files' round trips (the two builds of
+eiderc differ by 14 ms locally, not looked into). A small program
+gains less than its front end took because that front end ran clang `--version` three times
+and the hit runs it once, and the hit pays the hash of the compiler's binary instead.
+
+A build that is not a hit pays for the manifest: the same hashes, the record and one more cache
+entry. A rebuild after an edit to compiler/diag.ei (`build --no-opt`, local, medians of 9, two
+rounds): before 0.918-0.943 s, with the manifest 0.923-0.992 s, off 0.894-0.918 s. The
+difference is within what this shared machine moves between rounds; by the parts above it
+should be about 30 ms (the binary's hash, the sources' hashes once for the record and up to
+once for the comparison, the write): an estimate, not a measurement.
+
 Where a no-op build's CPU time goes now (the profiler's CPU samples at 99 Hz, 20 runs, 1,708
 samples; a build with `--profile=cpu`, whose shadow frames cost small functions more than
 large ones):
@@ -1335,12 +1366,13 @@ and the core sources (sha256.ei at -O2: ~40 ms per MB; a small program's C is ~1
 | Smaller C: declare temporaries in the narrowest scope that still avoids `-Wmaybe-uninitialized`; share glue between identical layouts (only used glue is emitted since C5); eiderc's own C is 74k lines | the first half went with the C backend (#128): in LLVM IR a local is an `alloca` in the entry block or, when it is a scalar defined once, a register (`E.ssa`), and scope costs nothing. Glue is still one set per type (`gneed` keys it by type id), not per layout; for eiderc all glue is 4.6% of the IR (0.85 of 18.5 MB: 347 `drop_`, 244 `clone_`, 140 `uniq_`, 126 `push_`), so sharing it could save less than that. Not done |
 | ✅ (C8.27) One unit per module, compiled in parallel: LLVM units, one per module with functions, 16 shards of generic instances and the glue; `-j`, `EIDER_JOBS` | measured in "C8.27": a release build of eiderc after an edit 29 s -> 1.6-7.3 s on 16 cores; on 4 cores (2026-12-09) cold 7.1 s, after an edit 1.1 s |
 | -O0 for the edit/run loop by default (already), -O2 only for `build` | 4x faster gcc on large programs |
-| Incremental front end: cache per-module check results keyed by source hash and the interfaces of imports | not built. Measured in "C8.27" ("The front-end cache"): a parse cache would be slower than parsing; a whole-program manifest and per-module lowering by interface hashes are the designs kept. What each would take and could save today: "The incremental front end" below |
+| Incremental front end: cache per-module check results keyed by source hash and the interfaces of imports | the first step is built: ✅ (C8.118) a whole-program manifest, so a build of an unchanged program runs no front end (eiderc itself, `build --no-opt`, local disk: 0.85-0.88 s -> 0.06 s; on 9p 1.13 s -> 0.22 s). The rest is not. Measured in "C8.27" ("The front-end cache"): a parse cache would be slower than parsing; per-module lowering by interface hashes is the design kept. What each would take and could save: "The incremental front end" below |
 | A direct debug back end (no C compiler in the loop) | edit/run latency independent of gcc |
 
 ### The incremental front end: what it would take, what it could save
 
-Not built (2026-12-09). The bound first, from the table above: a no-op build of eiderc is
+Step 1 below is built ("C8.118: the program manifest", measured there and above); steps 2 and 3
+are not (2026-12-09). The bound first, from the table above: a no-op build of eiderc is
 0.85 s on a local disk, all of it the compiler's own work, and a rebuild after an edit 0.9 s
 at -O0. Of that CPU time loading is 11%, comptime evaluation 2% and checking 35%: caching
 *check results* per module, as issue #8 words it, can save at most the 35% (0.3 s of 0.85 s
@@ -1348,7 +1380,7 @@ for 48k lines), and only for the modules whose key still holds; with loading, 48
 (27%), the cut into units (15%) and the unit keys (8%) are untouched by it, and together they
 are as large. So the three steps, cheapest first:
 
-1. **The whole-program manifest** ("C8.27", "The front-end cache", item 1): on a no-op, skip
+1. **The whole-program manifest** (built: "C8.118"; "C8.27", "The front-end cache", item 1): on a no-op, skip
    everything. Saves ~0.8 s of the 0.85 s. It takes: every file access of loading through
    `resolve.Files` (reads do already; `fs.exists` of each `eider.toml` and `eider.lock` probe,
    `canonical`, the prelude, `comptime embed` and `embed_dir` in consteval.ei do not), so the
@@ -3378,6 +3410,7 @@ bitwise operators (C8.2, which the seed has): 4.7 ms per MB instead of 52 ms (C3
 <cache>/                     $EIDER_CACHE, else $XDG_CACHE_HOME/eider, else ~/.cache/eider
   obj/<k2>/<key>.o           a unit's object
   bin/<k2>/<key>             a linked program
+  man/<k2>/<key>             a program manifest ("C8.118: the program manifest")
   lto/                       lld's ThinLTO cache (release builds; lld prunes it)
   tmp/eiderc-<ms>-<n>/       one work directory per process
   trimmed                    stamp: when the size limit was last applied
@@ -3503,7 +3536,8 @@ program-wide, so a cached module's symbol ids would have to be renumbered by nod
 which is also where it would be fragile. Not built (C389); file hashing (3.5 ms per MB) is
 cheap and is what the next step uses.
 
-What would pay instead, kept for later:
+What would pay instead, kept for later (item 1 is built: "C8.118: the program manifest", which
+is where its format and rules are; the text below is the plan as it was):
 
 1. **A whole-program manifest** (the no-op build). Key: the command, its flags, the entry's
    canonical path, the eiderc binary's identity and the variables resolve reads (`EIDER_ROOT`,
@@ -6047,3 +6081,119 @@ Tried and dropped: reserving the lexer's token List from the source size (no gai
 `realloc`, see "Compile speed"). Not done, with the reason there: an append of a `str` to a
 `List[u8]` without a temporary (a language change), shared glue (under 4.6% of the IR), the
 incremental front end ("The incremental front end").
+
+## C8.118: the program manifest (#8)
+
+The first step of "The incremental front end": a build of a program that did not change runs
+no front end. Code: track.ei (what loading asks the file system), manifest.ei (the format, the
+cache entry), main.ei (`manifest_key`, `serve_cached`), driver.ei (`plan_llvm`, `cached_llvm`,
+`build_cached`, `run_cached`), resolve.ei and consteval.ei (every file access through
+track.ei). Tests: tests/manifest/run.sh. Nothing here changes what a build produces: the IR, the
+objects and the linked program are the ones of the full build, found by the same keys.
+
+**What a build is a function of.** Capabilities make this checkable: only a function that says
+`uses fs` or `uses io` can read a file or a variable, and of the front end only main.ei,
+resolve.ei, consteval.ei, toolchain.ei and driver.ei have such functions (lex, parse, check,
+lower, llvm, llvm_units, interp, lock and the rest have none: they compute). So the units'
+texts are a function of five things:
+
+| input | where it is read | how the manifest holds it |
+|---|---|---|
+| this compiler | | key: `version.VERSION` and the SHA-256 of its own binary (`/proc/self/exe`; where that can't be read there is no manifest) |
+| the options | main.ei `parse_args` | key: the file as spelled, `test` or not, `--test`, the optimization level (`build`: unless `--no-opt`; `run`, `test`: `--release`), `-g`, `--profile` and what it records, `--sandbox`/`--no-sandbox`, the target (`--target`, else eider.toml's `[build] target`, which `parse_args` reads on every run), `--crypto`, each `-l`. Not `-o`, `-j`, the program's arguments, `--filter`, `--bench`, `--fuzz`, `--strict`: they don't change the program |
+| the environment | `toolchain.find` (`EIDER_ROOT`, else the binary's place, else the working directory), `driver.version` (the root's VERSION file, which the IR records), `fs.cwd` (relative paths, debug info), `resolve.eider_home` (`EIDER_HOME`, `HOME`), `driver.llvm_units_on` (`EIDER_LLVM_UNITS`) | key: each one's value as this run finds it |
+| the tools' answers | `driver.target_names` and `target_arch` (`clang -dumpmachine`, `EIDER_LLVM_CC`), `driver.llvm_f0x` (`clang --version`, `EIDER_LLVM_FLOAT`) | the `t` line: asked again on a hit, compared |
+| the file system | main.ei (the entry file), resolve.ei (`canon_in`, `read_in`, `package_of`, `package_in`, `add_pkg`, `lock_at`, `locate`, `locate_dotted`), consteval.ei (`embed_read`, `embed_dir_pack`, `dir_files`) | the `q` lines: every question with its answer |
+
+The file system is recorded as questions and answers (track.ei), not as a list of files, so
+that what was *not* there is recorded the same way as what was: `read` (the length and SHA-256
+of the bytes, or that it failed), `exists`, `is_dir`, `kind`, `canonical` (the path it gave),
+`list` (the names). For `tests/run/adt.ei`, which imports nothing, that is the file, its
+canonical path, `eider.toml` not existing in any directory above it (one probe each), and
+the prelude; for the compiler 68 files read, 63 canonical paths and 19 probes. A hit asks every
+question again, in the order loading asked, and stops at the first other answer
+(`manifest.holds`). The argument that this is enough: loading is deterministic, so with the
+same compiler, options, environment and tool answers, and the same answer to its first
+question, it asks the same second question; by induction it asks exactly the recorded
+questions and builds the same program. A question nobody recorded would break it, which is why
+resolve.ei and consteval.ei have no call of std/fs left on a path that leads to a program:
+what remains is `read_error`, `floor_notes` and `use_file` (the text of a diagnostic: a build
+with one writes no manifest), the `migrate-imports` functions, and overlays (the editor's
+buffers: `eiderc ide`; a build with one would mark the record unusable). A path with a tab or
+a newline, or one question answered two ways during one build, also marks it unusable.
+
+**What the driver reads is not in the manifest.** `CC`, `EIDER_CFLAGS`, `EIDER_SYSROOT`,
+`EIDER_LLVM_LTO`, `EIDER_CRYPTO` and `EIDER_CRYPTO_SAN`, `LIBRARY_PATH`, `CPATH`,
+`C_INCLUDE_PATH`, the compilers' `--version`, whether clang links with lld, the C core's
+sources and headers, the `-l` libraries' contents, the crypto backend's archive, a sysroot's
+`libc.a`: the unit and link keys of "C8.27" cover these, and a hit computes those keys with the
+same code as a build (`driver.plan_llvm`, which `compile_llvm` and `cached_llvm` share:
+everything `compile_llvm` decided before it had the units). The manifest stands only for the
+LLVM units' texts: it holds each unit's key and one hash of what the units were compiled with
+(clang's identity and command, `units_cmd`); when the command is the same now, the keys are
+the ones `build.unit_key` would give, the C core's two keys are computed from its files, and
+`build.linked` looks the program up under the link key of all of them. So the manifest is as
+strict as the keys by construction, not by a list that has to be kept in step, and a changed
+flag, compiler or library is a miss at the same place as before: the linked program is not in
+the cache, and the full build follows. What main.ei derives from the loaded program for the
+driver is in the manifest: the `[ffi] libs` of the packages (`l`), whether core/crypto is
+loaded (`f`; the backend is then found by `driver.crypto_libs_for`, as a build does), and
+whether any library is linked, which decides the sandbox mode (`f`; compared on a hit).
+
+**Format** (manifest.ei; `<cache>/man/<k2>/<key>`, text, fields separated by tabs):
+
+```
+eiderc manifest 1
+k <its own key>
+q <R|E|D|K|C|L> <path> <answer>     in the order asked
+t <arch> <f0x> <sys.ARCH> <sys.OS>
+u <unit name> <unit key>            in link order
+c <hash of the units' compiler identity and command>
+l <library>                         a package's [ffi] libs, in order
+f <crypto> <any library> <sandbox mode>
+end <SHA-256 of every byte above>
+```
+
+A file that is not exactly this is no manifest (`decode`): the last line sums the rest, every
+line is of a known kind with the right number of fields, `k` is the key it was looked up by (a
+manifest copied to another name is refused). It is written like every cache entry: made in the
+process's work directory and renamed into place, so a reader sees none or a whole one and
+concurrent builds of one program write the same bytes. It is written after the program is
+linked into the cache, never for a build that failed.
+
+**A hit** (main.ei `serve_cached`, after `parse_args` and `cross_check`, before the entry file is
+read): the key, the manifest, every question, the tools, the libraries, then
+`driver.build_cached` (the output's directory, a work directory, `plan_llvm`, the lookup, `cp`
+out of the cache) or `run_cached` (the same, then the program is run as `run_llvm_ran` runs
+it). Each step that fails falls through to the full build, which starts from the beginning;
+nothing has been printed or written but the output's directory, which the full build makes too.
+The steps that can stop a build with a message (no clang, a clang older than LLVM 17, the crypto
+backend, the C core unreadable) are the driver's own and come in the order a full build has
+them. clang's `--version` is asked once on this path (`driver.clang_said`) where a full build
+asks three times (`llvm_f0x`, `llvm_cc`, `tool_of`).
+
+**What a build prints.** Nothing is replayed, because there is nothing to replay: main.ei exits
+with the diagnostics when there is one (then no manifest is written), and a build with none
+prints nothing; lints are `eiderc lint`'s, not a build's. `eiderc test`'s report is the test
+program's.
+
+**Fall back** (a full build, always correct): no manifest for the key; a damaged one; any
+answer that differs; another tool answer; the units' command differs; the linked program is
+not in the cache (trimmed, cleaned, or never linked with these flags, compilers and libraries).
+No manifest at all: `EIDER_CACHE=off`, `EIDER_MANIFEST=0` or `off` (`driver.manifest_on`),
+`build --lib`, `--wasm`, `--wasm-core`, `--object`, `test --coverage`, `--watch`'s own process
+(the builds it starts have one), a compiler that can't read its own binary.
+
+**The cache.** `man/` is a kind like `obj/` and `bin/`: `cache size` counts it, `trim` removes
+the least recently used, `clean` all. A hit marks the linked program used, as every link lookup
+does; the units' objects and the manifest are marked when the manifest was last marked more
+than five minutes ago (`manifest.TOUCH_MS`, under the ten minutes of `build.GRACE_MS`), so a
+hit on a network file system is not one write per object. Losing a manifest costs one full
+build's front end; losing objects whose program is still there costs nothing until an edit.
+
+**Not safe to assume, and so not assumed**: that a file with the same size and time is the same
+file (every file is read and hashed: 2.15 MB for the compiler); that an eiderc with the same
+version is the same compiler (the binary is hashed: 2.8 MB); that the tools are the ones of
+the last build (they are asked). What is assumed: that nothing changes a file between the
+check and the use of the cached program, which is the full build's own assumption between its
+read and its link; and SHA-256.

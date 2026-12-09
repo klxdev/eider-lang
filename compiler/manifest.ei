@@ -1,0 +1,252 @@
+// manifest: the program manifest (docs/compiler.md, "C8.118: the program manifest"): what a
+// build's front end depended on and what it gave the driver, kept in the cache so that the next
+// build of the same program with the same inputs skips loading, checking and emission.
+//
+//   <cache>/man/<k2>/<key>     one manifest; `key` (main.ei, manifest_key) is the SHA-256 over
+//                              what is known before anything is read: the format, the compiler
+//                              (its version and the SHA-256 of its binary), the toolchain root and
+//                              its VERSION, the working directory, the variables loading reads,
+//                              and every option that changes what is built
+//
+// A manifest is text, one line per entry, fields separated by tabs:
+//
+//   eiderc manifest 1
+//   k <key>                     its own key: a manifest found under another name is not one
+//   q <kind> <path> <answer>    a question loading asked the file system (track.ei), in order
+//   t <arch> <f0x> <ARCH> <OS>  what the tools said: the target clang builds for, the float
+//                               spelling, the values of sys.ARCH and sys.OS ("" for the host's)
+//   u <name> <unit key>         an LLVM unit, in link order (build.unit_key)
+//   c <id>                      what the units were compiled with (driver.units_cmd)
+//   l <library>                 a C library of a package's `[ffi] libs`, in order
+//   f <crypto> <libs> <sandbox> whether core/crypto is loaded, whether any library is linked, and
+//                               the sandbox mode the IR was emitted with
+//   end <SHA-256 of every byte before this line>
+//
+// A file that is not exactly that (cut short, changed, of another format) is no manifest. The
+// driver (driver.ei, `cached_llvm`) computes the rest of a build's keys as a full build does,
+// from the compilers, the flags, the C core and the libraries as they are now: the manifest only
+// stands for the units' texts.
+
+import core.sys
+import std.bytes
+import std.fs
+import std.fd
+import std.time
+import eiderc.build
+import eiderc.sha256
+import eiderc.track
+
+fn s(x: str) -> List[u8] { sys.lit(x) }
+
+pub const TAG: str = "eiderc manifest 1"
+
+/// After this long without it, a hit marks the manifest and the units' objects used (the cache
+/// evicts the least recently used; five minutes, under build.GRACE_MS, so the objects of a
+/// program that was just served are never the ones a trim may remove).
+pub const TOUCH_MS: i64 = 300000
+
+/// What a build in progress will record: `on` (a manifest is wanted), its `key`, and what main
+/// fills in as it goes: the recorder (track.ei), the tools' answers, the libraries.
+pub type Pending = {
+    on: bool, key: List[u8], rec: track.Rec,
+    arch: u32, f0x: bool, t_arch: List[u8], t_os: List[u8],
+    ffi: List[List[u8]], crypto: bool, any_libs: bool, sandbox: u32,
+}
+
+pub fn none() -> Pending { Pending(false, List.new(), track.off(), 0, false, List.new(), List.new(), List.new(), false, false, 0) }
+
+/// A manifest as read back.
+pub type Stored = {
+    kinds: List[u8], paths: List[List[u8]], vals: List[List[u8]],
+    arch: u32, f0x: bool, t_arch: List[u8], t_os: List[u8],
+    names: List[List[u8]], keys: List[List[u8]], cmd: List[u8],
+    ffi: List[List[u8]], crypto: bool, any_libs: bool, sandbox: u32,
+    /// the key it says it has; its file, and whether it was last marked used more than TOUCH_MS ago
+    key: List[u8], path: List[u8], old: bool,
+}
+
+fn field(inout out: List[u8], t: List[u8]) {
+    out.push(9)
+    bytes.append(inout out, t)
+}
+
+fn flag(b: bool) -> List[u8] { if b { s("1") } else { s("0") } }
+
+/// The manifest of `m` with the units `names` (keys `keys`) compiled with `cmd`, or "" when
+/// something in it can't be written down (a newline in a path).
+pub fn encode(m: Pending, names: List[List[u8]], keys: List[List[u8]], cmd: List[u8]) -> List[u8] {
+    let none: List[u8] = List.new()
+    if m.rec.bad || names.len() != keys.len() { return none }
+    let mut out = s(TAG)
+    out.push(10)
+    out.push(107)
+    field(inout out, m.key)
+    out.push(10)
+    for i in 0..m.rec.kinds.len() {
+        out.push(113)
+        out.push(9)
+        out.push(m.rec.kinds[i])
+        field(inout out, m.rec.paths[i])
+        field(inout out, m.rec.vals[i])
+        out.push(10)
+    }
+    if !track.plain(m.t_arch) || !track.plain(m.t_os) { return none }
+    out.push(116)
+    field(inout out, bytes.from_u64(m.arch as u64))
+    field(inout out, flag(m.f0x))
+    field(inout out, m.t_arch)
+    field(inout out, m.t_os)
+    out.push(10)
+    for i in 0..names.len() {
+        if !track.plain(names[i]) || !track.plain(keys[i]) { return none }
+        out.push(117)
+        field(inout out, names[i])
+        field(inout out, keys[i])
+        out.push(10)
+    }
+    out.push(99)
+    field(inout out, cmd)
+    out.push(10)
+    for l in m.ffi {
+        if !track.plain(l) { return none }
+        out.push(108)
+        field(inout out, l)
+        out.push(10)
+    }
+    out.push(102)
+    field(inout out, flag(m.crypto))
+    field(inout out, flag(m.any_libs))
+    field(inout out, bytes.from_u64(m.sandbox as u64))
+    out.push(10)
+    let sum = bytes.hex(sha256.digest(sha256.new(), out))
+    bytes.append(inout out, s("end"))
+    field(inout out, sum)
+    out.push(10)
+    out
+}
+
+fn is_flag(t: List[u8]) -> bool { t.len() == 1 && (t[0] == 48 || t[0] == 49) }
+
+/// The manifest in `text`, or None when it is not one, whole and unchanged.
+pub fn decode(text: List[u8]) -> Option[Stored] {
+    // the last line: `end`, a tab, 64 hex digits, a newline; it sums everything before it
+    let tail: usize = 3 + 1 + 64 + 1
+    if text.len() < tail + s(TAG).len() + 1 { return None }
+    let cut = text.len() - tail
+    let last = bytes.slice(text, cut, text.len())
+    if !bytes.starts_with(last, s("end\t")) || last[last.len() - 1] != 10 { return None }
+    if text[cut - 1] != 10 { return None }
+    let body = bytes.slice(text, 0, cut)
+    if !bytes.eq(bytes.slice(last, 4, 68), bytes.hex(sha256.digest(sha256.new(), body))) { return None }
+    let mut st = Stored(List.new(), List.new(), List.new(), 0, false, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), false, false, 0, List.new(), List.new(), false)
+    let mut seen_t = false
+    let mut seen_c = false
+    let mut seen_f = false
+    let lines = bytes.split(bytes.slice(body, 0, body.len() - 1), 10)
+    if lines.len() == 0 || !bytes.eq(lines[0], s(TAG)) { return None }
+    for i in 1..lines.len() {
+        let f = bytes.split(lines[i], 9)
+        if f.len() < 2 || f[0].len() != 1 { return None }
+        let k = f[0][0]
+        if k == 107 {
+            if f.len() != 2 || st.key.len() > 0 || f[1].len() != 64 { return None }
+            st.key = f[1]
+        } else if k == 113 {
+            if f.len() != 4 || f[1].len() != 1 { return None }
+            st.kinds.push(f[1][0])
+            st.paths.push(f[2])
+            st.vals.push(f[3])
+        } else if k == 116 {
+            if f.len() != 5 || seen_t || !is_flag(f[2]) { return None }
+            seen_t = true
+            match bytes.parse_u64(f[1]) {
+                Some(n) => { st.arch = n as u32 }
+                None => { return None }
+            }
+            st.f0x = f[2][0] == 49
+            st.t_arch = f[3]
+            st.t_os = f[4]
+        } else if k == 117 {
+            if f.len() != 3 || f[2].len() != 64 { return None }
+            st.names.push(f[1])
+            st.keys.push(f[2])
+        } else if k == 99 {
+            if f.len() != 2 || seen_c || f[1].len() != 64 { return None }
+            seen_c = true
+            st.cmd = f[1]
+        } else if k == 108 {
+            if f.len() != 2 { return None }
+            st.ffi.push(f[1])
+        } else if k == 102 {
+            if f.len() != 4 || seen_f || !is_flag(f[1]) || !is_flag(f[2]) { return None }
+            seen_f = true
+            st.crypto = f[1][0] == 49
+            st.any_libs = f[2][0] == 49
+            match bytes.parse_u64(f[3]) {
+                Some(n) => { st.sandbox = n as u32 }
+                None => { return None }
+            }
+        } else {
+            return None
+        }
+    }
+    if !seen_t || !seen_c || !seen_f || st.names.len() == 0 || st.key.len() == 0 { return None }
+    Some(st)
+}
+
+/// The manifest with key `key` in `cache`, or None (there is none, or it is damaged).
+pub fn load(cache: List[u8], key: List[u8]) -> Option[Stored] uses fs, clock {
+    let path = build.entry(cache, "man", key, "")
+    let text = match fs.read(path) {
+        Ok(t) => t
+        Err(_) => { return None }
+    }
+    match decode(text) {
+        Some(st) => {
+            if !bytes.eq(st.key, key) { return None }
+            let mut out = st.copy()
+            out.path = path
+            out.old = match fd.stat_path(path, false) {
+                Ok(x) => time.wall_ns() - x.mtime_ns > TOUCH_MS * 1000000
+                Err(_) => false
+            }
+            Some(out)
+        }
+        None => None
+    }
+}
+
+/// Whether every question of `st` has its recorded answer now (track.holds), asked in the
+/// order loading asked them.
+pub fn holds(st: Stored) -> bool uses fs {
+    for i in 0..st.kinds.len() {
+        if !track.holds(st.kinds[i], st.paths[i], st.vals[i]) { return false }
+    }
+    true
+}
+
+/// Write the manifest `text` (encode) as the one with key `key`: made in the work directory
+/// `dir` and renamed into place, like every cache entry (build.install).
+pub fn store(cache: List[u8], dir: List[u8], key: List[u8], text: List[u8]) -> bool uses fs {
+    if text.len() == 0 || cache.len() == 0 || key.len() != 64 { return false }
+    let made = fs.join(dir, s("manifest"))
+    match fs.write(made, text) {
+        Ok(_) => {}
+        Err(_) => { return false }
+    }
+    build.install(made, build.entry(cache, "man", key, ""))
+}
+
+/// A hit: when the manifest was last marked used more than TOUCH_MS ago, mark it and the
+/// objects of its units used, as the full build's lookups would have (the linked program is
+/// marked on every hit, by build.linked).
+pub fn used(st: Stored, cache: List[u8], more: List[List[u8]]) uses fs {
+    if !st.old { return }
+    for k in st.keys {
+        let _a = fd.touch(build.entry(cache, "obj", k, ".o"))
+    }
+    for k in more {
+        let _b = fd.touch(build.entry(cache, "obj", k, ".o"))
+    }
+    let _c = fd.touch(st.path)
+}

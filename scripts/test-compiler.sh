@@ -96,6 +96,9 @@
 #   cache:    EIDER_CACHE=<dir>: unit objects and linked programs, hits and misses, what the
 #             keys cover, -j, concurrent runs and parallel builds into one cache, no work
 #             directories left over, eviction (LRU trim, the automatic trim, clean, size).
+#   manifest: the program manifest (tests/manifest/run.sh; docs/compiler.md "C8.118"): an
+#             unchanged program's build, run and test are served from the cache without the
+#             front end, and every build with a manifest present gives what the full build gives.
 #   doc:      `eiderc doc` of compiler/tests/doc/shapes (JSON, text, --private) and of one of
 #             its files equals the goldens there; core, std and packages/* document cleanly.
 #   sandbox:  programs built with --sandbox (#84, docs/design/runtime-sandbox.md): tests/sandbox/run.sh
@@ -958,7 +961,9 @@ grep -q "^obj  *$(n obj) files" $tmp/o && grep -q "^bin  *$(n bin) files" $tmp/o
 # LRU: everything made two hours ago; then a build of closures.ei at -O2 uses (touches) its
 # objects and its program; a trim to a tiny limit removes every other entry, never those
 # (used within the grace period)
-find $cdir/obj $cdir/bin -type f -exec touch -d '2 hours ago' {} +
+# (the manifests too: a hit marks its objects used when its manifest was last marked more than
+# five minutes ago, manifest.ei)
+find $cdir/obj $cdir/bin $cdir/man -type f -exec touch -d '2 hours ago' {} +
 EIDER_CACHE=$cdir $new build tests/run/closures.ei -o $tmp/clo2 || cfail "build before the trim"
 mkdir -p $cdir/core/old && echo x >$cdir/core/old/eider_rt.o
 EIDER_CACHE=$cdir EIDER_CACHE_MAX=1 $new cache trim >$tmp/o 2>&1 || cfail "cache trim: $(cat $tmp/o)"
@@ -968,20 +973,23 @@ EIDER_CACHE=$cdir $new build tests/run/closures.ei -o $tmp/clo3 && cmp -s $tmp/c
 [ "$(n obj)" = $C2 ] && [ "$(n bin)" = 1 ] || cfail "the entries kept by trim were not hits"
 # the limit is applied after a build that added entries, at most every 15 minutes (the stamp)
 EIDER_CACHE=$cdir $new build tests/run/adt.ei -o $tmp/adt3 || cfail "build to fill"
-find $cdir/obj $cdir/bin -type f -exec touch -d '2 hours ago' {} +
+find $cdir/obj $cdir/bin $cdir/man -type f -exec touch -d '2 hours ago' {} +
 rm -f $cdir/trimmed
 EIDER_CACHE=$cdir EIDER_CACHE_MAX=1 $new build tests/run/heap.ei -o $tmp/m1 || cfail "build with the automatic trim"
 [ "$(n obj)" = $H2 ] && [ "$(n bin)" = 1 ] || cfail "the automatic trim should leave the $H2 objects and 1 program of the last build, not $(n obj) and $(n bin)"
-find $cdir/obj $cdir/bin -type f -exec touch -d '2 hours ago' {} +
+find $cdir/obj $cdir/bin $cdir/man -type f -exec touch -d '2 hours ago' {} +
 EIDER_CACHE=$cdir EIDER_CACHE_MAX=1 $new build tests/run/adt.ei -o $tmp/adt4 || cfail "build after a recent trim"
 [ "$(n bin)" = 2 ] || cfail "a build within 15 minutes of the last trim trimmed again"
 EIDER_CACHE=$cdir EIDER_CACHE_MAX=12Q $new cache trim >/dev/null 2>&1 && cfail "a bad EIDER_CACHE_MAX was accepted"
 EIDER_CACHE=$cdir $new cache clean >$tmp/o 2>&1 || cfail "cache clean"
-[ "$(n obj)" = 0 ] && [ "$(n bin)" = 0 ] || cfail "clean left entries"
+[ "$(n obj)" = 0 ] && [ "$(n bin)" = 0 ] && [ "$(n man)" = 0 ] || cfail "clean left entries"
 EIDER_CACHE=$cdir $new cache size | grep -q '^total  *0 files' || cfail "size after clean"
 EIDER_CACHE=off $new cache size >/dev/null 2>&1 && cfail "cache size with the cache off should fail"
 rm -rf $cdir $cdir.*
 [ $cache_ok = 1 ] && echo "ok   cache: objects and programs, hits and misses, keys (flags, -O level), -j, 12 concurrent runs, parallel builds into one cache, comptime evaluators, EIDER_CACHE=off, LRU trim, automatic trim, clean, size"
+
+# manifest: the program manifest (tests/manifest/run.sh; docs/compiler.md "C8.118")
+if out=$(sh tests/manifest/run.sh $new 2>&1); then echo "$out"; else echo "$out"; fail=1; fi
 
 # doc: `eiderc doc` (doc.ei) of the fixture package compiler/tests/doc/shapes as JSON, as text,
 # with --private, and of one file, against the goldens (BLESS=1 rewrites them; review them by

@@ -49,6 +49,7 @@ import std.proc
 import eiderc.build
 import eiderc.llvm
 import eiderc.lock
+import eiderc.manifest
 import eiderc.toolchain
 
 fn s(x: str) -> List[u8] { sys.lit(x) }
@@ -709,8 +710,13 @@ fn shipped_backend(provider: List[u8]) -> List[u8] uses io, fs {
 /// What a program that imports core/crypto adds to its link (see above); nothing when it
 /// doesn't. `opt` is `--crypto`'s value ("" when not given).
 pub fn crypto_libs(paths: List[List[u8]], file: List[u8], opt: List[u8]) -> List[List[u8]] uses io, fs, net {
+    if !uses_crypto(paths) { return List.new() }
+    crypto_libs_for(file, opt)
+}
+
+/// `crypto_libs` for a program that is known to import core/crypto.
+pub fn crypto_libs_for(file: List[u8], opt: List[u8]) -> List[List[u8]] uses io, fs, net {
     let mut out: List[List[u8]] = List.new()
-    if !uses_crypto(paths) { return out }
     let mut provider = opt.copy()
     if provider.len() == 0 {
         match env.get(s("EIDER_CRYPTO")) {
@@ -926,10 +932,11 @@ fn core_units(cc: List[List[u8]], core: List[u8], tool: List[u8]) -> List[build.
 /// which unit failed (`internal`: the units that are generated code, from the first; the rest
 /// are the C core). A link that fails because a cached object vanished (a concurrent `cache
 /// clean` or trim) compiles again once.
-fn build_units(units: List[build.Unit], internal: usize, extra_keys: List[List[u8]], link_argv: List[List[u8]], nokey: List[List[u8]], post: List[List[u8]], tool: List[u8], dir: List[u8], exe: List[u8], jobs: u64, quiet: bool) -> List[u8] uses io, fs, net, clock {
+fn build_units(units: List[build.Unit], internal: usize, extra_keys: List[List[u8]], link_argv: List[List[u8]], nokey: List[List[u8]], post: List[List[u8]], tool: List[u8], dir: List[u8], exe: List[u8], jobs: u64, quiet: bool, inout ukeys: List[List[u8]]) -> List[u8] uses io, fs, net, clock {
     let cache = cache_dir()
     for attempt in 0..2 {
         let b = build.compile(units, cache, dir, jobs_or_default(jobs), quiet)
+        ukeys = b.keys.copy()
         if b.failed >= 0 {
             if quiet { return List.new() }
             if (b.failed as usize) < internal {
@@ -1071,6 +1078,40 @@ pub fn llvm_major() -> u64 uses io, fs, net {
     0
 }
 
+/// What `<clang> --version` said (`ran`: it could be started), asked once for a build that is
+/// served from the cache (`serve_cached` in main.ei), where `llvm_f0x`, `llvm_cc` and the unit
+/// keys' tool identity would each ask.
+pub type Said = { asked: bool, ran: bool, out: List[u8] }
+
+pub fn not_asked() -> Said { Said(false, false, List.new()) }
+
+pub fn clang_said() -> Said uses io, fs, net {
+    let mut cc = s("clang")
+    match env.get(s("EIDER_LLVM_CC")) {
+        Some(x) => { if x.len() > 0 { cc = x } }
+        None => {}
+    }
+    let mut v: List[List[u8]] = List.new()
+    v.push(cc)
+    v.push(s("--version"))
+    match proc.run_with(v, proc.captured()) {
+        Ok(o) => Said(true, true, o.out)
+        Err(_) => Said(true, false, List.new())
+    }
+}
+
+/// `llvm_f0x` from what clang said.
+pub fn llvm_f0x_of(said: Said) -> bool uses io {
+    match env.get(s("EIDER_LLVM_FLOAT")) {
+        Some(x) => {
+            if bytes.eq(x, s("f0x")) { return true }
+            if bytes.eq(x, s("hex")) { return false }
+        }
+        None => {}
+    }
+    said.ran && version_major(said.out) >= llvm.F0X_LLVM
+}
+
 /// Whether the IR writes float constants in LLVM 23's `f0x` form (llvm.F0X_LLVM): the clang
 /// that builds it is that new. EIDER_LLVM_FLOAT=f0x or =hex forces either spelling (the hex
 /// double and bitcast form is read by every LLVM since 17). This is the one place that decides.
@@ -1086,27 +1127,24 @@ pub fn llvm_f0x() -> bool uses io, fs, net {
 }
 
 /// clang for the IR; exits 3 when it can't run or is older than LLVM `min`.
-pub fn llvm_cc(min: u64) -> List[u8] uses io, fs, net {
+pub fn llvm_cc(min: u64) -> List[u8] uses io, fs, net { llvm_cc_of(clang_said(), min) }
+
+/// `llvm_cc` from what clang said.
+fn llvm_cc_of(said: Said, min: u64) -> List[u8] uses io, fs, net {
     let mut cc = s("clang")
     match env.get(s("EIDER_LLVM_CC")) {
         Some(x) => { if x.len() > 0 { cc = x } }
         None => {}
     }
-    let mut v: List[List[u8]] = List.new()
-    v.push(cc)
-    v.push(s("--version"))
-    let out: List[u8] = match proc.run_with(v, proc.captured()) {
-        Ok(o) => o.out
-        Err(_) => {
-            let mut m = s("building a program needs clang (LLVM ")
-            bytes.append(inout m, bytes.from_u64(min))
-            bytes.append(inout m, s(" or newer); cannot run `"))
-            bytes.append(inout m, cc)
-            bytes.append(inout m, s("` (set EIDER_LLVM_CC)"))
-            fail(m, 3)
-            List.new()
-        }
+    if !said.ran {
+        let mut m = s("building a program needs clang (LLVM ")
+        bytes.append(inout m, bytes.from_u64(min))
+        bytes.append(inout m, s(" or newer); cannot run `"))
+        bytes.append(inout m, cc)
+        bytes.append(inout m, s("` (set EIDER_LLVM_CC)"))
+        fail(m, 3)
     }
+    let out = said.out
     let major = version_major(out)
     if major < min {
         let mut m = s("building a program needs clang (LLVM ")
@@ -1234,6 +1272,31 @@ pub fn llvm_units_on() -> bool uses io {
     }
 }
 
+/// Whether a build keeps and uses a program manifest (manifest.ei; docs/compiler.md "C8.118"):
+/// with the cache on, unless EIDER_MANIFEST is `0` or `off` (every build then runs the whole
+/// front end, as before C8.118).
+pub fn manifest_on() -> bool uses io {
+    if cache_dir().len() == 0 { return false }
+    match env.get(s("EIDER_MANIFEST")) {
+        Some(x) => !(bytes.eq(x, s("0")) || bytes.eq(x, s("off")))
+        None => true
+    }
+}
+
+/// What identifies this compiler for a manifest's key: `<length>:<SHA-256>` of its own binary
+/// (/proc/self/exe), or "" where that can't be read (then no manifest is used).
+pub fn self_id() -> List[u8] uses fs {
+    match fs.read(s("/proc/self/exe")) {
+        Ok(t) => {
+            if t.len() == 0 { return List.new() }
+            let mut parts: List[List[u8]] = List.new()
+            parts.push(t)
+            build.key(parts)
+        }
+        Err(_) => List.new()
+    }
+}
+
 /// Whether clang `cc` links a ThinLTO probe with lld (EIDER_LLVM_LTO=0: no LTO).
 fn thin_lto(cc: List[u8], dir: List[u8]) -> bool uses io, fs, net {
     match env.get(s("EIDER_LLVM_LTO")) {
@@ -1264,16 +1327,87 @@ fn thin_lto(cc: List[u8], dir: List[u8]) -> bool uses io, fs, net {
 /// clang links everything with lld, `--thinlto-jobs` the job count and lld's own cache in
 /// <cache>/lto (pruned by lld: a quarter of EIDER_CACHE_MAX, a week). Otherwise, and at -O0
 /// (also when EIDER_CFLAGS ends with -O0), native objects linked by $CC.
-fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, quiet: bool, tgt: List[u8], x: Cross) -> List[u8] uses io, fs, net, clock {
+fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, quiet: bool, tgt: List[u8], x: Cross, mf: manifest.Pending) -> List[u8] uses io, fs, net, clock {
+    let pl = plan_llvm(dir, release, libs, debug, prof, jobs, tgt, x, not_asked())
+    let mut units: List[build.Unit] = List.new()
+    let none: List[List[u8]] = List.new()
+    for i in 0..lls.len() {
+        units.push(build.Unit(lnames[i], s(".ll"), lls[i], List.new(), pl.la, pl.ltool, none))
+    }
+    for u in pl.core { units.push(u) }
+    let mut ukeys: List[List[u8]] = List.new()
+    let path = build_units(units, lls.len(), pl.extra_keys, pl.ld, pl.nokey, pl.post, pl.tool, dir, exe, jobs, quiet, inout ukeys)
+    // the program is a cache entry: its manifest goes with it (manifest.ei, "C8.118")
+    let cache = cache_dir()
+    if mf.on && cache.len() > 0 && path.len() > 0 && ukeys.len() == units.len() {
+        let mut all = ukeys.copy()
+        for k in pl.extra_keys { all.push(k) }
+        if bytes.eq(path, build.link_entry(pl.ld, all, pl.post, pl.tool, cache)) {
+            let mut lkeys: List[List[u8]] = List.new()
+            for i in 0..lls.len() { lkeys.push(ukeys[i]) }
+            manifest.store(cache, dir, mf.key, manifest.encode(mf, lnames, lkeys, units_cmd(pl)))
+        }
+    }
+    path
+}
+
+/// What a build of LLVM units is besides the units' texts (`plan_llvm`): clang's command for
+/// them (`la`) and its identity (`ltool`), the C core's units, the link command (`ld`, `nokey`,
+/// `post`), the linker's identity (`tool`) and the keys that go with the units' (`extra_keys`).
+type Plan = { la: List[List[u8]], ltool: List[u8], core: List[build.Unit], extra_keys: List[List[u8]], ld: List[List[u8]], nokey: List[List[u8]], post: List[List[u8]], tool: List[u8] }
+
+/// The part of an LLVM unit's key that is not its text (build.unit_key: the compiler's identity
+/// and command): a manifest's unit keys are those of a build with the same one.
+fn units_cmd(pl: Plan) -> List[u8] {
+    let mut parts: List[List[u8]] = List.new()
+    parts.push(s("eiderc units 1"))
+    parts.push(pl.ltool)
+    parts.push(bytes.from_u64(pl.la.len() as u64))
+    for a in pl.la { parts.push(a) }
+    build.key(parts)
+}
+
+/// The program of a build whose front end the manifest `st` stands for, from the cache, or ""
+/// when it is not there: every key but the LLVM units' is computed as `compile_llvm` computes
+/// it (the compilers as they are now, the flags, the C core's sources, the libraries), and the
+/// units' keys are the manifest's when the units would be compiled by the same command.
+fn cached_llvm(st: manifest.Stored, dir: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, tgt: List[u8], x: Cross, said: Said) -> List[u8] uses io, fs, net, clock {
+    let cache = cache_dir()
+    if cache.len() == 0 { return List.new() }
+    let pl = plan_llvm(dir, release, libs, debug, prof, jobs, tgt, x, said)
+    if !bytes.eq(units_cmd(pl), st.cmd) { return List.new() }
+    let mut keys = st.keys.copy()
+    let mut ckeys: List[List[u8]] = List.new()
+    for u in pl.core {
+        let k = build.unit_key(u)
+        keys.push(k)
+        ckeys.push(k)
+    }
+    for k in pl.extra_keys { keys.push(k) }
+    let bin = build.linked(pl.ld, keys, pl.post, pl.tool, cache)
+    if bin.len() > 0 { manifest.used(st, cache, ckeys) }
+    bin
+}
+
+/// Everything `compile_llvm` decides before it has the units (see `Plan`).
+/// `said`: what clang's `--version` printed when the caller asked already (`clang_said`), so
+/// that it is not asked twice more here; `not_asked()`: ask.
+fn plan_llvm(dir: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, tgt: List[u8], x: Cross, said: Said) -> Plan uses io, fs, net, clock {
     let core = fs.join(root(), s("core"))
     let mut cc = cc_argv(core, release, tgt, x)
     if debug { cc.push(s("-g")) }
     if prof { cc.push(s("-DEI_RT_PROFILE")) }
     let cache = cache_dir()
-    let lcc = llvm_cc(17)
+    let lcc = if said.asked { llvm_cc_of(said, 17) } else { llvm_cc(17) }
     // a cross build links without LTO (a plain clang link, no lld needed)
     let lto = tgt.len() == 0 && release && !unoptimized() && thin_lto(lcc, dir)
-    let ltool = tool_of(lcc_argv(lcc))
+    let mut ltool: List[u8] = List.new()
+    if said.asked {
+        // (tool_of: nothing is keyed with the cache off)
+        if cache.len() > 0 { ltool = build.tool_id_of(said.out) }
+    } else {
+        ltool = tool_of(lcc_argv(lcc))
+    }
     let mut la: List[List[u8]] = List.new()
     la.push(lcc.copy())
     if release { la.push(s("-O2")) } else { la.push(s("-O0")) }
@@ -1293,13 +1427,8 @@ fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe:
         None => {}
     }
     la.push(s("-Wno-override-module"))
-    let mut units: List[build.Unit] = List.new()
-    let none: List[List[u8]] = List.new()
-    for i in 0..lls.len() {
-        units.push(build.Unit(lnames[i], s(".ll"), lls[i], List.new(), la, ltool, none))
-    }
     let ctool = tool_of(cc)
-    for u in core_units(cc, core, ctool) { units.push(u) }
+    let cunits = core_units(cc, core, ctool)
     let mut post: List[List[u8]] = List.new()
     add_libs(inout post, libs)
     let mut extra_keys: List[List[u8]] = List.new()
@@ -1344,12 +1473,12 @@ fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe:
             }
             nokey.push(pol)
         }
-        return build_units(units, lls.len(), extra_keys, ld, nokey, post, ltool, dir, exe, jobs, quiet)
+        return Plan(la, ltool, cunits, extra_keys, ld, nokey, post, ltool)
     }
     // a musl the driver found: its start files and C library by name (cross_link)
     let mut ld = cc.copy()
     cross_link(inout ld, inout post, x)
-    build_units(units, lls.len(), extra_keys, ld, nokey, post, ctool, dir, exe, jobs, quiet)
+    Plan(la, ltool, cunits, extra_keys, ld, nokey, post, ctool)
 }
 
 /// `@sysroot-libc:<SHA-256>` of `$EIDER_SYSROOT/usr/lib/libc.a` (or `lib/libc.a`), for the key of a
@@ -1390,7 +1519,7 @@ pub fn try_executable(ll: List[u8], file: List[u8]) -> Option[Exe] uses io, fs, 
     names.push(s("prog"))
     let mut lls: List[List[u8]] = List.new()
     lls.push(ll)
-    let path = compile_llvm(names, lls, dir, fs.join(dir, stem(file)), false, List.new(), false, false, 0, true, List.new(), no_cross())
+    let path = compile_llvm(names, lls, dir, fs.join(dir, stem(file)), false, List.new(), false, false, 0, true, List.new(), no_cross(), manifest.none())
     if path.len() == 0 {
         fs.remove_all(dir)
         return None
@@ -1406,33 +1535,53 @@ fn lcc_argv(lcc: List[u8]) -> List[List[u8]] {
     a
 }
 
-/// `eiderc build`: an -O2 executable at `out` (default: the source file's stem).
-pub fn build_llvm(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], out: List[u8], libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, release: bool, tgt: List[u8], x: Cross) uses io, fs, net, clock {
+/// `eiderc build`: an -O2 executable at `out` (default: the source file's stem). `mf`: the
+/// manifest to record with the program (manifest.none(): none).
+pub fn build_llvm(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], out: List[u8], libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, release: bool, tgt: List[u8], x: Cross, mf: manifest.Pending) uses io, fs, net, clock {
     let mut dest = out.copy()
     if dest.len() == 0 { dest = stem(file) }
     // `-o target/debug/app` in a fresh checkout: the directory is made, as `cargo` and `go build -o` do
     let _ = fs.mkdir_all(fs.dirname(dest))
     let dir = work_dir()
     if cache_dir().len() == 0 {
-        compile_llvm(lnames, lls, dir, dest, release, libs, debug, prof, jobs, false, tgt, x)
+        compile_llvm(lnames, lls, dir, dest, release, libs, debug, prof, jobs, false, tgt, x, manifest.none())
     } else {
-        let path = compile_llvm(lnames, lls, dir, fs.join(dir, stem(file)), release, libs, debug, prof, jobs, false, tgt, x)
-        // a new file rather than a rewrite of the old one, which may be running
-        fs.remove_all(dest)
-        let mut cp: List[List[u8]] = List.new()
-        cp.push(s("cp"))
-        cp.push(path)
-        cp.push(dest)
-        tool(cp, "cannot copy the program out of the cache")
+        let path = compile_llvm(lnames, lls, dir, fs.join(dir, stem(file)), release, libs, debug, prof, jobs, false, tgt, x, mf)
+        copy_out(path, dest)
     }
     fs.remove_all(dir)
+}
+
+/// Copy the program `path` out of the cache to `dest`.
+fn copy_out(path: List[u8], dest: List[u8]) uses io, fs, net {
+    // a new file rather than a rewrite of the old one, which may be running
+    fs.remove_all(dest)
+    let mut cp: List[List[u8]] = List.new()
+    cp.push(s("cp"))
+    cp.push(path)
+    cp.push(dest)
+    tool(cp, "cannot copy the program out of the cache")
+}
+
+/// `build_llvm` for a program whose front end the manifest `st` stands for: true when its
+/// program was in the cache and is now at `out`; false (and nothing done but the output's
+/// directory made, as the build that follows would) when it has to be built.
+pub fn build_cached(st: manifest.Stored, file: List[u8], out: List[u8], libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, release: bool, tgt: List[u8], x: Cross, said: Said) -> bool uses io, fs, net, clock {
+    let mut dest = out.copy()
+    if dest.len() == 0 { dest = stem(file) }
+    let _ = fs.mkdir_all(fs.dirname(dest))
+    let dir = work_dir()
+    let path = cached_llvm(st, dir, release, libs, debug, prof, jobs, tgt, x, said)
+    if path.len() > 0 { copy_out(path, dest) }
+    fs.remove_all(dir)
+    path.len() > 0
 }
 
 /// `eiderc run|test`: build (or take from the cache), run, exit with the program's exit code
 /// (a program killed by signal n exits 128 + n). `args` are the program's arguments (`eiderc
 /// run x.ei [--] args...`; none for `test`); `envs`: `NAME=value` settings the program starts with.
-pub fn run_llvm(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, args: List[List[u8]], envs: List[List[u8]], jobs: u64) uses io, fs, net, clock {
-    let r = run_llvm_ran(lnames, lls, file, release, libs, debug, prof, args, envs, jobs, false)
+pub fn run_llvm(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, args: List[List[u8]], envs: List[List[u8]], jobs: u64, mf: manifest.Pending) uses io, fs, net, clock {
+    let r = run_llvm_ran(lnames, lls, file, release, libs, debug, prof, args, envs, jobs, false, mf)
     env.exit(r.code)
 }
 
@@ -1442,9 +1591,27 @@ pub type Ran = { code: i32, cov: List[u8] }
 /// `run_llvm` that returns instead of exiting. With `cov`, the program is started with
 /// EIDER_COVERAGE naming a file in the work directory (the runtime's ei_cov_hit writes its
 /// counters there at exit) and `Ran.cov` is that file's text.
-pub fn run_llvm_ran(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, args: List[List[u8]], envs: List[List[u8]], jobs: u64, cov: bool) -> Ran uses io, fs, net, clock {
+pub fn run_llvm_ran(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, args: List[List[u8]], envs: List[List[u8]], jobs: u64, cov: bool, mf: manifest.Pending) -> Ran uses io, fs, net, clock {
     let dir = work_dir()
-    let exe = compile_llvm(lnames, lls, dir, fs.join(dir, stem(file)), release, libs, debug, prof, jobs, false, List.new(), no_cross())
+    let exe = compile_llvm(lnames, lls, dir, fs.join(dir, stem(file)), release, libs, debug, prof, jobs, false, List.new(), no_cross(), mf)
+    run_exe(exe, dir, args, envs, cov)
+}
+
+/// `run_llvm` for a program whose front end the manifest `st` stands for: when its program is
+/// in the cache it is run and this exits with its code; otherwise this returns, nothing done.
+pub fn run_cached(st: manifest.Stored, release: bool, libs: List[List[u8]], debug: bool, prof: bool, args: List[List[u8]], envs: List[List[u8]], jobs: u64, said: Said) uses io, fs, net, clock {
+    let dir = work_dir()
+    let exe = cached_llvm(st, dir, release, libs, debug, prof, jobs, List.new(), no_cross(), said)
+    if exe.len() == 0 {
+        fs.remove_all(dir)
+        return
+    }
+    let r = run_exe(exe, dir, args, envs, false)
+    env.exit(r.code)
+}
+
+/// Run the program `exe` (built in, or beside, the work directory `dir`, which is removed).
+fn run_exe(exe: List[u8], dir: List[u8], args: List[List[u8]], envs: List[List[u8]], cov: bool) -> Ran uses io, fs, net, clock {
     let mut argv: List[List[u8]] = List.new()
     let covfile = fs.join(dir, s("coverage.txt"))
     let mut envs2 = envs.copy()

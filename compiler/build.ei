@@ -14,6 +14,9 @@
 //                      link command, every object's key in order, the arguments after
 //                      the objects (-l libraries) and what the libraries found along the
 //                      command's -L directories or named by path hold (lib_ids)
+//   man/<k2>/<key>     a program manifest (manifest.ei): what a build's front end depended on
+//                      and the keys of the units it made, so that an unchanged program's build
+//                      is only the lookup of its linked program (docs/compiler.md "C8.118")
 //   lto/               the linker's own ThinLTO cache (release builds; the linker prunes it)
 //   tmp/eiderc-*/      work directories (driver.ei), one per process
 //   trimmed            stamp: when the size limit was last applied
@@ -91,10 +94,16 @@ pub fn tool_id(cc: List[u8]) -> List[u8] uses io, fs, net {
     let mut v: List[List[u8]] = List.new()
     v.push(cc)
     v.push(s("--version"))
-    let mut id: List[u8] = match proc.run_with(v, proc.captured()) {
+    let said: List[u8] = match proc.run_with(v, proc.captured()) {
         Ok(o) => o.out
         Err(_) => List.new()
     }
+    tool_id_of(said)
+}
+
+/// `tool_id` of a compiler whose `--version` printed `said` ("" when it could not be run).
+pub fn tool_id_of(said: List[u8]) -> List[u8] uses io {
+    let mut id = said.copy()
     for e in ["LIBRARY_PATH", "CPATH", "C_INCLUDE_PATH"] {
         id.push(0)
         match env.get(s(e)) {
@@ -314,6 +323,34 @@ fn lib_id(inout out: List[List[u8]], path: List[u8]) -> bool uses fs {
     }
 }
 
+/// The cache entry (bin/, see the top) of the program that `link` makes from the objects with
+/// unit keys `keys`, with `argv`, `post` and the linker `tool`.
+pub fn link_entry(argv: List[List[u8]], keys: List[List[u8]], post: List[List[u8]], tool: List[u8], cache: List[u8]) -> List[u8] uses fs {
+    let mut parts: List[List[u8]] = List.new()
+    parts.push(s("eiderc link 3"))
+    parts.push(tool)
+    parts.push(bytes.from_u64(argv.len() as u64))
+    for a in argv { parts.push(a) }
+    parts.push(bytes.from_u64(keys.len() as u64))
+    for k in keys { parts.push(k) }
+    parts.push(bytes.from_u64(post.len() as u64))
+    for p in post { parts.push(p) }
+    // what the libraries hold, not only their names (#265)
+    let mut words = argv.copy()
+    for p in post { words.push(p) }
+    for h in lib_ids(words) { parts.push(h) }
+    entry(cache, "bin", key(parts), "")
+}
+
+/// `link_entry` when that program is in the cache (it is then marked used), else "": a link
+/// that is only a lookup (manifest.ei).
+pub fn linked(argv: List[List[u8]], keys: List[List[u8]], post: List[List[u8]], tool: List[u8], cache: List[u8]) -> List[u8] uses fs {
+    let bin = link_entry(argv, keys, post, tool, cache)
+    if !fs.exists(bin) { return List.new() }
+    used(bin)
+    bin
+}
+
 /// Link objects `objs` (whose unit keys are `keys`) with `argv` (the linker command, without
 /// `-o` and inputs), `nokey` (flags that don't change the program, so are not in the key: the
 /// job count, lld's cache directory) and then `post` (-l libraries) into `exe`; with a cache, the program is a
@@ -323,20 +360,7 @@ fn lib_id(inout out: List[List[u8]], path: List[u8]) -> bool uses fs {
 pub fn link(argv: List[List[u8]], nokey: List[List[u8]], keys: List[List[u8]], objs: List[List[u8]], post: List[List[u8]], tool: List[u8], cache: List[u8], exe: List[u8], quiet: bool) -> List[u8] uses io, fs, net {
     let mut bin: List[u8] = List.new()
     if cache.len() > 0 {
-        let mut parts: List[List[u8]] = List.new()
-        parts.push(s("eiderc link 3"))
-        parts.push(tool)
-        parts.push(bytes.from_u64(argv.len() as u64))
-        for a in argv { parts.push(a) }
-        parts.push(bytes.from_u64(keys.len() as u64))
-        for k in keys { parts.push(k) }
-        parts.push(bytes.from_u64(post.len() as u64))
-        for p in post { parts.push(p) }
-        // what the libraries hold, not only their names (#265)
-        let mut words = argv.copy()
-        for p in post { words.push(p) }
-        for h in lib_ids(words) { parts.push(h) }
-        bin = entry(cache, "bin", key(parts), "")
+        bin = link_entry(argv, keys, post, tool, cache)
         if fs.exists(bin) {
             used(bin)
             return bin
@@ -543,12 +567,12 @@ pub fn files(cache: List[u8], kind: str) -> List[File] uses fs {
 /// (its entries are never used now; `trim` and `clean` remove them).
 pub fn kinds() -> List[List[u8]] {
     let mut k: List[List[u8]] = List.new()
-    for x in ["obj", "bin", "lto", "tmp", "core"] { k.push(s(x)) }
+    for x in ["obj", "bin", "man", "lto", "tmp", "core"] { k.push(s(x)) }
     k
 }
 
 fn ki_kind(i: usize) -> str {
-    let k: [str; 5] = ["obj", "bin", "lto", "tmp", "core"]
+    let k: [str; 6] = ["obj", "bin", "man", "lto", "tmp", "core"]
     k[i]
 }
 
@@ -626,8 +650,8 @@ pub fn human(n: u64) -> List[u8] {
 /// What `trim` removed.
 pub type Trimmed = { files: u64, bytes: u64, left: u64 }
 
-/// Apply the size limit `max` (0: none) now: remove the least recently used objects and
-/// programs (and anything under the old core/ layout) until the cache is under 90% of `max`,
+/// Apply the size limit `max` (0: none) now: remove the least recently used objects, programs
+/// and manifests (and anything under the old core/ layout) until the cache is under 90% of `max`,
 /// never an entry used in the last GRACE_MS; and work directories left by processes that died
 /// (older than a day). lto/ counts toward the size but is the linker's to prune.
 pub fn trim(cache: List[u8], max: u64) -> Trimmed uses fs, clock {
@@ -639,7 +663,7 @@ pub fn trim(cache: List[u8], max: u64) -> Trimmed uses fs, clock {
     for f in files(cache, "core") { all.push(f) }
     let core_n = all.len()
     let mut size: u64 = 0
-    for k in ["obj", "bin"] {
+    for k in ["obj", "bin", "man"] {
         for f in files(cache, k) {
             size += f.size
             all.push(f)
@@ -736,12 +760,12 @@ pub fn maybe_trim(cache: List[u8]) uses io, fs, clock {
     trim(cache, max)
 }
 
-/// `eiderc cache clean`: remove every entry (obj, bin, lto, core) and the work directories
+/// `eiderc cache clean`: remove every entry (obj, bin, man, lto, core) and the work directories
 /// of processes that are gone (older than a day); returns the files and bytes removed.
 pub fn clean(cache: List[u8]) -> Trimmed uses fs, clock {
     let mut removed: u64 = 0
     let mut freed: u64 = 0
-    for k in ["obj", "bin", "lto", "core"] {
+    for k in ["obj", "bin", "man", "lto", "core"] {
         let fl = files(cache, k)
         removed += fl.len() as u64
         freed += total(fl)
@@ -796,7 +820,7 @@ pub fn size_report(cache: List[u8]) -> List[u8] uses io, fs {
     let ks = kinds()
     for ki in 0..ks.len() {
         let fl = files(cache, ki_kind(ki))
-        if ki == 4 && fl.len() == 0 { continue }
+        if ki == 5 && fl.len() == 0 { continue }
         let b = total(fl)
         sum += b
         nsum += fl.len() as u64

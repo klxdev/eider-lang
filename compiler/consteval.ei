@@ -38,6 +38,7 @@ import eiderc.lex
 import eiderc.ast
 import eiderc.diag
 import eiderc.resolve
+import eiderc.track
 import eiderc.check
 import eiderc.lower
 import eiderc.interp
@@ -349,7 +350,10 @@ fn embed_all(inout p: resolve.Program, m: u32, id: u32, binary: bool) -> Option[
             if !lit { return Some(e0807(p, m, n, s(if dir { "`embed_dir` takes one string literal, the path of a directory" } else { "`embed` takes one string literal, the path of a file" }))) }
             if dir && !binary { return Some(e0807(p, m, n, s("`embed_dir` is the value of a `List[u8]` constant (read it with std/embed)"))) }
             let rel = p.mods[m as usize].strs[p.mods[m as usize].ast.nodes[arg as usize].a as usize].copy()
-            let got = if dir { embed_dir_pack(p, m, rel) } else { embed_read(p, m, rel, binary) }
+            // what is read is recorded with what loading read (track.ei; "C8.118")
+            let mut rec = p.rec.copy()
+            let got = if dir { embed_dir_pack(p, m, rel, inout rec) } else { embed_read(p, m, rel, binary, inout rec) }
+            p.rec = rec
             match got {
                 Err(why) => {
                     let mut msg = s(if dir { "`embed_dir(\"" } else { "`embed(\"" })
@@ -376,20 +380,20 @@ fn embed_all(inout p: resolve.Program, m: u32, id: u32, binary: bool) -> Option[
 /// The files under directory `rel` (of the file of module m), recursively, as paths relative to it
 /// with `/`: a symbolic link to a file is a file, one to a directory is an error (no loops, and the
 /// confinement is checked per file by embed_read).
-fn dir_files(root: List[u8], sub: List[u8], inout out: List[List[u8]]) -> Result[bool, List[u8]] uses fs {
+fn dir_files(root: List[u8], sub: List[u8], inout out: List[List[u8]], inout rec: track.Rec) -> Result[bool, List[u8]] uses fs {
     let here = if sub.len() == 0 { root } else { fs.join(root, sub) }
-    let names = match fs.list(here) {
+    let names = match track.list(inout rec, here) {
         Ok(x) => x
         Err(_) => { return Err(s("the directory can't be read")) }
     }
     for nm in names {
         let r = if sub.len() == 0 { nm } else { fs.join(sub, nm) }
         let full = fs.join(root, r)
-        match fs.kind(full) {
-            fs.Dir => { dir_files(root, r, inout out)? }
+        match track.kind(inout rec, full) {
+            fs.Dir => { dir_files(root, r, inout out, inout rec)? }
             fs.File => { out.push(r) }
             fs.Link => {
-                if fs.is_dir(full) {
+                if track.is_dir(inout rec, full) {
                     let mut msg = s("`")
                     bytes.append(inout msg, r)
                     bytes.append(inout msg, s("` is a symbolic link to a directory (links to directories are not followed)"))
@@ -412,20 +416,20 @@ fn dir_files(root: List[u8], sub: List[u8], inout out: List[List[u8]]) -> Result
 /// "EMB1", a u32 count, then per file, in byte order of the paths, a u32 path length, the path, a u64
 /// data length and the data (little endian). Each file is read by embed_read, so the package
 /// confinement and the readable-file rules are the same as `embed`'s.
-fn embed_dir_pack(p: resolve.Program, m: u32, rel: List[u8]) -> Result[List[u8], List[u8]] uses fs {
+fn embed_dir_pack(p: resolve.Program, m: u32, rel: List[u8], inout rec: track.Rec) -> Result[List[u8], List[u8]] uses fs {
     if rel.len() == 0 { return Err(s("the path is empty")) }
     if rel[0] == 47 { return Err(s("the path must be relative to the file and inside its package")) }
     let md = p.mods[m as usize]
     let top = fs.join(fs.dirname(md.path), rel)
-    if !fs.exists(top) { return Err(s("no such directory")) }
-    if !fs.is_dir(top) { return Err(s("it is not a directory")) }
+    if !track.exists(inout rec, top) { return Err(s("no such directory")) }
+    if !track.is_dir(inout rec, top) { return Err(s("it is not a directory")) }
     // inside the package before anything is read: a walk of `..` would read the whole tree first
-    let canon = match fs.canonical(top) {
+    let canon = match track.canonical(inout rec, top) {
         Ok(c) => c
         Err(_) => { return Err(s("no such directory")) }
     }
     let base = if md.pkg == resolve.NOPKG { fs.dirname(md.path) } else { p.pkgs[md.pkg as usize].dir }
-    let root = match fs.canonical(base) {
+    let root = match track.canonical(inout rec, base) {
         Ok(c) => c
         Err(_) => base
     }
@@ -437,13 +441,13 @@ fn embed_dir_pack(p: resolve.Program, m: u32, rel: List[u8]) -> Result[List[u8],
         return Err(s("the directory is outside its package"))
     }
     let mut files: List[List[u8]] = List.new()
-    dir_files(top, List.new(), inout files)?
+    dir_files(top, List.new(), inout files, inout rec)?
     if files.len() == 0 { return Err(s("the directory has no files")) }
     let sorted = fs.sort(files)
     let mut out = s("EMB1")
     encoding.push_u32_le(inout out, sorted.len() as u32)
     for f in sorted {
-        let data = match embed_read(p, m, fs.join(rel, f), true) {
+        let data = match embed_read(p, m, fs.join(rel, f), true, inout rec) {
             Ok(d) => d
             Err(why) => {
                 let mut msg = s("`")
@@ -461,17 +465,17 @@ fn embed_dir_pack(p: resolve.Program, m: u32, rel: List[u8]) -> Result[List[u8],
     Ok(out)
 }
 
-fn embed_read(p: resolve.Program, m: u32, rel: List[u8], binary: bool) -> Result[List[u8], List[u8]] uses fs {
+fn embed_read(p: resolve.Program, m: u32, rel: List[u8], binary: bool, inout rec: track.Rec) -> Result[List[u8], List[u8]] uses fs {
     if rel.len() == 0 { return Err(s("the path is empty")) }
     if rel[0] == 47 { return Err(s("the path must be relative to the file and inside its package")) }
     let md = p.mods[m as usize]
     let dir = fs.dirname(md.path)
-    let file = match fs.canonical(fs.join(dir, rel)) {
+    let file = match track.canonical(inout rec, fs.join(dir, rel)) {
         Ok(c) => c
         Err(_) => { return Err(s("no such file")) }
     }
     let base = if md.pkg == resolve.NOPKG { dir } else { p.pkgs[md.pkg as usize].dir }
-    let root = match fs.canonical(base) {
+    let root = match track.canonical(inout rec, base) {
         Ok(c) => c
         Err(_) => base
     }
@@ -480,8 +484,8 @@ fn embed_read(p: resolve.Program, m: u32, rel: List[u8], binary: bool) -> Result
     if file.len() <= pre.len() || !bytes.eq(bytes.slice(file, 0, pre.len()), pre) {
         return Err(s("the file is outside its package"))
     }
-    if fs.is_dir(file) { return Err(s("it is a directory")) }
-    let text = match fs.read(file) {
+    if track.is_dir(inout rec, file) { return Err(s("it is a directory")) }
+    let text = match track.read(inout rec, file) {
         Ok(t) => t
         Err(_) => { return Err(s("the file can't be read")) }
     }

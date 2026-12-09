@@ -49,6 +49,7 @@ import eiderc.diag
 import eiderc.front
 import eiderc.lock
 import eiderc.toolchain
+import eiderc.track
 
 /// "no module": the prelude, or an error that belongs to no file.
 pub const NOMOD: u32 = 4294967295
@@ -120,6 +121,10 @@ pub type Program = {
     /// the canonical path of each path asked for while loading (`canon_of`): a module is imported
     /// from many files, and resolving a path costs a round trip per directory on a network file system
     canons: Map[List[u8], List[u8]],
+    /// what loading asked the file system, with the answers (track.ei; off unless a build records
+    /// its manifest: docs/compiler.md "C8.118"). Every file access that decides what a program that
+    /// loads without an error is goes through it: `canon_in`, `read_in` and track's functions
+    rec: track.Rec,
 }
 
 /// p, built for `arch` and `os` (the values of `sys.ARCH` and `sys.OS` in it); an empty one stays as it is.
@@ -293,13 +298,21 @@ fn canonical(path: List[u8]) -> List[u8] uses fs {
     }
 }
 
+/// `canonical(path)`, recorded in `p.rec`.
+fn canon_in(inout p: Program, path: List[u8]) -> List[u8] uses fs {
+    match track.canonical(inout p.rec, path) {
+        Ok(a) => a
+        Err(_) => path
+    }
+}
+
 /// `canonical(path)`, asked of the file system once per path and program.
 fn canon_of(inout p: Program, path: List[u8]) -> List[u8] uses fs {
     match p.canons.get(path) {
         Some(c) => { return c }
         None => {}
     }
-    let c = canonical(path)
+    let c = canon_in(inout p, path)
     p.canons.insert(path, c)
     c
 }
@@ -345,6 +358,20 @@ pub fn read_file(fp: Files, path: List[u8], canon: List[u8]) -> Option[List[u8]]
         if bytes.eq(fp.canon[i], canon) { return Some(fp.texts[i]) }
     }
     match fs.read(path) {
+        Ok(t) => Some(t)
+        Err(_) => None
+    }
+}
+
+/// `read_file`, recorded in `p.rec` (an overlay's text is not a file's: nothing records with one).
+fn read_in(inout p: Program, fp: Files, path: List[u8], canon: List[u8]) -> Option[List[u8]] uses fs {
+    for i in 0..fp.canon.len() {
+        if bytes.eq(fp.canon[i], canon) {
+            p.rec.bad = true
+            return Some(fp.texts[i])
+        }
+    }
+    match track.read(inout p.rec, path) {
         Ok(t) => Some(t)
         Err(_) => None
     }
@@ -509,10 +536,14 @@ pub fn load(file: List[u8], src: List[u8], q: parse.P) -> Result[Program, diag.D
 pub type Loaded = { p: Program, diags: List[diag.Diag], fatal: bool }
 
 /// `load`, reading sources through `fp`.
-pub fn load_from(file: List[u8], src: List[u8], q: parse.P, fp: Files) -> Loaded uses io, fs {
+pub fn load_from(file: List[u8], src: List[u8], q: parse.P, fp: Files) -> Loaded uses io, fs { load_tracked(file, src, q, fp, track.off()) }
+
+/// `load_from` with the recorder `rec` (track.ei): `Loaded.p.rec` is `rec` and what loading asked
+/// the file system.
+pub fn load_tracked(file: List[u8], src: List[u8], q: parse.P, fp: Files, rec: track.Rec) -> Loaded uses io, fs {
     let mut p = Program(List.new(), List.new(), q.names, List.new(), List.new(), List.new(), NOMOD, List.new(), List.new(),
-        List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new())
-    let canon = canonical(file)
+        List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), rec)
+    let canon = canon_in(inout p, file)
     p.seen.push(canon)
     let pk = package_of(inout p, canon)
     add_module(inout p, file, 0, pk, src, q)
@@ -569,7 +600,8 @@ pub fn toolchain_root() -> List[u8] uses io, fs {
 
 fn load_prelude(inout p: Program, fp: Files) -> Result[bool, diag.Diag] uses io, fs {
     let path = join(toolchain_root(), sys.lit("core/prelude.ei"))
-    let text = match read_source(fp, path) {
+    let pcanon = if fp.canon.len() == 0 { path.copy() } else { canon_in(inout p, path) }
+    let text = match read_in(inout p, fp, path, pcanon) {
         Some(t) => t
         None => {
             let mut msg = sys.lit("cannot read the prelude `")
@@ -670,7 +702,7 @@ fn load_imports(inout p: Program, m: u32, fp: Files, inout diags: List[diag.Diag
         }
         if contains(p.seen, canon) { continue }
         p.seen.push(canon)
-        let found = read_file(fp, path, canon)
+        let found = read_in(inout p, fp, path, canon)
         let mut text: List[u8] = List.new()
         match found {
             Some(t) => { text = t }
@@ -808,8 +840,8 @@ fn locate_dotted(inout p: Program, m: u32, spec: List[u8], n: ast.Node) -> Resul
     cands.push(join(here, f))
     cands.push(join(own.dir, f))
     for cand in cands {
-        if h.len() == 0 && fs.exists(cand) {
-            let c = canonical(cand)
+        if h.len() == 0 && track.exists(inout p.rec, cand) {
+            let c = canon_in(inout p, cand)
             if c.len() > own.dir.len() + 1 && bytes.starts_with(c, own.dir) {
                 h = sys.lit("this package's own modules are imported by its name: `import ")
                 bytes.append(inout h, own.name)
@@ -1254,7 +1286,7 @@ fn dir_lookup(p: Program, dir: List[u8]) -> u32 {
 fn add_pkg(inout p: Program, dir: List[u8], mf: List[u8]) -> u32 uses fs {
     let none: List[u8] = List.new()
     let mut pk = Pkg(dir, none, none, List.new(), none, List.new(), none, false, List.new(), List.new(), false, List.new(), List.new(), false)
-    match fs.read(mf) {
+    match track.read(inout p.rec, mf) {
         Ok(t) => {
             match lock.manifest(t) {
                 Ok(x) => {
@@ -1301,7 +1333,7 @@ pub fn package_of(inout p: Program, canon: List[u8]) -> u32 uses fs {
         }
         walked.push(dir)
         let mf = join(dir, sys.lit("eider.toml"))
-        if fs.exists(mf) {
+        if track.exists(inout p.rec, mf) {
             found = add_pkg(inout p, dir, mf)
             break
         }
@@ -1317,13 +1349,13 @@ pub fn package_of(inout p: Program, canon: List[u8]) -> u32 uses fs {
 
 /// The package whose eider.toml is in `dir` (NOPKG if there is none).
 fn package_in(inout p: Program, dir: List[u8]) -> u32 uses fs {
-    let canon = canonical(dir)
+    let canon = canon_in(inout p, dir)
     let c = dir_lookup(p, canon)
     if c != UNSEEN {
         if c != NOPKG && bytes.eq(p.pkgs[c as usize].dir, canon) { return c }
     }
     let mf = join(canon, sys.lit("eider.toml"))
-    if !fs.exists(mf) { return NOPKG }
+    if !track.exists(inout p.rec, mf) { return NOPKG }
     let pk = add_pkg(inout p, canon, mf)
     p.pdirs.push(canon)
     p.pdir_pkg.push(pk)
@@ -1433,10 +1465,10 @@ fn lock_at(inout p: Program, dir: List[u8]) -> u32 uses fs {
     }
     let file = join(dir, sys.lit("eider.lock"))
     let mut l = Lock(dir, false, List.new(), List.new())
-    if !fs.exists(file) {
+    if !track.exists(inout p.rec, file) {
         l.missing = true
     } else {
-        match fs.read(file) {
+        match track.read(inout p.rec, file) {
             Ok(t) => {
                 match lock.lockfile(t) {
                     Ok(ps) => { l.pkgs = ps }
@@ -1545,7 +1577,7 @@ fn locate(inout p: Program, m: u32, spec: List[u8], n: ast.Node) -> Result[List[
                 if e.git {
                     // `eider-pkg vendor`'s copy (.vendor/<name>), else the store's
                     let vendored = join(join(ld, sys.lit(".vendor")), head)
-                    if fs.is_dir(vendored) {
+                    if track.is_dir(inout p.rec, vendored) {
                         dir = vendored
                     } else {
                         dir = join(join(eider_home(), sys.lit("pkg")), lock.store_leaf(head, e.hash))
@@ -1563,7 +1595,7 @@ fn locate(inout p: Program, m: u32, spec: List[u8], n: ast.Node) -> Result[List[
             bytes.append(inout msg, join(ld, sys.lit("eider.lock")))
             return Err(pkg_diag("E0810", n, msg, fetch))
         }
-        if !fs.is_dir(dir) {
+        if !track.is_dir(inout p.rec, dir) {
             let mut msg = quoted("package `", head, "` is locked, but its files are missing (")
             bytes.append(inout msg, dir)
             bytes.append(inout msg, sys.lit(")"))
