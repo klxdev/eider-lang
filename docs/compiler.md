@@ -1228,6 +1228,71 @@ So the next compile-speed work is in the text output (a `str` append that doesn'
 `sys.lit`, and numbers written without a temporary) and in sizing the arenas, not in the
 checker's copies.
 
+**Measured again 2026-12-09** (0.10.2 and the changes of "C8.117"; 4 cores, shared, Linux 6.1,
+clang; compiler/ is now 48.1k lines of Eider, with the std and core modules it imports 59
+modules and 2.15 MB of source, which become 18.5 MB of LLVM IR; a cold build compiles 71 objects). Wall times are medians of 11 to 15 runs, given as the
+range of the medians of two or three rounds, since the machine is shared and one round's median
+moves by ~5%; instructions and cycles are the user-mode hardware counters
+(`perf_event_open`, minimum of 7 to 9 runs: instructions repeat to 0.2%, cycles to ~2%);
+allocations are counted by an `LD_PRELOAD` wrapper of `malloc` and `realloc` and by the
+profiler, which agree (5.67 M). `before` is 0.10.2 as released, `after` this compiler; the tree and both
+compilers on a local disk (ext4), the cache warm, so a `build` is a no-op build (every unit and
+the link are cache hits):
+
+| `compiler/main.ei` | wall before | wall after | instructions | cycles | `malloc` + `realloc` calls | bytes asked of `malloc` |
+|---|---|---|---|---|---|---|
+| `check` | 0.368-0.375 s | 0.355-0.357 s | 2.007 G -> 1.903 G (-5.2%) | 1.519 G -> 1.408 G (-7.3%) | 602 k + 124 k -> 505 k + 97 k | 77.9 -> 56.7 MiB |
+| `emit-llvm` (to a file) | 0.623-0.654 s | 0.620-0.645 s | 4.067 G -> 3.957 G (-2.7%) | 2.354 G -> 2.264 G (-3.8%) | 4.126 M + 1.547 M -> 4.029 M + 1.520 M | 165.7 -> 144.5 MiB |
+| `build --no-opt`, no-op | 0.891-0.909 s | 0.850-0.853 s | 7.303 G -> 6.872 G (-5.9%) | 3.345 G -> 3.112 G (-7.0%) | 4.500 M + 1.609 M -> 4.422 M + 1.582 M | 218.2 -> 201.9 MiB |
+| `build`, no-op | 0.894-0.915 s | 0.863-0.883 s | 7.347 G -> 6.903 G (-6.0%) | 3.352 G -> 3.136 G (-6.4%) | the same | the same |
+
+So on a local disk the gain is 3 to 6% of a no-op build and of `check`, and nothing that a
+wall clock shows for `emit-llvm`. A cold build of eiderc there is 2.0 s at -O0 and 7.1 s at -O2,
+and a rebuild after an edit to one module 0.90-0.93 s at -O0 and 1.12-1.14 s at -O2 (one run
+each): since the units ("C8.27"), nearly all of a rebuild is the compiler's own work, not clang's.
+
+The same on a network file system (the checkout and the cache on 9p, where a `stat` is a round
+trip of ~0.5 ms; a container's bind mount or a WSL drive behave alike) is where the larger
+change is: loading asked for the canonical path of the imported file at every `import`
+statement, 487 `realpath` calls (242 ms) for the compiler's 59 modules, 168 of them for the
+directory `compiler`; now once per path, 59 calls (41 ms; `resolve.canon_of`).
+
+| on 9p | before | after |
+|---|---|---|
+| `check compiler/main.ei` | 0.640-0.726 s | 0.448-0.449 s |
+| `emit-llvm compiler/main.ei` | 0.912-0.931 s | 0.717-0.718 s |
+| `scripts/build-bench.sh`, release: cold / no-op / edit diag.ei / edit proc.ei | 9.96 / 1.57 / 2.40 / 2.37 s | 9.75 / 1.13 / 1.99 / 2.01 s |
+| `scripts/build-bench.sh`, debug: the same | 5.09 / 1.55 / 2.40 / 2.40 s | 4.65 / 1.09 / 1.96 / 1.98 s |
+
+(build-bench: one run each, the no-op the median of 3; 71 units compiled cold, 1 after each edit.)
+
+Where a no-op build's CPU time goes now (the profiler's CPU samples at 99 Hz, 20 runs, 1,708
+samples; a build with `--profile=cpu`, whose shadow frames cost small functions more than
+large ones):
+
+| part | share | |
+|---|---|---|
+| loading (read, lex, parse, resolve: `resolve.load_from`) | 11% | lex.scan and the parser's node pushes; file access is not CPU time |
+| comptime evaluation (`consteval.eval_all`) | 2% | |
+| checking (`check.check_all`) | 35% | flat: `check.call_decl` 8% of a `check` by itself, 30% with the arguments it checks; then `check.expr`, `call_in`, `emit` |
+| LLVM emission (`llvm.program_prof`) | 27% | the text layer (`w`, `wb`, `wd`, `num`, `cat`, `catb`) is about two fifths of it |
+| the cut into units (`llvm_units.split`) | 15% | `refs` and `rename` read every name of the 18.5 MB; `hide` searches it once more |
+| unit keys (`build.key`: SHA-256 of every unit's text) | 8% | 18.5 MB hashed by sha256.ei |
+| the rest (cache lookups, the link key, starting the program) | 3% | |
+
+What the 2026-10-31 table's hot spots are today, and what was tried:
+
+| Hot spot | State (2026-12-09) |
+|---|---|
+| `sys.lit` byte by byte | done earlier: `sys.lit` is `s.bytes()`, one allocation and one copy. What remains is that temporary itself: `llvm.w` makes a `List[u8]` of each literal to append it (1.26 M allocations of the 5.5 M, 47 MiB), because nothing appends a `str` to a `List[u8]` directly. That needs a builtin (`xs.extend_str(s)`, or lowering `xs.extend(s.bytes())` without the temporary), which changes the IR of every program that uses it: a language change, not a patch |
+| the allocator altogether | an upper bound, measured: with an allocator that only bumps a pointer and never frees (`LD_PRELOAD`), `emit-llvm` takes 7% less user time (0.504 -> 0.467 s) and `check` none. Removing every allocation could save no more |
+| buffers that grow by doubling (`parse.add`, `lex.scan`, the output) | not a cost: the runtime grows a List with `realloc`, which for a large block is `mremap`, with no copy; the profiler's `grow` bytes are sizes asked for, not bytes copied. Tried: the lexer's tokens reserved from the source size (`List.filled` then `truncate(0)`, the only way to reserve today): instructions +0.1%, cycles within the noise. Dropped |
+| `.copy()` in the lexer and parser | not a cost: they copy a `usize` or the lexer's 16-byte position (`let start = l.copy()`), which is a move of two registers; the count is the profiler's event, not work. Left |
+| `bytes.from_u64` in the output | done earlier: `llvm.wd` writes a number in place |
+| peak heap | 112 MiB, unchanged (the ASTs, tokens and IR of 59 modules, all live to the end); an `emit-llvm` has 36 k page faults and 0.1 s of system time, which is those and its writes |
+
+The changes that did help are in "C8.117"; none of them changes what the compiler emits.
+
 Core objects and the binary cache (C7, "C7: driver"), measured 2026-10-30 on
 `tests/run/adt.ei` (84 lines; 16 cores, gcc; each the median of 4 runs, wall clock):
 
@@ -1267,11 +1332,65 @@ and the core sources (sha256.ei at -O2: ~40 ms per MB; a small program's C is ~1
 |---|---|
 | ✅ (C7) Build `core/eider_rt.c` and `core/eider_core.c` once per (CC, flags) and link the cached objects | measured above: build 0.31 s -> 0.07 s, run 0.14 s -> 0.06 s |
 | ✅ (C7) Binary cache keyed on (generated C, CC, flags, core objects), controlled by `EIDER_CACHE` | unchanged programs skip gcc: 0.01 s |
-| Smaller C: declare temporaries in the narrowest scope that still avoids `-Wmaybe-uninitialized`; share glue between identical layouts (only used glue is emitted since C5); eiderc's own C is 74k lines | less C for gcc, whose time is roughly linear in it |
-| One unit per module, compiled in parallel (needs constraint 3; "C8.27: incremental builds": the infrastructure is built, the split comes with the LLVM backend) | uses the idle cores; most of the compile time for large programs |
+| Smaller C: declare temporaries in the narrowest scope that still avoids `-Wmaybe-uninitialized`; share glue between identical layouts (only used glue is emitted since C5); eiderc's own C is 74k lines | the first half went with the C backend (#128): in LLVM IR a local is an `alloca` in the entry block or, when it is a scalar defined once, a register (`E.ssa`), and scope costs nothing. Glue is still one set per type (`gneed` keys it by type id), not per layout; for eiderc all glue is 4.6% of the IR (0.85 of 18.5 MB: 347 `drop_`, 244 `clone_`, 140 `uniq_`, 126 `push_`), so sharing it could save less than that. Not done |
+| ✅ (C8.27) One unit per module, compiled in parallel: LLVM units, one per module with functions, 16 shards of generic instances and the glue; `-j`, `EIDER_JOBS` | measured in "C8.27": a release build of eiderc after an edit 29 s -> 1.6-7.3 s on 16 cores; on 4 cores (2026-12-09) cold 7.1 s, after an edit 1.1 s |
 | -O0 for the edit/run loop by default (already), -O2 only for `build` | 4x faster gcc on large programs |
-| Incremental front end: cache per-module check results keyed by source hash and the interfaces of imports | measured in "C8.27" ("The front-end cache"): a parse cache would be slower than parsing; a whole-program manifest and per-module lowering by interface hashes are the designs kept |
+| Incremental front end: cache per-module check results keyed by source hash and the interfaces of imports | not built. Measured in "C8.27" ("The front-end cache"): a parse cache would be slower than parsing; a whole-program manifest and per-module lowering by interface hashes are the designs kept. What each would take and could save today: "The incremental front end" below |
 | A direct debug back end (no C compiler in the loop) | edit/run latency independent of gcc |
+
+### The incremental front end: what it would take, what it could save
+
+Not built (2026-12-09). The bound first, from the table above: a no-op build of eiderc is
+0.85 s on a local disk, all of it the compiler's own work, and a rebuild after an edit 0.9 s
+at -O0. Of that CPU time loading is 11%, comptime evaluation 2% and checking 35%: caching
+*check results* per module, as issue #8 words it, can save at most the 35% (0.3 s of 0.85 s
+for 48k lines), and only for the modules whose key still holds; with loading, 48%. Emission
+(27%), the cut into units (15%) and the unit keys (8%) are untouched by it, and together they
+are as large. So the three steps, cheapest first:
+
+1. **The whole-program manifest** ("C8.27", "The front-end cache", item 1): on a no-op, skip
+   everything. Saves ~0.8 s of the 0.85 s. It takes: every file access of loading through
+   `resolve.Files` (reads do already; `fs.exists` of each `eider.toml` and `eider.lock` probe,
+   `canonical`, the prelude, `comptime embed` and `embed_dir` in consteval.ei do not), so the
+   manifest can record each file's SHA-256 and each probe that found nothing; the environment
+   resolve and the driver read (`EIDER_ROOT`, `EIDER_HOME`, the target, the flags) in the key;
+   the eiderc binary's identity; and a place in build.ei for it beside the link cache
+   (`manifest/<key>` -> the link key). For eiderc that is 64 files opened and 59 canonical
+   paths to check again: SHA-256 of 2.15 MB, or `stat` only (size and mtime) with the hash as
+   the fallback.
+   The risk is a stale hit: a probe not recorded is a build that does not see a new file. It
+   needs a test per kind of probe (a new `eider.toml` above a module, a module that now shadows
+   another, a changed embedded file, a changed lock). No language change and no change to
+   what a build produces; the work is mostly those tests.
+2. **Unit texts by interface hash** (item 2 there): skip emission, the cut and the hashing for a
+   module whose source and whose imports' interfaces are unchanged; checking stays
+   whole-program. Saves up to the 50% that is emission, cut and keys, less the module edited
+   and the units that name what changed. It takes: the interface hash (public types with their
+   layouts, signatures with capabilities, traits and impls, constants, the source of public
+   generic templates, and the interface hashes of what those mention), emission per unit
+   instead of per program followed by a cut (today `llvm.program` emits everything and
+   `llvm_units.split` sorts it out, renumbering types and constants per unit: the cut would
+   become the emitter's own bookkeeping), and type ids that do not depend on the rest of the
+   program in what a unit's text is made from. The generic instance shards and the glue unit
+   depend on every module that instantiates into them, so their key is the set of instances,
+   not a module's source.
+3. **Check results by interface hash** (the criterion as written): skip checking a module.
+   It takes everything of step 2, and besides: the checker run per module against its imports'
+   interfaces instead of once over the program (today `check.run` registers every type, impl
+   and function of the program, then checks bodies in program order, instantiating generics
+   into one program-wide table), diagnostics stored with the result and replayed in the whole
+   program's order, the typed IR in a form that is cheaper to read than to make (the decode
+   measured in "C8.27" was 2.2 to 2.4 times slower than parsing; the IR would need a compact
+   layout read with one copy), and the whole-program checks (coherence, reachability lints,
+   capabilities per package) kept apart from the per-module ones. That is a rewrite of the
+   checker's driver and a new on-disk format, for at most the 35%: not a patch.
+
+The order of value is the order above: step 1 removes a no-op build, step 2 removes the larger
+half of an edit's rebuild and is the precondition of step 3, and step 3 is the costliest for
+the smallest part. Until the front end is the complaint (a program several times eiderc's
+size), the cheaper work is in the parts measured above: the cut into units reads the IR three
+times (`refs`, `rename`, `hide`) and could be done while emitting, and the unit keys are 8% of
+a no-op.
 
 ## C8 plan: the backlog
 
@@ -5881,3 +6000,43 @@ in accepted programs, and all are older than 0.10.2.
   tests/checks/fail/e0308_dyn_inout_self_while_referenced.ei, e0301_dyn_inout_self_and_read.ei,
   e0308_guard_writes_scrutinee.ei, e0308_guard_frees_payload.ei; the same under tests/safety
   (s7_*, s9_*).
+
+## C8.117: the compiler's own hot spots (#8)
+
+Measured in "Compile speed" (2026-12-09); nothing here changes the compiler's output: `emit-llvm`
+of the compiler and of the 269 programs of tests/run, compiler/tests/run and tests/std is
+byte-identical before and after, and so are the unit texts (a cache filled by the compiler
+before takes no new entry from the compiler after, for the compiler and 65 of those programs).
+Each with its effect on `compiler/main.ei` in user-mode instructions (minimum of 7 runs):
+
+- **Canonical paths once per program** (resolve.ei `canon_of`, `Program.canons`): `load_imports`
+  and `locate_dotted` asked the file system for the canonical path of the imported file and of
+  the importer's directory at every `import` statement: 487 `realpath` calls for the compiler,
+  each a walk of the path's directories. Now a Map from the path asked to its answer, for the
+  life of one `Program`: 59 calls. On a local disk nothing measurable (+0.3% instructions for
+  the Map); on a network file system `check` 0.69 s -> 0.52 s. A path's canonical form is taken
+  not to change while one program loads (the loader already keeps what it read).
+- **The reads of a call's arguments only when the call borrows** (check.ei `call_decl`): the
+  conflicts between an `inout` argument and the places the other arguments read (E0301, decision
+  C902) were collected for every call, with a `List[Option[Diag]]` of one slot per parameter
+  (716 bytes a call on average); a call with no `inout` argument and no `inout self` has no
+  root to conflict with, and that is most calls. Now the reads are collected only when `roots`
+  is not empty and the pending diagnostics are kept by argument index (`late_at`, `late_d`).
+  `check`: 2,005.5 M -> 1,957.0 M instructions (-2.4%), 18.5 MiB fewer bytes allocated.
+- **A call's label when a diagnostic needs it** (`lbl`): `call_in` built the text of the
+  function's key (`kt`) for every call by name, to pass to `call_decl` for its diagnostics. It
+  passes the key now (`lk`), and `call_decl` and `arrange` make the text where they report.
+  `check`: 1,966.9 M -> 1,930.1 M (-1.9%).
+- **A name's key** (resolve.ei `expr_key`): the module's own items are asked first and the
+  locals only for a name that is one of them: one Map lookup instead of two for a local or
+  another module's name. `check`: 1,930.7 M -> 1,900.1 M (-1.6%), cycles -3.5%.
+- **The cut into units** (llvm_units.ei `Names.first`): a table of names records the first bytes
+  its names begin with, and `find_at`, `refs` and `rename` neither hash nor look up a name whose
+  first byte no name of the table has. Of the 988 k names in the compiler's IR, 745 k are
+  registers looked up among the types and 111 k functions looked up among a unit's constants.
+  A no-op `build`: 7,261.0 M -> 6,926.6 M instructions (-4.6%), cycles -5%.
+
+Tried and dropped: reserving the lexer's token List from the source size (no gain: growth is
+`realloc`, see "Compile speed"). Not done, with the reason there: an append of a `str` to a
+`List[u8]` without a temporary (a language change), shared glue (under 4.6% of the IR), the
+incremental front end ("The incremental front end").
