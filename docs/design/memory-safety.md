@@ -15,13 +15,17 @@ not protected from a later argument that takes `inout` of it). Both are fixed (`
 run tests `tests/safety/run/s9_swap_shared_list.ei` and `s9_earlier_read_later_inout.ei`; the reproductions and the
 reasoning are in `soundness-argument.md` section 5.
 
-**Open soundness bugs at 0.10.2.** Re-checking the specification against the code of 0.10.2 found two more shapes
-of program that the checker accepts and that use memory after it was freed. Both are older than 0.10.2 and neither is fixed:
-**CB3**, the defect of #251 in the expression forms its fix did not reach (the receiver of a builtin, `Ref` or `dyn`
+**Soundness bugs found at 0.10.2 and fixed (#273).** Re-checking the specification against the code of 0.10.2 found
+two more shapes of program that the checker accepted and that used memory after it was freed. Both were older than
+0.10.2: **CB3**, the defect of #251 in the expression forms its fix did not reach (the receiver of a builtin, `Ref` or `dyn`
 method, a call through a fn value, tuple, List and array literals, a comparison: an operand is read before a later
-operand that frees it); and **CB4**, a `dyn` method with `inout self`, which writes in place without copy-on-write
-and is not checked by the protection rule. For programs of those shapes the claim below does **not** hold today.
-`language-semantics.md` section 12 and `soundness-argument.md` section 5 have the programs.
+operand that frees it); and **CB4**, a `dyn` method with `inout self`, which wrote in place without copy-on-write
+and was not checked by the protection rule. Fixing them found three more of the same family: a `match` guard that
+writes the place its arm's bindings refer to, an `inout` place of a call through a fn value that was not
+bounds-checked, and a later argument of a declared call that hides its call inside a tuple, a literal, an index, a
+field or an interpolated string. All are fixed and tested (S7 and S9 below). The fix applies the snapshot rule
+form by form; that every form is covered was established by reading the checker, not by a proof
+(`language-semantics.md` section 12, `soundness-argument.md` sections 5 and 6).
 
 ## The claim
 
@@ -56,9 +60,9 @@ Each rule has an ID, the mechanism that enforces it, and its tests (files in `te
 | S4 | A binding is initialised where it is declared: there is no declaration without a value | the parser (E0001: `let x: i32` expects `=`) | `tests/safety/fail/s4_*` |
 | S5 | Every owned value is dropped exactly once, on every exit path (end of block, `return`, `break`, `continue`, `?`); `defer` runs with the block's drops | the checker (`S_DROP` on every exit path); copy-on-write counts in the runtime ("Shared buffers") | the leak leg (`-DEI_RT_COUNT_ALLOCS`: every run test ends with no outstanding allocation) |
 | S6 | A reference (`let x = place`) lives inside its scope: `inout` is not a type and cannot be a field, a result or a type argument | E0302 | 2 |
-| S7 | A place passed `inout` cannot be borrowed again in the same call; an operand read before a later operand that can write the same variable is a counted copy | E0301; the argument snapshot (`snap_read`, `later_may_write`) | 16; `tests/safety/run/s9_earlier_read_later_inout.ei`, `tests/run/arg_snapshot_root.ei`; **the snapshot exists for declared calls and constructors only (CB3)** |
+| S7 | A place passed `inout` cannot be borrowed again in the same call; an operand read before a later operand that can write the same variable is a counted copy | E0301; the argument snapshot (`snap_read`, `later_may_write`) | 16; `tests/safety/run/s9_earlier_read_later_inout.ei`, `tests/run/arg_snapshot_root.ei`; since #273 in every expression form that reads an operand before another (builtin, `dyn` and fn-value calls, literals, comparisons; a handle receiver is read after arguments that can write its variable): `tests/safety/run/s7_operand_snapshot_*.ei`, `tests/safety/fail/s7_dyn_inout_self_read_as_an_argument.ei`, `tests/run/operand_*.ei`, `tests/run/fn_value_inout_bounds.ei` |
 | S8 | A write to a place requires `let mut`, a writable parameter or an `inout`; a mutable alias cannot be made of a read-only place | E0303, E0307 | 28 + 8 |
-| S9 | The **protection rule**: while a read-only reference is used later, no write may change what it names; a reference or mutable alias that is a pointer (through a List element, a Box, a record with its own `Drop`) is set again after anything that may have moved its buffers, and a mutable alias's path is kept unique (0.10.2) | E0308; `S_ADDR` after writes and after statements that may share a buffer | 35; `tests/run/ref_pointer.ei`, `tests/run/alias_pointer.ei`; **not enforced for a `dyn` method with `inout self` (CB4)** |
+| S9 | The **protection rule**: while a read-only reference is used later, no write may change what it names; a reference or mutable alias that is a pointer (through a List element, a Box, a record with its own `Drop`) is set again after anything that may have moved its buffers, and a mutable alias's path is kept unique (0.10.2) | E0308; `S_ADDR` after writes and after statements that may share a buffer | 35; `tests/run/ref_pointer.ei`, `tests/run/alias_pointer.ei`; since #273 a `dyn` method with `inout self` is a write like a static one, and a guard that writes the place its arm's bindings refer to is rejected: `tests/safety/run/s9_dyn_inout_self.ei`, `tests/safety/fail/s9_dyn_inout_self_while_a_reference_is_used.ei`, `tests/safety/fail/s9_guard_frees_the_payload_its_arm_binds.ei` |
 | S10 | A closure captures a snapshot; one that runs before its call returns captures by reference; a closure that would capture a reference and outlive it is rejected | E0308 (closure capture), the checker | `e0308_closure_captures_reference.ei` and others |
 | S11 | Threads share mutable state only through `Mutex[T]` and `Chan[T]`; a value sent to a thread is moved or made unique first, so no reference count is shared by two threads; a `Ref` cannot cross (E0411) | the checker (E0411) + the runtime (uniqueness before crossing, `core/RUNTIME.md` "Threads") | 6 (E0411); `tests/safety/fail/s11_*`; `tests/safety/run/s11_crossing_points.ei` (every crossing point, under TSan where it works: 6 runs clean in the Fedora 44 container); `tests/run/threads.ei` |
 | S12 | C is called only from a package granted `ffi`, inside `unsafe`, with C-safe types; a `List[u8]` goes to C as pointer and length; a package with an `[ffi]` table binds only the symbols it lists (the contract: `docs/site/reference/unsafe-contract.md`) | E0201, E0204, E0802, E0803, E0814 | 36 + 4 + 9 + 18 + 1 (E0814), `tests/safety/fail/s12_*` |
@@ -97,9 +101,9 @@ Written down now (#187, #188): the prose specification of ownership, references,
 argument has **not** been reviewed by anyone who did not write the rules (#195), and the models in `proofs/` do not
 cover pointer references, evaluation order inside a call, or closures. Both documents were re-checked against the
 code for 0.10.2 (mutable aliases that are pointers, the narrowed argument snapshot, generators, `Mutex.modify`);
-that is how CB3 and CB4 were found. The models are unchanged since 0.8.1.
+that is how CB3 and CB4 were found (both fixed by #273). The models are unchanged since 0.8.1.
 
-**Not yet** (open parts of #246): CB3 and CB4 fixed and their programs in the corpus; a proof that the compiler's list of thread crossing points is complete (today: handle counts
+**Not yet** (open parts of #246): an enumeration, from the grammar and not from reading the checker, of every expression form that reads an operand before another (the CB3 family; its known members are fixed and in the corpus); a proof that the compiler's list of thread crossing points is complete (today: handle counts
 (`Task`, `Mutex`, `Chan`) are atomic; buffer counts are not, every crossing point applies a generated `own_` glue that makes the
 value deeply unique, and `proofs/Eider/Stage5.lean` proves that this is sound *if the list is complete*; the crossing points are
 tested under TSan, but a point nobody thought of would not be); a proof that `eiderc`'s checker and runtime implement the

@@ -5811,3 +5811,73 @@ block, and the next write to a part of `c` copied that part.
   compiler/main.ei` on the development machine: 770 ms to 725 ms.
 - Tests: tests/run/arg_snapshot_root.ei (the value each call sees, for a write through the same
   variable, a part of it, another variable and a mutable alias).
+
+## C8.116: the snapshot rule in every expression form; a `dyn` method with `inout self` is a write (#273)
+
+Two soundness bugs found by re-checking docs/design/soundness-argument.md against check.ei (its
+CB3 and CB4), and three more of the same family found while fixing them. All were use after free
+in accepted programs, and all are older than 0.10.2.
+
+- **CB3: operands outside `call_decl`.** The snapshot rule ("C8.107", "C8.115") lived in
+  `call_decl` and `construct`. Every other form that reads an operand (a buffer pointer with no
+  count) and then evaluates another handed the read on: `xs.contains(f(inout xs))` with `f`
+  emptying `xs` read freed memory. Now:
+  - `recv_read` (for `recv_op`) in `heap_method`, `text_method`, `combinator`, `fold_list`,
+    `trait_method` and the by-value `dyn_method`: the receiver is a snapshot when an argument can
+    write its variable.
+  - `before_args` in `eval_args` (the arguments of a builtin among themselves), `dyn_method`,
+    `call_value` (the arguments, and the fn value itself when it is read from a variable),
+    `fold_list` (the initial value) and `List.filled`.
+  - `before_elems` in `tuple_lit`, `list_lit` and `array_lit`. The literal moves the snapshot
+    into its value where it would have copied the element, so this costs nothing.
+  - `binary0`: the left operand of an operator on an owning type (`==`, `!=`, `<`, ...).
+  - `ref_method` and `thread_method` (Ref, Mutex, Chan, Task) order instead: when an argument can
+    write the variable that holds the handle, the handle is read after the arguments
+    (`handle_first`, `handle_recv`), so `r.set(f(inout r))` sets the Ref that `f` left in `r`.
+- **The test** (`expr_writes(c, e, root)`): can evaluating `e` write the variable at scope entry
+  `root` (NONE: any variable)? A recursive walk of the syntax, unlike `later_may_write`, which
+  scans a range of nodes. An `inout` argument or a method call writes when its place or receiver
+  can (`place_may_write`): it is rooted at `root`, or at a reference whose recorded place
+  (`RefInfo.place`) is rooted at `root`'s local. A builtin method that only reads its receiver is
+  no write (`reads_only`: `len`, `get`, `contains`, `slice`, `keys`, ... of a String, List or Map
+  whose type the declarations give, and every builtin method of a Ref, Mutex, Chan or Task). A
+  method on a type's or a module's name is none. An `if`, `match`, block, assignment or reflected
+  call is one, and so is any kind of node the walk does not list. A closure literal is not: its
+  body runs later and cannot write what it captures (E0303).
+- **The snapshots end with their expression.** `snap_operand` records each in `C.snaps`; `expr`
+  drops those taken while it checked its expression that are still temporaries of their own
+  (`end_operand_snaps`), and forgets them when the expression failed.
+- **`call_decl` had a hole of its own.** `call_arg_after` asked `later_may_write` only when a
+  later argument was itself a call, method call, operator, cast or `?`. A call inside a tuple, a
+  List or array literal, an index, a field or an interpolated string (`f(xs[1], (0, g(inout
+  xs)))`) was not seen. `wraps_call` adds those forms, when `expr_writes` finds a write in them;
+  `recv_args_write` does the same for the receiver.
+- **CB4: `S_DYNCALL` with `inout self`.** `dyn_method` read the receiver and passed the value;
+  the method then wrote the boxed value in place. The place was not made unique (a copy sharing
+  the List's buffer changed too) and the call was no write for the protection rule. Now, for a
+  method whose `self` is `inout`, operand `a` is the unit and `extra[b+1]` is the place plus
+  `ARG_PLACE`; `emit` hands `S_DYNCALL` to `note_writes`; llvm.ei's statement pre-pass runs the
+  bounds checks and `uniqs` for it and `dyn_call` takes the `dyn` from the place. An argument
+  that reads the receiver's place is E0301, as for a static method.
+- **`S_CALLV` gets the place checks too.** The pre-pass ran them for `S_CALL` only, so
+  `g(inout xs[i])` through a fn value had no bounds check and no unsharing.
+- **A guard is inside the life of its arm's bindings.** `guard_cond` declares the bindings in a
+  scope of its own and `arm_body` declares them again, so a write in the guard fell between two
+  lives of the reference and got no E0308; the body read a payload the guard had freed.
+  `guard_cond` now notes a use (`N_USE`) of each reference binding after the guard.
+- **Cost.** A program with none of these shapes compiles to the same code: the compiler's own
+  IR is byte-identical with and without the change (519095 lines), and of 313 other programs
+  (tests/run, compiler/tests/run, tests/std, tests/safety/run, examples, packages) 309 are; the
+  4 that differ are two with `dyn` `inout self` calls, one with an `inout` array element passed
+  through a fn value (the new bounds check) and one reflected call with a `comptime for`
+  argument (always a snapshot). `eiderc emit-llvm compiler/main.ei` on the development machine:
+  0.84 s before and after (8 runs each, both binaries in one directory).
+- **Not done.** The forms were found by reading check.ei, not derived from the grammar. A new
+  form that reads a place and then evaluates another operand must call `recv_read`,
+  `before_args` or `before_elems`; nothing enforces it.
+- Tests: tests/run/operand_snapshot_builtin.ei, operand_snapshot_handles.ei,
+  operand_snapshot_calls.ei, operand_snapshot_literals.ei, dyn_inout_self.ei,
+  operand_index_after_write.ei, operand_assign_after_write.ei, fn_value_inout_bounds.ei;
+  tests/checks/fail/e0308_dyn_inout_self_while_referenced.ei, e0301_dyn_inout_self_and_read.ei,
+  e0308_guard_writes_scrutinee.ei, e0308_guard_frees_payload.ei; the same under tests/safety
+  (s7_*, s9_*).

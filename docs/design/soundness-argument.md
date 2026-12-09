@@ -9,11 +9,14 @@ was being written. Those were real defects in the checker (soundness bugs, #250 
 `soundness-policy.md`): the claim of `memory-safety.md` did **not** hold at 0.8.0 for the accepted programs of
 section 5. Both are fixed in 0.8.1; each section 5 entry says what was changed.
 
-**At 0.10.2 the claim still does not hold.** Re-checking the argument against the code of 0.10.2 found two more
+**At 0.10.2 the claim did not hold either, until #273.** Re-checking the argument against the code of 0.10.2 found two more
 defects, CB3 and CB4 in section 5, both use-after-free in accepted programs and both older than 0.10.2 (the same code
-is in the 0.8.2 sources). They are open: nothing in the compiler was changed for this document. Sections 2 to 4 are
-brought up to the rules of 0.10.2 (mutable aliases that are pointers, C8.113; the argument snapshot rule, C8.107 and
-C8.115); section 8 says for each step whether it is argued, only tested, or open.
+is in the 0.8.2 sources). Both are fixed by #273 (C8.116), together with three defects of the same family found while
+fixing them (section 5, "Found with CB3 and CB4"). Sections 2 to 4 are
+brought up to the rules of 0.10.2 (mutable aliases that are pointers, C8.113; the argument snapshot rule, C8.107,
+C8.115 and C8.116); section 8 says for each step whether it is argued, only tested, or open. What #273 leaves is not
+a known unsound program but an unproved enumeration: the snapshot rule is applied expression form by expression
+form, and that no form is missing was established by reading `check.ei` (section 6, point 2).
 
 It depends on `language-semantics.md` for what the rules are, and on `formal-model.md` and `proofs/` for what is
 machine-checked. Rule IDs S1..S13 are those of `memory-safety.md`.
@@ -136,9 +139,11 @@ and no event moves a buffer on its path without `r`'s cached address being updat
    again with its path made unique, which is an `alias` event, and the live read-only pointers that share a buffer
    with `a` are set again after `a` (I6).
 
-Conclusion: I3 holds for every event **that is noted**. Two classes of event are not, at 0.10.2: a write through a
-`dyn` method with `inout self` (CB4), and a write by a later operand of an expression to a place an earlier operand
-has loaded (the loaded value is not a reference, so I3 does not speak of it: I4 and CB3).
+Conclusion: I3 holds for every event **that is noted**. Two classes of event were not, at 0.10.2 before #273: a write
+through a `dyn` method with `inout self` (CB4; now noted as `W_INOUT` and unshared like a static call), and a write
+in a `match` guard to the place the arm's bindings refer to (the bindings were not live across the guard; now they
+are). A write by a later operand of an expression to a place an earlier operand has loaded is not an I3 matter (the
+loaded value is not a reference): I4 and CB3.
 
 **I4 (exclusivity; S7).** During a call, no `inout` borrow overlaps another borrow of the same call, and no other path
 to a borrowed place exists in the callee.
@@ -168,12 +173,31 @@ part of `x`), in an assignment, or in a closure or value form; all of these make
 called with values only cannot reach `x` (I4 b). (3) So when `later_may_write` is false no event on `x` happens before
 the call, and `t` is valid when the callee starts; during the call `x` is not written unless it is also passed
 `inout`, which is E0301 for a place read. When it is true, `t` is a counted copy and (1) keeps it alive.
-Step (1) is CoW-1; a write that skips the unshare breaks it (CB4 does). Step (2) is a claim about every syntax node
-kind `later_may_write` does not list; it was checked by reading the function, not by enumeration.
+Step (1) is CoW-1; a write that skips the unshare breaks it (CB4 did, until #273). Step (2) is a claim about every syntax node
+kind `later_may_write` does not list; it was checked by reading the function, not by enumeration. One hole in it was
+found at #273: `call_decl` asked `later_may_write` only when a later argument was *itself* a call, method call,
+operator, cast or `?` (`call_arg_after`), so `f(xs[1], (0, wreck(inout xs)))`, with the call inside a tuple, a List
+literal, an index, a field or an interpolated string, took no snapshot. `call_arg_after` now also looks inside
+those (`wraps_call`).
 
-*Where the rule is missing (CB3).* The rule is implemented in `call_decl` and the constructor path only. Every other
-expression that loads an operand and then evaluates another has the CB2 defect unchanged: builtin methods with a
-read-only receiver, `Ref` and `dyn` receivers, fn-value calls, tuple, List and array literals, comparisons. Section 5.
+*The rule outside declared calls (CB3, fixed by #273, C8.116).* Until #273 the rule was implemented in `call_decl` and
+the constructor path only, and every other expression that loads an operand and then evaluates another had the CB2
+defect unchanged. Now each of them asks `expr_writes(later operands, root of the earlier operand)`, a recursive walk
+of the later operands' syntax, and takes the snapshot when it says yes: receivers of builtin, language-trait and
+by-value `dyn` methods (`recv_read`), arguments of builtin and `dyn` methods and of fn-value calls, the fn value
+itself (`before_args`), elements of tuple, List and array literals (`before_elems`), the left operand of a binary
+operator on an owning type. The argument is the one above with `expr_writes` for `later_may_write`. What is
+different: (a) `expr_writes` treats a kind of node it does not know as a write, so a new syntax form errs on the
+side of the copy; (b) a closure literal is not a write, because its body runs after the operands are evaluated (inside the
+callee, over the snapshot or the value) and cannot write a captured variable (E0303, section 4.1); (c) a builtin
+method that only reads its receiver is not a write of the receiver's variable, and no builtin method of a handle
+(`Ref`, `Mutex`, `Chan`, `Task`) is: they write the cell, and no place expression reaches into a cell; (d) a
+reference as the later operand's place counts only when the place it names is rooted at the earlier operand's
+variable (`place_may_write`, from the reference's recorded place), where `method_may_write` takes every reference
+to count. (d) leans on the same fact as step (2): only a write *to that variable* frees or moves its buffers. For a
+handle receiver the checker orders instead of copying: when an argument can write the handle's variable, the handle
+is read after the arguments. **Not argued:** that the list of forms is complete. It was made by reading every
+function of `check.ei` that reads an operand before evaluating another; section 6, point 2.
 
 **I6 (a pointer alias's path is unique when it is written through; 0.10.2, C8.113).** While a mutable alias `a` that is a
 pointer is live, every buffer on its path has count 1 at every use of `a`.
@@ -234,14 +258,14 @@ re-enters its own `Ref` cannot write what it is reading; a closure given to `Tas
 abandons undropped (a leak), and cannot have written a captured variable.
 
 *Where it would break:* a combinator whose closure argument is evaluated *after* the receiver is read and *can write
-the receiver's variable* (the receiver is loaded first: CB2 at 0.8.0, and still so at 0.10.2 for the builtin
-combinators, CB3); a new combinator that runs its closure after the call
+the receiver's variable* (the receiver is loaded first: CB2 at 0.8.0, and CB3 at 0.10.2 for the builtin
+combinators, where the receiver is a snapshot since #273); a new combinator that runs its closure after the call
 returns. Add a test for every new `closure_arg` caller. `Mutex.modify` (0.10.0) is a new caller: its closure runs
 under the lock before `modify` returns, like `update`'s; `tests/safety/crossing.sh` checks that its generated code
 owns the value and the result, and no test of this document's kind was added for its captures. A generator's body
 makes no by-reference capture at all.
 
-*Verdict.* The capture rule is sound. The ordering rule around the call has a hole (CB3), which is not about capture.
+*Verdict.* The capture rule is sound. The ordering rule around the call had a hole (CB3, closed by #273), which was not about capture.
 
 ### 4.2 Read-only references through heap memory
 
@@ -266,8 +290,9 @@ Mutable aliases do not have this problem: they are re-derived places.
 *Verdict.* Sound for every noted write; unsound at 0.8.0 because of `swap` (CB1). The C8.49 argument "a reference
 is its place" holds only for place-references. The fix made in 0.8.1 notes `swap` as a write of its own kind that
 sets the pointers into the List again and reports no error (a `swap` under a live reference stays legal). At 0.10.2
-the open case of this kind is the `dyn` method with `inout self` (CB4): it is a write that is not noted, and it does
-not even unshare, so it moves nothing and instead changes a buffer that another holder still sees.
+another case of this kind was the `dyn` method with `inout self` (CB4): a write that was not noted and did
+not even unshare, so it moved nothing and instead changed a buffer that another holder still saw. Since #273 it is
+an `inout` write of the place like a static method's.
 
 ### 4.3 A `let` of a mutable variable aliasing it
 
@@ -306,7 +331,7 @@ point 1).
 ## 5. Soundness bugs found while writing and re-checking this
 
 CB1 and CB2 reproduce with the 0.8.0 toolchain (the repository's `main` at d365bbe is the same compiler) and are fixed;
-CB3 and CB4, further down, reproduce with the 0.10.2 development compiler and are open. Each of the first two is accepted
+CB3 and CB4, further down, reproduced with the 0.10.2 development compiler and are fixed by #273. Each of the first two is accepted
 by `eider check`; each runs with a use after free that `valgrind` reports as an invalid read of memory freed by
 `realloc`/`free` inside the program. Severity under `soundness-policy.md`: **S0** (memory corruption reachable from safe
 code without a trap). No compiler change was made; the minimal programs are given so they can be filed and turned into
@@ -341,7 +366,7 @@ direction (not applied): note `swap` as a `W_INOUT` write of its receiver. Test 
 
 ### CB2: a later call argument that takes `inout` of a place read earlier in the same call
 
-**Fixed in 0.8.1 (#251) for calls of declared functions and methods and for constructors; the other forms named below (the combinators, a method receiver of a builtin type) are CB3 and still open:** a place argument, and a non-`inout` receiver, read before a later argument that is a call, operator, cast, `?` or value form is a snapshot (`snap_read`, the mechanism already used for value forms); run test `tests/safety/run/s9_earlier_read_later_inout.ei`. What follows is the finding as made at 0.8.0.
+**Fixed in 0.8.1 (#251) for calls of declared functions and methods and for constructors; the other forms named below (the combinators, a method receiver of a builtin type) were CB3, fixed by #273:** a place argument, and a non-`inout` receiver, read before a later argument that is a call, operator, cast, `?` or value form is a snapshot (`snap_read`, the mechanism already used for value forms); run test `tests/safety/run/s9_earlier_read_later_inout.ei`. What follows is the finding as made at 0.8.0.
 
 ```eider
 fn grow(inout xs: List[String]) -> usize {
@@ -375,7 +400,14 @@ reallocate (`ei_buf_grow` via `push`). Suggested direction (not applied): snapsh
 earlier owning place read of a call when a later argument contains an `inout` argument on an overlapping borrow; or reject
 it with E0301 as for a direct `inout` argument. The scalar case is fine (a scalar is copied by `snap_read`).
 
-### CB3: an operand read before a later operand of the same expression, outside declared calls (open at 0.10.2)
+### CB3: an operand read before a later operand of the same expression, outside declared calls (found at 0.10.2, fixed by #273)
+
+**Fixed (#273, C8.116):** every form of the table below takes a snapshot of the earlier operand when a later operand
+can write its variable, or (a handle receiver) reads the handle after the arguments; section 3, I4. Each program
+below now prints the value the earlier operand had when it was read (`r.set(f(inout r))` sets the `Ref` that `f`
+put into `r`: 100). Tests: `tests/safety/run/s7_operand_snapshot_builtin.ei`, `s7_operand_snapshot_handles.ei`,
+`s7_operand_snapshot_calls.ei`, `s7_operand_snapshot_literals.ei` (the same files are in `tests/run/` as
+`operand_snapshot_*.ei`). What follows is the finding as made.
 
 Found while re-checking section 3 (I4) against `check.ei` at 0.10.2. The 0.8.1 fix of CB2 put the snapshot into
 `call_decl` and the constructor path. Every other expression form that reads one operand and then evaluates another
@@ -417,9 +449,18 @@ operand first. None of them asks `later_may_write`, and E0301 does not apply bec
 (`evaluated_first`). Suggested direction (not applied): one helper that every operand list goes through, which
 applies the test `call_decl` already applies, so that a new expression form cannot be added without it; or evaluate
 the receiver after the arguments where the language allows it. Tests to add: the files above under
-`tests/safety/run/` with the expected value of the earlier read.
+`tests/safety/run/` with the expected value of the earlier read. (What #273 did: three helpers, `recv_read`,
+`before_args` and `before_elems`, over one test, `expr_writes`; the receiver after the arguments for handles only.
+A new expression form can still be added without them.)
 
-### CB4: a `dyn` method with `inout self` writes in place without copy-on-write and is not a noted write (open at 0.10.2)
+### CB4: a `dyn` method with `inout self` writes in place without copy-on-write and is not a noted write (found at 0.10.2, fixed by #273)
+
+**Fixed (#273, C8.116):** `dyn_method` passes the place for an `inout self` method, `S_DYNCALL` is noted as an
+`inout` write, and the backend checks and unshares the place before the call. The program below is now rejected
+with E0308 at `shapes[0].scale(3)` (the reference `d` is used after it); without `d` it prints 2 for the copy. An
+argument that reads the receiver (`d.merge(d)`) is E0301. Tests: `tests/safety/run/s9_dyn_inout_self.ei`,
+`tests/safety/fail/s9_dyn_inout_self_while_a_reference_is_used.ei`,
+`tests/safety/fail/s7_dyn_inout_self_read_as_an_argument.ei`. What follows is the finding as made.
 
 Found while checking which IR statements `emit` hands to `note_writes` (section 6, point 1): `S_DYNCALL` is not among
 them, and `dyn_method` passes the receiver as a value it has read, so the backend never unshares the place that holds
@@ -459,8 +500,29 @@ would be S2 on its own. Not a regression of 0.10.2 (`dyn_method` is the same in 
 (not applied): pass the receiver of an `inout self` `dyn` call as a place, so that the store path's `uniqs` runs
 (the place's buffers, then the box) and `note_writes` sees an `inout` write.
 
-The programs of CB3 and CB4 are not in the repository's tests yet: a run test must pass, and these do not. They are
-to go into `tests/safety/run/` with the fixes, as the programs of CB1 and CB2 did.
+The programs of CB3 and CB4 went into `tests/safety/run/` and `tests/safety/fail/` with the fixes, as the programs of
+CB1 and CB2 did.
+
+### Found with CB3 and CB4 (#273), all fixed in the same change
+
+- **A guard that writes the place its arm's bindings refer to.** `match o { Some(s) if clear(inout o) => use(s) ... }`
+  was accepted: the guard's bindings were declared in a scope of their own and the arm's body bound them again, so
+  for the liveness pass no reference was live across the guard's write. The body then read the payload of a value
+  the guard had replaced (observed: a length of 0 read through the stale binding; with `xs[1]` as scrutinee and a
+  guard that assigns `xs[1]`, the binding showed the new value). Now a use of each reference binding is noted after
+  the guard, and the write is E0308. Tests: `tests/safety/fail/s9_guard_frees_the_payload_its_arm_binds.ei`,
+  `tests/checks/fail/e0308_guard_writes_scrutinee.ei`.
+- **The `inout` place of a call through a fn value.** The backend emitted the bounds checks and the unsharing of
+  argument places for `S_CALL` only: `g(inout xs[5000000])` with `g: fn(inout i64)` wrote outside the List
+  (observed: a segmentation fault). `S_CALLV` and `S_DYNCALL` now get them. Test: `tests/run/fn_value_inout_bounds.ei`.
+- **A later argument of a declared call that holds its call inside another form** (section 3, I4, step 2):
+  `f(xs[1], (0, wreck(inout xs)))`, also with a List literal, `ks[wreck(inout xs)]`, `mk(inout xs).k` and
+  `"{wreck(inout xs)}"`, and a receiver with such an argument. Observed: segmentation faults. Test:
+  `tests/run/operand_snapshot_calls.ei`.
+- Of the CB3 kind and not in its table: the arguments of a builtin method among themselves
+  (`m.insert(xs[1], f(inout xs))`, `fold`'s initial value against its closure argument, `List.filled`), the
+  arguments of a `dyn` method, a fn value read from a variable or a field that an argument replaces, `Mutex` and
+  `Chan` receivers, the `eq` method and `<` on an owning type.
 
 ## 6. What a reviewer should attack first
 
@@ -473,15 +535,23 @@ In order of where this argument is thinnest:
    one loop iteration and a share on the back edge.
 1. **Events not classified by `note_writes`.** The proof obligation is "every IR statement that can unshare or write is
    noted". Enumerate every `S_*` and `B_*` of `ir.ei` and show each is a `store`, `resize`, `inout`, `clone`, a pure read, or
-   noted elsewhere. `swap` was the one found at 0.8.0 and `S_DYNCALL` with `inout self` at 0.10.2 (CB4); the
+   noted elsewhere. `swap` was the one found at 0.8.0 and `S_DYNCALL` with `inout self` at 0.10.2 (CB4, fixed); the
    enumeration has still not been done in full (`S_MOVE`, `S_ADDR`, `B_LIST_SLICE`, `B_LIST_FILLED`,
    `B_BOX_*`, map builtins, `show`, string builders, anything in `llvm.ei` that calls `uniq_call` on a receiver).
 2. **Evaluation order inside one expression.** Every point where an expression loads a place (receiver, argument, closure environment)
-   before a later sub-expression runs code. Tried at 0.10.2: `call_decl` and constructors hold; `call_value`,
+   before a later sub-expression runs code. Tried at 0.10.2: `call_decl` and constructors held; `call_value`,
    `combinator`, `fold_list`, `heap_method`, the `Ref` and `dyn` receivers, tuple, List and array literals and `==`
-   do not (CB3). Not tried: `trait_method` through a bound, `Mutex`/`Chan`/`Task` methods, arithmetic and ordering
-   operators on user types, `Box` methods, range and slice expressions, `match` and `if let` scrutinees with a guard
-   that writes. Interpolated strings were tried and held; their code was not read.
+   did not (CB3). Tried at #273, each with a program whose later operand frees the earlier one's variable: every
+   form of CB3 (fixed); `trait_method` through a bound (held: it goes through `call_decl`); `Mutex` and `Chan`
+   methods (did not hold, fixed; `Task.join` takes no argument); the ordering operators and `eq` on owning types,
+   a user's `Eq` included (did not hold, fixed; there is no arithmetic on user types); `Box.set` (held: a write of
+   the place, located at the call); a `match` guard that writes (did not hold, fixed with E0308); a record literal
+   and an interpolated string (held); an index expression and an assignment target (held: the index and the value
+   are evaluated first, a bounds trap); a tuple as scrutinee or result, nested literals and nested calls (covered
+   by the literal and call rules); `while let` with a write in the body (E0308). **Still not done:** deriving the
+   list of forms from the grammar instead of from reading `check.ei`; reflected calls `x.[m](...)` (they take the
+   snapshot whenever an argument is a `comptime for`; read, not tried with a freeing argument); range expressions
+   (their operands are scalars); generators' bodies (the same checker functions, not tried separately).
 3. **`refresh_needed` and `path`.** Is the `heap` flag right for every step kind (a record with a `Drop` impl, a Box, a
    tuple, an array of Lists, nested enums)? Is `rs[i].kind == ws[i].kind` the right sharing test when the two paths
    diverge through different fields of one shared record buffer?
@@ -506,8 +576,8 @@ In order of where this argument is thinnest:
 |---|---|---|
 | I1 counts for one thread, in-place write only when count is 1 | Stage 2 (`Inv`, `step_refines`, `write_in_place_sole`, `release_keeps_bound`) | that frames drop on every exit path; `?`/`match` unwind |
 | I2/I3 for a place-reference that is re-derived at each use: a write to a non-overlapping place leaves a read-only reference unchanged; the rule `accepted` implies the references read what they read at the binding | Stage 3 (`read_write_ne`, `protection`, `protection_rejects_overlap`) | that the checker's `overlaps`/`invalidates` implement the model's `overlap`; liveness (`protect`) |
-| I3 for **pointer** references (C8.54): cached address, refresh after a write that moves a buffer | nothing (the models have no addresses and no buffer moves under references) | section 3 I3 cases 2, 5, 6, 7, section 4.2; **CB1 showed the argument had a hole; CB4 shows it has another** |
-| I4 two `inout` borrows commute and are independent when disjoint, rejected when overlapping | Stage 4 part (`write_comm`, `call2_order`, `call2_exclusive`, `call2_checked`) | `Bor` by field path (C901); the evaluated-first exemption; the snapshot rule and `later_may_write`; **CB2 showed a hole, CB3 shows it was closed for two expression forms only** |
+| I3 for **pointer** references (C8.54): cached address, refresh after a write that moves a buffer | nothing (the models have no addresses and no buffer moves under references) | section 3 I3 cases 2, 5, 6, 7, section 4.2; **CB1 showed the argument had a hole; CB4 showed it had another (both fixed)** |
+| I4 two `inout` borrows commute and are independent when disjoint, rejected when overlapping | Stage 4 part (`write_comm`, `call2_order`, `call2_exclusive`, `call2_checked`) | `Bor` by field path (C901); the evaluated-first exemption; the snapshot rule and `later_may_write`; **CB2 showed a hole, CB3 showed it was closed for two expression forms only; #273 closes it for the forms found by reading the checker, with no proof that the list is complete** |
 | I5 an alias writes the original | Stage 3/4 (`alias_is_set`, `alias_writes_original`), for an alias that is a re-derived place | `check_assignable`, E0307 |
 | I6 a pointer alias's path is unique when written through (C8.113) | nothing: the Stage 4 alias is a place, and no stage has a count under a reference | section 3 I6, section 4.3 |
 | 4.1 closures by reference | nothing (closures are not in stages 1 to 5; Stage 5 mentions spawn captures as crossing points) | section 4.1 |
@@ -526,7 +596,8 @@ the protection rule for references that are re-derived places (I2, I3, Stage 3);
 that is a place (I4 a, I5, Stage 4); thread crossing given a complete list of crossing points (Stage 5).
 
 **Argued here only (paper):** pointer references and their refresh (I3 cases 2, 5, 6, 7); the uniqueness invariant of
-pointer aliases (I6); the argument snapshot rule and its narrowed test (I4); closure capture by reference (4.1);
+pointer aliases (I6); the argument snapshot rule, its narrowed test and its extension to the other expression
+forms (I4, C8.116); closure capture by reference (4.1);
 liveness; drops on every exit path (the `?` path and loop exits were read, the others not).
 
 **Only tested:** that the checker implements the relations the model states (`tests/safety`, `tests/checks`,
@@ -535,9 +606,10 @@ liveness; drops on every exit path (the `?` path and loop exits were read, the o
 generators (their transform was not read for this document); the std types added since 0.8.1 (`RwLock`, `Once`,
 `Pool` and `Atomic` on the handles of `language-semantics.md` section 7; `BTreeMap` as ordinary safe code).
 
-**Known false at 0.10.2:** I4 for every expression form in the CB3 table; CoW-1, S9 and with them I3 and I4 for a
-`dyn` method with `inout self` (CB4). Until both are fixed the claim of `memory-safety.md` does not hold for programs
-of those shapes.
+**Known false at 0.10.2 before #273, fixed by it:** I4 for every expression form in the CB3 table; CoW-1, S9 and with them I3 and I4 for a
+`dyn` method with `inout self` (CB4); I3 for a guard that writes its arm's scrutinee. No program is known today that
+the checker accepts and that uses freed memory. That is a statement about what was tried, not a proof: the operand
+rule (I4) is applied form by form and tested form by form.
 
 **Open:** the enumerations of section 6 points 0 to 2; a model with addresses, evaluation order and closures (#187);
 an outside review (#195); a proof that the checker implements the model (#246).

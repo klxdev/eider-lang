@@ -17,8 +17,9 @@ How to read it:
 - **[unconfirmed]** marks a statement taken from another document and not re-checked against the code while writing
   this one.
 - **[gap]** marks a place where the code does not do what the rule says. Those are collected in "Known gaps" and
-  argued in `soundness-argument.md`. Two of them (CB3, CB4) are open at 0.10.2 and are use-after-free bugs in
-  accepted programs.
+  argued in `soundness-argument.md`. Two of them (CB3, CB4) were found while re-checking this document for 0.10.2;
+  they were use-after-free bugs in accepted programs and are fixed (#273, C8.116). "Known gaps" says what was fixed,
+  what was tested, and what was only read.
 - Rule IDs `S1`..`S13` are those of `memory-safety.md`; error codes are the compiler's.
 
 ## 1. Values and places
@@ -127,11 +128,22 @@ move the List's buffer), and the binding of a mutable alias that is a pointer (`
 write through a pointer alias is recorded as a write of the place the alias names, with the alias in `WriteInfo.via`
 (`write_note`, `subst_ref_root`).
 
-**[gap] A `dyn` method with `inout self` is not a write (CB4).** `dyn_method` passes the receiver as a value it has
-read and emits `S_DYNCALL`, which `emit` does not hand to `note_writes`, and the backend calls the method on the
-boxed value without making the place that holds the `dyn` unique (`dyn_call` in `llvm.ei`). So `shapes[0].scale(3)`
-is accepted while a read-only reference to `shapes[0]` is live, and when `shapes` shares its buffer with a copy the
-copy changes too. See "Known gaps".
+**A `dyn` method with `inout self` is a write of the place it is called on** (CB4, fixed by #273, C8.116). It was
+not: `dyn_method` passed the receiver as a value it had read, `S_DYNCALL` was not handed to `note_writes`, and the
+backend called the method on the boxed value without making the place that holds the `dyn` unique. Now `dyn_method`
+passes the place (as a static method with `inout self` does), `emit` notes the write (`W_INOUT`), and the backend
+bounds-checks the place, makes its path unique and calls the method through it (`dyn_call` in `llvm.ei`). So
+`shapes[0].scale(3)` while a read-only reference to `shapes[0]` is used later is E0308, a copy that shares a buffer
+with `shapes` keeps its value, and an argument that reads the receiver's place is E0301 (section 5, rule 2). Tests:
+`tests/run/dyn_inout_self.ei`, `tests/checks/fail/e0308_dyn_inout_self_while_referenced.ei`,
+`tests/checks/fail/e0301_dyn_inout_self_and_read.ei`.
+
+**A guard is inside the life of its arm's bindings** (#273, C8.116). The bindings of a `match` arm on a place are
+references into it; a guard that writes that place (`Some(s) if clear(inout o) => use(s)`) was accepted, because
+the body binds the references again after the guard, and the body then read a payload the guard had freed or
+replaced. `guard_cond` now notes a use of each reference binding after the guard, so such a write is E0308 like a
+write in the arm's body. Tests: `tests/checks/fail/e0308_guard_writes_scrutinee.ei`,
+`tests/checks/fail/e0308_guard_frees_payload.ei`.
 
 **Relations between places.** With paths compared step by step, *any two indices equal* (`orders[i]` and `orders[j]`
 conflict whatever `i`, `j` are), fields equal by field index, payload steps by variant and field:
@@ -233,13 +245,14 @@ Two borrows overlap when the root is the same and one field path is a prefix of 
    place argument of a scalar type is snapshotted into a temporary and is no conflict (two-phase, C902, `snap_read`:
    `p.add(p.x)`, `bump(inout s, s.k)` compile). A full two-phase borrow for non-scalars is deliberately not offered
    (the callee would see both a reference to `p.name` and a pointer to `p`). What exemption 3 leaves open, an earlier
-   read that a later argument writes, is closed by the snapshot rule below for calls and left open elsewhere (CB3).
+   read that a later argument writes, is closed by the snapshot rule below (for calls since 0.8.1, for the other
+   expression forms since #273).
 4. An `inout` argument is also a *write* for the protection rule (`W_INOUT`): E0308 if a live reference points into or
    at the borrowed place. The callee cannot reach the borrowed place by another path because values hold no
    references (E0302) and closures capture copies or, section 8, by reference only during the call.
 
-**The argument snapshot rule** (0.8.1 for #251; narrowed by C8.107 in 0.9.0 and C8.115 in 0.10.2). The operands of a
-call are evaluated left to right, the receiver first. An operand that is a place holding heap data is read as a buffer
+**The argument snapshot rule** (0.8.1 for #251; narrowed by C8.107 in 0.9.0 and C8.115 in 0.10.2; applied to every
+expression form by C8.116, #273). The operands of an expression are evaluated left to right, the receiver first. An operand that is a place holding heap data is read as a buffer
 pointer with no count, so a later operand of the same call that writes the variable could free what it points into.
 The checker therefore reads the earlier operand as a *snapshot* (`snap_read`: a counted copy, which copy-on-write then
 keeps apart from the variable) in these cases:
@@ -260,22 +273,57 @@ keeps apart from the variable) in these cases:
   receivers).
 - A snapshot `call_decl` takes is dropped when the call returns (`end_snaps`, 0.10.2), not at the end of the block,
   so a later write to the variable finds its buffers unshared.
+- **Every other expression form that reads an operand and then evaluates another** (C8.116): the receiver of a
+  builtin method of a List, Map or String (the combinators and `fold` included), of a language trait's method
+  (`eq`, `show`, ...) and of a `dyn` method that takes `self` by value (`recv_read`); the arguments of a builtin
+  method, of a `dyn` method and of a call through a fn value, and the fn value itself (`before_args`); the elements
+  of a tuple, List or array literal (`before_elems`; the literal moves the snapshot into its value, where it would
+  have copied the element); the left operand of a comparison or other binary operator on a type that owns heap
+  memory (`binary0`). The test is `expr_writes`: it walks the later operands' syntax and answers whether one of
+  them can write the variable the earlier operand was read from. An `inout` argument or a method call counts when
+  its place or receiver is rooted at that variable, or at a reference whose place is in it (`place_may_write`); a
+  builtin method that only reads its receiver (`len`, `get`, `contains`, `slice`, ..., and every builtin method of
+  a `Ref`, `Mutex`, `Chan` or `Task`, which work on what the handle points to) does not; an `if`, `match` or block,
+  an assignment, a reflected call and any kind of node the walk does not know count always; a closure literal does
+  not (its body runs later and cannot write a variable it captures, E0303). When the earlier operand has no
+  variable of its own as root, every such write of any variable counts. These snapshots are dropped when the
+  expression they belong to has been evaluated (`end_operand_snaps`, in `expr`), unless they moved into its value.
+- **A handle as receiver** (`Ref`, `Mutex`, `Chan`, `Task` methods): when an argument can write the variable that
+  holds the handle, the handle is read *after* the arguments (`handle_first`, `handle_recv`), so the method works on
+  the handle the variable holds when the call is made (`r.set(f(inout r))` sets the new `Ref` when `f` replaces
+  `r`). Otherwise it is read first, as before.
+- In `call_decl` and the constructor path, a later argument that is a tuple, List or array literal, an element or
+  field expression or an interpolated string now counts when something inside it can write (`wraps_call`); before
+  C8.116 only an argument that was itself a call, method call, operator, cast or `?` did, so
+  `f(xs[1], (0, wreck(inout xs)))` read freed memory.
+- **Ordering instead of a snapshot.** The index of `xs[i]` is evaluated before the element is read, and the right
+  side of `xs[i] = v` before the element is located, so an index or value that shrinks the List gives a bounds
+  trap. A record or variant constructor follows the first bullet. An interpolated string appends each part to its
+  buffer as it is evaluated. Scalars are read by value.
 
 Why the narrowed test is enough for the forms it covers: a variable's buffer is freed or moved only by a write to that
 variable (copy-on-write keeps writes to other holders away from it), and a later argument can write the caller's
 variable only by naming it or a reference into it as an `inout` place or method receiver, by assigning, or inside a
-closure or value form. A callee cannot reach it by another path (rule 4). The first step leans on copy-on-write, so
-CB4, where a write skips it, also defeats this rule (`cb4_dyn_inout_self_uaf.ei` under "Known gaps"). Tests: `compiler/tests/run/arg_snapshot.ei`,
+closure or value form. A callee cannot reach it by another path (rule 4). The first step leans on copy-on-write;
+CB4, where a write skipped it, defeated this rule until #273 (section 4). Tests: `compiler/tests/run/arg_snapshot.ei`,
 `tests/run/arg_snapshot_root.ei` (the same variable, a part of it, another variable, a mutable alias),
-`tests/safety/run/s9_earlier_read_later_inout.ei`.
+`tests/safety/run/s9_earlier_read_later_inout.ei`; for C8.116 `tests/run/operand_snapshot_builtin.ei`,
+`operand_snapshot_handles.ei`, `operand_snapshot_calls.ei`, `operand_snapshot_literals.ei`,
+`operand_index_after_write.ei`, `operand_assign_after_write.ei` (the same programs are in `tests/safety/run/s7_*`).
 
-**[gap] The snapshot rule covers declared calls and constructors only (CB3).** These forms also read an operand
-before a later operand runs, with no snapshot and no E0301: the receiver of a builtin method that takes it read-only
-(`List.contains`, `slice`, `get`, `fold`, the combinators when their closure argument is not a literal;
-`Map.contains`, `get`; `String.byte`, `slice`: `heap_method` calls `recv_op` before `eval_args`), the receiver of a
-`Ref` method and of a `dyn` method (`dyn_method`), the arguments of a call through a fn value (`call_value`), the
-elements of a tuple, List or array literal, and the left operand of a comparison. With a later operand such as
-`wreck(inout xs)` that frees the variable's buffer, the accepted program reads freed memory. See "Known gaps".
+**What the rule rests on, and what was not enumerated.** Until #273 the rule covered declared calls and
+constructors only (CB3): the forms of the fifth bullet read an operand with no count, and with a later operand such
+as `wreck(inout xs)` the accepted program read freed memory. The forms now covered were found by reading every
+function of `check.ei` that reads an operand (`recv_op`, `expr` of an operand) before evaluating another, and each
+has a test. That reading is not a proof that no form is missing: a new expression form that reads a place and then
+evaluates another operand must go through `recv_read`, `before_args` or `before_elems`, and nothing in the
+compiler forces that. Reflected calls (`x.[m](...)`) with a `comptime for` argument take the snapshot always; they
+were read, not tested.
+
+**A call through a fn value checks its `inout` places.** Found with CB3 (#273): the backend ran the bounds checks
+and the unsharing of an `inout` argument's place for `S_CALL` only, so `g(inout xs[i])` with `g` a fn value wrote
+outside the List for an `i` out of range. `S_CALLV` and `S_DYNCALL` now get the same checks
+(`tests/run/fn_value_inout_bounds.ei`).
 
 Tests for rules 1 to 4: `tests/safety/fail/s7_*`, `tests/checks/fail/e0301_*`, `compiler/tests/check/fail/e0301_*`,
 `tests/checks/pass/pass_two_phase_and_fields.ei`, `compiler/tests/run/scalar_copy.ei`.
@@ -348,11 +396,12 @@ before it crosses (S11, E0411 for a Ref).
 Tests: `tests/run/closure_ref.ei` (strings, records, lists, a reference, `inout` parameters, nested closures,
 `Ref.update`, stored and returned closures still snapshotting), `tests/safety/pass/s10_a_closure_captures_a_snapshot.ei`.
 
-**Order of evaluation of a combinator call [gap].** `check.ei`'s `combinator`, `fold_list` read the receiver
-(`recv_op`) before the closure argument is evaluated, and run the closure over that receiver value. Where the closure
-argument is a literal, nothing can write the receiver in between. Where it is any other expression (a call that takes
-`inout` of the receiver's variable), the receiver's buffer can be freed first: this is part of CB3, still open at
-0.10.2 (the 0.8.1 fix of CB2 did not reach the builtin methods). The same holds for `fold`'s initial value.
+**Order of evaluation of a combinator call.** `check.ei`'s `combinator`, `fold_list` read the receiver before the
+closure argument is evaluated, and run the closure over that receiver value. Where the closure argument is a
+literal, nothing can write the receiver in between. Where it is any other expression (a call that takes `inout` of
+the receiver's variable), the receiver is a snapshot (`recv_read`, section 5), and so is `fold`'s initial value
+when the closure argument can write its variable: the combinator runs over the List as it was when the receiver was
+read. This was part of CB3 until #273.
 
 ## 9. Drops (S5) and `defer`
 
@@ -383,7 +432,8 @@ not unwind: the frames it abandons are not dropped (a leak, not a memory error; 
 `Iter` alike (C303, C8.20): the body may write, push to or clear the sequence it walks; the loop still sees the old
 elements once each. Since 0.10.0 `e` may also be any `std/iter` `Seq`, a generator included; the loop then runs on a
 copy of `e` that it owns and calls `next` on it (`for_iter`), as for `Iter`. Each loop variable owns a copy of its element. `match` on a place binds references into it
-(section 2); replacing the scrutinee's variable while a binding is live is E0308 (enum payload).
+(section 2); replacing the scrutinee's variable while a binding is live is E0308 (enum payload), in the arm's body
+and, since #273, in its guard (section 4).
 
 ## 11. Threads (S11), by reference
 
@@ -397,10 +447,9 @@ tested (`tests/safety/run/s11_crossing_points.ei`, under TSan) and argued in `so
 
 Programs that the checker accepts and that use memory after it was freed. None is a rule of this document being
 wrong; each is a place where the code is looser than the rule it implements. CB1 and CB2 were found while writing the
-first version and are fixed; CB3 and CB4 were found while re-checking this version against the code and are **open at
-0.10.2**. Reproductions of all four are in `soundness-argument.md` section 5. CB3 and CB4 are older than 0.10.2: the
-code that has them is the same in the 0.8.2 sources (`heap_method`, `dyn_method`, `call_value`), so they are not
-regressions of this release, and they are to be filed under the `soundness` label per `soundness-policy.md`.
+first version and are fixed; CB3 and CB4 were found while re-checking this version against the code and are fixed
+by #273 (C8.116). Reproductions of all four are in `soundness-argument.md` section 5. CB3 and CB4 are older than
+0.10.2: the code that had them is the same in the 0.8.2 sources (`heap_method`, `dyn_method`, `call_value`).
 
 - **CB1** (fixed in 0.8.1, #250: swap refreshes pointer references). A write that moves a buffer (`List.swap` on a shared List) was not noted as a write, so a live pointer
   reference into that buffer was not refreshed (C8.49 argued "a reference is its place", true for re-derived places and
@@ -408,17 +457,31 @@ regressions of this release, and they are to be filed under the `soundness` labe
 - **CB2** (fixed in 0.8.1, #251, **for declared calls and constructors**: the earlier read is a snapshot). A read-only place read earlier in a call (a receiver or an earlier argument) can be reallocated by a later
   argument that is a call taking `inout` of the same variable, because calls are exempt from E0301 (`evaluated_first`)
   and the earlier read is a loaded value (a buffer pointer with no count).
-- **CB3** (open). The same defect as CB2 in every expression form the 0.8.1 fix did not touch: the receiver of a
+- **CB3** (fixed by #273: the snapshot rule in every form listed here, section 5). The same defect as CB2 in every expression form the 0.8.1 fix did not touch: the receiver of a
   builtin method (`contains`, `slice`, `get`, `fold`, the combinators with a closure argument that is not a literal,
   `Map.contains`/`get`, `String.byte`/`slice`), of a `Ref` method and of a `dyn` method; the arguments of a call
   through a fn value; the elements of a tuple, List or array literal; the left operand of a comparison. Section 5.
-  Seen with the 0.10.2 development compiler: segmentation faults, bytes of freed memory printed as numbers, and a
-  `Ref` trap read from a freed cell.
-- **CB4** (open). A `dyn` method with `inout self` writes the boxed value in place without un-sharing the place that
+  Seen with the 0.10.2 development compiler before the fix: segmentation faults, bytes of freed memory printed as
+  numbers, and a `Ref` trap read from a freed cell. Found with it and fixed in the same change: the arguments of a
+  builtin method among themselves (`m.insert(xs[1], f(inout xs))`, `fold`'s initial value, `List.filled`), the
+  arguments of a `dyn` method, a fn value read from a variable that an argument replaces, `Mutex` and `Chan`
+  receivers, a later argument of a declared call that holds a call inside a tuple, a literal, an index, a field or an
+  interpolated string, and a call through a fn value whose `inout` place was not bounds-checked.
+- **CB4** (fixed by #273: the call is a write of the place, section 4). A `dyn` method with `inout self` wrote the boxed value in place without un-sharing the place that
   holds the `dyn` and without being noted as a write. Two values that share a List buffer (a List and its copy) both
   change, which breaks CoW-1 and with it the reasoning of section 5; a read-only reference to the element is not
   protected (no E0308). Section 4. Seen: a copy that changes with the original, and a segmentation fault where a
   method reads `self.tag` while a later argument renames the same value through a `Ref`.
+- **A guard that writes its arm's scrutinee** (fixed by #273, section 4). Found while trying the forms the CB3
+  report listed as untried: the arm's body read a payload the guard had freed. Now E0308.
+
+**Not a gap, but not proved either.** The snapshot rule is applied form by form (section 5). The forms were found by
+reading `check.ei`; the list is not derived from the grammar, so a form may be missing. Tried at #273 and correct
+without a change: a trait method called through a bound (it goes through `call_decl`), `Box.set` (a write of the
+place), a record literal, an interpolated string, an index expression and an assignment target (ordering, a bounds
+trap), `while let` with a write in the body (E0308), a closure that writes what it captures (E0303). Arithmetic
+exists for numbers only (there are no operator traits), so the only binary operators on owning types are the
+comparisons.
 
 Interpolated strings and `print` were tried with the same shape of program and read the earlier operand correctly;
 their code was not read, so that is an observation, not a rule **[unconfirmed]**.
@@ -448,7 +511,9 @@ The statements of the first version that later releases changed, each re-read in
 | Pointers in generators (section 3) | not applicable | no pointer references and no by-reference captures in a generator's body | C8.112 |
 | What is a write (section 4) | noted only while a reference is in scope; `swap` not noted | noted in every body; `swap` is `W_SWAP`; a pointer alias's binding is `W_ALIAS` | #250 (0.8.1), #11 (C8.114), C8.113 |
 | Refresh of pointers (section 4) | after a noted write, oldest first | also after a statement that may share a buffer, when a pointer alias is live; mutable aliases first | C8.113 |
-| Earlier read, later write in one call (section 5) | a gap (CB2) | a snapshot for declared calls and constructors, taken only when the later argument can write the same variable, dropped when the call returns; other forms still a gap (CB3) | #251 (0.8.1), #8 (C8.107), #270 (C8.115) |
+| Earlier read, later write in one call (section 5) | a gap (CB2) | a snapshot for declared calls and constructors, taken only when the later argument can write the same variable, dropped when the call returns; the same for builtin, `dyn` and fn-value calls, literals and comparisons, dropped when the expression ends; a handle receiver is read after arguments that can write its variable | #251 (0.8.1), #8 (C8.107), #270 (C8.115), #273 (C8.116) |
+| A `dyn` method with `inout self` (section 4) | not a write, no copy-on-write (CB4) | a write of the place: E0308, E0301, unshared first | #273 (C8.116) |
+| A guard that writes its arm's scrutinee (section 4) | accepted | E0308 while the arm binds a reference | #273 (C8.116) |
 | `Mutex` methods, by-reference capture sites (sections 7, 8) | `update` | `update` and `modify` | #52, C939 |
 | fn values (section 6) | a function with `inout` parameters was not a value | it is, with `inout` in its type | #3 (0.10.0) |
 | `for` (section 10) | List, array, Map, `Iter` | also any `Seq`, a generator included | #259 |
