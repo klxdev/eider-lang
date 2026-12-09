@@ -117,6 +117,9 @@ pub type Program = {
     /// machine this compiler runs on (its own `sys.ARCH` and `sys.OS`)
     arch: List[u8],
     os: List[u8],
+    /// the canonical path of each path asked for while loading (`canon_of`): a module is imported
+    /// from many files, and resolving a path costs a round trip per directory on a network file system
+    canons: Map[List[u8], List[u8]],
 }
 
 /// p, built for `arch` and `os` (the values of `sys.ARCH` and `sys.OS` in it); an empty one stays as it is.
@@ -286,6 +289,17 @@ fn canonical(path: List[u8]) -> List[u8] uses fs {
         Ok(a) => a
         Err(_) => path
     }
+}
+
+/// `canonical(path)`, asked of the file system once per path and program.
+fn canon_of(inout p: Program, path: List[u8]) -> List[u8] uses fs {
+    match p.canons.get(path) {
+        Some(c) => { return c }
+        None => {}
+    }
+    let c = canonical(path)
+    p.canons.insert(path, c)
+    c
 }
 
 fn contains(xs: List[List[u8]], x: List[u8]) -> bool {
@@ -495,7 +509,7 @@ pub type Loaded = { p: Program, diags: List[diag.Diag], fatal: bool }
 /// `load`, reading sources through `fp`.
 pub fn load_from(file: List[u8], src: List[u8], q: parse.P, fp: Files) -> Loaded uses io, fs {
     let mut p = Program(List.new(), List.new(), q.names, List.new(), List.new(), List.new(), NOMOD, List.new(), List.new(),
-        List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new())
+        List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new())
     let canon = canonical(file)
     p.seen.push(canon)
     let pk = package_of(inout p, canon)
@@ -622,7 +636,7 @@ fn load_imports(inout p: Program, m: u32, fp: Files, inout diags: List[diag.Diag
             path = join(dir, rel)
             if !has_ext(path) { bytes.append(inout path, sys.lit(".ei")) }
         }
-        let canon = canonical(path)
+        let canon = canon_of(inout p, path)
         let pk = package_of(inout p, canon)
         check_series(inout p, pk, n.line, n.col, file, inout diags)
         let mname = module_name(p, canon, pk, st)
@@ -773,7 +787,7 @@ fn locate_dotted(inout p: Program, m: u32, spec: List[u8], n: ast.Node) -> Resul
         // relative path import of it was, so diagnostics and traps name the file as before
         let mut f = join(own.dir, bytes.slice(spec, head.len() + 1, spec.len()))
         bytes.append(inout f, sys.lit(".ei"))
-        let base = if here.len() == 0 { canonical(sys.lit(".")) } else { canonical(here) }
+        let base = if here.len() == 0 { canon_of(inout p, sys.lit(".")) } else { canon_of(inout p, here) }
         return Ok(join(here, relative(base, f)))
     }
     if bytes.eq(head, own.name) || contains(own.deps, head) { return locate(inout p, m, spec, n) }
