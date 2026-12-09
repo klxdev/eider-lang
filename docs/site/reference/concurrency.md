@@ -81,7 +81,7 @@ What the program still has to know:
   been stuck for 10 ms with tasks waiting, the runtime starts another (up to
   `EIDER_WORKERS_MAX`, default 256). Prefer waits that park (`fd.wait_ready`,
   non-blocking descriptors) to blocking system calls.
-- Reading and writing a file parks the task on Linux, where the kernel has io_uring and lets
+- Reading and writing a file parks the task on Linux when it has to wait, where the kernel has io_uring and lets
   the program use it: `fs.read`, `fs.write`, `fs.append`, `fs.read_range`, `fd.read_at`,
   `fd.write_at`, `fd.sync`. Elsewhere, and with `EIDER_IO_URING=off`, these are blocking
   system calls as above. Sequential `fd.read` and `fd.write` on a file, opening and `stat`

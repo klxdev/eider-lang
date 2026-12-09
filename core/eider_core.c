@@ -617,10 +617,62 @@ static int64_t f_read(int fd, void *b, size_t n, int64_t off) {
   return r != UR_NONE ? r : sys_read(fd, b, n, off);
 }
 
+/* A write of a task. Most writes only copy into the page cache and never wait, and a request
+   through the ring for one costs several times the system call where the file system cannot
+   do a buffered write without waiting (ext4: the kernel hands the request to one of its
+   worker threads). So:
+   - first the write that does not wait (pwritev2 with RWF_NOWAIT): done in one system call
+     where the file system has it (XFS, btrfs; ext4 for O_DIRECT) and nothing is in the way;
+   - it would wait (EAGAIN: the page is not in memory, writeback is throttled, O_DIRECT or
+     O_SYNC has to reach the disk): through the ring, the task parks;
+   - the file system cannot say (EOPNOTSUPP and the rest): through the ring if the descriptor
+     writes through to the disk (O_DIRECT, O_SYNC, O_DSYNC), which is the write that is slow;
+     else the system call, as a thread makes it. */
+#ifdef EC_TEST_HOOKS
+/* Test hook: non-zero sends every write of a task through the ring. */
+atomic_int ec_test_ring_writes;
+#endif
+static atomic_int no_nowait_write; /* the kernel has no pwritev2 (before 4.6) */
+
+EC_NOINLINE static int write_nowait(int fd, const void *b, size_t n, int64_t off, int64_t *res) {
+#if defined(__linux__) && defined(SYS_pwritev2)
+  if (!atomic_load_explicit(&no_nowait_write, memory_order_relaxed)) {
+    struct iovec v = {(void *)(uintptr_t)b, n};
+    unsigned long lo = (unsigned long)(uint64_t)off, hi = sizeof(long) > 4 ? 0UL : (unsigned long)((uint64_t)off >> 32);
+    long r = syscall(SYS_pwritev2, fd, &v, 1, lo, hi, 8 /* RWF_NOWAIT */);
+    if (r >= 0) {
+      *res = r;
+      return 1;
+    }
+    if (errno == EAGAIN) return 2; /* it would wait: the ring */
+    if (errno == ENOSYS) atomic_store_explicit(&no_nowait_write, 1, memory_order_relaxed);
+  }
+  int fl = fcntl(fd, F_GETFL);
+  int through = O_SYNC | O_DSYNC;
+#ifdef O_DIRECT
+  through |= O_DIRECT;
+#endif
+  return fl >= 0 && (fl & through) ? 2 : 0;
+#else
+  (void)fd; (void)b; (void)n; (void)off; (void)res;
+  return 2;
+#endif
+}
+
 static int64_t f_write(int fd, const void *b, size_t n, int64_t off) {
   if (n > UR_RW_MAX) n = UR_RW_MAX;
-  int64_t r = ur_run(UR_WRITE, fd, (uint64_t)off, b, (uint32_t)n, 0);
-  return r != UR_NONE ? r : sys_write(fd, b, n, off);
+  int64_t r = 0;
+  int how = 2;
+#ifdef EC_TEST_HOOKS
+  if (!atomic_load(&ec_test_ring_writes))
+#endif
+    how = write_nowait(fd, b, n, off, &r);
+  if (how == 1) return r;
+  if (how == 2) {
+    r = ur_run(UR_WRITE, fd, (uint64_t)off, b, (uint32_t)n, 0);
+    if (r != UR_NONE) return r;
+  }
+  return sys_write(fd, b, n, off);
 }
 
 #define EC_READ_MAX ((int64_t)1 << 20)

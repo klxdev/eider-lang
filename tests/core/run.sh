@@ -73,7 +73,7 @@ task() {
 }
 
 # uring NAME FLAGS...: build uring_test (file I/O of tasks, #41) with FLAGS and run it: it
-# re-executes itself with io_uring, with every read sent through the ring, with
+# re-executes itself with io_uring, with every read or every write sent through the ring, with
 # EIDER_IO_URING=off, under seccomp filters that refuse io_uring_setup (EPERM, ENOSYS) or
 # epoll_pwait2, and on threads. Linux only.
 uring() {

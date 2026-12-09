@@ -7,6 +7,7 @@
 // each case, and must give the same results in all of them:
 //   ring     as the system is: through the ring if it has one (the test says so if it has not)
 //   cold     the same with every read sent to the ring, as if nothing were in the page cache
+//   wring    the same with every write sent to the ring, as if each would have to wait
 //   off      EIDER_IO_URING=off
 //   eperm    io_uring_setup refused with EPERM by a seccomp filter (a container's policy)
 //   enosys   io_uring_setup answered ENOSYS (a kernel without io_uring)
@@ -51,6 +52,7 @@ int64_t ec_poll_new(void);
 int64_t ec_poll_wait_ns(int32_t pfd, int32_t max, int64_t timeout_ns);
 int64_t ec_sleep_ns(int64_t ns);
 extern atomic_int ec_test_cold_reads;
+extern atomic_int ec_test_ring_writes;
 
 static atomic_int failures, checks;
 static void check(int ok, const char *what, int line) {
@@ -183,6 +185,25 @@ static void *work_task(void *arg) {
   return NULL;
 }
 
+/* a write on a descriptor that writes through to the disk (O_SYNC): the write that is slow, so
+   it parks the task whatever the file system says about writes that do not wait */
+static void *osync_task(void *arg) {
+  (void)arg;
+  char path[300];
+  snprintf(path, sizeof path, "%s/osync", dir);
+  int fd = open(path, O_RDWR | O_CREAT | O_SYNC, 0644);
+  CHECK(fd >= 0);
+  int64_t before = ec_io_uring(1);
+  for (int i = 0; i < 8; i++) {
+    ec_in_set((const uint8_t *)"through", 7);
+    EQI(ec_fd_pwrite(fd, i * 7), 7);
+  }
+  *(int64_t *)arg = ec_io_uring(1) - before;
+  EQI(ec_fd_pread(fd, 100, 0), 56);
+  close(fd);
+  return NULL;
+}
+
 /* fsync from more tasks at once than the ring has room for: the rest make the system call */
 static int sync_fd;
 static void *sync_task(void *arg) {
@@ -203,13 +224,15 @@ static void *fifo_reader(void *arg) {
 }
 
 static int scenario(const char *name) {
-  int ring_expected = strcmp(name, "ring") == 0 || strcmp(name, "cold") == 0;
+  int forced = strcmp(name, "cold") == 0 || strcmp(name, "wring") == 0;
+  int ring_expected = strcmp(name, "ring") == 0 || forced;
   int64_t st = ec_io_uring(0);
   if (strcmp(name, "off") == 0) EQI(st, 0);
   if (strcmp(name, "eperm") == 0) EQI(st, -EPERM);
   if (strcmp(name, "enosys") == 0) EQI(st, -ENOSYS);
   if (ring_expected && st != 1) printf("note: no io_uring here (%s): the system calls were tested\n", strerror((int)-st));
   if (strcmp(name, "cold") == 0) atomic_store(&ec_test_cold_reads, 1);
+  if (strcmp(name, "wring") == 0) atomic_store(&ec_test_ring_writes, 1);
 
   work(1000, 3 * 1024 * 1024 + 17); /* the main thread: a thread, never the ring */
   EQI(ec_io_uring(1), 0);
@@ -226,8 +249,16 @@ static int scenario(const char *name) {
   ei_thread_join(&bigt);
   ei_thread_destroy(&bigt);
   int64_t done = ec_io_uring(1);
-  if (st == 1 && strcmp(name, "threads") != 0) CHECK(done > N * 10); /* the tasks' operations went through the ring */
+  if (st == 1 && strcmp(name, "threads") != 0) CHECK(done > (forced ? N * 10 : N)); /* the tasks' operations went through the ring */
   else EQI(done, 0);
+
+  int64_t through = -1;
+  ei_thread os;
+  ei_thread_start(&os, osync_task, &through);
+  ei_thread_join(&os);
+  ei_thread_destroy(&os);
+  if (st == 1 && strcmp(name, "threads") != 0) CHECK(through >= 8);
+  else EQI(through, 0);
 
   /* more at once than the ring holds */
   enum { M = 700 };
@@ -332,7 +363,7 @@ static void rm_rf(const char *d) {
 }
 
 int main(int argc, char **argv) {
-  static const char *names[] = {"ring", "cold", "off", "eperm", "enosys", "threads", "nopwait2"};
+  static const char *names[] = {"ring", "cold", "wring", "off", "eperm", "enosys", "threads", "nopwait2"};
   if (argc < 2) {
     /* each case in a process of its own */
     int bad = 0;

@@ -254,9 +254,9 @@ and a thread that is not a task (the main thread before the first `spawn`, any t
 | Function | In a task |
 |---|---|
 | `ec_fd_pread` | first what the page cache has, without waiting (`preadv2` with `RWF_NOWAIT`): data in memory costs one system call and no park. Else a read through the ring |
-| `ec_fd_pwrite` | a write through the ring |
+| `ec_fd_pwrite` | first the write that does not wait (`pwritev2` with `RWF_NOWAIT`): a write that only copies into the page cache costs one system call and no park. `EAGAIN` (it would wait): a write through the ring. Any other failure (`EOPNOTSUPP`: the file system cannot say, as ext4 for buffered writes on Linux 6.1): through the ring if the descriptor has `O_SYNC`, `O_DSYNC` or `O_DIRECT` (`fcntl(F_GETFL)`), else `pwrite(2)`, which reports the error if there is one |
 | `ec_fd_sync` | `fsync` / `fdatasync` through the ring |
-| `ec_read_file`, `ec_write_file`, `ec_write_file_mode` | `open` and `fstat` are system calls; the reads and writes go through the ring |
+| `ec_read_file`, `ec_write_file`, `ec_write_file_mode` | `open` and `fstat` are system calls; the reads go through the ring (the kernel completes one at once when the data is in memory) and the writes follow the rule of `ec_fd_pwrite` |
 | `int64_t ec_io_uring(int32_t q)` | `q == 0`: `1` when the operations of tasks go through the ring (it is made now if it was not), `0` when `EIDER_IO_URING` turned it off, `-errno` when the system has none or forbids it (what `io_uring_setup` answered; `-ENOSYS` on a system that is not Linux). `q == 1`: the number of operations the ring has completed |
 
 - **Fallback.** The ring is made by the first file operation of a task. Where
@@ -275,6 +275,13 @@ and a thread that is not a task (the main thread before the first `spawn`, any t
   changes what opening a FIFO or a terminal does); `ec_stat`, `ec_fd_stat` and the other
   metadata calls (the kernel cannot try them without waiting, so each would be handed to a
   kernel worker: more than the call costs on a local file system).
+- **Why writes try first.** A buffered write through the ring on a file system that cannot
+  do it without waiting is handed to a kernel worker thread. Measured (ext4, Linux 6.1, 8
+  tasks, 4 KiB `ec_fd_pwrite` + `ec_fd_pread`): 9 us a pair with every write through the
+  ring, 3.1 us with the rule above, 2.7 us with `EIDER_IO_URING=off`. The price is that a
+  buffered write that does wait (throttled writeback) blocks its worker on such a file
+  system. `ec_fd_sync` through the ring: 65 us against 54 us for the system call with four
+  tasks syncing at once.
 - **Buffers.** `in` and `out` belong to a thread, and a task that parks can go on on another
   one. An operation through the ring therefore never names them: the bytes to write are
   copied from `in` to heap memory before the request is made, and a read goes into heap

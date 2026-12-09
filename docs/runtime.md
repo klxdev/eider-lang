@@ -489,8 +489,8 @@ one OS thread per `spawn`.
 
 File I/O in a task (#41): on Linux `fs.read`, `fs.write`, `fs.append` (and the `_mode` forms),
 `fs.read_range`, `fd.read_at`, `fd.write_at`, `fd.sync` and `fd.sync_data` park the task on
-io_uring instead of blocking its worker; a read of data the kernel has in memory does not
-park at all. Where the kernel has no io_uring or forbids it (an old kernel, a seccomp filter,
+io_uring instead of blocking its worker when they have to wait; a read of data the kernel
+has in memory and a write that only copies into the kernel's memory do not park at all. Where the kernel has no io_uring or forbids it (an old kernel, a seccomp filter,
 many containers) they are the system calls they were, without a message; `EIDER_IO_URING=off`
 chooses that. core/ABI.md "Async file I/O" has the contract; "Known limits" below what is not
 covered.
@@ -570,11 +570,23 @@ Pool numbers above come from threads; the Pool is the same code on tasks now.
   serialize as `read(2)` and `write(2)` do); opening, `stat`, listing and the other metadata
   calls; everything on a system other than Linux. A file operation has no deadline and is
   not a cancellation point, in a task or in a thread.
-- A small write through io_uring costs more than the system call where the file system
-  cannot write without waiting (ext4: the kernel hands the request to one of its worker
-  threads): about 9 us against 2 us for a 4 KiB `write_at` plus `read_at` on the machine
-  this was measured on. A program that writes many small pieces from tasks and does not
-  mind blocking a worker can set `EIDER_IO_URING=off`.
+- A write from a task parks only when it would wait. `fd.write_at`, `fs.write` and
+  `fs.append` first try the write that does not wait (`pwritev2` with `RWF_NOWAIT`) and go
+  through io_uring when the kernel says it would (the page is not in memory, writeback is
+  throttled) and on a descriptor opened to write through to the disk (`O_SYNC`,
+  `O_DIRECT`). A file system that cannot say whether a buffered write would wait (ext4 on
+  Linux 6.1 answers `EOPNOTSUPP`; XFS and btrfs can say) gets the system call, so there a
+  buffered write that does wait blocks its worker, as it did. The reason is the cost: a
+  buffered write through the ring on such a file system is handed to a kernel worker
+  thread. Measured on ext4, Linux 6.1, 4 CPUs, 8 tasks each doing 5,000 times a 4 KiB
+  `write_at` and `read_at`: 9 us a pair with every write through the ring, 3.1 us with this
+  rule, 2.7 us with `EIDER_IO_URING=off`.
+- `fd.sync` through io_uring takes about a fifth longer than the system call when several
+  tasks sync at once (4 tasks, 300 times an 8 byte write and a sync each, ext4: 65 us a
+  sync against 54 us with `EIDER_IO_URING=off`, medians of 10 runs; the completion passes
+  through one more thread), and leaves the workers free meanwhile. On a file system that
+  keeps nothing in memory (9p without a cache) every read goes through the ring: 12 us
+  against 7 us a pair in the measurement above.
 - A Lock call visits every buffer of the value once (to make it unique before it is sent
   back; it copies none): O(size of the value) pointer checks, no copying ("Next" 4).
 - A value given to `Channel.send` (or `Pool.submit`) is a borrow, so the parts the caller
