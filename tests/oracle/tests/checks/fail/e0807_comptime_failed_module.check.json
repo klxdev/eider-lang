@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/lib/failtab.ei","line":11,"col":11},"message":"comptime evaluation of `failtab.T` failed: eider: runtime error: bad table (tests/checks/fail/lib/failtab.ei:5)"}
