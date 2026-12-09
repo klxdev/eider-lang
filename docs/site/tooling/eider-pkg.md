@@ -243,8 +243,10 @@ lock entry or files are missing when the compiler needs it is E0810, with the fi
   would mean nothing elsewhere).
 - **Grants are the intersection** of what every depender grants a package, and after
   resolving, eider-pkg asks the compiler what each package really uses (`eiderc caps` on a
-  probe program importing its modules: every one for a direct dependency, what the entry
-  module reaches for the others, since which modules a library loads is its own business) and
+  probe package in `$EIDER_HOME/tmp` whose program imports its modules by name, located
+  through an eider.lock like any program's: every module for a direct dependency, what the
+  entry module reaches for the others, since which modules a library loads is its own
+  business; eider-pkg reads no source text itself) and
   refuses the graph if a package uses more than its grant, naming everything missing:
 
 ```text
@@ -504,4 +506,6 @@ import by URL is not provided yet, so share audit files through a checkout or a 
 
 A package registry with a public checksum log, fetching an advisory database or audit
 records over the network, and semver checks of a package's API (`api-diff`) are planned
-(repository `docs/design/roadmap.md`, P1.8).
+(repository `docs/design/roadmap.md`, P1.8). The registry is designed and not built:
+[Package registry and checksum log](../../design/registry.md) (the index, the checksum
+log, the proxy, yanking and publishing from CI).

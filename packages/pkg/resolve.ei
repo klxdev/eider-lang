@@ -372,14 +372,17 @@ pub type PkgCaps = { name: List[u8], reach: List[caps.Use], every: List[caps.Use
 /// root's dependencies (`direct`) get `every` too; `tmp` holds the probe programs.
 pub fn all_caps(pkgs: List[lockfile.Pkg], direct: List[List[u8]], eiderc: List[u8], tmp: List[u8]) -> Result[List[PkgCaps], String] uses io, fs, net {
     let mut out: List[PkgCaps] = List.new()
+    // where each package is: the eider.lock of every probe
+    let mut graph: List[caps.Where] = List.new()
+    for p in pkgs { graph.push(caps.Where(p.name, p.dir)) }
     for p in pkgs {
         let mf = manifest.load(p.dir)?
         let entry = caps.modules(p.dir, mf.entry, mf.main, false)
-        let reach = caps.of_package(eiderc, p.dir, entry, p.name, tmp)?
+        let reach = caps.of_package(eiderc, p.dir, entry, mf.entry, p.name, tmp, graph)?
         let mut every = reach.copy()
         if grants.contains(direct, p.name) {
             let mods = caps.modules(p.dir, mf.entry, mf.main, true)
-            if mods.len() > entry.len() { every = caps.of_package(eiderc, p.dir, mods, p.name, tmp)? }
+            if mods.len() > entry.len() { every = caps.of_package(eiderc, p.dir, mods, mf.entry, p.name, tmp, graph)? }
         }
         out.push(PkgCaps(p.name, reach, every))
     }

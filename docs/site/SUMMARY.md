@@ -77,3 +77,4 @@
 
 - [Memory model](../design/memory-model.md)
 - [Roadmap](../design/roadmap.md)
+- [Package registry and checksum log](../design/registry.md)

@@ -897,6 +897,42 @@ printf 'pub fn n() -> i64 { true }\n' > "$T/floorlib/floorlib.ei"
 check "a floor, a failure on a newer toolchain: the note" "  note: package \`floorlib\` declares \`eider = \">=0.1\"\` and this toolchain is $series: a change after 0.1 may be the cause
 exit 1" "$(run rng | grep -e 'note:' -e '^exit')"
 
+# ---- the capability probe is a package (#10): eider-pkg asks `eiderc caps` about a scratch
+# package whose program imports the dependency's modules by name, located through an
+# eider.lock like any program's; no module is imported by file path and no source text is read
+mkdir -p "$T/modsdep/a" "$T/modsdep/b" "$T/modsdep/sub" "$T/probeapp"
+manifest "$T/modsdep" modsdep 0.1.0
+# the entry uses nothing; a string that says `uses clock` is not a use
+printf 'pub fn label() -> str { "uses clock" }\n' > "$T/modsdep/modsdep.ei"
+# two modules with one last segment, each with a capability of its own
+printf 'pub fn save() uses fs {\n}\n' > "$T/modsdep/a/util.ei"
+printf 'pub fn dial() uses net {\n}\n' > "$T/modsdep/b/util.ei"
+# a module whose name is not an identifier: importable as "modsdep/sub/my-io"
+printf 'pub fn say() uses io {\n}\n' > "$T/modsdep/sub/my-io.ei"
+# a file no import by name can load, and that no module of the package loads
+printf 'pub fn spawn() uses threads {\n}\n' > "$T/modsdep/odd.name.ei"
+manifest "$T/probeapp" probeapp 0.1.0 'main = "main.ei"
+'
+printf 'import modsdep\nimport modsdep.a.util as au\nimport modsdep.b.util as bu\nimport "modsdep/sub/my-io" as mio\n\nfn main() uses io, fs, net {\n    au.save()\n    bu.dial()\n    mio.say()\n    print(modsdep.label())\n}\n' > "$T/probeapp/main.ei"
+check "every module a depender can import by name counts, with its file" "eider-pkg: more capabilities than granted (eider.lock is not written):
+  modsdep 0.1.0 uses: fs, io, net (granted: fs)
+    first used: io (sub/my-io.ei:1), net (b/util.ei:1)
+to grant it what it uses, add it without --uses
+exit 1" "$(pkg probeapp add modsdep --path ../modsdep --uses fs)"
+check "add grants what the modules use" "added modsdep 0.1.0 — it uses: fs, io, net (granted)
+locked 1 package(s)
+exit 0" "$(pkg probeapp add modsdep --path ../modsdep)"
+check "the probe package is removed" "" "$(ls -A "$EIDER_HOME/tmp" 2>/dev/null)"
+check "the program imports the same modules by name" "uses clock
+exit 0" "$(run probeapp)"
+# a module of the package that loads the odd file by path makes it part of the package
+printf 'import "../odd.name.ei" as odd\n\npub fn say() uses io {\n}\n' > "$T/modsdep/sub/my-io.ei"
+check "what a module loads by path is reported too: the grant grew" "eider-pkg: more capabilities than granted (eider.lock is not written):
+  modsdep 0.1.0 now also uses: threads (granted: fs, io, net)
+    first used: threads (odd.name.ei:1)
+to accept: eider fetch --grant modsdep (or --grant-all)
+exit 1" "$(pkg probeapp fetch)"
+
 # ---- the version (VERSION, docs/site/tooling/releases.md)
 
 check "--version" "eider-pkg $(cat VERSION)

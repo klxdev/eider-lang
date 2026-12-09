@@ -1304,7 +1304,7 @@ and leaves the analyzer building.
 | 5 | **8.11 Comptime interpreter** (#7; done: "C8.11: the comptime interpreter") | evaluate `comptime` by interpreting the IR: no C compiler at compile time, no capabilities by construction | — |
 | 5 | **8.12 Performance** | smaller generated C, one C file per module compiled in parallel, incremental front end keyed by module hash | 8.3 |
 | 5 | **8.13 Tooling** | `eiderc fmt` (formatter); analyzer: rename, workspace symbols, signature help, inlay hints, formatting; tree-sitter grammar generated from the compiler grammar | 8.9 |
-| 5 | **8.14 Package manager on bare imports** | eider-pkg reworked for 8.3/8.5 (no link farm, compiler-reported grants), registry design | 8.3, 8.5 |
+| 5 | **8.14 Package manager on bare imports** (#10; done: no link farm, grants from `eiderc caps` through a probe package that imports by name, registry design in docs/design/registry.md) | eider-pkg reworked for 8.3/8.5 (no link farm, compiler-reported grants), registry design | 8.3, 8.5 |
 | later | 8.15 Projections, lints (`take`/`replace` done: "C8.15: take and replace") | std accessors returning references; lints for real copies at escapes and `Ref` cycles | 8.6, 8.7 |
 | 4 | **8.16 Seed bugs from std** (done: "C8.16: the seed bugs std found") | the four bugs of docs/std.md "Compiler bugs found": `()` in a generic match arm, a type name in a generic signature matching any type, traps naming the entry file, derived Show printing C names | — |
 | 4 | **8.17 String escapes** (done: "C8.17: string escapes") | `\r`, `\0` (refused), `\xNN`, `\u{...}`, adjacent literals | — |
@@ -1908,12 +1908,19 @@ relative to the package's directory, and a file in no package has `"package":""`
 
 **eider-pkg** (`packages/pkg/caps.ei`) no longer scans text. After resolving, for every
 locked package it runs `$EIDERC caps` (`EIDERC` defaults to `$EIDER_ROOT/target/eiderc`) on a
-probe program in `$EIDER_HOME/tmp` that imports, by path, every module of the package: its
+probe package in `$EIDER_HOME/tmp/caps-<name>` (#10): an eider.toml that depends on the
+package, an eider.lock that locates every package of the graph (`path+<its directory>`), and
+a program that imports, by name, every module of the package (`import http`,
+`import http.server`, the quoted `import "http/my-mod"` where a segment is not an identifier;
+until #10 the probe was one file importing each module by its absolute path). So the probe
+resolves the package as any program does, through eider.lock. The modules are its
 entry module and every other `.ei` file a depender could import (`caps.modules`: not the
 `main` program, not `tests/`, `test/`, `examples/`, `bench/`, `benches/`, `scripts/`, `docs/`,
 `target/`, `deps/`, hidden directories or a nested package; a package that is only a program
 counts its `main`). So the set covers `import http.server` as well as `import http` (#141),
-while a test program, a comment or a stray word doesn't count. That is for the root's direct
+while a test program, a comment or a stray word doesn't count. A file no import by name can
+load (a `.` in its path besides `.ei`) is not imported by the probe; it counts when a module
+of the package loads it by path, since `caps` reports every file of the package it loaded. That is for the root's direct
 dependencies; a dependency's dependency is probed with its entry module alone (its `main`
 when it has none), what its depender's program loads being that library's business, and
 held to the intersection of its dependers' grants. `scripts/eider-pkg` sets

@@ -83,7 +83,7 @@ Goal of P1: typed RPC and OpenAPI services ready for production, with TLS, obser
 | P1.5 | Testing for services | Table tests, fixtures, test filters, benchmarks and fuzz targets per package in `eiderc test`; an HTTP test client; coverage | P0.12 |
 | P1.6 | Observability | Metrics (counters, histograms; Prometheus text), tracing spans with context propagation (W3C traceparent), a sampling profiler | P0.2, P0.13 |
 | P1.7 | Protobuf and gRPC | Protobuf derive (like Json), HTTP/2, gRPC server and client | P0.10, P1.4 |
-| P1.8 | Supply chain | A package registry with a public checksum log (like Go's sumdb), reproducible builds, `eider-pkg audit` against advisories | 8.14 |
+| P1.8 | Supply chain | A package registry with a public checksum log (like Go's sumdb), reproducible builds, `eider-pkg audit` against advisories (design: [registry.md](registry.md)) | 8.14 |
 | P1.9 | Cross-compilation | `--target <triple>` with a target C compiler; static binaries | — |
 | P1.10 | WebSockets and server-sent events | On the HTTP server | P0.12 |
 

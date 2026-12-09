@@ -9,14 +9,18 @@
 //! needing a capability the caller didn't declare; and `ffi` doesn't propagate across
 //! packages, so `uses ffi` written only to call std counts for nothing.
 //!
-//! `of_package` asks about a probe program that imports a package's modules by path. For a
-//! direct dependency that is every module the depender could import (`import http.server` as
-//! well as `import http`; `modules`: the package's `.ei` files, but not its `main` program,
-//! test programs, examples, scripts, nested packages or hidden and build directories; not
-//! comments either): that set is what eider-pkg grants. A dependency's dependency is held to
-//! what its depender's program can reach from its entry module, since which of its modules
-//! that library loads is the library's business. The compiler checks every import against its
-//! grant again when it builds (E0204), for what the program really loads.
+//! `of_package` asks about a probe package: a scratch directory with an eider.toml that
+//! depends on the package, an eider.lock that locates every package of the graph, and a
+//! program that imports the package's modules by name (`import http`, `import http.server`).
+//! So the probe finds the package the way every program does, through eider.lock (docs/compiler.md,
+//! "C8.3: packages and modules"); nothing is imported by file path. For a direct dependency the
+//! program imports every module the depender could import (`modules`: the package's `.ei`
+//! files, but not its `main` program, test programs, examples, scripts, nested packages or
+//! hidden and build directories; not comments either): that set is what eider-pkg grants. A
+//! dependency's dependency is held to what its depender's program can reach from its entry
+//! module, since which of its modules that library loads is the library's business. The
+//! compiler checks every import against its grant again when it builds (E0204), for what the
+//! program really loads.
 
 import core.sys
 import std.bytes
@@ -113,7 +117,7 @@ pub fn modules(dir: List[u8], entry: List[u8], main: List[u8], every: bool) -> L
     out
 }
 
-fn path_literal(p: List[u8]) -> List[u8] {
+fn quote(p: List[u8]) -> List[u8] {
     let mut out: List[u8] = List.new()
     out.push(34)
     for c in p {
@@ -124,30 +128,94 @@ fn path_literal(p: List[u8]) -> List[u8] {
     out
 }
 
-/// The capabilities package `name` (in `dir`, with the modules `mods` from `modules`) uses,
-/// as `eiderc` (the compiler at `eiderc`) reports for a probe program in `tmp` that imports
-/// every module; none when it has no modules.
-pub fn of_package(eiderc: List[u8], dir: List[u8], mods: List[List[u8]], name: List[u8], tmp: List[u8]) -> Result[List[Use], String] uses io, fs, net {
+/// Where a locked package's files are: what the probe's eider.lock says.
+pub type Where = { name: List[u8], dir: List[u8] }
+
+/// The import of module `m` (a path inside the package, `a/b.ei`) of package `name`, as a
+/// depender writes it: `import name` for the entry module, `import name.a.b` for another, or
+/// the quoted `import "name/a/b"` when a segment is not an identifier (`my-mod.ei`). None for a
+/// file no import by name can load (a `.` in its path besides the extension).
+fn import_of(name: List[u8], m: List[u8], entry: List[u8]) -> Option[List[u8]] {
+    let mut out = sys.lit("import ")
+    if bytes.eq(m, entry) {
+        bytes.append(inout out, name)
+        return Some(out)
+    }
+    let stem = bytes.slice(m, 0, m.len() - 3)
+    let mut ident = true
+    for c in stem {
+        if c == 46 { return None }
+        if c != 47 && !bytes.is_ident(c) { ident = false }
+    }
+    if ident {
+        bytes.append(inout out, name)
+        for seg in bytes.split(stem, 47) {
+            if seg.len() == 0 || bytes.is_digit(seg[0]) { ident = false }
+            out.push(46)
+            bytes.append(inout out, seg)
+        }
+    }
+    if !ident {
+        out = sys.lit("import ")
+        bytes.append(inout out, quote(fs.join(name, stem)))
+    }
+    Some(out)
+}
+
+/// The capabilities package `name` (in `dir`, with the modules `mods` from `modules`, the
+/// first being `entry` when the package has that file) uses, as `eiderc` (the compiler at
+/// `eiderc`) reports for a probe package in `tmp` whose program imports every module by name;
+/// `graph` says where each locked package is, for the probe's eider.lock. None when it has no
+/// modules.
+pub fn of_package(eiderc: List[u8], dir: List[u8], mods: List[List[u8]], entry: List[u8], name: List[u8], tmp: List[u8], graph: List[Where]) -> Result[List[Use], String] uses io, fs, net {
     let mut out: List[Use] = List.new()
     if mods.len() == 0 { return Ok(out) }
     let mut src: List[u8] = List.new()
+    let mut n: u64 = 0
     for m in mods {
-        bytes.append(inout src, sys.lit("import "))
-        bytes.append(inout src, path_literal(fs.join(dir, m)))
-        src.push(10)
+        match import_of(name, m, entry) {
+            Some(l) => {
+                bytes.append(inout src, l)
+                // an alias of its own: two modules may share a last segment
+                bytes.append(inout src, sys.lit(" as m"))
+                bytes.append(inout src, bytes.from_u64(n))
+                src.push(10)
+                n += 1
+            }
+            None => {}
+        }
     }
-    fs.mkdir_all(tmp)?
-    let mut fname = sys.lit("caps-")
-    bytes.append(inout fname, name)
-    bytes.append(inout fname, sys.lit(".ei"))
-    let file = fs.join(tmp, fname)
+    let mut leaf = sys.lit("caps-")
+    bytes.append(inout leaf, name)
+    let probe = fs.join(tmp, leaf)
+    if fs.exists(probe) { fs.remove_all(probe)? }
+    fs.mkdir_all(probe)?
+    // the probe's package name differs from every name it imports
+    let mut mf = sys.lit("[package]\nname = \"probe_")
+    bytes.append(inout mf, name)
+    bytes.append(inout mf, sys.lit("\"\nversion = \"0.0.0\"\n\n[deps."))
+    bytes.append(inout mf, name)
+    bytes.append(inout mf, sys.lit("]\npath = "))
+    bytes.append(inout mf, quote(dir))
+    mf.push(10)
+    fs.write(fs.join(probe, sys.lit("eider.toml")), mf)?
+    let mut lk = sys.lit("version = 1\n")
+    for w in graph {
+        bytes.append(inout lk, sys.lit("\n[[package]]\nname = "))
+        bytes.append(inout lk, quote(w.name))
+        bytes.append(inout lk, sys.lit("\nsource = "))
+        bytes.append(inout lk, quote(bytes.concat(sys.lit("path+"), w.dir)))
+        lk.push(10)
+    }
+    fs.write(fs.join(probe, sys.lit("eider.lock")), lk)?
+    let file = fs.join(probe, sys.lit("main.ei"))
     fs.write(file, src)?
     let mut argv: List[List[u8]] = List.new()
     argv.push(eiderc)
     argv.push(sys.lit("caps"))
     argv.push(file)
     let r = proc.run_with(argv, proc.captured())?
-    fs.remove_all(file)?
+    fs.remove_all(probe)?
     if r.code != 0 {
         let mut m = String.from("cannot list the capabilities of package `")
         m.append(sys.to_string(name))
