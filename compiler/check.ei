@@ -4374,7 +4374,7 @@ fn well_known(inout names: intern.Interner) -> W {
     let mut heap: List[u32] = List.new()
     for w in ["List", "Map", "Box", "Task", "Mutex", "Chan"] { heap.push(sym(inout names, w)) }
     let mut caps: List[u32] = List.new()
-    for w in ["io", "clock", "fs", "net", "threads", "ffi", "python", "js", "wasm"] { caps.push(sym(inout names, w)) }
+    for w in ["io", "clock", "fs", "net", "threads", "ffi", "python", "js", "wasm", "sysadmin"] { caps.push(sym(inout names, w)) }
     let mut hm: List[u32] = List.new()
     for w in ["len", "is_empty", "push_str", "append", "push", "pop", "clear", "get", "contains", "insert", "remove",
         "map", "filter", "for_each", "any", "all", "fold", "sum", "set", "from", "from_int", "new",
@@ -5823,7 +5823,7 @@ fn signature(inout c: C, fi: u32) -> Result[Inst, diag.Diag] {
                 }
                 continue
             }
-            let rd = in_file(c, errh("E0203", cn.line, cn.col, q("unknown capability `", nm(c, cn.a), "`"), "known capabilities: io, clock, fs, net, threads, ffi, python, js, wasm; or a type parameter with a trait bound, for what its implementation needs"), m)
+            let rd = in_file(c, errh("E0203", cn.line, cn.col, q("unknown capability `", nm(c, cn.a), "`"), "known capabilities: io, clock, fs, net, threads, ffi, sysadmin, python, js, wasm; or a type parameter with a trait bound, for what its implementation needs"), m)
             record(inout c, rd)
             continue
         }
@@ -5868,7 +5868,7 @@ fn bit_of(i: u32) -> u32 {
 
 fn mask_or(a: u32, b: u32) -> u32 {
     let mut out: u32 = 0
-    for i in 0..9 {
+    for i in 0..types.NCAPS {
         if types.has_bit(a, i as u32) || types.has_bit(b, i as u32) { out += bit_of(i as u32) }
     }
     out
@@ -5876,7 +5876,7 @@ fn mask_or(a: u32, b: u32) -> u32 {
 
 /// Whether every capability of `a` is in `b`.
 fn mask_sub(a: u32, b: u32) -> bool {
-    for i in 0..9 {
+    for i in 0..types.NCAPS {
         if types.has_bit(a, i as u32) && !types.has_bit(b, i as u32) { return false }
     }
     true
@@ -5885,7 +5885,7 @@ fn mask_sub(a: u32, b: u32) -> bool {
 /// `a` without the capabilities of `b`.
 fn mask_minus(a: u32, b: u32) -> u32 {
     let mut out: u32 = 0
-    for i in 0..9 {
+    for i in 0..types.NCAPS {
         if types.has_bit(a, i as u32) && !types.has_bit(b, i as u32) { out += bit_of(i as u32) }
     }
     out
@@ -5894,7 +5894,7 @@ fn mask_minus(a: u32, b: u32) -> u32 {
 /// The capability symbols of a mask, in bit order.
 fn mask_syms(c: C, mask: u32) -> List[u32] {
     let mut out: List[u32] = List.new()
-    for i in 0..9 {
+    for i in 0..types.NCAPS {
         if types.has_bit(mask, i as u32) { out.push(c.w.caps[i as usize]) }
     }
     out
@@ -5946,7 +5946,7 @@ fn fn_cap_mask(c: C, am: u32, n: ast.Node) -> Result[u32, diag.Diag] {
         }
         let v = cap_var(c, cn.a)
         if v == NONE {
-            return Err(errh("E0203", cn.line, cn.col, q("unknown capability `", nm(c, cn.a), "`"), "known capabilities: io, clock, fs, net, threads, ffi, python, js, wasm; or a capability parameter `[uses E]` of the function"))
+            return Err(errh("E0203", cn.line, cn.col, q("unknown capability `", nm(c, cn.a), "`"), "known capabilities: io, clock, fs, net, threads, ffi, sysadmin, python, js, wasm; or a capability parameter `[uses E]` of the function"))
         }
         mask = mask_or(mask, v)
     }

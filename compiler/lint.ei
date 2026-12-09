@@ -198,7 +198,7 @@ fn is_trait_member(p: resolve.Program, m: u32, item: u32) -> bool {
 fn mask_or(a: u32, b: u32) -> u32 {
     let mut out: u32 = 0
     let mut bit: u32 = 1
-    for i in 0..9 {
+    for i in 0..types.NCAPS {
         if types.has_bit(a, i as u32) || types.has_bit(b, i as u32) { out += bit }
         bit *= 2
     }
@@ -207,12 +207,12 @@ fn mask_or(a: u32, b: u32) -> u32 {
 
 fn capabilities() -> List[str] {
     let mut out: List[str] = List.new()
-    for g in ["io", "clock", "fs", "net", "threads", "python", "js", "wasm"] { out.push(g) }
+    for g in ["io", "clock", "fs", "net", "threads", "python", "js", "wasm", "sysadmin"] { out.push(g) }
     out
 }
 
 fn bit_of(name: List[u8]) -> Option[u32] {
-    for i in 0..9 {
+    for i in 0..types.NCAPS {
         let b = i as u32
         if bytes.eq(name, sys.lit(types.cap_name(b))) { return Some(b) }
     }

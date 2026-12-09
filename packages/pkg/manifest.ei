@@ -103,8 +103,8 @@ pub fn valid_series(v: List[u8]) -> bool {
 }
 
 pub fn known_cap(c: List[u8]) -> bool {
-    let caps = ["io", "clock", "fs", "net", "threads", "ffi"]
-    for i in 0..6 {
+    let caps = ["io", "clock", "fs", "net", "threads", "ffi", "sysadmin"]
+    for i in 0..7 {
         if bytes.eq(c, sys.lit(caps[i as usize])) { return true }
     }
     false

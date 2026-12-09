@@ -240,7 +240,7 @@ fn akey(m: u32, line: u32, col: u32) -> u64 {
 fn mask_or(a: u32, b: u32) -> u32 {
     let mut out: u32 = 0
     let mut bit: u32 = 1
-    for i in 0..9 {
+    for i in 0..types.NCAPS {
         if types.has_bit(a, i as u32) || types.has_bit(b, i as u32) { out += bit }
         bit *= 2
     }

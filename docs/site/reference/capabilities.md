@@ -30,6 +30,7 @@ eider
 | `clock` | the clock and sleeping (`now_ms()`, std/time) |
 | `threads` | starting threads (`spawn`) |
 | `ffi` | calling C (`extern "c"` functions); see [C interop](ffi.md) |
+| `sysadmin` | changing how the operating system itself is set up: namespaces, network interfaces, addresses and routes (std/namespace, std/tun, std/netlink; Linux). Separate from `net`, which only talks over the network that is there |
 | `python`, `js`, `wasm` | reserved for interop with those runtimes; accepted in `uses`, but nothing in the toolchain uses them yet |
 
 Running another program (std/proc, std/child) needs `io, fs, net`, since the child can do

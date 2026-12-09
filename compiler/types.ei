@@ -77,8 +77,12 @@ pub fn cap_name(i: u32) -> str {
     if i == 5 { return "ffi" }
     if i == 6 { return "python" }
     if i == 7 { return "js" }
-    "wasm"
+    if i == 8 { return "wasm" }
+    "sysadmin"
 }
+
+/// How many capabilities there are (the bits of a capability mask).
+pub const NCAPS: u32 = 10
 
 /// Whether bit i of mask is set.
 pub fn has_bit(mask: u32, i: u32) -> bool {
@@ -520,7 +524,7 @@ pub fn show_caps_into(inout out: List[u8], t: Types, names: intern.Interner, id:
 
 fn caps_text(inout out: List[u8], mask: u32) {
     let mut first = true
-    for i in 0..9 {
+    for i in 0..NCAPS {
         if has_bit(mask, i as u32) {
             if !first { bytes.append(inout out, sys.lit(" + ")) }
             first = false

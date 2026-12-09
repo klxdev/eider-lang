@@ -1605,7 +1605,7 @@ pub const NOSYM: u32 = 4294967295
 
 /// The capabilities a `uses` clause can name, other than `ffi` (check.ei's list).
 fn real_cap(w: List[u8]) -> bool {
-    for c in ["io", "clock", "fs", "net", "threads", "python", "js", "wasm"] {
+    for c in ["io", "clock", "fs", "net", "threads", "python", "js", "wasm", "sysadmin"] {
         if bytes.eq(w, sys.lit(c)) { return true }
     }
     false
