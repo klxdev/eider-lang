@@ -1,13 +1,19 @@
 # A soundness argument for the reference and aliasing rules
 
-Status: **written argument, first version, not yet reviewed by anyone who did not write the rules** (#188, part of #246).
+Status: **written argument, second version (re-checked against 0.10.2), not yet reviewed by anyone who did not write
+the rules** (#188, part of #246).
 It argues that a program the checker accepts cannot reach undefined behaviour through references, aliasing, closures,
 `inout` calls or copy-on-write, in the safe subset (no `unsafe`, no package granted `ffi`). It is written to be attacked:
 section 6 lists what a reviewer should try first, and section 5 records two places where the argument *failed* while it
 was being written. Those were real defects in the checker (soundness bugs, #250 and #251, handled under
 `soundness-policy.md`): the claim of `memory-safety.md` did **not** hold at 0.8.0 for the accepted programs of
-section 5. Both are fixed in 0.8.1; the argument below describes the rules as they were found, and each section 5 entry
-says what was changed.
+section 5. Both are fixed in 0.8.1; each section 5 entry says what was changed.
+
+**At 0.10.2 the claim still does not hold.** Re-checking the argument against the code of 0.10.2 found two more
+defects, CB3 and CB4 in section 5, both use-after-free in accepted programs and both older than 0.10.2 (the same code
+is in the 0.8.2 sources). They are open: nothing in the compiler was changed for this document. Sections 2 to 4 are
+brought up to the rules of 0.10.2 (mutable aliases that are pointers, C8.113; the argument snapshot rule, C8.107 and
+C8.115); section 8 says for each step whether it is argued, only tested, or open.
 
 It depends on `language-semantics.md` for what the rules are, and on `formal-model.md` and `proofs/` for what is
 machine-checked. Rule IDs S1..S13 are those of `memory-safety.md`.
@@ -22,7 +28,7 @@ copy-on-write buffers. S11 (threads) is argued in section 4 only as far as the r
 each IR statement as specified; the C core (`core/eider_rt.c`) implementing `ei_buf_*`, `ei_str_unique` and the
 Ref state check as specified; the comptime interpreter; `unsafe` and `ffi`.
 
-**Method.** Section 2 fixes a small model of the store and the checker's analysis. Section 3 states five invariants and
+**Method.** Section 2 fixes a small model of the store and the checker's analysis. Section 3 states six invariants (I6 is new at 0.10.2) and
 shows, rule by rule and write by write, that each accepted construct preserves them. Section 4 settles the three
 questions the issue named. Section 5 reports the defects. Section 7 maps every step to what `proofs/` already proves.
 
@@ -44,11 +50,13 @@ classifies them):
 - `inout(p)`: a place passed `inout` to a function, method, closure call or `show`; the callee may do anything to `p`
   that a `store` or `resize` of `p` and of its sub-places could do (and to nothing else: no other path reaches `p`, see
   I4).
-- `swap(p, i, j)`.
+- `swap(p, i, j)` (noted since 0.8.1 as a write that moves buffers and frees nothing).
+- `alias(p)`: the binding of a mutable alias that is a pointer, which unshares along `p`'s path and writes no cell
+  (since 0.10.2).
 - `drop(x)`: the end of a variable's scope, which releases the handle it owns.
 - `clone`/`share`: increments `n(B)`; never moves or frees.
 
-**The unshare law (CoW-1).** Each event of the first four kinds on a place `p` first *unshares along `p`'s path*: for each
+**The unshare law (CoW-1).** Each event of the first four kinds on a place `p`, and `alias(p)`, first *unshares along `p`'s path*: for each
 buffer `B` on the path from the root to the written cell, if `n(B) > 1`, a copy `B'` replaces `B` in the owner's
 handle, `n(B) -= 1`, `n(B') = 1`. So an event changes (a) the cells it writes, (b) the *identity* (address) of the
 buffers on its path, and nothing else that is reachable only from other handles. A buffer is freed only when `n(B)`
@@ -56,8 +64,15 @@ reaches zero, by `drop`, by overwriting or removing its last owning handle, or b
 cells that hold handles to it.
 
 **References.** A reference `r` is `(root, steps)` with the indices already evaluated and bounds-checked at the binding.
-A *place-reference* is re-derived from the root at every use; a *pointer-reference* (read-only, path through heap) caches
-`addr(r)` in a local and is correct as long as the cached address equals `addr(r)`.
+A *place-reference* is re-derived from the root at every use; a *pointer-reference* (path through heap; read-only, or
+since 0.10.2 a mutable alias) caches
+`addr(r)` in a local and is correct as long as the cached address equals `addr(r)`. A read through a pointer needs
+only that. A *write* through a pointer (a mutable alias) needs more: the write does not unshare the buffers above the
+pointer, so every buffer on the alias's path must already have count 1 (I6).
+
+**Loaded values.** Reading a place of an owning type into a temporary (`S_READ`: an operand of a call, a receiver, an
+element of a literal) copies the handle and takes no count. The temporary is valid while the buffer it names is
+alive and not moved. This is the object CB2 and CB3 are about.
 
 **The analysis.** For each function with references: the set `L(e)` of references live after each noted event `e`
 (`protect`), then for a noted write `w` and `r ∈ L(w)`: `invalidates(r, w)` and `overlaps(r, w)` as defined in
@@ -110,11 +125,20 @@ and no event moves a buffer on its path without `r`'s cached address being updat
    checker notes `p` itself, so cases 1 and 2 apply to `p` as a prefix of whatever the callee does (if `p` overlaps `r`,
    E0308 or refresh; if not, nothing the callee does can reach `r`: I4).
 4. `e` is a `clone`/`share`: increments only, so no address or cell changes.
-5. `e` is `swap`. **This case is not covered: see CB1, section 5.** The analysis skips `swap` because it "frees and
-   resizes nothing", but by the unshare law it moves the buffers on its path, and a pointer-reference into one of them is
-   then stale.
+5. `e` is `swap`. At 0.8.0 this case was not covered (CB1, section 5): the analysis skipped `swap` because it "frees
+   and resizes nothing", but by the unshare law it moves the buffers on its path. Since 0.8.1 `swap` is a noted write
+   (`W_SWAP`): every live pointer `r` with `invalidates(r, e)`, that is every pointer into the swapped List, is set
+   again after it. A `swap` writes cells `r` may name (the element now at `r`'s index is another one); that is
+   allowed by design (C8.49: a reference is its place) and is a change of value, not of validity.
+6. `e` is `alias(p)` (0.10.2). It writes no cell and moves, by the unshare law, buffers on `p`'s path. Every live
+   pointer `r` that goes through a buffer of `p`'s path before the two part (`shares_heap`) is set again after it.
+7. `e` is a statement that may *share* a buffer (`retains`) while a pointer alias `a` is live: after it `a` is set
+   again with its path made unique, which is an `alias` event, and the live read-only pointers that share a buffer
+   with `a` are set again after `a` (I6).
 
-Conclusion: I3 holds for every event except `swap`, and for the argument of CB2 (I4 below), at 0.8.0.
+Conclusion: I3 holds for every event **that is noted**. Two classes of event are not, at 0.10.2: a write through a
+`dyn` method with `inout self` (CB4), and a write by a later operand of an expression to a place an earlier operand
+has loaded (the loaded value is not a reference, so I3 does not speak of it: I4 and CB3).
 
 **I4 (exclusivity; S7).** During a call, no `inout` borrow overlaps another borrow of the same call, and no other path
 to a borrowed place exists in the callee.
@@ -132,6 +156,46 @@ value form (`evaluated_first`), reasoning that such an argument is evaluated to 
 access begins. That is correct for what the argument itself reads. It is **not** correct for a place read by an
 *earlier* position of the same call (the receiver, or a preceding place argument), because that earlier read is already
 a loaded value, a buffer pointer without a count, when the later call runs. See CB2, section 5.
+
+*The snapshot rule (0.8.1, narrowed in 0.9.0 and 0.10.2).* For a declared call and a constructor the earlier read is
+made a counted copy when a later argument can write the same variable (`language-semantics.md` section 5 has the exact
+test). *Argument that the narrowed test suffices, for the forms that have it.* Let `t` be a loaded value of variable
+`x`'s place, naming buffer `B`. (1) `B` is freed or moved only by an event on a place rooted at `x`: an event on
+another holder of `B` unshares first and leaves `B` with `x` (CoW-1), and `x`'s scope does not end inside the
+expression. (2) Between the load and the call, only the later arguments run. Code in them reaches a place rooted at
+`x` only syntactically: as an `inout` place or a method receiver rooted at `x` or at a reference (a reference may name
+part of `x`), in an assignment, or in a closure or value form; all of these make `later_may_write` true. A function
+called with values only cannot reach `x` (I4 b). (3) So when `later_may_write` is false no event on `x` happens before
+the call, and `t` is valid when the callee starts; during the call `x` is not written unless it is also passed
+`inout`, which is E0301 for a place read. When it is true, `t` is a counted copy and (1) keeps it alive.
+Step (1) is CoW-1; a write that skips the unshare breaks it (CB4 does). Step (2) is a claim about every syntax node
+kind `later_may_write` does not list; it was checked by reading the function, not by enumeration.
+
+*Where the rule is missing (CB3).* The rule is implemented in `call_decl` and the constructor path only. Every other
+expression that loads an operand and then evaluates another has the CB2 defect unchanged: builtin methods with a
+read-only receiver, `Ref` and `dyn` receivers, fn-value calls, tuple, List and array literals, comparisons. Section 5.
+
+**I6 (a pointer alias's path is unique when it is written through; 0.10.2, C8.113).** While a mutable alias `a` that is a
+pointer is live, every buffer on its path has count 1 at every use of `a`.
+
+*Argument.* (a) At the binding the path is made unique (`S_ADDR` with `b = 1` runs the unshare of the place before
+taking the address). (b) A count on a buffer `B` of the path rises only by a `clone`/`share` of a value that holds
+`B`, and such a value is reachable only from `a`'s root variable while `B` is unique. A clone is an `S_CLONE` or
+happens inside code that a statement runs: a call, a fn-value or `dyn` call, a builtin that may copy, `print`,
+`[x; n]`, `yield`, a comparison of non-scalars (which may run a user's `Eq`). Those are the statements `retains`
+lists, and after each the checker sets every live pointer alias again with `b = 1`. (c) So between two uses of `a`
+either no listed statement ran and the path is still unique, or one ran and the path was made unique again before the
+next statement. A use of `a` inside such a statement is the remaining case: `a` passed `inout` to a call that also
+receives a value sharing `B`. That value was cloned by an earlier statement (arguments are evaluated first), after
+which `a` was set again, so the callee's copy holds the old buffer and `a` the new one. (d) Writes through `a` unshare
+the buffers below the pointer themselves, as any store does. (e) Other pointers into the same buffers are kept right
+by I3 cases 6 and 7.
+
+*What this rests on.* That `retains` lists every statement that can clone a value reachable from the root: argued in
+`docs/compiler.md` C8.113 and by reading `retains`; the exceptions it makes (`len`, `is_empty`, `push`, `push_str`,
+`push_byte`, `byte`) clone nothing of their receiver (`push` takes a value that an earlier `S_CLONE` produced). That
+liveness is right (attack point 4 of section 6). Not modelled in `proofs/`. Tested by `tests/run/alias_pointer.ei`
+under the sanitizers and by the hand trials listed in `language-semantics.md` section 4.
 
 **I5 (writes need write access; S8).** Every store, resize or `inout` borrow has a root that is a `let mut`, an `inout`
 parameter or a mutable alias; an alias's root is writable.
@@ -170,10 +234,14 @@ re-enters its own `Ref` cannot write what it is reading; a closure given to `Tas
 abandons undropped (a leak), and cannot have written a captured variable.
 
 *Where it would break:* a combinator whose closure argument is evaluated *after* the receiver is read and *can write
-the receiver's variable* (CB2: the receiver is loaded first); a new combinator that runs its closure after the call
-returns. Add a test for every new `closure_arg` caller.
+the receiver's variable* (the receiver is loaded first: CB2 at 0.8.0, and still so at 0.10.2 for the builtin
+combinators, CB3); a new combinator that runs its closure after the call
+returns. Add a test for every new `closure_arg` caller. `Mutex.modify` (0.10.0) is a new caller: its closure runs
+under the lock before `modify` returns, like `update`'s; `tests/safety/crossing.sh` checks that its generated code
+owns the value and the result, and no test of this document's kind was added for its captures. A generator's body
+makes no by-reference capture at all.
 
-*Verdict.* The capture rule is sound. The ordering rule around the call has a hole (CB2), which is not about capture.
+*Verdict.* The capture rule is sound. The ordering rule around the call has a hole (CB3), which is not about capture.
 
 ### 4.2 Read-only references through heap memory
 
@@ -195,10 +263,11 @@ sharing `B` by CoW (`ys = xs.copy()`) do not change this: an unshare by `ys` lea
 `o = xs[0]`, `xs.swap(0, 1)` moves `xs` to `B'` while `o` still points into `B`; when `ys` then releases `B`, `o` dangles.
 Mutable aliases do not have this problem: they are re-derived places.
 
-*Verdict.* Sound for every noted write; unsound at 0.8.0 because of `swap` (CB1). The fix that preserves the rule is to
-note `swap` like any other write of its receiver place (it overlaps every reference into the List, so it becomes E0308 for
-a live reference, and the `S_ADDR` refresh covers the rest); the C8.49 argument "a reference is its place" holds only for
-place-references.
+*Verdict.* Sound for every noted write; unsound at 0.8.0 because of `swap` (CB1). The C8.49 argument "a reference
+is its place" holds only for place-references. The fix made in 0.8.1 notes `swap` as a write of its own kind that
+sets the pointers into the List again and reports no error (a `swap` under a live reference stays legal). At 0.10.2
+the open case of this kind is the `dyn` method with `inout self` (CB4): it is a write that is not noted, and it does
+not even unshare, so it moves nothing and instead changes a buffer that another holder still sees.
 
 ### 4.3 A `let` of a mutable variable aliasing it
 
@@ -217,18 +286,27 @@ Three forms, by the type of the place:
   `x`, is E0301 because an alias counts as the variable it aliases (`canon`, `bor_of`). An alias of an alias is rooted at
   the original variable.
 
-*Argument that this is sound.* A mutable alias is a place-reference (not a pointer), so I2 and I3 give it a valid, current
+*Argument that this is sound.* Until 0.10.1 every mutable alias was a place-reference, and that is still so for an
+alias that stays inside its variable's own storage: I2 and I3 give it a valid, current
 address at each use, with `invalidates` applying to it in full (resizing the container or replacing a prefix while it is
-live is E0308). An alias plus a CoW-shared buffer: each write through the alias un-shares along the path *first*, so it
+live is E0308), and each write through the alias un-shares along the path *first*, so it
 never writes into a buffer another holder sees. A closure that captures an alias captures a snapshot of the aliased value
 (or its address, in a by-reference position, with the same arguments as 4.1).
 
-*Verdict.* Sound. The pointer variant for mutable aliases was deliberately not built (C8.54 "Not done"): a buffer shared
-again later would make a stale pointer write into data another variable sees.
+Since 0.10.2 an alias whose path goes through heap memory is a pointer (C8.113). The first version of this document
+recorded why that had not been built: "a buffer shared again later would make a stale pointer write into data another
+variable sees". The answer of C8.113 is I6: the path is made unique again after every statement that could have
+shared it, so at each write through the pointer no other holder sees the buffers above it. Validity of the address is
+I3 (cases 2, 5, 6, 7), with `invalidates` applying in full as before.
 
-## 5. Candidate soundness bugs found while writing this
+*Verdict.* Sound for place aliases as before. For pointer aliases, sound if I6 holds; I6 is argued and tested, not
+proved, and it is the newest and least-exercised rule in this document. A reviewer should start there (section 6,
+point 1).
 
-Both reproduce with the 0.8.0 toolchain (the repository's `main` at d365bbe is the same compiler). Each is accepted
+## 5. Soundness bugs found while writing and re-checking this
+
+CB1 and CB2 reproduce with the 0.8.0 toolchain (the repository's `main` at d365bbe is the same compiler) and are fixed;
+CB3 and CB4, further down, reproduce with the 0.10.2 development compiler and are open. Each of the first two is accepted
 by `eider check`; each runs with a use after free that `valgrind` reports as an invalid read of memory freed by
 `realloc`/`free` inside the program. Severity under `soundness-policy.md`: **S0** (memory corruption reachable from safe
 code without a trap). No compiler change was made; the minimal programs are given so they can be filed and turned into
@@ -263,7 +341,7 @@ direction (not applied): note `swap` as a `W_INOUT` write of its receiver. Test 
 
 ### CB2: a later call argument that takes `inout` of a place read earlier in the same call
 
-**Fixed in 0.8.1 (#251):** a place argument, and a non-`inout` receiver, read before a later argument that is a call, operator, cast, `?` or value form is a snapshot (`snap_read`, the mechanism already used for value forms); run test `tests/safety/run/s9_earlier_read_later_inout.ei`. What follows is the finding as made at 0.8.0.
+**Fixed in 0.8.1 (#251) for calls of declared functions and methods and for constructors; the other forms named below (the combinators, a method receiver of a builtin type) are CB3 and still open:** a place argument, and a non-`inout` receiver, read before a later argument that is a call, operator, cast, `?` or value form is a snapshot (`snap_read`, the mechanism already used for value forms); run test `tests/safety/run/s9_earlier_read_later_inout.ei`. What follows is the finding as made at 0.8.0.
 
 ```eider
 fn grow(inout xs: List[String]) -> usize {
@@ -297,18 +375,113 @@ reallocate (`ei_buf_grow` via `push`). Suggested direction (not applied): snapsh
 earlier owning place read of a call when a later argument contains an `inout` argument on an overlapping borrow; or reject
 it with E0301 as for a direct `inout` argument. The scalar case is fine (a scalar is copied by `snap_read`).
 
+### CB3: an operand read before a later operand of the same expression, outside declared calls (open at 0.10.2)
+
+Found while re-checking section 3 (I4) against `check.ei` at 0.10.2. The 0.8.1 fix of CB2 put the snapshot into
+`call_decl` and the constructor path. Every other expression form that reads one operand and then evaluates another
+still hands on a loaded value. Each program below is accepted by `eiderc check`; the results are from the 0.10.2
+development compiler on x86-64 Linux. Severity under `soundness-policy.md`: **S0**. Not a regression of 0.10.2:
+`heap_method`, `dyn_method` and `call_value` read their receiver or arguments the same way in the 0.8.2 sources.
+
+```eider
+fn wreck(inout xs: List[String]) -> String {
+    xs = List.new()
+    String.from("x")
+}
+
+fn main() uses io {
+    let mut xs: List[String] = List.new()
+    xs.push(String.from("first-string-is-long-enough-to-be-on-the-heap"))
+    xs.push(String.from("second-string-is-long-enough-to-be-on-the-heap"))
+    print(xs.contains(wreck(inout xs)))   // accepted; segmentation fault
+}
+```
+
+The same shape with the other forms (one file each, with a control that binds the argument first and runs correctly):
+
+| Form | Example | Observed |
+|---|---|---|
+| builtin method, read-only receiver | `xs.contains(f(inout xs))`, `xs.slice(f(inout xs), 2)`, `xs.get(..)`, `m.contains(..)`, `m.get(..)` | segmentation fault |
+| `fold`'s initial value, a combinator's closure that is not a literal | `xs.fold(grow(inout xs), \|a, s\| a + s.len())`, `xs.map(mk(inout xs))` | `11936128518282608790` with `MALLOC_PERTURB_=165`, 150 without (expected 2); 0 for `map` (expected 46) |
+| `String.byte`, `String.slice` | `s.byte(f(inout s))` | 0 (expected 116), then "slice not on a character boundary" |
+| a `Ref` as receiver | `r.set(f(inout r))` where `f` replaces `r` | a `Ref` access trap read from the freed cell |
+| a `dyn` value as receiver | `d.grow(f(inout d))` where `f` replaces `d` | a number that differs from run to run |
+| a call through a fn value | `g(xs[1], wreck(inout xs))` with `g: fn(String, usize) -> usize` | segmentation fault; the same call by the function's name is correct |
+| tuple, List and array literals | `(xs[1], wreck(inout xs))`, `List[xs[1], f(inout xs)]` | segmentation fault |
+| comparison | `xs[0] == f(inout xs)` | segmentation fault |
+
+Cause: `heap_method`, `combinator`, `fold_list`, the `Ref` and `Mutex` methods and `dyn_method` call `recv_op` (a read
+with no count) and then `eval_args`; `call_value` pushes `v.op` for each argument as it is evaluated; `list_lit`
+takes a snapshot only when a later element is a value form; the literals and the binary operator read their left
+operand first. None of them asks `later_may_write`, and E0301 does not apply because the later operand is a call
+(`evaluated_first`). Suggested direction (not applied): one helper that every operand list goes through, which
+applies the test `call_decl` already applies, so that a new expression form cannot be added without it; or evaluate
+the receiver after the arguments where the language allows it. Tests to add: the files above under
+`tests/safety/run/` with the expected value of the earlier read.
+
+### CB4: a `dyn` method with `inout self` writes in place without copy-on-write and is not a noted write (open at 0.10.2)
+
+Found while checking which IR statements `emit` hands to `note_writes` (section 6, point 1): `S_DYNCALL` is not among
+them, and `dyn_method` passes the receiver as a value it has read, so the backend never unshares the place that holds
+the `dyn`.
+
+```eider
+trait Shape {
+    fn area(self) -> i64
+    fn scale(inout self, k: i64)
+}
+
+type Rect = { w: i64, h: i64 }
+
+impl Shape for Rect {
+    fn area(self) -> i64 { self.w * self.h }
+    fn scale(inout self, k: i64) { self.w = self.w * k }
+}
+
+fn main() uses io {
+    let mut shapes: List[dyn Shape] = List.new()
+    shapes.push(Rect(1, 2))
+    let keep = shapes.copy()
+    let d = shapes[0]        // a read-only reference
+    shapes[0].scale(3)       // accepted: no E0308, and `shapes` is not un-shared
+    print(keep[0].area())    // 6: the copy changed (expected 2)
+    print(d.area())          // 6: the reference saw the write (the rule says E0308)
+}
+```
+
+Three rules fail at once: CoW-1 (a write reaches a buffer another holder sees), S9 (a live read-only reference sees
+a write), and the first step of the snapshot argument in I4. The third makes it a use after free: in the second
+reproduction a method `label(self)` passes `self.tag` and then `poke(self.all)`, where `all` is a `Ref` to a List
+whose buffer is shared with the List `self` was reached through; `poke` renames the same boxed value in place, which
+frees the tag's buffer, and the callee reads it (a segmentation fault with a 2.8 MB tag; with `keep.swap(0, 0)`
+first, which un-shares the List, the program is correct). Severity: **S0** for that program; the plain value change
+would be S2 on its own. Not a regression of 0.10.2 (`dyn_method` is the same in the 0.8.2 sources). Suggested direction
+(not applied): pass the receiver of an `inout self` `dyn` call as a place, so that the store path's `uniqs` runs
+(the place's buffers, then the box) and `note_writes` sees an `inout` write.
+
+The programs of CB3 and CB4 are not in the repository's tests yet: a run test must pass, and these do not. They are
+to go into `tests/safety/run/` with the fixes, as the programs of CB1 and CB2 did.
+
 ## 6. What a reviewer should attack first
 
 In order of where this argument is thinnest:
 
+0. **`retains` and I6 (new in 0.10.2).** The proof obligation is "every statement that can clone a value reachable
+   from a variable is in `retains`". Enumerate every `S_*` and `B_*` of `ir.ei` against it, and the glue each may run
+   (a user's `Drop`, `Copy`, `Eq`, `Hash`, `Show`). Then the windows: a statement that both shares a buffer and writes
+   through a pointer alias; a pointer alias captured by reference in a closure that shares its root; an alias bound in
+   one loop iteration and a share on the back edge.
 1. **Events not classified by `note_writes`.** The proof obligation is "every IR statement that can unshare or write is
    noted". Enumerate every `S_*` and `B_*` of `ir.ei` and show each is a `store`, `resize`, `inout`, `clone`, a pure read, or
-   noted elsewhere. `swap` was the one found; look for others (`S_MOVE`, `S_ADDR`, `B_LIST_SLICE`, `B_LIST_FILLED`,
+   noted elsewhere. `swap` was the one found at 0.8.0 and `S_DYNCALL` with `inout self` at 0.10.2 (CB4); the
+   enumeration has still not been done in full (`S_MOVE`, `S_ADDR`, `B_LIST_SLICE`, `B_LIST_FILLED`,
    `B_BOX_*`, map builtins, `show`, string builders, anything in `llvm.ei` that calls `uniq_call` on a receiver).
-2. **Evaluation order inside one call.** Every point where a call loads a place (receiver, argument, closure environment)
-   before a later sub-expression runs code: `call_decl`, `call_value`, `trait_method`, `combinator`, `fold_list`, `heap_method`
-   (every builtin method with a read-only receiver and an argument), `Ref`/`Mutex`/`Chan` methods, operators with calls on
-   both sides, string interpolation, struct and tuple constructors, array and List literals.
+2. **Evaluation order inside one expression.** Every point where an expression loads a place (receiver, argument, closure environment)
+   before a later sub-expression runs code. Tried at 0.10.2: `call_decl` and constructors hold; `call_value`,
+   `combinator`, `fold_list`, `heap_method`, the `Ref` and `dyn` receivers, tuple, List and array literals and `==`
+   do not (CB3). Not tried: `trait_method` through a bound, `Mutex`/`Chan`/`Task` methods, arithmetic and ordering
+   operators on user types, `Box` methods, range and slice expressions, `match` and `if let` scrutinees with a guard
+   that writes. Interpolated strings were tried and held; their code was not read.
 3. **`refresh_needed` and `path`.** Is the `heap` flag right for every step kind (a record with a `Drop` impl, a Box, a
    tuple, an array of Lists, nested enums)? Is `rs[i].kind == ws[i].kind` the right sharing test when the two paths
    diverge through different fields of one shared record buffer?
@@ -333,13 +506,38 @@ In order of where this argument is thinnest:
 |---|---|---|
 | I1 counts for one thread, in-place write only when count is 1 | Stage 2 (`Inv`, `step_refines`, `write_in_place_sole`, `release_keeps_bound`) | that frames drop on every exit path; `?`/`match` unwind |
 | I2/I3 for a place-reference that is re-derived at each use: a write to a non-overlapping place leaves a read-only reference unchanged; the rule `accepted` implies the references read what they read at the binding | Stage 3 (`read_write_ne`, `protection`, `protection_rejects_overlap`) | that the checker's `overlaps`/`invalidates` implement the model's `overlap`; liveness (`protect`) |
-| I3 for **pointer** references (C8.54): cached address, refresh after a write that moves a buffer | nothing (the models have no addresses and no buffer moves under references) | section 3 I3 case 2, section 4.2; **CB1 shows the argument has a hole** |
-| I4 two `inout` borrows commute and are independent when disjoint, rejected when overlapping | Stage 4 part (`write_comm`, `call2_order`, `call2_exclusive`, `call2_checked`) | `Bor` by field path (C901); the evaluated-first exemption; **CB2 shows the argument has a hole** |
-| I5 an alias writes the original | Stage 3/4 (`alias_is_set`, `alias_writes_original`) | `check_assignable`, E0307 |
+| I3 for **pointer** references (C8.54): cached address, refresh after a write that moves a buffer | nothing (the models have no addresses and no buffer moves under references) | section 3 I3 cases 2, 5, 6, 7, section 4.2; **CB1 showed the argument had a hole; CB4 shows it has another** |
+| I4 two `inout` borrows commute and are independent when disjoint, rejected when overlapping | Stage 4 part (`write_comm`, `call2_order`, `call2_exclusive`, `call2_checked`) | `Bor` by field path (C901); the evaluated-first exemption; the snapshot rule and `later_may_write`; **CB2 showed a hole, CB3 shows it was closed for two expression forms only** |
+| I5 an alias writes the original | Stage 3/4 (`alias_is_set`, `alias_writes_original`), for an alias that is a re-derived place | `check_assignable`, E0307 |
+| I6 a pointer alias's path is unique when written through (C8.113) | nothing: the Stage 4 alias is a place, and no stage has a count under a reference | section 3 I6, section 4.3 |
 | 4.1 closures by reference | nothing (closures are not in stages 1 to 5; Stage 5 mentions spawn captures as crossing points) | section 4.1 |
 | S11 no buffer reachable from two threads, given a complete list of crossing points | Stage 5 (`disjoint_run`, `no_race`, `unsafe_send_breaks_disjoint`) | completeness of the list: tested under TSan (`s11_crossing_points.ei`) and by the generated `own_` glue; argued in `memory-safety.md` |
 
-The two defects of section 5 are both in the *gap between the proved model and the checker*: the model has no pointers and
-no evaluation order inside a call, and both defects live there. That is the case for extending the model (a store with
-addresses, `swap`, and a call with an ordered argument list) as the next proof step, and for making the corpus carry the
-two programs above.
+All four defects of section 5 are in the *gap between the proved model and the checker*: the model has no pointers,
+no evaluation order inside an expression and no `dyn`, and the defects live there. That is the case for extending the
+model (a store with addresses, `swap`, and a call with an ordered argument list) as the next proof step, and for making
+the corpus carry the programs above. The proofs were not extended for 0.10.2: `proofs/` is as it was at 0.8.1 (Lean
+was not available where this version was written, and no proof is committed that was not built).
+
+## 8. Status at 0.10.2: argued, tested, open
+
+**Argued in this document and machine-checked for a model:** counts and copy-on-write for one thread (I1, Stage 2);
+the protection rule for references that are re-derived places (I2, I3, Stage 3); two `inout` borrows, and an alias
+that is a place (I4 a, I5, Stage 4); thread crossing given a complete list of crossing points (Stage 5).
+
+**Argued here only (paper):** pointer references and their refresh (I3 cases 2, 5, 6, 7); the uniqueness invariant of
+pointer aliases (I6); the argument snapshot rule and its narrowed test (I4); closure capture by reference (4.1);
+liveness; drops on every exit path (the `?` path and loop exits were read, the others not).
+
+**Only tested:** that the checker implements the relations the model states (`tests/safety`, `tests/checks`,
+`compiler/tests/check`, the sanitizer fuzzing of accepted programs); that `retains` is complete
+(`tests/run/alias_pointer.ei`); that the list of crossing points is complete (`tests/safety/crossing.sh`, TSan);
+generators (their transform was not read for this document); the std types added since 0.8.1 (`RwLock`, `Once`,
+`Pool` and `Atomic` on the handles of `language-semantics.md` section 7; `BTreeMap` as ordinary safe code).
+
+**Known false at 0.10.2:** I4 for every expression form in the CB3 table; CoW-1, S9 and with them I3 and I4 for a
+`dyn` method with `inout self` (CB4). Until both are fixed the claim of `memory-safety.md` does not hold for programs
+of those shapes.
+
+**Open:** the enumerations of section 6 points 0 to 2; a model with addresses, evaluation order and closures (#187);
+an outside review (#195); a proof that the checker implements the model (#246).

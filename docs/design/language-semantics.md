@@ -1,20 +1,24 @@
 # Language semantics: ownership, references, closures and drops
 
-Status: **specification, first version** (#187, part of #246). It says exactly what the checker accepts and what the
+Status: **specification, second version** (#187, part of #246): the first was written against 0.8.0, this one is
+re-checked against 0.10.2. It says exactly what the checker accepts and what the
 accepted programs mean for values, places, references, `inout`, closures and drops, so that the claim of
 `memory-safety.md` can be checked against something sharper than the charter (`memory-model.md`). It does not
-replace the charter (the *why*) or `docs/compiler.md` (the *history*: C8.1, C8.6, C8.7, C8.53, C8.54 and the decisions
-C763, C764, C900 to C902); it states the result.
+replace the charter (the *why*) or `docs/compiler.md` (the *history*: C8.1, C8.6, C8.7, C8.53, C8.54, C8.107, C8.113,
+C8.115 and the decisions C763, C764, C900 to C902, C950); it states the result.
 
 How to read it:
 
-- A statement is grounded in the code at 0.8.0 (`compiler/check.ei`, `lower.ei`, `llvm.ei`, `core/eider_rt.c`) and in
+- A statement is grounded in the code at 0.10.2 (`compiler/check.ei`, `lower.ei`, `llvm.ei`, `core/eider_rt.c`) and in
   the tests named with it. Where this file and the code disagree, **the code is what ships** and the difference is a
-  bug in one of the two: say so in an issue.
+  bug in one of the two: say so in an issue. The statements that 0.8.1 to 0.10.2 changed were read again in the code
+  and tried with the development compiler on x86-64 Linux; the others stand as they were written at 0.8.0. "What
+  changed since 0.8.0" at the end lists the first kind.
 - **[unconfirmed]** marks a statement taken from another document and not re-checked against the code while writing
   this one.
 - **[gap]** marks a place where the code does not do what the rule says. Those are collected in "Known gaps" and
-  argued in `soundness-argument.md`.
+  argued in `soundness-argument.md`. Two of them (CB3, CB4) are open at 0.10.2 and are use-after-free bugs in
+  accepted programs.
 - Rule IDs `S1`..`S13` are those of `memory-safety.md`; error codes are the compiler's.
 
 ## 1. Values and places
@@ -24,7 +28,8 @@ same thing behind each other's back, except through the handles of section 7 (`R
 
 **Owning types.** A type *owns heap memory* (`owns`, `check.ei`) when it is a `String`, `List`, `Map`, `Box`, a fn
 value (closure), a `dyn`, a handle (`Task`, `Mutex`, `Chan`), a `Ref`, an array or tuple of such, a record or enum with
-such a part, or a record with its own `Drop` impl (it lives in a shared buffer, C8.4). Everything else (integers,
+such a part, a record with its own `Drop` impl (it lives in a shared buffer, C8.4), or the state record of a generator
+(`is_gen_ty`, C8.112: its fields are known only after its body is checked). Everything else (integers,
 floats, `bool`, `str`, `()`, enums without payload, records and tuples of those) owns nothing and is copied bitwise.
 
 **Buffers and copy-on-write.** The heap part of an owning value is a *buffer* with a reference count (`core/eider_rt.c`
@@ -82,12 +87,15 @@ count increment and CoW-1 separates the two at the first write.
 bounds-checks it there (`S_CHECK`; `compiler/tests/run/traps.ei` traps a reference that is never read). Every later use
 of `o` reads *the place as it is at that use*. A reference has no storage and no drop (C8.6).
 
-**Read-only references through heap memory are pointers (C8.54).** If the place's path goes through a buffer owned by a
-List element, a Box, or a record with its own `Drop` (`ptr_path`: a step with `heap` that is not a payload), the
-reference is a C pointer held in an `L_REF` local, set by `S_ADDR` at the binding and set again by the checker after
-every noted write that may have moved a buffer on its path (`refresh_needed`, `strip_notes`). References that stay
-inside the variable's own storage (a field of a local, an array element, an enum payload) and *all* mutable aliases are
-re-derived places, not pointers.
+**References through heap memory are pointers (C8.54, and C8.113 for mutable aliases since 0.10.2).** If the place's
+path goes through a buffer owned by a List element, a Box, or a record with its own `Drop` (`ptr_path`: a step with
+`heap` that is not a payload), the reference is a C pointer held in an `L_REF` local, set by `S_ADDR` at the binding
+(`new_ref`) and set again by the checker after every statement that may have moved a buffer on its path (section 4,
+"Keeping pointers right"). This holds for read-only references and for mutable aliases alike; before 0.10.2 a mutable
+alias was always a re-derived place. References that stay inside the variable's own storage (a field of a local, an
+array element, an enum payload) are re-derived places, not pointers. So is every reference in the body of a generator
+(`new_ref` makes no pointer while `c.g.on`: a pointer would not survive the generator's state being copied between
+two calls of `next`).
 
 **Escapes are values.** Returning a reference, storing it in a field or collection, capturing it in a closure that
 outlives the call, or sending it to a thread clones what it names (`take`, a count increment). `inout` is not a type: it
@@ -95,7 +103,8 @@ cannot be a field, result or type argument (S6: **E0302**, `parse.ei`; `tests/sa
 lifetimes because no reference can outlive its scope.
 
 **Liveness.** A reference is *live* from its binding to its last use on any path (`protect`, `lv_block`, `lv_loop` in
-`check.ei`): a backward pass over each function that has references, both branches of an `if`, loops to a fixed point,
+`check.ei`): a backward pass over each function that has references (since 0.10.2 also over each function that copies
+a value at an escape, for the `escape_copy` lint; that part reports no error), both branches of an `if`, loops to a fixed point,
 `break`/`continue`/`return`/panic cut paths. Uses include: reading it, a closure that captures it (a use where the
 closure is made), `for x in r` (where the loop starts), and the arms of a `match` on a place that use its bindings. A
 `defer` body is expanded at each exit, so its uses are on the paths it runs on (tried by hand while writing this file,
@@ -106,12 +115,23 @@ not a repository test yet: a reference used in a `defer` after `xs.clear()` is E
 The checker notes in the IR every reference binding (`N_DEF`), use (`N_USE`) and *write* (`N_WRITE`), and `protect`
 checks each write against the references live after it.
 
-**What is a write.** `note_writes`: a store to a place (`S_STORE`, `W_ASSIGN`: assignment, compound assignment,
+**What is a write.** `note_writes`, called by `emit` for every `S_STORE`, `S_CALL`, `S_CALLV` and `S_BUILTIN`: a
+store to a place (`W_ASSIGN`: assignment, compound assignment,
 `take`/`replace`), a resizing builtin on a place (`W_RESIZE`: `push`, `pop`, `insert`, `remove`, `truncate`, `extend`,
 `remove_range`, `clear`, `Map.insert`/`remove`, `push_str`, `append`, `push_byte`, `pad`, number formatting into a
-String), and every other place argument of a call, method or fn-value call (`W_INOUT`: an `inout` argument or `inout
-self`, `show`). Writes are noted only while a reference is in scope, and never for temporaries. **[gap]** `swap` is
-deliberately not noted (see "Known gaps").
+String), every other place argument of a call, method or fn-value call (`W_INOUT`: an `inout` argument or `inout
+self`, `show`), `List.swap` (`W_SWAP`, since 0.8.1: it frees and resizes nothing, so it is never an error, but it may
+move the List's buffer), and the binding of a mutable alias that is a pointer (`W_ALIAS`, since 0.10.2, noted by
+`new_ref`: making the alias's path unique may move buffers). Since 0.10.2 writes are noted in every function body
+(`c.rf.any` is set where a body starts; before, only while a reference was in scope), and never for temporaries. A
+write through a pointer alias is recorded as a write of the place the alias names, with the alias in `WriteInfo.via`
+(`write_note`, `subst_ref_root`).
+
+**[gap] A `dyn` method with `inout self` is not a write (CB4).** `dyn_method` passes the receiver as a value it has
+read and emits `S_DYNCALL`, which `emit` does not hand to `note_writes`, and the backend calls the method on the
+boxed value without making the place that holds the `dyn` unique (`dyn_call` in `llvm.ei`). So `shapes[0].scale(3)`
+is accepted while a read-only reference to `shapes[0]` is live, and when `shapes` shares its buffer with a copy the
+copy changes too. See "Known gaps".
 
 **Relations between places.** With paths compared step by step, *any two indices equal* (`orders[i]` and `orders[j]`
 conflict whatever `i`, `j` are), fields equal by field index, payload steps by variant and field:
@@ -127,8 +147,30 @@ conflict whatever `i`, `j` are), fields equal by field index, payload steps by v
 2. Else, if `overlaps(r, w)` for a live **read-only** `r`: **E0308**, "can't assign to `p.name` while `n` refers to
    `p.name`" (the reference would see the new value; 0.7.7, #183). Mutable aliases are exempt from this half: they are
    meant to see writes to their place.
-3. Else the write is allowed. For every live *pointer* reference `r` for which the write goes through a buffer on `r`'s
-   path (`refresh_needed`), the checker inserts a re-`S_ADDR` of `r` after the write, oldest reference first.
+3. Else the write is allowed, and the pointers it may have moved are set again (next paragraph).
+
+`W_SWAP` and `W_ALIAS` writes skip steps 1 and 2. Neither frees an element. A `swap` changes which element a
+reference's place holds, which is allowed by design (C8.49: a reference is its place); an alias's binding changes no
+value.
+
+**Keeping pointers right** (`check_write`, `share_note`, `strip_notes`). A pointer reference is correct while it holds
+the address its place has now. The checker inserts a new `S_ADDR` for a live pointer `r` after:
+
+- a noted write `w` of kind assign, resize or `inout` that goes through a buffer on `r`'s path before the two paths
+  part (`refresh_needed`), because copy-on-write along `w`'s path may have moved that buffer. When `w` is made through
+  a pointer alias `a`, only the pointers whose place `a`'s place is a prefix of (`path_prefix`) are set again, and
+  never `a` itself: the buffers on `a`'s own path are unique and do not move;
+- a `swap` of a List on `r`'s path (`invalidates(r, w)` is the test used);
+- the binding of a pointer alias that goes through a buffer of `r`'s path (`shares_heap`);
+- for a **mutable** alias `r`, every statement that may leave a buffer shared (`retains`: `S_CLONE`, a call, a
+  fn-value or `dyn` call, `print`, `[x; n]`, `yield`, a comparison of non-scalars, and every builtin except `len`,
+  `is_empty`, `push`, `push_str`, `push_byte` and `byte`). After such a statement each live pointer alias is set again
+  with its path made unique, and with it each live read-only pointer that shares a buffer with one of them.
+
+Where several pointers are set again after one statement, the mutable aliases come first (each may still un-share a
+buffer), then the read-only ones, the oldest first in each group. An `S_ADDR` of a mutable alias carries `b = 1`: the
+backend runs the copy-on-write of the place (`uniqs`, the calls a store to the place makes) before it takes the
+address (`llvm.ei`, `S_ADDR`).
 
 Each error has the fix "`.copy()` after the reference's initialiser" (none for a type without `Copy`, nor inside a
 generic body). The E0308s come after all other diagnostics, in source order per function, once per write.
@@ -137,14 +179,33 @@ Allowed while references into a place are live: writes to disjoint places (anoth
 different *non-overlapping* path), any write after the last use, a write on a path that never reaches a use.
 
 Tests: `tests/safety/fail/s9_*`, `tests/checks/fail/e0308_*`, `compiler/tests/check/fail/e0308_*` (about 35),
-`tests/run/ref_pointer.ei` (pointer references and refresh, run under the sanitizers).
+`tests/run/ref_pointer.ei` (pointer references and refresh, run under the sanitizers),
+`tests/safety/run/s9_swap_shared_list.ei` (`W_SWAP`), `tests/run/alias_pointer.ei` (pointer aliases).
 
-**Mutable aliases (S8).** `let mut x = place` (and `mut x` in a pattern) makes `x` a re-derived place with the index
-evaluations done once at the binding. Writing `x` writes the place; writing the place is seen through `x`. A write
-through an alias is noted at *the aliased place* (`local_place` returns the alias's place), so every rule above applies to
+**Mutable aliases (S8).** `let mut x = place` (and `mut x` in a pattern) makes `x` a second name for the place, with
+the index evaluations done once at the binding. Writing `x` writes the place; writing the place is seen through `x`. A
+write through an alias is noted at *the aliased place*, so every rule above applies to
 it as to a write of the place itself. The alias's root variable must be writable (a `let mut`, an `inout` parameter,
-another alias): that is what E0307 enforces, so an alias never adds write access. A mutable alias is *not* a pointer:
-each write through it re-derives the place and un-shares the buffer on the path first (C8.54 "Not done").
+another alias): that is what E0307 enforces, so an alias never adds write access.
+
+How the alias reaches its place depends on the path (C8.113, decision C950, since 0.10.2):
+
+- **Inside the variable's own storage** (a field of a local, an array element, an enum payload), or in a generator:
+  a re-derived place, as before. Each write through it computes the place again and un-shares the buffers below it.
+- **Through heap memory** (a List element, a Box, a field of a record with its own `Drop`): one pointer. It may be
+  written through, so the buffers on its path must belong to its variable alone whenever it is used. The invariant
+  the checker keeps: *while the alias is live, every buffer on its path is unique, except between a statement that
+  may share one and the `S_ADDR` that follows it.* The binding makes the path unique (`S_ADDR` with `b = 1`), and so
+  does the `S_ADDR` after each statement that may share a buffer ("Keeping pointers right"). When nothing was shared
+  this is one count test per buffer on the path. A write through the alias un-shares only the buffers *below* the
+  pointer (`uniqs` stops at the root local, which is the alias's `L_REF`).
+
+What a program can observe is the same in both forms: `tests/run/alias_pointer.ei` (a List shared before the binding
+and after it by `.copy()` and by a callee that keeps a copy, a loop with `continue`, an alias of a List field of a
+record with its own `Drop` beside an alias of its element and a read-only pointer, a `mut` pattern binding). Tried by
+hand for this version and not repository tests: a share through `Ref.set`, through a snapshot closure, through the
+hidden copy of a `for` loop, through a user `Eq` impl that stores its operand, and in the condition of a `while`; each
+left the copy unchanged by later writes through the alias.
 
 **Writability (S8, E0303).** A place may be written (assigned, mutated by a method, passed `inout`) when its root is a
 `let mut` variable, an `inout` parameter or a mutable alias (`check_assignable`, `writable`). Parameters are read-only.
@@ -171,16 +232,52 @@ Two borrows overlap when the root is the same and one field path is a prefix of 
    owned value *before* the `inout` access begins and so conflicts with nothing (`evaluated_first`, C8.67, C8.85). A
    place argument of a scalar type is snapshotted into a temporary and is no conflict (two-phase, C902, `snap_read`:
    `p.add(p.x)`, `bump(inout s, s.k)` compile). A full two-phase borrow for non-scalars is deliberately not offered
-   (the callee would see both a reference to `p.name` and a pointer to `p`).
+   (the callee would see both a reference to `p.name` and a pointer to `p`). What exemption 3 leaves open, an earlier
+   read that a later argument writes, is closed by the snapshot rule below for calls and left open elsewhere (CB3).
 4. An `inout` argument is also a *write* for the protection rule (`W_INOUT`): E0308 if a live reference points into or
    at the borrowed place. The callee cannot reach the borrowed place by another path because values hold no
    references (E0302) and closures capture copies or, section 8, by reference only during the call.
 
-**[gap]** Exemption 3, first sentence, is justified for the *argument's own reads* but not for a *place read earlier in
-the same call* (an earlier argument or the receiver) when the evaluated-first argument itself takes `inout` of that
-place. See "Known gaps", CB2.
+**The argument snapshot rule** (0.8.1 for #251; narrowed by C8.107 in 0.9.0 and C8.115 in 0.10.2). The operands of a
+call are evaluated left to right, the receiver first. An operand that is a place holding heap data is read as a buffer
+pointer with no count, so a later operand of the same call that writes the variable could free what it points into.
+The checker therefore reads the earlier operand as a *snapshot* (`snap_read`: a counted copy, which copy-on-write then
+keeps apart from the variable) in these cases:
 
-Tests: `tests/safety/fail/s7_*`, `tests/checks/fail/e0301_*`, `compiler/tests/check/fail/e0301_*`,
+- **An argument of a declared function or method** (`call_decl`) **and of a record or variant constructor**: when a
+  later argument is a value form (`if`, `match`, block: `value_arg_after`), or the argument owns heap memory, a later
+  argument is a call, method call, operator, cast or `?` (`call_arg_after`), and that later argument *can write this
+  variable* (`later_may_write`).
+- **`later_may_write`** scans the syntax nodes of the later arguments. An assignment, a closure, an `if`, `match`,
+  block or `unsafe` block always counts. A method call or an `inout` argument counts when its receiver or place is
+  rooted at the same variable as the earlier argument, or at a reference (which may name a part of it); a method on
+  another variable, on a call's result or on a type's name does not (`own_root`, `method_may_write`). When the earlier
+  argument has no variable of its own as root (it reads through a reference, or is not a plain `x`, `x.f`, `x[i]`),
+  every later method call and `inout` argument counts. A call that takes only values never counts: it works on its
+  own copies.
+- **The receiver of a declared method**, when it is read (not `inout self`), owns heap memory and any argument is a
+  call, method call, operator, cast, `?` or value form (`args_may_write`; the narrower test is not applied to
+  receivers).
+- A snapshot `call_decl` takes is dropped when the call returns (`end_snaps`, 0.10.2), not at the end of the block,
+  so a later write to the variable finds its buffers unshared.
+
+Why the narrowed test is enough for the forms it covers: a variable's buffer is freed or moved only by a write to that
+variable (copy-on-write keeps writes to other holders away from it), and a later argument can write the caller's
+variable only by naming it or a reference into it as an `inout` place or method receiver, by assigning, or inside a
+closure or value form. A callee cannot reach it by another path (rule 4). The first step leans on copy-on-write, so
+CB4, where a write skips it, also defeats this rule (`cb4_dyn_inout_self_uaf.ei` under "Known gaps"). Tests: `compiler/tests/run/arg_snapshot.ei`,
+`tests/run/arg_snapshot_root.ei` (the same variable, a part of it, another variable, a mutable alias),
+`tests/safety/run/s9_earlier_read_later_inout.ei`.
+
+**[gap] The snapshot rule covers declared calls and constructors only (CB3).** These forms also read an operand
+before a later operand runs, with no snapshot and no E0301: the receiver of a builtin method that takes it read-only
+(`List.contains`, `slice`, `get`, `fold`, the combinators when their closure argument is not a literal;
+`Map.contains`, `get`; `String.byte`, `slice`: `heap_method` calls `recv_op` before `eval_args`), the receiver of a
+`Ref` method and of a `dyn` method (`dyn_method`), the arguments of a call through a fn value (`call_value`), the
+elements of a tuple, List or array literal, and the left operand of a comparison. With a later operand such as
+`wreck(inout xs)` that frees the variable's buffer, the accepted program reads freed memory. See "Known gaps".
+
+Tests for rules 1 to 4: `tests/safety/fail/s7_*`, `tests/checks/fail/e0301_*`, `compiler/tests/check/fail/e0301_*`,
 `tests/checks/pass/pass_two_phase_and_fields.ei`, `compiler/tests/run/scalar_copy.ei`.
 
 ## 6. Parameters, results, `take` and `replace`
@@ -189,6 +286,9 @@ Tests: `tests/safety/fail/s7_*`, `tests/checks/fail/e0301_*`, `compiler/tests/ch
   (write `let mut x = x.copy()`: `let mut x = x` is E0307).
 - A function returns an owned value; there are no projections (returning a reference into an argument is impossible).
   The returned value is `take`n (cloned unless it is a fresh temporary).
+- A named function is a fn value of the type its signature gives, `inout` parameters included (`fn(inout T) -> R`,
+  0.10.0, `fn_as_value`); an `extern` or `unsafe` function is not a value (E0802, 0.10.2) **[unconfirmed]** for the
+  E0802 half: taken from the changelog and decision C948.
 - `x.replace(v)` and `x.take()` (C8.15, `take_replace`): `x` must be a writable *place* (E0303 otherwise); the value
   moves out (`S_MOVE`, no copy) and `v` (or the type's `Default` for `take`; `take` needs `Default`, E0601/E0115)
   moves in (`S_STORE`, a `W_ASSIGN` write of `x` for the protection rule). The argument is evaluated before the move.
@@ -206,9 +306,18 @@ These are handles: binding, passing, storing or capturing one shares the object 
   This is the only mechanism that keeps `update`'s `inout T` exclusive; it is a run-time check, not a static one.
   A Ref cannot cross threads: **E0411** (a `Task`, `Mutex` or `Chan` whose `T` holds one, a spawned closure that
   captures one, and, for a fn value that hides it, a trap in the `own_` glue).
-- **`Mutex[T]`**: `get`, `set`, `update(f)` with `f: fn(T) -> T` under the lock. Locks are not re-entrant; a trap
+- **`Mutex[T]`**: `get`, `set`, `update(f)` with `f: fn(T) -> T` under the lock, and since 0.10.0 `modify(f)` with
+  `f: fn(inout T) -> R`, which changes the value in place under the lock and returns the closure's result. Locks are
+  not re-entrant; a trap
   inside a contained task leaves a lock held or poisoned (C903): safe, not tidy (`memory-safety.md`, outside the claim).
-- **`Chan[T]`**, `select`, std's layer: values sent are moved or made unique (S11).
+- **`Chan[T]`**, `select`, std's layer: values sent are moved or made unique (S11). `try_recv` and `recv_timeout`
+  (0.10.0) receive like `recv`. **[unconfirmed]** beyond their classification in `tests/safety/crossing.sh`.
+- **Built from these in std, with no `unsafe`** (std has none; `grep` finds the word only in a comment of `std/fd.ei`):
+  `sync.RwLock`, `Once`, `OnceCell`, `Lock`, `task.Pool`, `atomic.Atomic` (a record holding a core cell and a
+  `Mutex[Cell]` whose `Drop` frees the cell, C940). Their safety is that of the handles above plus the C core
+  functions they call. **[unconfirmed]**: their code was not read for this document.
+- **A `Drop` impl may declare `uses ffi`** and nothing else (0.10.2, C949), so a package can release its own C
+  resource when the last holder goes. That `drop` is then `ffi` code and outside the claim like any other.
 
 ## 8. Closures (S10)
 
@@ -217,9 +326,11 @@ A closure literal has an *environment* of the variables it uses (`walk_expr` fin
 
 - **By reference** (C8.53): when the literal is written *directly as the argument* of a call that runs it before it
   returns: the List combinators `map`, `filter`, `fold`, `for_each`, `any`, `all`, `Ref.read`/`update`,
-  `Mutex.update`, `Task.catch` (the callers of `closure_arg`). The environment holds the *address* of each captured
+  `Mutex.update`, `Mutex.modify` (0.10.0), `Task.catch` (the callers of `closure_arg`; the list was read again at
+  0.10.2). The environment holds the *address* of each captured
   variable (`ARG_PLACE`; for a captured reference, the place it names), except variables of type `()`. The capture's
-  local is `L_CAPREF`; the closure value cannot outlive the call.
+  local is `L_CAPREF`; the closure value cannot outlive the call. In the body of a generator no capture is by
+  reference (`lambda`: `!c.g.on`).
 - **By snapshot** (every other closure: stored, returned, passed to a function of the program's own, spawned, built in
   a `let`): each captured variable is cloned into the environment at creation (`read` then `take`: a count increment
   for owning types). The body sees that value however the variable changes afterwards.
@@ -239,7 +350,9 @@ Tests: `tests/run/closure_ref.ei` (strings, records, lists, a reference, `inout`
 
 **Order of evaluation of a combinator call [gap].** `check.ei`'s `combinator`, `fold_list` read the receiver
 (`recv_op`) before the closure argument is evaluated, and run the closure over that receiver value. Where the closure
-argument is a literal, nothing can write the receiver in between. Where it is any other expression (a call), see CB2.
+argument is a literal, nothing can write the receiver in between. Where it is any other expression (a call that takes
+`inout` of the receiver's variable), the receiver's buffer can be freed first: this is part of CB3, still open at
+0.10.2 (the 0.8.1 fix of CB2 did not reach the builtin methods). The same holds for `fold`'s initial value.
 
 ## 9. Drops (S5) and `defer`
 
@@ -251,9 +364,15 @@ bodies only on a failing exit, `unwind` with `EX_OK` versus a failure). A value 
 last holder goes (CoW count reaches zero; a record's own `Drop` runs then, once).
 
 Checked by: the leak legs (`-DEI_RT_COUNT_ALLOCS`: every run test ends with no outstanding allocation), the Stage 2
-proof for counts of one thread (`release_keeps_bound`), and the compiler's IR golden tests. **[unconfirmed]** that the
-`?` operator and every `match` failure path run `unwind`: taken from S5 in `memory-safety.md` and the leak leg, not
-re-read in `check.ei` for this document.
+proof for counts of one thread (`release_keeps_bound`), and the compiler's IR golden tests. Read for this version:
+the failing branch of `?` runs `unwind(c, 0, EX_FAIL)` before its `S_RETURN` (`try_op`), and `break`/`continue` drop
+the frames they leave (`loop_exit`). **[unconfirmed]** for the other exit forms (`return`, a `let ... else` that
+leaves, the end of a closure body): taken from S5 in `memory-safety.md` and the leak leg.
+
+An argument snapshot of a declared call (section 5) is dropped right after the call (`end_snaps`, 0.10.2). The
+generator transform (C8.112) keeps each owning local that is alive across a `yield` in an `Option` field of the state
+record, so the record's derived drop and copy are those of the values alive in that state **[unconfirmed]**: from
+`docs/compiler.md`, the transform was not read.
 
 Assignment `x = v` evaluates `v`, `take`s it, drops the old value of the place, then stores (`assign_in`). A trap does
 not unwind: the frames it abandons are not dropped (a leak, not a memory error; outside the claim).
@@ -262,28 +381,47 @@ not unwind: the frames it abandons are not dropped (a leak, not a memory error; 
 
 `for x in e` iterates a **snapshot** of `e` taken when the loop starts, for a List, an array, a Map and a type with
 `Iter` alike (C303, C8.20): the body may write, push to or clear the sequence it walks; the loop still sees the old
-elements once each. Each loop variable owns a copy of its element. `match` on a place binds references into it
+elements once each. Since 0.10.0 `e` may also be any `std/iter` `Seq`, a generator included; the loop then runs on a
+copy of `e` that it owns and calls `next` on it (`for_iter`), as for `Iter`. Each loop variable owns a copy of its element. `match` on a place binds references into it
 (section 2); replacing the scrutinee's variable while a binding is live is E0308 (enum payload).
 
 ## 11. Threads (S11), by reference
 
 The checker rejects a `Ref` crossing (E0411); the runtime makes every value deeply unique at each crossing point
-(spawn captures and results, `Chan.send`, `Mutex.get/set/update/modify`, task results, the std layer built on them); Stage 5
+(spawn captures and results, `Chan.send`, `Mutex.get/set/update/modify`, task results, the std layer built on them,
+which includes `task.spawn_thread` of 0.10.2: a std function over the same `spawn`, C959); Stage 5
 (`proofs/Eider/Stage5.lean`) proves this sufficient *if the list of crossing points is complete*. The list is
 tested (`tests/safety/run/s11_crossing_points.ei`, under TSan) and argued in `soundness-argument.md` section 4.
 
 ## 12. Known gaps
 
-Two programs that the checker accepts contain a use after free (found while writing this specification; reproductions
-in `soundness-argument.md` section 5, to be filed under the `soundness` label per `soundness-policy.md`). Neither is a
-rule of this document being wrong; each is a place where the code is looser than the rule it implements.
+Programs that the checker accepts and that use memory after it was freed. None is a rule of this document being
+wrong; each is a place where the code is looser than the rule it implements. CB1 and CB2 were found while writing the
+first version and are fixed; CB3 and CB4 were found while re-checking this version against the code and are **open at
+0.10.2**. Reproductions of all four are in `soundness-argument.md` section 5. CB3 and CB4 are older than 0.10.2: the
+code that has them is the same in the 0.8.2 sources (`heap_method`, `dyn_method`, `call_value`), so they are not
+regressions of this release, and they are to be filed under the `soundness` label per `soundness-policy.md`.
 
-- **CB1** (fixed in 0.8.1, #250: swap refreshes pointer references). A write that moves a buffer (`List.swap` on a shared List) is not noted as a write, so a live pointer
-  reference into that buffer is not refreshed (C8.49 argued "a reference is its place", true for re-derived places and
+- **CB1** (fixed in 0.8.1, #250: swap refreshes pointer references). A write that moves a buffer (`List.swap` on a shared List) was not noted as a write, so a live pointer
+  reference into that buffer was not refreshed (C8.49 argued "a reference is its place", true for re-derived places and
   false for the pointers C8.54 introduced later).
-- **CB2** (fixed in 0.8.1, #251: the earlier read is a snapshot). A read-only place read earlier in a call (a receiver or an earlier argument) can be reallocated by a later
+- **CB2** (fixed in 0.8.1, #251, **for declared calls and constructors**: the earlier read is a snapshot). A read-only place read earlier in a call (a receiver or an earlier argument) can be reallocated by a later
   argument that is a call taking `inout` of the same variable, because calls are exempt from E0301 (`evaluated_first`)
   and the earlier read is a loaded value (a buffer pointer with no count).
+- **CB3** (open). The same defect as CB2 in every expression form the 0.8.1 fix did not touch: the receiver of a
+  builtin method (`contains`, `slice`, `get`, `fold`, the combinators with a closure argument that is not a literal,
+  `Map.contains`/`get`, `String.byte`/`slice`), of a `Ref` method and of a `dyn` method; the arguments of a call
+  through a fn value; the elements of a tuple, List or array literal; the left operand of a comparison. Section 5.
+  Seen with the 0.10.2 development compiler: segmentation faults, bytes of freed memory printed as numbers, and a
+  `Ref` trap read from a freed cell.
+- **CB4** (open). A `dyn` method with `inout self` writes the boxed value in place without un-sharing the place that
+  holds the `dyn` and without being noted as a write. Two values that share a List buffer (a List and its copy) both
+  change, which breaks CoW-1 and with it the reasoning of section 5; a read-only reference to the element is not
+  protected (no E0308). Section 4. Seen: a copy that changes with the original, and a segmentation fault where a
+  method reads `self.tag` while a later argument renames the same value through a `Ref`.
+
+Interpolated strings and `print` were tried with the same shape of program and read the earlier operand correctly;
+their code was not read, so that is an observation, not a rule **[unconfirmed]**.
 
 ## 13. Index of rule to mechanism
 
@@ -298,3 +436,25 @@ rule of this document being wrong; each is a place where the code is looser than
 | S9 protection rule | section 4 |
 | S10 closures | section 8 |
 | S11 threads | sections 7, 11 |
+
+## 14. What changed since 0.8.0
+
+The statements of the first version that later releases changed, each re-read in `check.ei` for this version.
+
+| Statement | Was (0.8.0) | Is (0.10.2) | Why |
+|---|---|---|---|
+| Owning types (section 1) | no generators | a generator's state record owns memory | generators, 0.10.0, C8.112 |
+| Mutable aliases (sections 3, 4) | always a re-derived place | a pointer when the path goes through heap memory, with its path kept unique | #157, #1, C8.113, C950 |
+| Pointers in generators (section 3) | not applicable | no pointer references and no by-reference captures in a generator's body | C8.112 |
+| What is a write (section 4) | noted only while a reference is in scope; `swap` not noted | noted in every body; `swap` is `W_SWAP`; a pointer alias's binding is `W_ALIAS` | #250 (0.8.1), #11 (C8.114), C8.113 |
+| Refresh of pointers (section 4) | after a noted write, oldest first | also after a statement that may share a buffer, when a pointer alias is live; mutable aliases first | C8.113 |
+| Earlier read, later write in one call (section 5) | a gap (CB2) | a snapshot for declared calls and constructors, taken only when the later argument can write the same variable, dropped when the call returns; other forms still a gap (CB3) | #251 (0.8.1), #8 (C8.107), #270 (C8.115) |
+| `Mutex` methods, by-reference capture sites (sections 7, 8) | `update` | `update` and `modify` | #52, C939 |
+| fn values (section 6) | a function with `inout` parameters was not a value | it is, with `inout` in its type | #3 (0.10.0) |
+| `for` (section 10) | List, array, Map, `Iter` | also any `Seq`, a generator included | #259 |
+| `?` unwinds (section 9) | unconfirmed | read in `try_op` | this version |
+| `drop` and capabilities (section 7) | no capability on `drop` | `uses ffi` allowed, nothing else | #193, C949 |
+
+Not semantics of this document, noted so that a reader does not look for them here: the capability `sysadmin`
+(C951) and per-module grants (#60) are capability rules (`docs/site/reference`), and the `escape_copy` and `ref_cycle`
+lints (C8.114) report costs and leaks, which are outside the claim; they share the liveness pass of section 3.

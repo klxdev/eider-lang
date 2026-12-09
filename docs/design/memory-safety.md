@@ -15,6 +15,14 @@ not protected from a later argument that takes `inout` of it). Both are fixed (`
 run tests `tests/safety/run/s9_swap_shared_list.ei` and `s9_earlier_read_later_inout.ei`; the reproductions and the
 reasoning are in `soundness-argument.md` section 5.
 
+**Open soundness bugs at 0.10.2.** Re-checking the specification against the code of 0.10.2 found two more shapes
+of program that the checker accepts and that use memory after it was freed. Both are older than 0.10.2 and neither is fixed:
+**CB3**, the defect of #251 in the expression forms its fix did not reach (the receiver of a builtin, `Ref` or `dyn`
+method, a call through a fn value, tuple, List and array literals, a comparison: an operand is read before a later
+operand that frees it); and **CB4**, a `dyn` method with `inout self`, which writes in place without copy-on-write
+and is not checked by the protection rule. For programs of those shapes the claim below does **not** hold today.
+`language-semantics.md` section 12 and `soundness-argument.md` section 5 have the programs.
+
 ## The claim
 
 > A program accepted by `eiderc` that contains no `unsafe` block and uses no package granted `ffi` cannot read or
@@ -48,9 +56,9 @@ Each rule has an ID, the mechanism that enforces it, and its tests (files in `te
 | S4 | A binding is initialised where it is declared: there is no declaration without a value | the parser (E0001: `let x: i32` expects `=`) | `tests/safety/fail/s4_*` |
 | S5 | Every owned value is dropped exactly once, on every exit path (end of block, `return`, `break`, `continue`, `?`); `defer` runs with the block's drops | the checker (`S_DROP` on every exit path); copy-on-write counts in the runtime ("Shared buffers") | the leak leg (`-DEI_RT_COUNT_ALLOCS`: every run test ends with no outstanding allocation) |
 | S6 | A reference (`let x = place`) lives inside its scope: `inout` is not a type and cannot be a field, a result or a type argument | E0302 | 2 |
-| S7 | A place passed `inout` cannot be borrowed again in the same call | E0301 | 16 |
+| S7 | A place passed `inout` cannot be borrowed again in the same call; an operand read before a later operand that can write the same variable is a counted copy | E0301; the argument snapshot (`snap_read`, `later_may_write`) | 16; `tests/safety/run/s9_earlier_read_later_inout.ei`, `tests/run/arg_snapshot_root.ei`; **the snapshot exists for declared calls and constructors only (CB3)** |
 | S8 | A write to a place requires `let mut`, a writable parameter or an `inout`; a mutable alias cannot be made of a read-only place | E0303, E0307 | 28 + 8 |
-| S9 | The **protection rule**: while a read-only reference is used later, no write may change what it names | E0308 | 35 |
+| S9 | The **protection rule**: while a read-only reference is used later, no write may change what it names; a reference or mutable alias that is a pointer (through a List element, a Box, a record with its own `Drop`) is set again after anything that may have moved its buffers, and a mutable alias's path is kept unique (0.10.2) | E0308; `S_ADDR` after writes and after statements that may share a buffer | 35; `tests/run/ref_pointer.ei`, `tests/run/alias_pointer.ei`; **not enforced for a `dyn` method with `inout self` (CB4)** |
 | S10 | A closure captures a snapshot; one that runs before its call returns captures by reference; a closure that would capture a reference and outlive it is rejected | E0308 (closure capture), the checker | `e0308_closure_captures_reference.ei` and others |
 | S11 | Threads share mutable state only through `Mutex[T]` and `Chan[T]`; a value sent to a thread is moved or made unique first, so no reference count is shared by two threads; a `Ref` cannot cross (E0411) | the checker (E0411) + the runtime (uniqueness before crossing, `core/RUNTIME.md` "Threads") | 6 (E0411); `tests/safety/fail/s11_*`; `tests/safety/run/s11_crossing_points.ei` (every crossing point, under TSan where it works: 6 runs clean in the Fedora 44 container); `tests/run/threads.ei` |
 | S12 | C is called only from a package granted `ffi`, inside `unsafe`, with C-safe types; a `List[u8]` goes to C as pointer and length; a package with an `[ffi]` table binds only the symbols it lists (the contract: `docs/site/reference/unsafe-contract.md`) | E0201, E0204, E0802, E0803, E0814 | 36 + 4 + 9 + 18 + 1 (E0814), `tests/safety/fail/s12_*` |
@@ -64,10 +72,10 @@ The claim depends on all of these being correct. Each has one line on how it is 
 |---|---|---|---|
 | The checker (`compiler/check.ei`) and the rules above | the largest file of the compiler | the compile-fail corpus, the fuzzer, the self-hosting fixed point | the rules are modelled and proved sound for the model (`proofs/`, stages 1 to 5), but the checker's code is not proved to implement them; 0.7.7 still changed the rules (#183, #198, #219) |
 | The LLVM backend (`llvm.ei`, `llvm_abi.ei`) and clang/lld | | every run test through ASan+UBSan and TSan, the llvms leg (clang 17 to 23) | the backend writes IR by hand; a lowering bug breaks S5 or S11 without any checker rule firing |
-| The C core (`core/eider_rt.c`, `eider_core.c`, `eider_prof.c`) | about 6,900 lines | `tests/core/` (rt_test, core_test, os_test: 637+ checks), ASan+UBSan and TSan builds | **it is C**: no language rule covers it; buffer and count code is the most sensitive (`ei_buf_*`, `ei_str_*`, list growth, map) |
+| The C core (`core/eider_rt.c`, `eider_core.c`, `eider_prof.c`) | 8,647 lines at 0.10.2 (about 6,900 at 0.7.7), including a context switch in assembly for x86-64 and AArch64 | `tests/core/` (rt_test, core_test, os_test, ns_test, task_test, uring_test, the profiler tests), ASan+UBSan and TSan builds; `trusted-base.md` has the parts added in 0.10.2 and what covers each | **it is C**: no language rule covers it; buffer and count code is the most sensitive (`ei_buf_*`, `ei_str_*`, list growth, map); the newest parts (stack slabs, io_uring, the AArch64 switch, the namespace calls) are tested but neither audited nor model-checked, and the AArch64 switch runs under no sanitizer unless the tests run on AArch64 |
 | The comptime evaluator (`compiler/interp.ei`) | | compile-fail and run tests | an IR interpreter that implements the language a second time |
 | The seed path (`seed/eiderc.wasm`, `wasm2c`) | | the self-host fixed point, byte-for-byte reproducibility | a miscompiled seed is a miscompiled compiler |
-| `unsafe` and `ffi` code | about 180 mentions, **all in `core/`; none in `std/`** | review; per-package `ffi` grants | C can write past the end of a buffer it was given: an overrun of up to 64 bytes in an `inout List[u8]` of a foreign extern is caught when the call returns (canary, `ei_ffi_guard_*`); reads and wild stores are not |
+| `unsafe` and `ffi` code | 198 mentions of `unsafe` and 188 `extern "c"` declarations at 0.10.2, **all in `core/*.ei`; none in `std/`**; since 0.10.2 a package's `drop` may use `ffi` (C949) | review; per-package `ffi` grants | C can write past the end of a buffer it was given: an overrun of up to 64 bytes in an `inout List[u8]` of a foreign extern is caught when the call returns (canary, `ei_ffi_guard_*`); reads and wild stores are not |
 | libc, the kernel | | | |
 
 ## What is checked, and what is not
@@ -87,9 +95,11 @@ Written down now (#187, #188): the prose specification of ownership, references,
 (`language-semantics.md`) and the argument that the reference and aliasing rules are sufficient
 (`soundness-argument.md`: five invariants, the three questions the issue named settled, and two defects found). The
 argument has **not** been reviewed by anyone who did not write the rules (#195), and the models in `proofs/` do not
-cover pointer references, evaluation order inside a call, or closures.
+cover pointer references, evaluation order inside a call, or closures. Both documents were re-checked against the
+code for 0.10.2 (mutable aliases that are pointers, the narrowed argument snapshot, generators, `Mutex.modify`);
+that is how CB3 and CB4 were found. The models are unchanged since 0.8.1.
 
-**Not yet** (open parts of #246): the two defects above fixed and their programs in the corpus; a proof that the compiler's list of thread crossing points is complete (today: handle counts
+**Not yet** (open parts of #246): CB3 and CB4 fixed and their programs in the corpus; a proof that the compiler's list of thread crossing points is complete (today: handle counts
 (`Task`, `Mutex`, `Chan`) are atomic; buffer counts are not, every crossing point applies a generated `own_` glue that makes the
 value deeply unique, and `proofs/Eider/Stage5.lean` proves that this is sound *if the list is complete*; the crossing points are
 tested under TSan, but a point nobody thought of would not be); a proof that `eiderc`'s checker and runtime implement the

@@ -97,6 +97,16 @@ complete is not proved: it is tested (`tests/safety/run/s11_crossing_points.ei`,
 
 All five stages are in `proofs/`; `scripts/proofs.sh` is a verify leg (`memsafe`) that a release requires.
 
+**What the stages do not model, at 0.10.2.** The proofs are unchanged since 0.8.1, and the language has moved away
+from two of their simplifications. (1) Stage 3 and Stage 4 model a reference and a mutable alias as a re-derived
+place. Since C8.54 a read-only reference through heap memory is a pointer, and since 0.10.2 (C8.113) a mutable alias
+is one too: the property that makes a write through such a pointer safe is that its path stays unique (I6 of
+`soundness-argument.md`), and no stage states it; a model for it needs Stage 2's counts under Stage 3's references.
+(2) No stage has an order of evaluation inside an expression, so the argument snapshot rule (C8.107, C8.115) has no
+counterpart, and the four soundness bugs found by the written argument (CB1 to CB4) all lie in what the stages leave
+out. (3) Closures, `dyn`, generators and `Ref` are not modelled. These are the next stages, in that order of value:
+an ordered operand list with loaded values (it would have stated CB2 and CB3), then pointers with counts (CB1, I6).
+
 ## The executable semantics (the "Miri mode"): decision, 2026-11-25
 
 Not built as a separate checked-store interpreter. `compiler/interp.ei` has value semantics by construction (a `Val` is a

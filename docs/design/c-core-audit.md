@@ -86,8 +86,9 @@ Read `stack_get`, `stack_put`, `ctx_make`, `ei_ctx_switch` and the guard-page lo
 - **I6 asserted** (under `-DEI_RT_CHECK_INVARIANTS`): the guard is whole pages below a non-empty stack, the first frame of a
   new task fits in its stack, and its saved stack pointer is inside the mapping.
 - The context switch saves exactly the System V callee-saved registers (`rbp rbx r12 r13 r14 r15`); the new task's first frame
-  is 16-byte aligned for `ei_ctx_boot`'s `call`. Nothing else to report. The AArch64 path uses `ucontext`, which the task
-  tests run (`task ucontext`).
+  is 16-byte aligned for `ei_ctx_boot`'s `call`. Nothing else to report. The AArch64 path used `ucontext` when this audit was
+  done; since 0.10.2 it is assembly too (#179) and stacks come from slabs (#181). Neither was part of this audit:
+  `trusted-base.md` says what tests them.
 
 ## R3 audit: the reactor, parkers, atomic cells (2026-11-25)
 
