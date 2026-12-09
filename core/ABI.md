@@ -276,11 +276,15 @@ On Linux a path whose first byte is NUL is an abstract name, its bytes taken exa
 length or family byte is `-EINVAL`. An address of an unknown family in a result is `0 0 0`.
 The IPv6 flow label is always 0.
 
+On Linux a fourth family, vsock (`AF_VSOCK`: sockets between a virtual machine and its host),
+is 11 bytes: `40`, `0 0`, the context id (u32 LE), the port (u32 LE). Elsewhere it is
+`-EINVAL` like any unknown family, and `ec_sock_open` answers `-EAFNOSUPPORT`.
+
 ## Sockets
 
 | Function | Arguments | Result |
 |---|---|---|
-| `int64_t ec_sock_open(int32_t family, int32_t type, int32_t nonblock)` | | the socket. `family` `4` IPv4, `6` IPv6, `1` Unix (else `-EAFNOSUPPORT`); `type` `1` stream (TCP), `2` datagram (UDP) (else `-EINVAL`). Non-blocking when `nonblock != 0` |
+| `int64_t ec_sock_open(int32_t family, int32_t type, int32_t nonblock)` | | the socket. `family` `4` IPv4, `6` IPv6, `1` Unix, `40` vsock on Linux (else `-EAFNOSUPPORT`); `type` `1` stream (TCP), `2` datagram (UDP) (else `-EINVAL`). Non-blocking when `nonblock != 0` |
 | `int64_t ec_sock_pair(int32_t type)` | | `0`; `out` = two connected Unix-domain sockets (u32 each) |
 | `int64_t ec_sock_bind(int32_t fd)` | `in` = address | `0`. Port `0` picks a free port (read it back with `ec_sock_name`) |
 | `int64_t ec_sock_listen(int32_t fd, int32_t backlog)` | | `0`; `backlog` is a hint, capped by the system |
@@ -458,6 +462,55 @@ core makes is close-on-exec); same environment, current directory and process gr
 `ec_run`, nothing reaps a spawned child on its own: call `ec_wait` (a `SIGCHLD` event says
 when) or it stays a zombie until this process ends. Pipe handling (and deadlines) belongs to the
 caller's event loop.
+
+## Namespaces
+
+Linux only; on every other system each function below, and those of "TUN/TAP" and "Netlink",
+answers `-ENOSYS` after its argument checks. They change how the operating system is set up, so
+their `core/os.ei` wrappers declare the capability `sysadmin` (with `io, fs, net` for
+`spawn_ns`, as for any spawn, and with `net` for `sock_open_in`); std/namespace, std/tun and
+std/netlink are built on them.
+
+A namespace kind is one bit, Eider's own numbers: `1` user, `2` network, `4` mount, `8` pid,
+`16` UTS, `32` IPC, `64` cgroup.
+
+| Function | Arguments | Result |
+|---|---|---|
+| `int64_t ec_unshare(int32_t kinds)` | | `0`; the calling thread leaves its namespaces of `kinds` (a sum of kinds, 1 to 127, else `-EINVAL`) for new ones (`unshare(2)`). The kernel refuses a user namespace in a process with more than one thread (`-EINVAL`), which every Eider program is |
+| `int64_t ec_setns(int32_t fd, int32_t kind)` | | `0`; the calling thread joins the namespace descriptor `fd` refers to (`setns(2)`). `kind` is `0` (any) or the one kind it must be (`-EINVAL` for a sum, or from the kernel when the descriptor is of another kind) |
+| `int64_t ec_spawn_ns(int32_t in_spec, int32_t out_spec, int32_t err_spec, int32_t flags, int32_t argc, int32_t envc, int32_t ns)` | as `ec_spawn_ex` | as `ec_spawn_ex` (which is this with `ns` 0, and refuses namespaces in its `flags`), with the child in new namespaces. `ns`: a sum of kinds, plus `256`: the child is user 0 and group 0 of its new user namespace (needs kind 1, else `-EINVAL`). The child calls `unshare` first of all, between the fork and the exec, where it has one thread, so a user namespace works. With kind 1 it then writes `deny` to `/proc/self/setgroups` (a missing file is ignored) and one line to each of `uid_map` and `gid_map`: our effective user and group id, mapped to 0 with `256` and to themselves without. Two more failure steps in `out`: `24` the `unshare`, `25` the id maps |
+| `int64_t ec_sock_open_in(int32_t nsfd, int32_t family, int32_t type, int32_t nonblock)` | | `ec_sock_open(family, type, nonblock)` made inside the network namespace `nsfd` refers to (`-EBADF` for `nsfd < 0`). The socket stays in that namespace wherever it is used |
+
+**Threads.** `unshare` and `setns` act on the calling OS thread, and a task can continue on
+another thread after any wait (RUNTIME.md "Tasks"), so in a program they are only sound in
+`main` before the first spawn: threads the runtime starts later are started from that thread
+or its descendants and begin in its namespaces. The functions that take an `nsfd`
+(`ec_sock_open_in`, `ec_netlink_open`, `ec_tun_open`) never change the namespace of a thread
+that runs Eider code: the core starts a thread of its own (all signals blocked), which enters the
+namespace with `setns(nsfd, CLONE_NEWNET)`, makes the descriptor and ends, and the caller joins
+it. A descriptor belongs to the process, so it is usable from every thread, and no thread has to
+find its way back to a namespace it may no longer be allowed to enter. A failed `setns` there is
+the call's result (`-EPERM`, or `-EINVAL` for a descriptor that is not a network namespace).
+
+## TUN/TAP
+
+| Function | Arguments | Result |
+|---|---|---|
+| `int64_t ec_tun_open(int32_t flags, int32_t nsfd)` | `in` = the interface name (at most 15 bytes, no NUL, else `-EINVAL`; empty, or with one `%d`, for a name the kernel chooses) | the descriptor: `/dev/net/tun` opened read-write (close-on-exec) and attached with `TUNSETIFF` to the interface of that name, which is created if there is none; `out` = the interface's name. `flags` (0 to 63, else `-EINVAL`): `1` a tap (Ethernet frames; else a tun, IP packets), `2` no packet information header (`IFF_NO_PI`), `4` multi-queue (`IFF_MULTI_QUEUE`), `8` persistent (`TUNSETPERSIST` after the attach), `16` the descriptor is non-blocking, `32` a virtio-net header before each packet (`IFF_VNET_HDR`). `nsfd >= 0`: opened in that network namespace ("Namespaces", Threads), so the interface is created there; `-1`: in the caller's. `-ENOENT` where the system has no `/dev/net/tun`, `-EPERM` without `CAP_NET_ADMIN` over the namespace. Read and written like any descriptor (`ec_read_fd`, `ec_fd_write`: one packet per call) |
+| `int64_t ec_tun_persist(int32_t fd, int32_t on)` | | `0`; whether the interface of tun descriptor `fd` stays when its last descriptor closes (`TUNSETPERSIST`) |
+
+## Netlink
+
+| Function | Arguments | Result |
+|---|---|---|
+| `int64_t ec_netlink_open(int32_t protocol, int32_t nsfd)` | | a netlink socket (`AF_NETLINK`, `SOCK_RAW`, close-on-exec, blocking) of `protocol` (the kernel's number, 0 to 31, else `-EINVAL`; `0` is rtnetlink), bound with port id 0 (the kernel assigns one) and no groups, with extended acknowledgements asked for (`NETLINK_EXT_ACK`; a kernel without them is not an error). `nsfd >= 0`: made in that network namespace ("Namespaces", Threads) and talking about it; `-1`: the caller's |
+
+A netlink socket is written with `ec_sock_send` (one request per call; its peer is the kernel)
+and read with `ec_sock_recv` (one datagram per call, which can hold several messages), and closed
+with `ec_fd_close`. `core/os.ei` binds those three a second time for it, as `nl_send`, `nl_recv`
+and `nl_close` under `sysadmin`: the conversation is with the kernel about its own
+configuration, not with the network. Messages are built and read in Eider (std/netlink); the
+core knows nothing of their format.
 
 ## Atomic cells
 

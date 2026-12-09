@@ -1,0 +1,10 @@
+vsock:2:5000
+2 5000 5000
+vsock:3:4000000000
+11
+vsock:3:4000000000
+true
+vsock:4294967295:4294967295
+0
+loopback: ok or not available
+exit 0

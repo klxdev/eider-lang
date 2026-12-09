@@ -1,0 +1,224 @@
+// std/netlink without a socket (no privileges needed): building messages (header, attributes,
+// alignment, nesting), the requests byte for byte as the kernel accepted them, reading messages
+// and attributes back, malformed data, and answers captured from a kernel: one link of a dump,
+// an address dump, an acknowledgement, a refusal, a refusal with the kernel's explanation. The
+// live exchange with the kernel is tests/std/namespace.ei.
+
+import std.encoding
+import std.net
+import std.netlink
+import std.stream
+
+fn unhex(s: str) -> List[u8] { encoding.unhex(s.bytes()).unwrap() }
+
+fn show[T](r: Result[T, stream.Error]) -> String {
+    match r {
+        Ok(_) => String.from("ok")
+        Err(e) => "{e.kind}: {e}"
+    }
+}
+
+// RTM_NEWLINK for a veth "v0" (index 4, under bridge 2, peer 3), as one message of a link dump
+// (Linux 6.1): 1748 bytes with statistics and per-family data to skip
+fn captured_link() -> List[u8] {
+    let mut s = String.from("")
+    s.push_str("d40600001000020007000000c122010000000100040000000210000000000000070003007630000008000d00e8030000050010000200000005001100")
+    s.push_str("0000000008000400dc050000080032004400000008003300ffff000008001b000000000008001e000100000008003d000100000008001f0004000000")
+    s.push_str("08002800ffff0000080029000000010008003a000000010008003b00f8ff070008003c00ffff0000080020000400000008000a000200000005002100")
+    s.push_str("00000000090006006e6f6f7000000000080023000100000008002f00000000000800300001000000050027000000000024000e000000000000000000")
+    s.push_str("0000000000000000000000000000000000000000000000000a0001000a46376b92b700000a000200ffffffffffff0000cc0017000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("000000000000000000000000640007000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c002b0005000200")
+    s.push_str("000000004c0112000900010076657468000000000b000400627269646765000030010500050001000000000006000200200000000800030002000000")
+    s.push_str("050004000000000005000500000000000500060000000000050007000000000005001c00000000000500080001000000050009000100000005001b00")
+    s.push_str("0100000005001e000100000005000a000000000005000c00000000000c000d0080000a46376b92b70c000e0080000a46376b92b706000f0001800000")
+    s.push_str("0600100000000000060011000180000006001200010000000500130000000000050014000000000005001d000000000006001f000000000005002000")
+    s.push_str("0000000005002300000000000500240000000000050021000000000005002700000000000c00150000000000000000000c0016000000000000000000")
+    s.push_str("0c0017000000000000000000050019000100000008002500000200000800260000000000080005000300000024031a008c0002008800010000000000")
+    s.push_str("000000000000000001000000010000000100000001000000000000000100000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("0000000000000000000000000000000000000000000000000000000000000000000000000000000010270000e8030000000000000000000000000000")
+    s.push_str("000000000100000094020a00080001000000000014000500ffff0000068e0600d4480000e8030000f00002000000000040000000dc05000001000000")
+    s.push_str("010000000100000001000000ffffffffa00f0000e803000000000000803a090080510100030000005802000010000000000000000100000001000000")
+    s.push_str("0100000060ea000000000000000000000000000000000000000000000000000001000000000000000000000010270000e80300000100000000000000")
+    s.push_str("00000000010000000000000000000000010000000000000000000000000000000000000080ee36000000000000000000010000000000000000000000")
+    s.push_str("0000000000000000000000000004000000000000ffff0000ffffffff0100000000000000000000002c01030025000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000003c00060007000000000000000000000000000000")
+    s.push_str("000000000000000000000000000000000000000000000000000000000000000000000000000000001400070000000000000000000000000000000000")
+    s.push_str("0500080000000000")
+    encoding.unhex(s.bytes()).unwrap()
+}
+
+fn builder() uses io {
+    print("-- builder")
+    let mut m = netlink.message(netlink.RTM_GETLINK, netlink.F_ACK)
+    print(encoding.hex(m.bytes(1)))
+    // payloads of 0 to 5 bytes: the length field is unpadded, the next attribute starts on 4
+    for n in 0..6 {
+        let mut p: List[u8] = List.new()
+        for i in 0..n { p.push((i + 1) as u8) }
+        m.attr(100 + (n as u16), p)
+    }
+    let wire = m.bytes(258)
+    print(encoding.hex(wire))
+    print("{wire.len()} {netlink.get32(wire, 0)} {netlink.get32(wire, 8)} {wire.len() % 4}")
+    let msgs = netlink.parse(wire).unwrap()
+    print("{msgs.len()} kind={msgs[0].kind} flags={msgs[0].flags} seq={msgs[0].seq}")
+    for a in netlink.attrs(msgs[0].body, 0).unwrap() { print("{a.kind} {a.data.len()} {encoding.hex(a.data)}") }
+
+    // nesting, two levels, with odd-sized contents; fixed-size helpers
+    let mut n = netlink.message(netlink.RTM_NEWLINK, netlink.F_ACK | netlink.F_CREATE)
+    n.put_u8(7)
+    n.pad()
+    let outer = n.begin(18)
+    n.attr(1, "veth".bytes())
+    let inner = n.begin(2)
+    n.attr_u8(5, 9)
+    n.attr_u16(6, 513)
+    n.attr_u32(7, 67305985)
+    n.attr_strz(8, "ab".bytes())
+    n.end(inner)
+    n.end(outer)
+    n.attr_u32(9, 1)
+    let w2 = n.bytes(3)
+    print(encoding.hex(w2))
+    let b2 = netlink.parse(w2).unwrap()[0].body
+    let top = netlink.attrs(b2, 4).unwrap()
+    print("{top.len()} {top[0].kind} {top[0].data.len()} {top[1].kind}")
+    let mid = netlink.attrs(top[0].data, 0).unwrap()
+    print("{mid.len()} {mid[0].kind}={encoding.hex(mid[0].data)} {mid[1].kind} {mid[1].data.len()}")
+    for a in netlink.attrs(mid[1].data, 0).unwrap() { print("  {a.kind} {encoding.hex(a.data)}") }
+    print(netlink.find(top, 9).is_some() && netlink.find(top, 10).is_none())
+    // the nested flag bit is not part of the type
+    let mut f = netlink.message(1, 0)
+    let at = f.begin(netlink.NLA_F_NESTED | 18)
+    f.end(at)
+    print(netlink.attrs(netlink.parse(f.bytes(1)).unwrap()[0].body, 0).unwrap()[0].kind)
+    print("{netlink.align4(0)} {netlink.align4(1)} {netlink.align4(4)} {netlink.align4(5)}")
+}
+
+fn requests() uses io {
+    print("-- requests")
+    print(encoding.hex(netlink.links_request().bytes(7)))
+    print(encoding.hex(netlink.add_link_request("br0".to_string(), "bridge".to_string()).unwrap().bytes(7)))
+    // the veth request the kernel accepted, byte for byte
+    let veth = netlink.add_veth_request("a".to_string(), "b".to_string(), -1).unwrap().bytes(7)
+    print(veth == unhex("540000001000050607000000000000000000000000000000000000000000000006000300610000002c0012000800010076657468200002001c000100000000000000000000000000000000000600030062000000"))
+    print(encoding.hex(netlink.add_veth_request("a".to_string(), "b".to_string(), 5).unwrap().bytes(1)))
+    print(encoding.hex(netlink.set_up_request(2, true).unwrap().bytes(7)))
+    print(encoding.hex(netlink.set_up_request(2, false).unwrap().bytes(7)))
+    print(encoding.hex(netlink.set_master_request(4, 2).unwrap().bytes(7)))
+    print(encoding.hex(netlink.set_master_request(4, 0).unwrap().bytes(7)))
+    print(encoding.hex(netlink.delete_link_request(4).unwrap().bytes(7)))
+    print(encoding.hex(netlink.link_by_name_request("eth0".to_string()).unwrap().bytes(7)))
+    print(encoding.hex(netlink.address_request(true, 2, net.ipv4(10, 9, 0, 1, 0), 24).unwrap().bytes(7)))
+    print(encoding.hex(netlink.address_request(false, 2, net.ipv4(127, 0, 0, 2, 0), 8).unwrap().bytes(7)))
+    print(encoding.hex(netlink.address_request(true, 3, net.ipv6_loopback(0), 128).unwrap().bytes(7)))
+    print(encoding.hex(netlink.route_request(true, net.ipv4(0, 0, 0, 0, 0), 0, Some(net.ipv4(10, 9, 0, 1, 0)), 0).unwrap().bytes(7)))
+    print(encoding.hex(netlink.route_request(true, net.ipv4(10, 8, 0, 0, 0), 16, None, 2).unwrap().bytes(7)))
+    print(encoding.hex(netlink.route_request(false, net.ipv4(10, 8, 0, 0, 0), 16, Some(net.ipv4(10, 9, 0, 1, 0)), 2).unwrap().bytes(7)))
+
+    print("-- refused before sending")
+    print(show(netlink.add_link_request("".to_string(), "bridge".to_string())))
+    print(show(netlink.add_link_request("sixteen-bytes-xx".to_string(), "bridge".to_string())))
+    print(show(netlink.add_link_request("fifteen-bytes-x".to_string(), "bridge".to_string())))
+    print(show(netlink.add_link_request("a/b".to_string(), "bridge".to_string())))
+    print(show(netlink.add_veth_request("a".to_string(), "b c".to_string(), -1)))
+    print(show(netlink.set_up_request(0, true)))
+    print(show(netlink.delete_link_request(-1)))
+    print(show(netlink.set_master_request(2, -1)))
+    print(show(netlink.address_request(true, 2, net.ipv4(10, 0, 0, 1, 0), 33)))
+    print(show(netlink.address_request(true, 2, net.ipv6_loopback(0), 129)))
+    print(show(netlink.address_request(true, 2, net.unix("x".bytes()), 8)))
+    print(show(netlink.address_request(true, 0, net.ipv4(10, 0, 0, 1, 0), 24)))
+    print(show(netlink.route_request(true, net.ipv4(10, 0, 0, 0, 0), 8, Some(net.ipv6_loopback(0)), 0)))
+    print(show(netlink.route_request(true, net.ipv4(10, 0, 0, 0, 0), 8, None, 0)))
+}
+
+fn malformed() uses io {
+    print("-- malformed")
+    print(show(netlink.parse(unhex("1400000010"))))
+    print(show(netlink.parse(unhex("0f000000100000000000000000000000"))))
+    print(show(netlink.parse(unhex("18000000100000000000000000000000"))))
+    print(netlink.parse(List.new()).unwrap().len())
+    // two messages in one datagram, the first with an unaligned length
+    let two = netlink.parse(unhex("11000000100000000100000000000000aa00000010000000030000000100000000000000")).unwrap()
+    print("{two.len()} {two[0].body.len()} {two[1].kind}")
+    print(show(netlink.attrs(unhex("0500"), 0)))
+    print(show(netlink.attrs(unhex("03000100"), 0)))
+    print(show(netlink.attrs(unhex("0900010001020304"), 0)))
+    print(netlink.attrs(unhex("0400010005000200ff"), 0).unwrap().len())
+    print(show(netlink.link_of(netlink.Msg(16, 0, 1, 0, unhex("0000")))))
+    print(show(netlink.address_of(netlink.Msg(20, 0, 1, 0, unhex("0000")))))
+    print(show(netlink.route_of(netlink.Msg(24, 0, 1, 0, unhex("0000")))))
+    print(show(netlink.status_of(netlink.Msg(2, 0, 1, 0, unhex("0000")))))
+}
+
+fn captured() uses io {
+    print("-- a captured link")
+    let raw = captured_link()
+    let msgs = netlink.parse(raw).unwrap()
+    print("{raw.len()} {msgs.len()} kind={msgs[0].kind} multi={(msgs[0].flags & netlink.F_MULTI) != 0}")
+    let l = netlink.link_of(msgs[0]).unwrap()
+    print("{l.index} {l.name} up={l.up} kind={l.kind} master={l.master} peer={l.peer} mtu={l.mtu} hw={l.hw_type} mac={l.mac.len()} flags={l.flags:#x}")
+    print(netlink.attrs(msgs[0].body, 16).unwrap().len())
+
+    print("-- a captured dump, in two datagrams")
+    let mut r = netlink.reply(7, true)
+    print(show(r.feed(raw, "list".to_string())))
+    print("{r.done} {r.msgs.len()}")
+    let addrs = unhex("4c0000001400020007000000c12201000218800002000000080001000a090001080002000a0900010800030062723000080008008000000014000600ffffffffffffffff068e0600068e0600")
+    print(show(r.feed(addrs, "list".to_string())))
+    // another request's message is not ours
+    print(show(r.feed(unhex("140000000300020008000000c122010000000000"), "list".to_string())))
+    print("{r.done} {r.msgs.len()}")
+    print(show(r.feed(unhex("140000000300020007000000c122010000000000"), "list".to_string())))
+    print("{r.done} {r.msgs.len()} {r.interrupted}")
+    let a = netlink.address_of(r.msgs[1]).unwrap().unwrap()
+    print("{a.index} {netlink.ip_text(a.addr)}/{a.prefix_len} scope={a.scope} label={a.label} family={a.addr.family}")
+    // the kernel's tables changed during the dump
+    let mut i = netlink.reply(7, true)
+    print(show(i.feed(unhex("140000000300120007000000c122010000000000"), "list".to_string())))
+    print("{i.done} {i.interrupted}")
+
+    print("-- captured answers")
+    let mut ack = netlink.reply(7, false)
+    print(show(ack.feed(unhex("240000000200000107000000c12201000000000020000000130005000700000000000000"), "set up link 2".to_string())))
+    print("{ack.done} {ack.msgs.len()}")
+    let mut dup = netlink.reply(7, false)
+    let e = dup.feed(unhex("4c0000000200000007000000c1220100efffffff38000000100005060700000000000000000000000000000000000000000000000800030062723000100012000a0001006272696467650000"), "add link br0".to_string())
+    print(show(e))
+    print(dup.done)
+    let mut nokind = netlink.reply(7, false)
+    print(show(nokind.feed(unhex("680000000200000207000000c1220100a1ffffff3c000000100005060700000000000000000000000000000000000000000000000700030078300000140012000e0001006e6f737563686b696e64000018000100556e6b6e6f776e20646576696365207479706500"), "add link x0".to_string())))
+    // an acknowledgement with an explanation after a capped header (flags 0x300)
+    let mut capped = netlink.reply(7, false)
+    print(show(capped.feed(unhex("300000000200000307000000c1220100edffffff200000001300050007000000000000000b0001006e6f206465760000"), "link 9".to_string())))
+    let mut lost = netlink.reply(7, true)
+    print(show(lost.feed(unhex("100000000400000007000000c1220100"), "list".to_string())))
+
+    print("-- text")
+    let mut mac: List[u8] = List.new()
+    for b in [82, 84, 0, 18, 171, 255] { mac.push(b as u8) }
+    print(netlink.mac_text(mac))
+    print(netlink.mac_text(List.new()).len())
+    print(netlink.ip_text(net.ipv4(192, 168, 0, 254, 80)))
+    print(netlink.ip_text(net.ipv6_loopback(0)))
+    let mut v6: List[u8] = List.new()
+    for b in [254, 128, 0, 0, 0, 0, 0, 0, 2, 0, 16, 255, 254, 0, 171, 205] { v6.push(b as u8) }
+    print(netlink.ip_text(net.ipv6(v6, 0)))
+    print(netlink.ip_text(net.unix("x".bytes())).len())
+}
+
+fn main() uses io {
+    builder()
+    requests()
+    malformed()
+    captured()
+}

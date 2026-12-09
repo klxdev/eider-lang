@@ -45,7 +45,7 @@ run() {
 # itself as the child)
 core() {
   name=$1; shift
-  for t in core os; do
+  for t in core os ns; do
     if ! $CC $STRICT "$@" -o "$T/${t}_$name" tests/core/${t}_test.c core/eider_core.c -pthread 2>"$T/log"; then
       echo "FAIL $t ($name): build"; cat "$T/log"; fail=1; continue
     fi

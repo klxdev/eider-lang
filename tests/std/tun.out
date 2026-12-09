@@ -1,0 +1,9 @@
+Options { no_pi: true, persistent: false, multi_queue: false, vnet_hdr: false, nonblocking: false }
+InvalidInput: tun.open: an interface name has at most 15 bytes
+InvalidInput: tun.open: an interface name has at most 15 bytes
+InvalidInput: tun.open: an interface name has no NUL, `/` or space
+InvalidInput: tun.open: an interface name has no NUL, `/` or space
+InvalidInput: tun.open_in: not a namespace descriptor
+true
+open: ok or not permitted
+exit 0

@@ -187,6 +187,10 @@ pub fn describe_failure(argv0: List[u8], o: Spawn, stage: u32, status: i64) -> S
         m.push_str("cannot start a new session or process group: ")
     } else if stage == 22 {
         m.push_str("cannot set up the child's streams: ")
+    } else if stage == 24 {
+        m.push_str("cannot create the namespaces: ")
+    } else if stage == 25 {
+        m.push_str("cannot write the id maps of the new user namespace: ")
     }
     m.append(sys.error_text(status))
     m
@@ -248,6 +252,52 @@ pub fn start_with(argv: List[List[u8]], o: Spawn) -> Result[Child, String] uses 
         let r = sys.take()
         let stage = if r.len() >= 4 { os.le_u32(r, 0) } else { 0 }
         return Err(describe_failure(argv[0], o, stage, n))
+    }
+    let r = sys.take()
+    Ok(Child(n as i32, os.le_fd(r, 0), os.le_fd(r, 4), os.le_fd(r, 8)))
+}
+
+// ---- a child in new namespaces (Linux; std/namespace is the front door)
+
+/// Why `start_ns` failed: the message, the core's status (negative; 0 when the request itself was
+/// wrong and nothing was tried) and the step that failed (core/ABI.md "Processes"; 24 creating the
+/// namespaces, 25 writing the id maps).
+pub type StartError = { message: String, status: i64, stage: u32 }
+
+/// `start_with`, with the child in new namespaces: `ns` is the core's namespace kinds (1 user,
+/// 2 network, 4 mount, 16 UTS, 32 IPC, 64 cgroup; std/namespace names them), plus 256 for a child
+/// that is user and group 0 in its new user namespace (else it keeps its ids). The child leaves
+/// our namespaces between the fork and the exec, when it has one thread, so a user namespace
+/// works here where `namespace.unshare` in this process cannot; it writes its own id maps (one
+/// user id and one group id: ours). The program it runs starts inside the namespaces, with every
+/// capability over them when it is user 0. Changing how the system is set up needs `sysadmin`
+/// next to what any child needs. `namespace.start` is this with std/stream's errors.
+pub fn start_ns(argv: List[List[u8]], o: Spawn, ns: i32) -> Result[Child, StartError] uses io, fs, net, sysadmin {
+    if ns < 0 || ns > 511 || (ns & 8) != 0 || ((ns & 256) != 0 && (ns & 1) == 0) {
+        return Err(StartError(bad("the namespaces", "unknown kinds, a pid namespace (it would hold the child's children, not the child), or user 0 without a user namespace"), 0, 0))
+    }
+    let p = match plan(argv, o) {
+        Ok(x) => x
+        Err(m) => { return Err(StartError(m, 0, 0)) }
+    }
+    let mut all = p.strings.copy()
+    let mut flags = p.flags
+    if o.new_group { flags += 2 }
+    let mut files: List[List[u8]] = List.new()
+    let mut specs: List[i32] = List.new()
+    for k in 0..3 {
+        match spec_of(stdio_of(o, k), k, inout files) {
+            Ok(s) => specs.push(s)
+            Err(m) => { return Err(StartError(m, 0, 0)) }
+        }
+    }
+    for f in files { all.push(f) }
+    sys.send_all(all)
+    let n = os.spawn_ns(specs[0], specs[1], specs[2], flags, argv.len() as i32, p.envc, ns)
+    if n < 0 {
+        let r = sys.take()
+        let stage = if r.len() >= 4 { os.le_u32(r, 0) } else { 0 }
+        return Err(StartError(describe_failure(argv[0], o, stage, n), n, stage))
     }
     let r = sys.take()
     Ok(Child(n as i32, os.le_fd(r, 0), os.le_fd(r, 4), os.le_fd(r, 8)))

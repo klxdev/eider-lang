@@ -868,6 +868,23 @@ EC_FN(int64_t, ec_pipe, (void)) {
 #define EC_SA_LEN 1 /* sockaddrs carry their length */
 #endif
 
+/* AF_VSOCK (Linux): sockets between a virtual machine and its host, addressed by a context id
+   and a port. The structure is the kernel's (linux/vm_sockets.h), spelled out here so that the
+   core builds against a libc whose headers lack it. */
+#if defined(__linux__)
+#if !defined(AF_VSOCK)
+#define AF_VSOCK 40
+#endif
+struct ec_sockaddr_vm {
+  sa_family_t svm_family;
+  unsigned short svm_reserved1;
+  unsigned int svm_port;
+  unsigned int svm_cid;
+  unsigned char svm_zero[sizeof(struct sockaddr) - sizeof(sa_family_t) - sizeof(unsigned short) - 2 * sizeof(unsigned int)];
+};
+#define EC_VSOCK 1
+#endif
+
 /* An Eider address (bytes [0, n) of `a`) as a sockaddr; its length, or 0 if malformed. */
 static socklen_t addr_get(const unsigned char *a, size_t n, struct sockaddr_storage *ss) {
   memset(ss, 0, sizeof *ss);
@@ -908,6 +925,15 @@ static socklen_t addr_get(const unsigned char *a, size_t n, struct sockaddr_stor
 #endif
     return (socklen_t)len;
   }
+#if defined(EC_VSOCK)
+  if (a[0] == 40 && n == 11) {
+    struct ec_sockaddr_vm *s = (struct ec_sockaddr_vm *)ss;
+    s->svm_family = AF_VSOCK;
+    s->svm_cid = (uint32_t)a[3] | (uint32_t)a[4] << 8 | (uint32_t)a[5] << 16 | (uint32_t)a[6] << 24;
+    s->svm_port = (uint32_t)a[7] | (uint32_t)a[8] << 8 | (uint32_t)a[9] << 16 | (uint32_t)a[10] << 24;
+    return sizeof *s;
+  }
+#endif
   return 0;
 }
 
@@ -936,6 +962,14 @@ static void addr_put(const struct sockaddr_storage *ss, socklen_t len) {
     h[0] = 1;
     out_put(h, 3);
     out_put(s->sun_path, plen);
+#if defined(EC_VSOCK)
+  } else if (ss->ss_family == AF_VSOCK && len >= (socklen_t)sizeof(struct ec_sockaddr_vm)) {
+    const struct ec_sockaddr_vm *s = (const struct ec_sockaddr_vm *)ss;
+    h[0] = 40;
+    out_put(h, 3);
+    out_u32(s->svm_cid);
+    out_u32(s->svm_port);
+#endif
   } else {
     out_put(h, 3); /* unknown family */
   }
@@ -967,10 +1001,13 @@ static void no_sigpipe(int fd) {
 
 static int sock_type(int32_t type) { return type == 1 ? SOCK_STREAM : type == 2 ? SOCK_DGRAM : -1; }
 
-/* family 4 IPv4, 6 IPv6, 1 Unix; type 1 stream, 2 datagram. Close-on-exec, and
+/* family 4 IPv4, 6 IPv6, 1 Unix, 40 vsock (Linux); type 1 stream, 2 datagram. Close-on-exec, and
    non-blocking when nonblock != 0. */
 EC_FN(int64_t, ec_sock_open, (int32_t family, int32_t type, int32_t nonblock)) {
   int dom = family == 4 ? AF_INET : family == 6 ? AF_INET6 : family == 1 ? AF_UNIX : -1;
+#if defined(EC_VSOCK)
+  if (family == 40) dom = AF_VSOCK;
+#endif
   int ty = sock_type(type);
   if (dom < 0) return -EAFNOSUPPORT;
   if (ty < 0) return -EINVAL;
@@ -2245,6 +2282,70 @@ extern char **environ;
 #define EC_ENVIRON environ
 #endif
 
+// ---- namespaces, TUN/TAP, netlink (ABI.md "Namespaces", "TUN/TAP", "Netlink"); Linux only
+
+/* Namespace kinds (Eider's numbers, a bit each): 1 user, 2 network, 4 mount, 8 pid, 16 UTS,
+   32 IPC, 64 cgroup. */
+#define EC_NS_ALL 127
+#if defined(__linux__)
+#include <linux/if_tun.h>
+#include <linux/netlink.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
+#if !defined(CLONE_NEWCGROUP)
+#define CLONE_NEWCGROUP 0x02000000 /* Linux 4.6; the number is the kernel's on every architecture */
+#endif
+#if !defined(SOL_NETLINK)
+#define SOL_NETLINK 270
+#endif
+#if !defined(NETLINK_EXT_ACK)
+#define NETLINK_EXT_ACK 11 /* Linux 4.12 */
+#endif
+#define EC_LINUX_SETUP 1
+
+static int ns_clone_flags(int32_t kinds) {
+  int f = 0;
+  if (kinds & 1) f |= CLONE_NEWUSER;
+  if (kinds & 2) f |= CLONE_NEWNET;
+  if (kinds & 4) f |= CLONE_NEWNS;
+  if (kinds & 8) f |= CLONE_NEWPID;
+  if (kinds & 16) f |= CLONE_NEWUTS;
+  if (kinds & 32) f |= CLONE_NEWIPC;
+  if (kinds & 64) f |= CLONE_NEWCGROUP;
+  return f;
+}
+
+/* One write(2) of `text` to the file at `path` (a /proc id-map file takes its whole content in one
+   write). Async-signal-safe: used between fork and exec. 0, or -1 with errno. */
+static int write_once(const char *path, const char *text, size_t n) {
+  int fd;
+  do fd = open(path, O_WRONLY | O_CLOEXEC); while (fd < 0 && errno == EINTR);
+  if (fd < 0) return -1;
+  ssize_t w;
+  do w = write(fd, text, n); while (w < 0 && errno == EINTR);
+  int e = errno;
+  close(fd);
+  if (w < 0) {
+    errno = e;
+    return -1;
+  }
+  if ((size_t)w != n) {
+    errno = EIO;
+    return -1;
+  }
+  return 0;
+}
+
+/* In a process that has just entered a new user namespace: map one user id and one group id
+   (`umap`, `gmap`: "<inside> <outside> 1"), after denying setgroups, which an unprivileged
+   process must do before it may write gid_map (a kernel before 3.19 has no such file). */
+static int ns_map_self(const char *umap, const char *gmap) {
+  if (write_once("/proc/self/setgroups", "deny", 4) < 0 && errno != ENOENT) return -1;
+  if (write_once("/proc/self/uid_map", umap, strlen(umap)) < 0) return -1;
+  return write_once("/proc/self/gid_map", gmap, strlen(gmap));
+}
+#endif
+
 /* ec_spawn_ex flags, stream modes and failure stages (ABI.md "Processes"). */
 #define SPAWN_NEW_SESSION 1
 #define SPAWN_NEW_GROUP 2
@@ -2252,7 +2353,7 @@ extern char **environ;
 #define SPAWN_CWD 8
 #define SPAWN_MODES 0xff
 #define SPAWN_MAX_STRINGS 100000000 /* arguments or environment entries: far above any ARG_MAX */
-enum { SP_FORK = 0, SP_OPEN = 10 /* + stream 0..2 */, SP_CHDIR = 20, SP_SESSION = 21, SP_STDIO = 22, SP_EXEC = 23 };
+enum { SP_FORK = 0, SP_OPEN = 10 /* + stream 0..2 */, SP_CHDIR = 20, SP_SESSION = 21, SP_STDIO = 22, SP_EXEC = 23, SP_UNSHARE = 24, SP_IDMAP = 25 };
 
 /* The child's environment: ours without the names `ent` sets, then `ent` (NAME=value); or only
    `ent` when `clear`. Built before the fork (it allocates). NULL: out of memory. */
@@ -2284,12 +2385,26 @@ static char **spawn_env(int clear, int n, const char **ent) {
    directory. `in` = argc argument strings, envc `NAME=value` strings, the directory when flag 8,
    then the path of each stream of mode 3 or 4, in stream order, all NUL-terminated. On failure
    -errno and out = u32 stage (SP_*: which step, 10 + n a stream's file or descriptor), the child
-   already reaped; else the pid and out = our ends of the three pipes, as ec_spawn. */
-EC_FN(int64_t, ec_spawn_ex, (int32_t in_spec, int32_t out_spec, int32_t err_spec, int32_t flags, int32_t argc, int32_t envc)) {
+   already reaped; else the pid and out = our ends of the three pipes, as ec_spawn.
+   `ns` (ec_spawn_ns; 0 for ec_spawn_ex): the namespace kinds the child leaves ours for before
+   anything else (unshare), plus 256: in a new user namespace it is user and group 0 (else it
+   keeps its ids); the child writes its own one-id maps. Stages 24 (unshare) and 25 (the maps). */
+static int64_t spawn_impl(int32_t in_spec, int32_t out_spec, int32_t err_spec, int32_t flags, int32_t argc, int32_t envc, int32_t ns) {
   int32_t spec[3] = {in_spec, out_spec, err_spec};
   int mode[3], sfd[3];
   out_len = 0;
   if (argc < 1 || envc < 0 || flags < 0 || flags > 15) return -EINVAL;
+  if (ns < 0 || ns > (EC_NS_ALL | 256) || ((ns & 256) && !(ns & 1))) return -EINVAL;
+#if defined(EC_LINUX_SETUP)
+  char umap[48] = "", gmap[48] = "";
+  if (ns & 1) { /* made before the fork: snprintf is not for the child */
+    unsigned uid = (unsigned)geteuid(), gid = (unsigned)getegid();
+    snprintf(umap, sizeof umap, "%u %u 1", (ns & 256) ? 0u : uid, uid);
+    snprintf(gmap, sizeof gmap, "%u %u 1", (ns & 256) ? 0u : gid, gid);
+  }
+#else
+  if (ns) return -ENOSYS;
+#endif
   if (argc > SPAWN_MAX_STRINGS || envc > SPAWN_MAX_STRINGS) return -EINVAL; /* nstr below cannot overflow */
   int nstr = argc + envc + ((flags & SPAWN_CWD) ? 1 : 0);
   for (int k = 0; k < 3; k++) {
@@ -2383,6 +2498,12 @@ EC_FN(int64_t, ec_spawn_ex, (int32_t in_spec, int32_t out_spec, int32_t err_spec
     (void)!write(x, rep, sizeof rep); \
     _exit(127); \
   } while (0)
+#if defined(EC_LINUX_SETUP)
+    if (ns) {
+      if (unshare(ns_clone_flags(ns)) < 0) SPAWN_FAIL(SP_UNSHARE);
+      if ((ns & 1) && ns_map_self(umap, gmap) < 0) SPAWN_FAIL(SP_IDMAP);
+    }
+#endif
     if ((flags & SPAWN_NEW_SESSION) ? setsid() < 0 : (flags & SPAWN_NEW_GROUP) && setpgid(0, 0) < 0) SPAWN_FAIL(SP_SESSION);
     if (cwd && chdir(cwd) < 0) SPAWN_FAIL(SP_CHDIR);
     for (int k = 0; k < 3; k++) {
@@ -2427,6 +2548,175 @@ EC_FN(int64_t, ec_spawn_ex, (int32_t in_spec, int32_t out_spec, int32_t err_spec
   out_u32((uint32_t)p[1][0]);
   out_u32((uint32_t)p[2][0]);
   return pid;
+}
+
+EC_FN(int64_t, ec_spawn_ex, (int32_t in_spec, int32_t out_spec, int32_t err_spec, int32_t flags, int32_t argc, int32_t envc)) {
+  return spawn_impl(in_spec, out_spec, err_spec, flags, argc, envc, 0);
+}
+
+/* ec_spawn_ex with the child in new namespaces (`ns`, above). -ENOSYS where there are none. */
+EC_FN(int64_t, ec_spawn_ns, (int32_t in_spec, int32_t out_spec, int32_t err_spec, int32_t flags, int32_t argc, int32_t envc, int32_t ns)) {
+  return spawn_impl(in_spec, out_spec, err_spec, flags, argc, envc, ns);
+}
+
+/* The calling thread leaves the namespaces of `kinds` for new ones (unshare(2)). */
+EC_FN(int64_t, ec_unshare, (int32_t kinds)) {
+  if (kinds <= 0 || kinds > EC_NS_ALL) return -EINVAL;
+#if defined(EC_LINUX_SETUP)
+  return unshare(ns_clone_flags(kinds)) < 0 ? fail() : 0;
+#else
+  return -ENOSYS;
+#endif
+}
+
+/* The calling thread joins the namespace `fd` refers to (setns(2)); `kind` 0 for any kind, or the
+   one kind it must be. */
+EC_FN(int64_t, ec_setns, (int32_t fd, int32_t kind)) {
+  if (fd < 0 || kind < 0 || kind > EC_NS_ALL || (kind & (kind - 1))) return -EINVAL;
+#if defined(EC_LINUX_SETUP)
+  return setns(fd, ns_clone_flags(kind)) < 0 ? fail() : 0;
+#else
+  return -ENOSYS;
+#endif
+}
+
+#if defined(EC_LINUX_SETUP)
+/* One descriptor made inside another network namespace. setns changes only the calling thread,
+   and a task can resume on another thread, so the namespace is never changed on a thread that runs
+   Eider code: a thread of its own enters the namespace, makes the descriptor and ends, and the
+   caller waits for it. The descriptor belongs to the process; the namespace it was made in stays
+   with it. The job is all the thread reads or writes (the buffers are per thread). */
+enum { NSJOB_NETLINK, NSJOB_SOCK, NSJOB_TUN };
+struct ns_job {
+  int op, nsfd;
+  int32_t a, b, c;
+  char name[IFNAMSIZ];
+  int64_t result;
+};
+
+static int64_t netlink_open(int32_t protocol) {
+  int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, protocol);
+  if (fd < 0) return fail();
+  struct sockaddr_nl a;
+  memset(&a, 0, sizeof a);
+  a.nl_family = AF_NETLINK;
+  if (bind(fd, (struct sockaddr *)&a, sizeof a) < 0) {
+    int64_t r = fail();
+    close(fd);
+    return r;
+  }
+  int one = 1; /* the kernel's reason for an error, as text, where it gives one; older kernels refuse the option */
+  (void)setsockopt(fd, SOL_NETLINK, NETLINK_EXT_ACK, &one, sizeof one);
+  return fd;
+}
+
+/* flags: 1 tap (else tun), 2 no packet information header, 4 multi-queue, 8 persistent,
+   16 non-blocking, 32 virtio-net header. `name` in (may be empty or a "tap%d" pattern), the
+   interface's name out. */
+static int64_t tun_open(int32_t flags, char name[IFNAMSIZ]) {
+  int fd;
+  do fd = open("/dev/net/tun", O_RDWR | O_CLOEXEC | ((flags & 16) ? O_NONBLOCK : 0)); while (fd < 0 && errno == EINTR);
+  if (fd < 0) return fail();
+  struct ifreq r;
+  memset(&r, 0, sizeof r);
+  memcpy(r.ifr_name, name, IFNAMSIZ - 1);
+  int f = (flags & 1) ? IFF_TAP : IFF_TUN;
+  if (flags & 2) f |= IFF_NO_PI;
+  if (flags & 4) f |= IFF_MULTI_QUEUE;
+  if (flags & 32) f |= IFF_VNET_HDR;
+  r.ifr_flags = (short)f;
+  if (ioctl(fd, TUNSETIFF, &r) < 0 || ((flags & 8) && ioctl(fd, TUNSETPERSIST, (unsigned long)1) < 0)) {
+    int64_t e = fail();
+    close(fd);
+    return e;
+  }
+  memcpy(name, r.ifr_name, IFNAMSIZ);
+  name[IFNAMSIZ - 1] = 0;
+  return fd;
+}
+
+static int64_t ns_job_do(struct ns_job *j) {
+  if (j->op == NSJOB_NETLINK) return netlink_open(j->a);
+  if (j->op == NSJOB_SOCK) return ec_sock_open(j->a, j->b, j->c);
+  return tun_open(j->a, j->name);
+}
+
+static void *ns_job_thread(void *p) {
+  struct ns_job *j = p;
+  j->result = setns(j->nsfd, CLONE_NEWNET) < 0 ? fail() : ns_job_do(j);
+  return NULL;
+}
+
+/* Run the job here (nsfd < 0), or in network namespace `nsfd` on a thread of its own. */
+static int64_t ns_job_run(struct ns_job *j) {
+  if (j->nsfd < 0) return ns_job_do(j);
+  pthread_t th;
+  sigset_t old;
+  block_signals(&old); /* the thread takes none of the process's signals */
+  int e = pthread_create(&th, NULL, ns_job_thread, j);
+  restore_signals(&old);
+  if (e != 0) return -(int64_t)e;
+  pthread_join(th, NULL);
+  return j->result;
+}
+#endif
+
+/* A netlink socket of `protocol` (0 is rtnetlink), bound, with the kernel as its peer; made in
+   network namespace `nsfd` when that is >= 0. Written with ec_sock_send, read with ec_sock_recv. */
+EC_FN(int64_t, ec_netlink_open, (int32_t protocol, int32_t nsfd)) {
+  if (protocol < 0 || protocol > 31) return -EINVAL;
+#if defined(EC_LINUX_SETUP)
+  struct ns_job j = {NSJOB_NETLINK, nsfd, protocol, 0, 0, "", 0};
+  return ns_job_run(&j);
+#else
+  (void)nsfd;
+  return -ENOSYS;
+#endif
+}
+
+/* ec_sock_open in network namespace `nsfd`. */
+EC_FN(int64_t, ec_sock_open_in, (int32_t nsfd, int32_t family, int32_t type, int32_t nonblock)) {
+  if (nsfd < 0) return -EBADF;
+#if defined(EC_LINUX_SETUP)
+  struct ns_job j = {NSJOB_SOCK, nsfd, family, type, nonblock, "", 0};
+  return ns_job_run(&j);
+#else
+  (void)family;
+  (void)type;
+  (void)nonblock;
+  return -ENOSYS;
+#endif
+}
+
+/* Open /dev/net/tun and attach to (or create) the interface named in[0] (tun_open's flags), in
+   network namespace `nsfd` when that is >= 0. The descriptor; out = the interface's name. */
+EC_FN(int64_t, ec_tun_open, (int32_t flags, int32_t nsfd)) {
+  out_len = 0;
+  if (flags < 0 || flags > 63) return -EINVAL;
+#if defined(EC_LINUX_SETUP)
+  const char *n = arg(0);
+  size_t len = n ? strlen(n) : 0;
+  if (len != in_len || len >= IFNAMSIZ) return -EINVAL; /* one name, no NUL inside, short enough */
+  struct ns_job j = {NSJOB_TUN, nsfd, flags, 0, 0, "", 0};
+  if (len) memcpy(j.name, n, len);
+  int64_t r = ns_job_run(&j);
+  if (r >= 0) out_put(j.name, strlen(j.name));
+  return r;
+#else
+  (void)nsfd;
+  return -ENOSYS;
+#endif
+}
+
+/* Whether the interface of tun descriptor `fd` stays when its last descriptor closes. */
+EC_FN(int64_t, ec_tun_persist, (int32_t fd, int32_t on)) {
+#if defined(EC_LINUX_SETUP)
+  return ioctl(fd, TUNSETPERSIST, (unsigned long)(on ? 1 : 0)) < 0 ? fail() : 0;
+#else
+  (void)fd;
+  (void)on;
+  return -ENOSYS;
+#endif
 }
 
 /* Start in = argv (searched on PATH). in_mode/out_mode/err_mode for the child's 0/1/2:

@@ -1,0 +1,451 @@
+// std/namespace, std/netlink and std/tun against the kernel, without privileges (#245): this
+// program starts itself again in a new user and network namespace as user 0 and there sets up
+// what a rootless virtual machine manager sets up: the loopback up, a bridge, a veth pair, a
+// master, addresses, routes, a tap (where the system has /dev/net/tun), a second network
+// namespace reached by descriptor (a link moved into it, a netlink socket, a UDP socket and a
+// tap made inside it), then in-process unshare and setns before the first spawn, with tasks
+// started afterwards. Where the system does not let this user create user namespaces the real
+// part is skipped and the output is the same; a part that ran and misbehaved is a failure.
+
+import core.sys
+import std.bytes
+import std.child
+import std.env
+import std.fd
+import std.net
+import std.namespace
+import std.netlink
+import std.stream
+import std.time
+import std.tun
+
+fn fail(what: str) -> stream.Error { stream.error(stream.Other, what) }
+
+fn need(ok: bool, what: str) -> Result[(), stream.Error] {
+    if ok { return Ok(()) }
+    Err(fail(what))
+}
+
+fn has_kind[T](r: Result[T, stream.Error], k: stream.Kind) -> bool {
+    match r {
+        Ok(_) => false
+        Err(e) => e.kind == k
+    }
+}
+
+fn names(links: List[netlink.Link]) -> String {
+    let mut s = String.from("")
+    for l in links {
+        if s.len() > 0 { s.push_str(" ") }
+        s.append(l.name.copy())
+    }
+    s
+}
+
+fn named(links: List[netlink.Link], name: str) -> bool {
+    for l in links {
+        if l.name == String.from(name) { return true }
+    }
+    false
+}
+
+fn has_addr(list: List[netlink.Address], text: str, prefix: i32) -> bool {
+    for a in list {
+        if netlink.ip_text(a.addr) == String.from(text) && a.prefix_len == prefix { return true }
+    }
+    false
+}
+
+fn has_route(list: List[netlink.Route], dst: str, prefix: i32, via: str, index: i32) -> bool {
+    for r in list {
+        let g = match r.gateway {
+            Some(a) => netlink.ip_text(a)
+            None => String.from("")
+        }
+        if netlink.ip_text(r.dst) == String.from(dst) && r.prefix_len == prefix && g == String.from(via) && r.index == index { return true }
+    }
+    false
+}
+
+fn self_argv(mode: str) -> List[List[u8]] uses io {
+    let mut argv: List[List[u8]] = List.new()
+    argv.push(env.args()[0])
+    argv.push(sys.lit(mode))
+    argv
+}
+
+/// Whether the system has a usable /dev/net/tun: a tap that could not be opened for that reason
+/// is skipped, any other failure is a failure.
+fn tap_or_skip(r: Result[tun.Device, stream.Error]) -> Result[Option[tun.Device], stream.Error] {
+    match r {
+        Ok(d) => Ok(Some(d))
+        Err(e) => {
+            if e.kind == stream.NotFound || e.kind == stream.PermissionDenied || e.kind == stream.Unsupported { return Ok(None) }
+            Err(e)
+        }
+    }
+}
+
+fn links_and_addresses(inout nl: netlink.Socket) -> Result[(), stream.Error] uses sysadmin {
+    // a new network namespace has the loopback, down (and whatever tunnel modules put in every namespace)
+    let first = nl.links()?
+    need(first.len() >= 1 && first[0].name == String.from("lo") && !first[0].up, "a new namespace should have lo, down")?
+    need((first[0].flags & netlink.IFF_LOOPBACK) != 0 && first[0].hw_type == 772, "lo's flags and type")?
+    let lo = nl.index_of("lo")?
+    need(lo == first[0].index, "index_of(lo)")?
+    nl.set_up(lo)?
+    need(nl.link(lo)?.up, "lo is up after set_up")?
+    need(has_addr(nl.addresses(lo)?, "127.0.0.1", 8), "lo has 127.0.0.1/8 once it is up")?
+    nl.set_down(lo)?
+    need(!nl.link_by_name("lo")?.up, "lo is down after set_down")?
+    nl.set_up(lo)?
+
+    nl.add_bridge("br0")?
+    need(has_kind(nl.add_bridge("br0"), stream.AlreadyExists), "a second br0 is AlreadyExists")?
+    need(has_kind(nl.add_link("x0", "nosuchkind"), stream.Unsupported), "an unknown link kind is Unsupported")?
+    need(has_kind(nl.index_of("nope"), stream.NotFound), "a missing link is NotFound")?
+    need(has_kind(nl.link(4242), stream.NotFound), "a missing index is NotFound")?
+    need(has_kind(nl.set_up(4242), stream.NotFound), "set_up of a missing index is NotFound")?
+    nl.add_veth("v0", String.from("v1"))?
+    let br = nl.index_of("br0")?
+    let v0 = nl.index_of("v0")?
+    let v1 = nl.index_of("v1")?
+    let made = nl.links()?
+    need(made.len() == first.len() + 3 && named(made, "br0") && named(made, "v0") && named(made, "v1"), "the links after creating a bridge and a veth pair")?
+    let b = nl.link(br)?
+    need(b.kind == String.from("bridge") && !b.up && b.master == 0 && b.mac.len() == 6, "the bridge as listed")?
+    let l0 = nl.link(v0)?
+    need(l0.kind == String.from("veth") && l0.peer == v1 && nl.link(v1)?.peer == v0, "the veth pair names each other")?
+
+    nl.set_master(v0, br)?
+    need(nl.link(v0)?.master == br, "v0 is under br0")?
+    nl.clear_master(v0)?
+    need(nl.link(v0)?.master == 0, "v0 is under no bridge")?
+    nl.set_master(v0, br)?
+    need(has_kind(nl.set_master(v0, 0), stream.InvalidInput), "set_master(0) is refused here")?
+
+    nl.set_mtu(v0, 1400)?
+    need(nl.link(v0)?.mtu == 1400, "the mtu")?
+    let mut mac: List[u8] = List.new()
+    for x in [2, 0, 0, 18, 52, 86] { mac.push(x as u8) }
+    nl.set_mac(v1, mac)?
+    need(netlink.mac_text(nl.link(v1)?.mac) == String.from("02:00:00:12:34:56"), "the hardware address")?
+    nl.set_name(v1, "peer1")?
+    need(nl.index_of("peer1")? == v1 && has_kind(nl.index_of("v1"), stream.NotFound), "the new name")?
+
+    let ip = net.ipv4(10, 9, 0, 1, 0)
+    nl.add_address(br, ip, 24)?
+    need(has_kind(nl.add_address(br, ip, 24), stream.AlreadyExists), "the same address twice is AlreadyExists")?
+    need(has_addr(nl.addresses(br)?, "10.9.0.1", 24), "br0 has 10.9.0.1/24")?
+    need(has_addr(nl.addresses(0)?, "10.9.0.1", 24) && has_addr(nl.addresses(0)?, "127.0.0.1", 8), "every link's addresses")?
+    need(!has_addr(nl.addresses(v0)?, "10.9.0.1", 24), "v0 has no address")?
+    // IPv6 can be switched off for a namespace; where it is on, the address must be listed
+    let mut six: List[u8] = List.new()
+    for x in [253, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] { six.push(x as u8) }
+    match nl.add_address(br, net.ipv6(six, 0), 64) {
+        Ok(_) => {
+            need(has_addr(nl.addresses(br)?, "fd00:0:0:0:0:0:0:1", 64), "br0 has fd00::1/64")?
+            nl.remove_address(br, net.ipv6(six, 0), 64)?
+        }
+        Err(e) => {
+            if e.kind != stream.PermissionDenied && e.kind != stream.Unsupported { return Err(e) }
+        }
+    }
+
+    nl.set_up(br)?
+    nl.set_up(v0)?
+    nl.set_up(v1)?
+    need(nl.link(br)?.up && nl.link(v0)?.up && nl.link(v1)?.up, "the links are up")?
+
+    // routes: the address's own, one through a gateway, the default, one on the link
+    need(has_route(nl.routes()?, "10.9.0.0", 24, "", br), "the route of br0's address")?
+    let gw = net.ipv4(10, 9, 0, 2, 0)
+    nl.add_route(net.ipv4(10, 77, 0, 0, 0), 16, Some(gw), 0)?
+    need(has_route(nl.routes()?, "10.77.0.0", 16, "10.9.0.2", br), "a route through a gateway")?
+    need(has_kind(nl.add_route(net.ipv4(10, 77, 0, 0, 0), 16, Some(gw), 0), stream.AlreadyExists), "the same route twice is AlreadyExists")?
+    nl.add_default_route(gw, br)?
+    need(has_route(nl.routes()?, "0.0.0.0", 0, "10.9.0.2", br), "the default route")?
+    nl.add_route(net.ipv4(10, 78, 0, 0, 0), 16, None, br)?
+    need(has_route(nl.routes()?, "10.78.0.0", 16, "", br), "a route on the link")?
+    nl.remove_route(net.ipv4(10, 77, 0, 0, 0), 16, Some(gw), 0)?
+    nl.remove_route(net.ipv4(0, 0, 0, 0, 0), 0, Some(gw), br)?
+    nl.remove_route(net.ipv4(10, 78, 0, 0, 0), 16, None, br)?
+    let after = nl.routes()?
+    need(!has_route(after, "10.77.0.0", 16, "10.9.0.2", br) && !has_route(after, "0.0.0.0", 0, "10.9.0.2", br) && !has_route(after, "10.78.0.0", 16, "", br), "the routes are gone")?
+    need(nl.remove_route(net.ipv4(10, 77, 0, 0, 0), 16, Some(gw), 0).is_err(), "removing a route that is not there fails")?
+    Ok(())
+}
+
+fn taps(inout nl: netlink.Socket) -> Result[(), stream.Error] uses sysadmin, io {
+    need(has_kind(tun.open("a-name-that-is-too-long", tun.Tap, tun.options()), stream.InvalidInput), "a long tap name is InvalidInput")?
+    let d = match tap_or_skip(tun.open("vm%d", tun.Tap, tun.options()))? {
+        Some(x) => x
+        None => { return Ok(()) }
+    }
+    need(d.name == String.from("vm0"), "the kernel numbers the tap")?
+    let t = nl.link_by_name(d.name.copy())?
+    need(t.kind == String.from("tun") && t.hw_type == 1 && !t.up, "the tap as listed")?
+    let br = nl.index_of("br0")?
+    nl.set_master(t.index, br)?
+    nl.set_up(t.index)?
+    need(nl.link(t.index)?.master == br && nl.link(t.index)?.up, "the tap is up under br0")?
+    // a tun of the same name is another kind of interface
+    need(tun.open("vm0", tun.Tun, tun.options()).is_err(), "attaching as the other kind fails")?
+    // persistent: the interface outlives its descriptor, and can be opened again
+    tun.set_persistent(d.fd, true)?
+    fd.close(d.fd)?
+    need(nl.index_of("vm0")? == t.index, "a persistent tap stays")?
+    let mut o = tun.options()
+    o.nonblocking = true
+    let again = tun.open("vm0", tun.Tap, o)?
+    need(again.name == String.from("vm0"), "attached to the tap again")?
+    // nothing to read on a non-blocking tap whose link has no traffic for us yet: WouldBlock or a frame
+    match fd.try_read(again.fd, 4096) {
+        Ok(_) => {}
+        Err(m) => { return Err(stream.error_text(stream.Other, m)) }
+    }
+    tun.set_persistent(again.fd, false)?
+    fd.close(again.fd)?
+    need(has_kind(nl.index_of("vm0"), stream.NotFound), "the tap goes with its last descriptor")?
+    // created persistent in one call, removed through netlink
+    let mut p = tun.options()
+    p.persistent = true
+    let keep = tun.open("keep0", tun.Tun, p)?
+    fd.close(keep.fd)?
+    let k = nl.link_by_name("keep0")?
+    need(k.kind == String.from("tun") && k.hw_type == 65534, "a persistent tun")?
+    nl.delete_link(k.index)?
+    need(has_kind(nl.index_of("keep0"), stream.NotFound), "deleted")?
+    Ok(())
+}
+
+fn other_namespace(inout nl: netlink.Socket) -> Result[(), stream.Error] uses sysadmin, io, fs, net, clock {
+    // a process that holds a second network namespace until its stdin closes
+    let holder = namespace.start(self_argv("hold"), child.options().with_stdin(child.Pipe), namespace.NET, false)?
+    let ns = namespace.open(holder.pid, namespace.NET)?
+    let mine = namespace.open(0, namespace.NET)?
+    let mut there = netlink.open_in(ns)?
+    let fresh = there.links()?
+    need(named(fresh, "lo") && !named(fresh, "br0") && !named(fresh, "peer1"), "the other namespace is a new one")?
+    let mut same = netlink.open_in(mine)?
+    need(names(same.links()?) == names(nl.links()?), "open_in(our own namespace) sees our links")?
+    same.close()?
+
+    // move the veth's far end there: it leaves our list and appears in theirs, by name
+    let peer = nl.index_of("peer1")?
+    let before = nl.links()?.len()
+    nl.set_netns(peer, ns)?
+    need(has_kind(nl.index_of("peer1"), stream.NotFound) && nl.links()?.len() == before - 1, "the moved link left this namespace")?
+    let p = there.link_by_name("peer1")?
+    need(p.kind == String.from("veth") && !p.up, "the moved link is in the other namespace, down")?
+    there.set_up(there.index_of("lo")?)?
+    there.set_up(p.index)?
+    there.add_address(p.index, net.ipv4(10, 9, 0, 2, 0), 24)?
+    need(has_addr(there.addresses(p.index)?, "10.9.0.2", 24), "its address there")?
+    need(!has_addr(nl.addresses(0)?, "10.9.0.2", 24), "the address is not in this namespace")?
+
+    // a veth pair made across the two namespaces in one request, and one moved by process id
+    nl.add_veth_to("w0", "w1", ns)?
+    need(nl.index_of("w0")? > 0 && has_kind(nl.index_of("w1"), stream.NotFound) && there.index_of("w1")? > 0, "a veth pair across namespaces")?
+    nl.add_veth("d0", "d1")?
+    nl.set_netns_pid(nl.index_of("d0")?, holder.pid)?
+    need(there.link_by_name("d0")?.kind == String.from("veth") && has_kind(nl.index_of("d0"), stream.NotFound), "a link moved by process id")?
+
+    // a socket made inside the other namespace can bind the address that exists only there
+    let s = namespace.socket_in(ns, net.IPV4, net.DATAGRAM)?
+    net.bind(s, net.ipv4(10, 9, 0, 2, 0))?
+    let here = net.socket(net.IPV4, net.DATAGRAM, false)?
+    need(net.bind(here, net.ipv4(10, 9, 0, 2, 0)).is_err(), "a socket of this namespace cannot bind the other's address")?
+    // and the two namespaces reach each other over the bridge and the veth pair
+    let bound = net.local_addr(s)?
+    net.bind(here, net.ipv4(10, 9, 0, 1, 0))?
+    net.send_to(here, sys.lit("over the veth"), bound)?
+    need(fd.wait_ready(s, fd.READY_READ, time.after_ms(5000))?, "a datagram crosses from the bridge to the other namespace")?
+    let got = net.recv_from(s, 100)?
+    need(bytes.eq(got.data, sys.lit("over the veth")) && netlink.ip_text(got.from) == String.from("10.9.0.1"), "the datagram and its sender")?
+    fd.close(s)?
+    fd.close(here)?
+
+    // a tap created inside the other namespace
+    match tap_or_skip(tun.open_in(ns, "far%d", tun.Tap, tun.options()))? {
+        Some(d) => {
+            need(d.name == String.from("far0") && there.index_of("far0")? > 0 && has_kind(nl.index_of("far0"), stream.NotFound), "a tap made in the other namespace")?
+            fd.close(d.fd)?
+        }
+        None => {}
+    }
+    need(has_kind(netlink.open_in(-1), stream.InvalidInput) && netlink.open_in(0).is_err(), "open_in wants a namespace descriptor")?
+    need(namespace.socket_in(0, net.IPV4, net.DATAGRAM).is_err(), "socket_in wants a namespace descriptor")?
+
+    // deleting one end of a veth pair deletes the other, in whichever namespace it is. (Done while
+    // the other namespace is alive: when it goes, the kernel removes its links some time later.)
+    let v0 = nl.index_of("v0")?
+    nl.delete_link(v0)?
+    need(has_kind(there.index_of("peer1"), stream.NotFound), "a veth's far end goes with it")?
+    need(has_kind(nl.delete_link(v0), stream.NotFound), "deleting a link twice is NotFound")?
+    nl.delete_link(nl.index_of("w0")?)?
+    nl.delete_link(nl.index_of("d1")?)?
+    let left = there.links()?
+    need(named(left, "lo") && !named(left, "peer1") && !named(left, "w1") && !named(left, "d0"), "the other namespace has its own links left")?
+
+    there.close()?
+    fd.close(holder.stdin)?
+    let e = child.wait(holder.pid)?
+    need(e.code == 0, "the holder ended")?
+    fd.close(ns)?
+    fd.close(mine)?
+    Ok(())
+}
+
+/// Whether a socket opened now sees the bridge of the namespace this process started in:
+/// 1 yes, 0 no, -1 when asking failed.
+fn sees_bridge() -> i32 uses sysadmin {
+    match netlink.open() {
+        Ok(s) => {
+            let mut nl = s.copy()
+            let n = match nl.links() {
+                Ok(l) => if named(l, "br0") { 1 } else { 0 }
+                Err(_) => -1
+            }
+            let _ = nl.close()
+            n
+        }
+        Err(_) => -1
+    }
+}
+
+/// In-process unshare and setns (network): in `main`'s thread before the first spawn; the tasks
+/// started afterwards, on other threads, are in the namespace `main` was in when it spawned.
+fn early() -> Result[(), stream.Error] uses sysadmin, fs, io, threads {
+    let mut old = netlink.open()?
+    need(sees_bridge() == 1, "the starting namespace has the bridge")?
+    need(has_kind(namespace.unshare(namespace.USER), stream.InvalidInput), "a user namespace cannot be entered in a process with threads")?
+    let home = namespace.open(0, namespace.NET)?
+    namespace.unshare(namespace.NET)?
+    need(sees_bridge() == 0, "after unshare, a new socket is in a new namespace")?
+    need(named(old.links()?, "br0"), "a socket opened before stays in the namespace it was opened in")?
+    namespace.setns(home, namespace.NET)?
+    need(sees_bridge() == 1, "setns returns to the first namespace")?
+    need(has_kind(namespace.setns(home, namespace.UTS), stream.InvalidInput), "setns checks the kind")?
+    namespace.setns(home, namespace.ANY)?
+    namespace.unshare(namespace.NET | namespace.UTS)?
+    let mut tasks: List[Task[i32]] = List.new()
+    for i in 0..32 { tasks.push(spawn(|| -> i32 sees_bridge())) }
+    for t in tasks {
+        need(t.join() == 0, "a task started after unshare runs in the new namespace")?
+    }
+    need(sees_bridge() == 0, "and so does main")?
+    fd.close(home)?
+    old.close()
+}
+
+fn inside() -> Result[(), stream.Error] uses sysadmin, io, fs, net, clock {
+    let mut nl = netlink.open()?
+    links_and_addresses(inout nl)?
+    taps(inout nl)?
+    other_namespace(inout nl)?
+    // the in-process calls, in a process of their own (it changes its main thread's namespace)
+    let c = child.start(self_argv("early"), child.INHERIT, child.INHERIT, child.INHERIT)?
+    need(child.wait(c.pid)?.code == 0, "the in-process unshare and setns part failed")?
+    // take it all down again
+    nl.remove_address(nl.index_of("br0")?, net.ipv4(10, 9, 0, 1, 0), 24)?
+    need(has_kind(nl.remove_address(nl.index_of("br0")?, net.ipv4(10, 9, 0, 1, 0), 24), stream.AddrNotAvailable), "removing an address twice is AddrNotAvailable")?
+    nl.delete_link(nl.index_of("br0")?)?
+    let left = nl.links()?
+    need(named(left, "lo") && !named(left, "br0") && !named(left, "v0") && !named(left, "w0") && !named(left, "d1"), "what was made is gone")?
+    nl.close()
+}
+
+/// The parts that need no privilege and no kernel support.
+fn plain() -> Result[(), stream.Error] uses sysadmin, fs, io, net {
+    print(sys.to_string(namespace.path(0, namespace.NET)?))
+    print(sys.to_string(namespace.path(1234, namespace.USER)?))
+    print(sys.to_string(namespace.path(1, namespace.MOUNT)?))
+    print(has_kind(namespace.path(1, namespace.NET | namespace.USER), stream.InvalidInput))
+    print(has_kind(namespace.path(-1, namespace.NET), stream.InvalidInput))
+    let mut m: List[namespace.IdMap] = List.new()
+    m.push(namespace.IdMap(0, 1000, 1))
+    m.push(namespace.IdMap(1, 100000, 65536))
+    print(sys.to_string(namespace.id_map_text(m)))
+    // bad requests are refused before anything is started
+    let argv = self_argv("hold")
+    print(has_kind(namespace.start(argv, child.options(), 0, false), stream.InvalidInput))
+    print(has_kind(namespace.start(argv, child.options(), namespace.NET, true), stream.InvalidInput))
+    print(has_kind(namespace.start(argv, child.options(), namespace.USER | namespace.PID, true), stream.InvalidInput))
+    print(has_kind(namespace.start(List.new(), child.options(), namespace.USER, true), stream.InvalidInput))
+    print(has_kind(namespace.unshare(0), stream.InvalidInput))
+    print(has_kind(namespace.setns(-1, namespace.NET), stream.InvalidInput))
+    print(has_kind(namespace.write_id_maps(0, m, m, true), stream.InvalidInput))
+    // this process has threads, so the kernel refuses a user namespace for it
+    print(namespace.unshare(namespace.USER).is_err())
+    // our own namespace can be opened and asked about without privilege
+    let ns = namespace.open(0, namespace.NET)?
+    print(ns > 2)
+    fd.close(ns)?
+    let mut nl = netlink.open()?
+    let links = nl.links()?
+    print(links.len() >= 1 && nl.link(links[0].index)?.name == links[0].name)
+    print(has_kind(nl.index_of("no-such-link"), stream.NotFound))
+    print(nl.addresses(0).is_ok() && nl.routes().is_ok())
+    nl.close()
+}
+
+fn main() uses io, fs, net, clock, threads, sysadmin {
+    let a = env.args()
+    if a.len() > 1 {
+        let mode = sys.to_string(a[1])
+        if mode == String.from("hold") {
+            // until our stdin closes
+            while true {
+                match fd.read(0, 64) {
+                    Ok(b) => { if b.len() == 0 { break } }
+                    Err(_) => { break }
+                }
+            }
+            return
+        }
+        let r = if mode == String.from("early") { early() } else { inside() }
+        match r {
+            Ok(_) => {}
+            Err(e) => {
+                print("{mode}: {e}")
+                env.exit(1)
+            }
+        }
+        return
+    }
+    match plain() {
+        Ok(_) => {}
+        Err(e) => {
+            print("plain: {e}")
+            env.exit(1)
+        }
+    }
+    // the real thing, as user 0 of a new user namespace with a network namespace of its own
+    match namespace.start(self_argv("inside"), child.options(), namespace.USER | namespace.NET, true) {
+        Ok(c) => {
+            match child.wait(c.pid) {
+                Ok(e) => {
+                    if e.code != 0 || e.signal != 0 {
+                        print("rootless network setup: failed ({e})")
+                        env.exit(1)
+                    }
+                }
+                Err(m) => {
+                    print("rootless network setup: {m}")
+                    env.exit(1)
+                }
+            }
+        }
+        Err(e) => {
+            // a system that does not let this user create namespaces: nothing to test
+            let m = e.message.bytes()
+            let refused = bytes.find(m, sys.lit("cannot create the namespaces"), 0).is_some() || bytes.find(m, sys.lit("cannot write the id maps"), 0).is_some()
+            if !refused {
+                print("rootless network setup: {e}")
+                env.exit(1)
+            }
+        }
+    }
+    print("rootless network setup: ok or not available")
+}

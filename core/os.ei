@@ -285,3 +285,36 @@ pub fn atomic_store(h: i64, v: i64, order: i32) -> i64 uses ffi { unsafe { ec_at
 pub fn atomic_swap(h: i64, v: i64, order: i32) -> i64 uses ffi { unsafe { ec_atomic_swap(h, v, order) } }
 pub fn atomic_add(h: i64, n: i64, order: i32) -> i64 uses ffi { unsafe { ec_atomic_add(h, n, order) } }
 pub fn atomic_cas(h: i64, expected: i64, desired: i64, order: i32) -> i64 uses ffi { unsafe { ec_atomic_cas(h, expected, desired, order) } }
+
+// namespaces, TUN/TAP and netlink (core/ABI.md "Namespaces", "TUN/TAP", "Netlink"; Linux, -ENOSYS
+// elsewhere). They change how the operating system is set up, so each takes `sysadmin`: with what
+// a child may do (`io, fs, net`) for spawn_ns, with `net` for a socket made in another network
+// namespace, and alone for the rest. A netlink socket is a conversation with the kernel about its
+// own configuration, not the network, so nl_send, nl_recv and nl_close (the core's ec_sock_send,
+// ec_sock_recv and ec_fd_close) take `sysadmin` and neither `net` nor `io`.
+extern "c" fn ec_unshare(kinds: i32) -> i64
+extern "c" fn ec_setns(fd: i32, kind: i32) -> i64
+extern "c" fn ec_spawn_ns(in_spec: i32, out_spec: i32, err_spec: i32, flags: i32, argc: i32, envc: i32, ns: i32) -> i64
+extern "c" fn ec_netlink_open(protocol: i32, nsfd: i32) -> i64
+extern "c" fn ec_sock_open_in(nsfd: i32, family: i32, kind: i32, nonblock: i32) -> i64
+extern "c" fn ec_tun_open(flags: i32, nsfd: i32) -> i64
+extern "c" fn ec_tun_persist(fd: i32, on: i32) -> i64
+pub fn unshare(kinds: i32) -> i64 uses sysadmin, ffi { unsafe { ec_unshare(kinds) } }
+pub fn setns(fd: i32, kind: i32) -> i64 uses sysadmin, ffi { unsafe { ec_setns(fd, kind) } }
+/// ec_spawn_ex with the child in new namespaces (`ns`: the kinds, plus 256 to be root in a new user namespace).
+pub fn spawn_ns(in_spec: i32, out_spec: i32, err_spec: i32, flags: i32, argc: i32, envc: i32, ns: i32) -> i64 uses io, fs, net, sysadmin, ffi { unsafe { ec_spawn_ns(in_spec, out_spec, err_spec, flags, argc, envc, ns) } }
+/// A netlink socket of `protocol`, made in network namespace `nsfd` when that is >= 0.
+pub fn netlink_open(protocol: i32, nsfd: i32) -> i64 uses sysadmin, ffi { unsafe { ec_netlink_open(protocol, nsfd) } }
+pub fn nl_send(fd: i32) -> i64 uses sysadmin, ffi { unsafe { ec_sock_send(fd) } }
+pub fn nl_recv(fd: i32, max: i64) -> i64 uses sysadmin, ffi { unsafe { ec_sock_recv(fd, max, 0) } }
+pub fn nl_close(fd: i32) -> i64 uses sysadmin, ffi { unsafe { ec_fd_close(fd) } }
+pub fn sock_open_in(nsfd: i32, family: i32, kind: i32, nonblock: bool) -> i64 uses net, sysadmin, ffi {
+    let n = flag(nonblock)
+    unsafe { ec_sock_open_in(nsfd, family, kind, n) }
+}
+/// Open /dev/net/tun for the interface named in `in[0]`; its final name comes back in `out`.
+pub fn tun_open(flags: i32, nsfd: i32) -> i64 uses sysadmin, ffi { unsafe { ec_tun_open(flags, nsfd) } }
+pub fn tun_persist(fd: i32, on: bool) -> i64 uses sysadmin, ffi {
+    let o = flag(on)
+    unsafe { ec_tun_persist(fd, o) }
+}

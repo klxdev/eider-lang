@@ -1,0 +1,197 @@
+//! std/namespace: Linux namespaces (core/ABI.md "Namespaces"): start a program in new ones,
+//! make a descriptor inside another network namespace, write a process's id maps, and the two
+//! raw calls `unshare` and `setns`. With std/tun and std/netlink it is what a program needs to
+//! set up rootless networking without running `unshare`, `nsenter` or `ip`. On other systems
+//! every call that reaches the core fails with kind `Unsupported`.
+//!
+//! Capabilities. Everything here that changes how the system is set up needs `sysadmin`, plus:
+//! `start` needs `io, fs, net` (a child can do anything, as in std/child); `socket_in` needs
+//! `net` (it makes a socket). Two functions need no `sysadmin` because they are file operations
+//! any program with `fs` can do: `open` (`fs`: it opens a file under /proc) and `write_id_maps`
+//! (`fs, io`: it writes files under /proc).
+//!
+//! Threads and tasks. A namespace belongs to an OS thread, not to the process, and an Eider
+//! program always has more than one thread: even `main` runs on a thread the runtime starts.
+//! Tasks move between worker threads whenever they wait (docs/runtime.md "Tasks"). So:
+//!
+//! - A new *user* namespace cannot be entered in this process at all: the kernel refuses
+//!   `unshare(USER)` and `setns` into a user namespace in a process with several threads
+//!   (InvalidInput). `start` is the way: the child leaves our namespaces between the fork and
+//!   the exec, when it has one thread, and the program it runs (this same program with another
+//!   argument, if that is wanted) is inside them from its first instruction.
+//! - `unshare` and `setns` of the other kinds change the calling thread only. They are safe in
+//!   `main` before the program's first `spawn`: until then `main`'s thread is the only one that
+//!   runs Eider code, and every thread the runtime starts later is started by it or by one it
+//!   started, and so begins in its namespaces. After the first `spawn` they are not safe: the
+//!   task can continue on another thread, in the old namespace, while other tasks run on the
+//!   changed one. There is no `in_netns(fd, f)` that runs a closure inside a namespace: the
+//!   runtime cannot pin a task to a thread, and a trap inside the closure would leave the thread
+//!   in the wrong namespace.
+//! - What is needed in another network namespace is nearly always a descriptor made there: a
+//!   socket keeps the namespace it was made in, wherever it is used. `socket_in`,
+//!   `netlink.open_in` and `tun.open_in` make one safely at any time: the core enters the
+//!   namespace on a short-lived thread of its own, which runs no Eider code, makes the
+//!   descriptor and ends.
+
+import core.sys
+import core.os
+import std.bytes
+import std.child
+import std.stream
+
+/// Namespace kinds; add them up for `unshare` and `start`.
+pub const USER: i32 = 1
+pub const NET: i32 = 2
+pub const MOUNT: i32 = 4
+pub const PID: i32 = 8
+pub const UTS: i32 = 16
+pub const IPC: i32 = 32
+pub const CGROUP: i32 = 64
+
+/// For `setns`: a namespace of any kind.
+pub const ANY: i32 = 0
+
+fn kind_name(kind: i32) -> Option[str] {
+    match kind {
+        1 => Some("user")
+        2 => Some("net")
+        4 => Some("mnt")
+        8 => Some("pid")
+        16 => Some("uts")
+        32 => Some("ipc")
+        64 => Some("cgroup")
+        _ => None
+    }
+}
+
+/// Start `argv` as `child.start_with` does, in new namespaces of `kinds` (not PID: a new pid
+/// namespace would hold the child's children, not the child). With USER the child's user and
+/// group ids are mapped: to 0 when `as_root` (it then has every capability over its new
+/// namespaces, which is what lets an unprivileged program create NET, MOUNT, ... along with USER,
+/// and set up interfaces inside), else to themselves. Only that one user id and one group id
+/// exist inside; a map of several ids needs a privileged helper (`newuidmap`) and is not done
+/// here. Wait for the child with `child.wait` as for any other.
+///
+///     let me = env.args()[0]
+///     let c = namespace.start([me, sys.lit("--inside")], child.options(), namespace.USER | namespace.NET, true)?
+///
+/// Errors: PermissionDenied or Unsupported when the system does not let this user create user
+/// namespaces (`kernel.unprivileged_userns_clone`, `user.max_user_namespaces`, a container's
+/// seccomp filter) or, without USER, when the process lacks the privilege.
+pub fn start(argv: List[List[u8]], o: child.Spawn, kinds: i32, as_root: bool) -> Result[child.Child, stream.Error] uses io, fs, net, sysadmin {
+    if kinds <= 0 || kinds > 127 { return Err(stream.error(stream.InvalidInput, "namespace.start: no such namespace kinds")) }
+    if as_root && (kinds & USER) == 0 { return Err(stream.error(stream.InvalidInput, "namespace.start: as_root needs a new user namespace (USER)")) }
+    let ns = if as_root { kinds | 256 } else { kinds }
+    match child.start_ns(argv, o, ns) {
+        Ok(c) => Ok(c)
+        Err(e) => {
+            let k = if e.status < 0 { stream.kind_of(os.err_kind(e.status)) } else { stream.InvalidInput }
+            Err(stream.error_text(k, e.message))
+        }
+    }
+}
+
+/// The calling thread leaves its namespaces of `kinds` for new ones (unshare(2)). Read "Threads
+/// and tasks" above first: USER always fails here (use `start`), and the other kinds are safe
+/// only in `main` before the first `spawn`. PID applies to the children started afterwards.
+pub fn unshare(kinds: i32) -> Result[(), stream.Error] uses sysadmin {
+    let n = os.unshare(kinds)
+    if n < 0 { return Err(stream.os_error("unshare", n)) }
+    Ok(())
+}
+
+/// The calling thread joins the namespace that descriptor `ns` refers to (setns(2); `open` gives
+/// such a descriptor). `kind` is the one kind it must be, or ANY. The same limits as `unshare`.
+pub fn setns(ns: i32, kind: i32) -> Result[(), stream.Error] uses sysadmin {
+    let n = os.setns(ns, kind)
+    if n < 0 { return Err(stream.os_error("setns", n)) }
+    Ok(())
+}
+
+/// The path of the namespace of `kind` (one kind) of process `pid`: "/proc/<pid>/ns/net". `pid` 0
+/// is the calling thread ("/proc/thread-self/ns/net").
+pub fn path(pid: i32, kind: i32) -> Result[List[u8], stream.Error] {
+    let name = match kind_name(kind) {
+        Some(n) => n
+        None => { return Err(stream.error(stream.InvalidInput, "namespace: one namespace kind is needed")) }
+    }
+    if pid < 0 { return Err(stream.error(stream.InvalidInput, "namespace: not a process id")) }
+    let mut p = sys.lit("/proc/")
+    if pid == 0 {
+        bytes.append(inout p, sys.lit("thread-self"))
+    } else {
+        bytes.append(inout p, bytes.from_u64(pid as u64))
+    }
+    bytes.append(inout p, sys.lit("/ns/"))
+    bytes.append(inout p, sys.lit(name))
+    Ok(p)
+}
+
+/// A descriptor for the namespace of `kind` of process `pid` (0: the calling thread), for
+/// `setns`, `socket_in`, `netlink.open_in`, `tun.open_in` and `netlink`'s `set_netns`. It keeps
+/// the namespace alive, also after the process has ended; close it with std/fd's `close`.
+pub fn open(pid: i32, kind: i32) -> Result[i32, stream.Error] uses fs {
+    let p = path(pid, kind)?
+    let f = stream.open(p, 0, 0)?
+    Ok(f.raw())
+}
+
+/// A socket of `family` and `kind` (std/net's numbers: `net.IPV4`, `net.STREAM`, ...) made inside
+/// the network namespace `ns` (a descriptor from `open`). It lives in that namespace: what it
+/// binds, connects to and sees is that namespace's network, wherever the descriptor is used. Use
+/// it with std/net and std/stream like any socket. Safe at any time, from any task.
+pub fn socket_in(ns: i32, family: i32, kind: i32) -> Result[i32, stream.Error] uses sysadmin, net {
+    let n = os.sock_open_in(ns, family, kind, false)
+    if n < 0 { return Err(stream.os_error("socket in namespace", n)) }
+    Ok(n as i32)
+}
+
+/// One line of an id map: `count` ids starting at `inside` in the namespace are the ids starting
+/// at `outside` in the namespace of the process that writes the map.
+pub type IdMap = { inside: u32, outside: u32, count: u32 }
+
+/// The text of an id map as the kernel reads it: "inside outside count" lines.
+pub fn id_map_text(m: List[IdMap]) -> List[u8] {
+    let mut out: List[u8] = List.new()
+    for e in m {
+        bytes.append(inout out, bytes.from_u64(e.inside as u64))
+        out.push(32)
+        bytes.append(inout out, bytes.from_u64(e.outside as u64))
+        out.push(32)
+        bytes.append(inout out, bytes.from_u64(e.count as u64))
+        out.push(10)
+    }
+    out
+}
+
+fn write_proc(pid: i32, file: str, text: List[u8]) -> Result[(), stream.Error] uses fs, io {
+    let mut p = sys.lit("/proc/")
+    bytes.append(inout p, bytes.from_u64(pid as u64))
+    p.push(47)
+    bytes.append(inout p, sys.lit(file))
+    let mut f = stream.open(p, 1, 0)?
+    // one write: the kernel takes a map file's whole content in a single write
+    let w = f.write(text)
+    let c = f.close()
+    let n = w?
+    c?
+    if n != text.len() {
+        let mut m = String.from("short write to ")
+        m.append(sys.to_string(p))
+        return Err(stream.error_text(stream.Other, m))
+    }
+    Ok(())
+}
+
+/// Write the id maps of the user namespace that process `pid` is in: /proc/<pid>/setgroups
+/// ("deny", when `deny_setgroups`: an unprivileged writer must, before the group map), then
+/// uid_map and gid_map. For a process that entered a new user namespace and has no maps yet (a
+/// child started by other means than `start`, which writes its own). Each map can be written
+/// once. Without privilege over the parent namespace the kernel accepts only one line that maps
+/// the writer's own id.
+pub fn write_id_maps(pid: i32, uids: List[IdMap], gids: List[IdMap], deny_setgroups: bool) -> Result[(), stream.Error] uses fs, io {
+    if pid <= 0 { return Err(stream.error(stream.InvalidInput, "namespace.write_id_maps: not a process id")) }
+    if deny_setgroups { write_proc(pid, "setgroups", sys.lit("deny"))? }
+    write_proc(pid, "uid_map", id_map_text(uids))?
+    write_proc(pid, "gid_map", id_map_text(gids))
+}

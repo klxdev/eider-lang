@@ -1,0 +1,101 @@
+//! std/tun: TUN and TAP interfaces through /dev/net/tun (core/ABI.md "TUN/TAP"; Linux). `open`
+//! creates the interface, or attaches to an existing one of that name, and gives the descriptor
+//! that carries its packets: each read is one packet from the interface (an Ethernet frame for a
+//! tap, an IP packet for a tun), each write puts one on it. Hand the descriptor to a virtual
+//! machine monitor, or read and write it yourself: `stream.fd(t.fd)` is a stream whose reads park
+//! the task (open with `nonblocking` then), and std/fd and std/poll take the number as it is.
+//! The interface starts down with no address: std/netlink's `set_up`, `set_master` and
+//! `add_address` do what `ip` would. On other systems `open` fails with kind `Unsupported`.
+//!
+//! Capabilities: `sysadmin` only. Creating a network interface changes the system's setup;
+//! nothing here uses the network (`net`), and reading and writing the descriptor afterwards is
+//! plain `io` through std/fd or std/stream.
+//!
+//! Permissions: creating an interface needs CAP_NET_ADMIN in the user namespace that owns the
+//! network namespace (root, or a process that is user 0 of its own user namespace: std/namespace's
+//! `start`). Attaching to a persistent interface made for one's user id needs none.
+
+import core.sys
+import core.os
+import std.stream
+import std.strings
+
+/// The two kinds of interface: a tap carries Ethernet frames (what a bridge or a virtual
+/// machine's network card wants), a tun IP packets.
+pub type Kind = | Tap | Tun
+
+/// How to open an interface (`options()`, then set fields).
+///   no_pi        no 4-byte packet information header before each packet (flags and the protocol
+///                number, both big-endian): nearly always wanted
+///   persistent   the interface stays when its last descriptor is closed (until `set_persistent(fd, false)`
+///                or `netlink`'s `delete_link`)
+///   multi_queue  the interface can be opened several times, each descriptor one queue
+///   vnet_hdr     each packet is preceded by a virtio-net header (what a virtual machine monitor
+///                uses for offloads)
+///   nonblocking  reads and writes fail with WouldBlock instead of waiting, so std/stream and
+///                std/poll can wait for the descriptor
+pub type Options = { no_pi: bool, persistent: bool, multi_queue: bool, vnet_hdr: bool, nonblocking: bool }
+
+/// No packet information header; everything else off.
+pub fn options() -> Options { Options(true, false, false, false, false) }
+
+/// An open interface: its descriptor (ours to close, with std/fd's `close` or as a stream) and
+/// its name as the kernel made it.
+pub type Device = { fd: i32, name: String }
+
+/// The longest interface name, in bytes.
+pub const NAME_MAX: usize = 15
+
+fn flags_of(kind: Kind, o: Options) -> i32 {
+    let mut f: i32 = match kind {
+        Tap => 1
+        Tun => 0
+    }
+    if o.no_pi { f += 2 }
+    if o.multi_queue { f += 4 }
+    if o.persistent { f += 8 }
+    if o.nonblocking { f += 16 }
+    if o.vnet_hdr { f += 32 }
+    f
+}
+
+fn open_at[T: strings.Text](name: T, kind: Kind, o: Options, ns: i32) -> Result[Device, stream.Error] uses sysadmin {
+    let n = name.text()
+    let b = n.bytes()
+    if b.len() > NAME_MAX { return Err(stream.error(stream.InvalidInput, "tun.open: an interface name has at most 15 bytes")) }
+    for c in b {
+        if c == 0 || c == 47 || c == 32 { return Err(stream.error(stream.InvalidInput, "tun.open: an interface name has no NUL, `/` or space")) }
+    }
+    sys.send(b)
+    let r = os.tun_open(flags_of(kind, o), ns)
+    if r < 0 {
+        let mut what = String.from("tun.open ")
+        what.append(n)
+        return Err(stream.os_error(what, r))
+    }
+    Ok(Device(r as i32, sys.to_string(sys.take())))
+}
+
+/// Create the interface `name`, or attach to the one that exists (which must be of the same
+/// kind, and multi-queue for a second descriptor). An empty name lets the kernel choose
+/// ("tap0", "tun3"), and one "%d" in the name is replaced by the first free number ("vm%d");
+/// `Device.name` says what it became. Errors: NotFound when the system has no /dev/net/tun,
+/// PermissionDenied without the privilege (the module's header), InvalidInput for a name that
+/// belongs to an interface of another kind.
+pub fn open[T: strings.Text](name: T, kind: Kind, o: Options) -> Result[Device, stream.Error] uses sysadmin {
+    open_at(name, kind, o, -1)
+}
+
+/// `open` inside the network namespace `ns` (a descriptor from `namespace.open`): the interface
+/// is created there. Safe from any task (std/namespace, "Threads and tasks").
+pub fn open_in[T: strings.Text](ns: i32, name: T, kind: Kind, o: Options) -> Result[Device, stream.Error] uses sysadmin {
+    if ns < 0 { return Err(stream.error(stream.InvalidInput, "tun.open_in: not a namespace descriptor")) }
+    open_at(name, kind, o, ns)
+}
+
+/// Whether the interface of descriptor `fd` (from `open`) stays when its last descriptor is closed.
+pub fn set_persistent(fd: i32, on: bool) -> Result[(), stream.Error] uses sysadmin {
+    let r = os.tun_persist(fd, on)
+    if r < 0 { return Err(stream.os_error("tun.set_persistent", r)) }
+    Ok(())
+}

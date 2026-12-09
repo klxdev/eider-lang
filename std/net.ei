@@ -1,4 +1,4 @@
-//! std/net: sockets (TCP, UDP, Unix domain) and name resolution. Thin wrappers over the core
+//! std/net: sockets (TCP, UDP, Unix domain, and vsock on Linux) and name resolution. Thin wrappers over the core
 //! (core/ABI.md "Addresses", "Sockets", "Name resolution"); a socket is a descriptor (i32), read
 //! and closed with std/fd too. Non-blocking use goes with std/poll; connection and listener
 //! types on tasks come later (layer/std, layer/runtime).
@@ -13,6 +13,18 @@ import std.time
 pub const IPV4: i32 = 4
 pub const IPV6: i32 = 6
 pub const UNIX: i32 = 1
+/// vsock (Linux `AF_VSOCK`): sockets between a virtual machine and its host, addressed by a
+/// context id and a port (`vsock`). Other systems refuse the socket ("Address family not supported").
+pub const VSOCK: i32 = 40
+
+/// vsock context ids: the hypervisor, this machine itself (loopback), the host of this
+/// guest, and "any" (what a listener binds to accept from every peer).
+pub const VSOCK_CID_HYPERVISOR: u32 = 0
+pub const VSOCK_CID_LOCAL: u32 = 1
+pub const VSOCK_CID_HOST: u32 = 2
+pub const VSOCK_CID_ANY: u32 = 4294967295
+/// The vsock port that lets the system choose one (`bind`), read back with `local_addr`.
+pub const VSOCK_PORT_ANY: u32 = 4294967295
 
 /// Socket types.
 pub const STREAM: i32 = 1
@@ -36,7 +48,9 @@ pub const SHUT_WRITE: i32 = 1
 pub const SHUT_BOTH: i32 = 2
 
 /// A socket address. IPv4/IPv6: `ip` is the 4 or 16 address bytes, `port` the port, `scope`
-/// the IPv6 scope id. Unix: `path` (empty for an unnamed socket).
+/// the IPv6 scope id. Unix: `path` (empty for an unnamed socket). vsock: `scope` is the
+/// context id and `ip` the port's four bytes (a vsock port is 32 bits wide and `port` is not):
+/// build one with `vsock`, read it with `vsock_cid` and `vsock_port`.
 pub type Addr = { family: i32, port: i32, ip: List[u8], scope: u32, path: List[u8] }
 
 /// A connection from `accept`.
@@ -69,6 +83,37 @@ pub fn ipv6_loopback(port: i32) -> Addr {
 
 pub fn unix(path: List[u8]) -> Addr { Addr(UNIX, 0, List.new(), 0, path) }
 
+/// The vsock address of port `port` in context `cid` (`VSOCK_CID_HOST` from a guest, a guest's
+/// id from the host, `VSOCK_CID_ANY` to listen).
+pub fn vsock(cid: u32, port: u32) -> Addr {
+    let mut ip: List[u8] = List.new()
+    let mut p = port.copy()
+    for i in 0..4 {
+        ip.push((p & 255) as u8)
+        p = p >> 8
+    }
+    let short: i32 = if port < 65536 { port as i32 } else { 0 }
+    Addr(VSOCK, short, ip, cid, List.new())
+}
+
+/// The context id of a vsock address (0 for another family).
+pub fn vsock_cid(a: Addr) -> u32 {
+    if a.family != VSOCK { return 0 }
+    a.scope
+}
+
+/// The port of a vsock address (0 for another family).
+pub fn vsock_port(a: Addr) -> u32 {
+    if a.family != VSOCK || a.ip.len() != 4 { return 0 }
+    let mut p: u32 = 0
+    let mut i: usize = 4
+    while i > 0 {
+        i -= 1
+        p = p * 256 + (a.ip[i] as u32)
+    }
+    p
+}
+
 /// The same address with another port.
 pub fn with_port(a: Addr, port: i32) -> Addr { Addr(a.family, port, a.ip, a.scope, a.path) }
 
@@ -76,6 +121,17 @@ pub fn with_port(a: Addr, port: i32) -> Addr { Addr(a.family, port, a.ip, a.scop
 pub fn encode(a: Addr) -> List[u8] {
     let mut out: List[u8] = List.new()
     out.push(a.family as u8)
+    if a.family == VSOCK {
+        out.push(0)
+        out.push(0)
+        let mut c = a.scope.copy()
+        for i in 0..4 {
+            out.push((c & 255) as u8)
+            c = c >> 8
+        }
+        bytes.append(inout out, a.ip)
+        return out
+    }
     out.push(((a.port >> 8) & 255) as u8)
     out.push((a.port & 255) as u8)
     if a.family == UNIX {
@@ -100,6 +156,17 @@ pub fn decode(raw: List[u8], at: usize, len: usize) -> Addr {
     let fam = raw[at] as i32
     let port = (raw[at + 1] as i32) * 256 + (raw[at + 2] as i32)
     if fam == UNIX { return Addr(UNIX, 0, List.new(), 0, bytes.slice(raw, at + 3, at + len)) }
+    if fam == VSOCK && len == 11 {
+        let mut cid: u32 = 0
+        let mut pt: u32 = 0
+        let mut i: usize = 4
+        while i > 0 {
+            i -= 1
+            cid = cid * 256 + (raw[at + 3 + i] as u32)
+            pt = pt * 256 + (raw[at + 7 + i] as u32)
+        }
+        return vsock(cid, pt)
+    }
     if fam == IPV4 { return Addr(IPV4, port, bytes.slice(raw, at + 3, at + 7), 0, none) }
     if fam == IPV6 {
         let mut scope: u32 = 0
@@ -118,11 +185,18 @@ fn take_addr() -> Addr {
     decode(raw, 0, raw.len())
 }
 
-/// "127.0.0.1:80", "[::1]:80" (hex groups, no zero compression), "unix:/path".
+/// "127.0.0.1:80", "[::1]:80" (hex groups, no zero compression), "unix:/path", "vsock:2:5000" (context id, port).
 pub fn text(a: Addr) -> List[u8] {
     let mut out: List[u8] = List.new()
     if a.family == UNIX {
         bytes.append(inout out, bytes.concat(lit_unix(), a.path))
+        return out
+    }
+    if a.family == VSOCK {
+        bytes.append(inout out, sys.lit("vsock:"))
+        bytes.append(inout out, bytes.from_u64(a.scope as u64))
+        out.push(58)
+        bytes.append(inout out, bytes.from_u64(vsock_port(a) as u64))
         return out
     }
     if a.family == IPV4 {
@@ -205,11 +279,29 @@ pub fn listen(s: i32, backlog: i32) -> Result[bool, String] uses net {
 /// A socket bound to `a` and listening (SO_REUSEADDR set first): the usual server start.
 pub fn listener(a: Addr, nonblock: bool) -> Result[i32, String] uses net {
     let s = socket(a.family, STREAM, nonblock)?
-    if a.family != UNIX { set_option(s, REUSE_ADDR, 1)? }
+    if a.family != UNIX && a.family != VSOCK { set_option(s, REUSE_ADDR, 1)? }
     bind(s, a)?
     listen(s, 128)?
     Ok(s)
 }
+
+/// A stream socket connected to vsock port `port` of context `cid` (blocking; for a deadline
+/// and a socket that parks its task, `stream.connect_by(net.vsock(cid, port), dl)`).
+pub fn vsock_connect(cid: u32, port: u32) -> Result[i32, String] uses net, io {
+    let s = socket(VSOCK, STREAM, false)?
+    match connect(s, vsock(cid, port)) {
+        Ok(_) => Ok(s)
+        Err(e) => {
+            let _ = fd.close(s)
+            Err(e)
+        }
+    }
+}
+
+/// A socket listening on vsock port `port` for every peer (`VSOCK_PORT_ANY`: a free port,
+/// read back with `local_addr`). Accept with `accept`, or `stream.accept_by` on a
+/// non-blocking one.
+pub fn vsock_listen(port: u32, nonblock: bool) -> Result[i32, String] uses net { listener(vsock(VSOCK_CID_ANY, port), nonblock) }
 
 /// The next connection; None on a non-blocking listener with nothing pending.
 pub fn accept(s: i32, nonblock: bool) -> Result[Option[Accepted], String] uses net {

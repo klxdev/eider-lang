@@ -1,0 +1,71 @@
+// std/net vsock addresses (#231): the address forms always; a connection over the loopback
+// context where the kernel has one (a machine without vsock, or without its loopback
+// transport, skips that part: the output is the same).
+import core.sys
+import std.bytes
+import std.fd
+import std.net
+import std.stream
+import std.time
+
+fn show(a: net.Addr) -> String { sys.to_string(net.text(a)) }
+
+fn loopback() -> Result[bool, String] uses net, io, clock {
+    let l = match net.vsock_listen(net.VSOCK_PORT_ANY, true) {
+        Ok(s) => s
+        // no vsock here
+        Err(_) => { return Ok(false) }
+    }
+    let me = net.local_addr(l)?
+    let port = net.vsock_port(me)
+    if me.family != net.VSOCK || port == 0 { return Err("the listener's address is not a vsock address".to_string()) }
+    let dl = time.after_ms(2000)
+    let mut cc = match stream.connect_by(net.vsock(net.VSOCK_CID_LOCAL, port), dl) {
+        Ok(c) => c
+        // no loopback transport
+        Err(_) => {
+            let _ = fd.close(l)
+            return Ok(false)
+        }
+    }
+    let mut conn = match stream.accept_by(l, dl) {
+        Ok(x) => x
+        Err(e) => { return Err(e.message) }
+    }
+    if conn.peer.family != net.VSOCK { return Err("the peer's address is not a vsock address".to_string()) }
+    match stream.write_all_by(inout cc, sys.lit("ping"), dl) {
+        Ok(_) => {}
+        Err(e) => { return Err(e.message) }
+    }
+    let got = match stream.read_exact_by(inout conn.fd, 4, dl) {
+        Ok(b) => b
+        Err(e) => { return Err(e.message) }
+    }
+    if !bytes.eq(got, sys.lit("ping")) { return Err("wrong bytes over vsock".to_string()) }
+    let a = cc.close()
+    let b = conn.fd.close()
+    let c = fd.close(l)
+    Ok(a.is_ok() && b.is_ok() && c.is_ok())
+}
+
+fn main() uses net, io, clock {
+    let a = net.vsock(net.VSOCK_CID_HOST, 5000)
+    print(show(a))
+    print("{net.vsock_cid(a)} {net.vsock_port(a)} {a.port}")
+    let big = net.vsock(3, 4000000000)
+    print(show(big))
+    let raw = net.encode(big)
+    print(raw.len())
+    let back = net.decode(raw, 0, raw.len())
+    print(show(back))
+    print(net.vsock_port(back) == 4000000000 && net.vsock_cid(back) == 3 && back.family == net.VSOCK)
+    print(show(net.vsock(net.VSOCK_CID_ANY, net.VSOCK_PORT_ANY)))
+    print(net.vsock_port(net.ipv4(127, 0, 0, 1, 80)))
+    match loopback() {
+        Ok(_) => print("loopback: ok or not available")
+        Err(e) => {
+            print("loopback: {e}")
+            panic("vsock loopback failed")
+        }
+    }
+}

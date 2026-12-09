@@ -1,0 +1,55 @@
+// std/tun without privileges: the options, the names it refuses before asking the kernel, and
+// what `open` answers for a user who may not create interfaces (NotFound where the system has
+// no /dev/net/tun, PermissionDenied otherwise; as root the interface is created, checked and
+// removed). Taps created for real, under a bridge, persistent, and inside another network
+// namespace are in tests/std/namespace.ei, which runs as user 0 of a user namespace.
+
+import std.env
+import std.fd
+import std.netlink
+import std.stream
+import std.tun
+
+fn show[T](r: Result[T, stream.Error]) -> String {
+    match r {
+        Ok(_) => String.from("ok")
+        Err(e) => "{e.kind}: {e}"
+    }
+}
+
+fn real(d: tun.Device) -> Result[(), stream.Error] uses sysadmin, io {
+    let mut nl = netlink.open()?
+    let l = nl.link_by_name(d.name.copy())?
+    if l.kind != String.from("tun") || l.hw_type != 1 { return Err(stream.error(stream.Other, "the tap is not listed as one")) }
+    fd.close(d.fd)?
+    if nl.index_of(d.name.copy()).is_ok() { return Err(stream.error(stream.Other, "the tap outlived its descriptor")) }
+    nl.close()
+}
+
+fn main() uses io, sysadmin {
+    print(tun.options())
+    print(show(tun.open("a-name-that-is-too-long", tun.Tap, tun.options())))
+    print(show(tun.open("fifteen-bytes-xx", tun.Tun, tun.options())))
+    print(show(tun.open("a/b", tun.Tap, tun.options())))
+    print(show(tun.open("a b", tun.Tap, tun.options())))
+    print(show(tun.open_in(-1, "tap0", tun.Tap, tun.options())))
+    print(tun.set_persistent(-1, true).is_err())
+    match tun.open("eitest%d", tun.Tap, tun.options()) {
+        Ok(d) => {
+            match real(d) {
+                Ok(_) => {}
+                Err(e) => {
+                    print("open: {e}")
+                    env.exit(1)
+                }
+            }
+        }
+        Err(e) => {
+            if e.kind != stream.NotFound && e.kind != stream.PermissionDenied && e.kind != stream.Unsupported {
+                print("open: {e.kind}: {e}")
+                env.exit(1)
+            }
+        }
+    }
+    print("open: ok or not permitted")
+}
