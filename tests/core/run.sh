@@ -170,7 +170,8 @@ task_cross() {
     echo "FAIL task ($tgt): the runtime does not use the assembly switch"; fail=1; return
   fi
   if [ $# = 0 ]; then echo "ok   task ($tgt): built with the assembly switch, not run (no emulator: ${QEMU_AARCH64:-qemu-aarch64})"; return; fi
-  if "$@" "$T/task_$tgt" >"$T/out" 2>&1 && "$@" "$T/task_$tgt" threads >>"$T/out" 2>&1; then
+  if EI_TEST_RUNNER=$1 EI_TEST_SELF=$T/task_$tgt "$@" "$T/task_$tgt" >"$T/out" 2>&1 &&
+     EI_TEST_RUNNER=$1 EI_TEST_SELF=$T/task_$tgt "$@" "$T/task_$tgt" threads >>"$T/out" 2>&1; then
     echo "ok   task ($tgt): $(tail -2 "$T/out" | tr '\n' ' ')"
   else
     echo "FAIL task ($tgt)"; cat "$T/out"; fail=1

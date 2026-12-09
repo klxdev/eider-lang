@@ -366,12 +366,20 @@ static void child_cap(void) {
   _exit(bad);
 }
 
+/* run this program again with one argument. Under an emulator /proc/self/exe is the emulator, so
+   tests/core/run.sh names the emulator and the program: EI_TEST_RUNNER and EI_TEST_SELF */
+static void reexec(const char *arg) {
+  const char *runner = getenv("EI_TEST_RUNNER"), *self = getenv("EI_TEST_SELF");
+  if (runner && self) execlp(runner, runner, self, arg, (char *)NULL);
+  else execl("/proc/self/exe", "task_test", arg, (char *)NULL);
+}
+
 static void test_worker_cap(void) {
   fflush(stdout);
   fflush(stderr);
   pid_t pid = fork();
   if (pid == 0) {
-    execl("/proc/self/exe", "task_test", "cap", (char *)NULL);
+    reexec("cap");
     _exit(99);
   }
   int st = 0;
@@ -447,7 +455,7 @@ static void test_overflow(void) {
   if (pid == 0) {
     /* a fresh process: a fork would have no workers */
     if (!freopen("/dev/null", "w", stderr)) _exit(3);
-    execl("/proc/self/exe", "task_test", "overflow", (char *)NULL);
+    reexec("overflow");
     _exit(3);
   }
   int st = 0;
@@ -555,8 +563,26 @@ static int64_t fine_one(int which, int64_t ns) {
   return r == 0 ? dt : -1; /* nothing is ever ready: every wait ends at its timeout with 0 */
 }
 
+/* does the kernel (or the emulator in front of it) have epoll_pwait2? Without it the runtime falls
+   back to epoll_wait and a timeout is rounded up to the millisecond: late by design, never early */
+static int has_pwait2(void) {
+#if defined(SYS_epoll_pwait2)
+  int ep = epoll_create1(EPOLL_CLOEXEC);
+  struct epoll_event ev;
+  struct {
+    int64_t sec, nsec;
+  } ts = {0, 0};
+  long n = syscall(SYS_epoll_pwait2, ep, &ev, 1, &ts, NULL, (size_t)8);
+  int no = n < 0 && (errno == ENOSYS || errno == EPERM);
+  close(ep);
+  return !no;
+#else
+  return 0;
+#endif
+}
+
 static void *fine_body(void *arg) {
-  int64_t bad = 0;
+  int64_t bad = 0, slack = has_pwait2() ? 700000 : 1700000;
   for (int which = 0; which < 5; which++) {
     int64_t ns = 150000 + 25000 * which, best = INT64_MAX;
     for (int i = 0; i < 30; i++) {
@@ -564,13 +590,15 @@ static void *fine_body(void *arg) {
       if (dt < ns) bad++; /* early, or not a timeout */
       if (dt < best) best = dt;
     }
-    if (best > ns + 700000) bad += 1000;
+    if (best > ns + slack) bad += 1000;
+    if (bad) fprintf(stderr, "fine wait %d (%lld ns): best %lld ns, bad so far %lld\n", which, (long long)ns, (long long)best, (long long)bad);
   }
   /* 0 does not wait, a wait in milliseconds is that long, and a huge timeout is "forever" */
   if (ec_fd_wait_ns(fine_fds[0], 1, 0) != 0 || ec_fd_wait_ns(fine_fds[1], 2, INT64_MAX) != 2) bad += 100000;
   if (ec_fd_wait_ns(fine_fds[1], 2, -1) != 2 || ec_fd_wait_ns(fine_fds[0], 4, 1) != -EINVAL) bad += 100000;
   int64_t t0 = now_ns();
   if (ec_fd_wait(fine_fds[0], 1, 3) != 0 || now_ns() - t0 < 3000000) bad += 1000000;
+  if (bad) fprintf(stderr, "fine waits: bad %lld\n", (long long)bad);
   *(int64_t *)arg = bad;
   return NULL;
 }
