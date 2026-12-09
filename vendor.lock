@@ -17,6 +17,6 @@ hash = "sha256-1582107d1235d0dee90dbace3977e0dd779a22387a97771ac82f4dfb277ae8ff"
 
 [[package]]
 name = "toml"
-version = "0.10.0"
-source = "git+https://github.com/klxdev/eider-toml.git#51de30cbc65433c00114e8cb6d4582972aeae305"
-hash = "sha256-6abd259f8e70faa43f431bf6d2b66e746a7acccbdb1e9a8d655ec1de012cc763"
+version = "0.10.1"
+source = "git+https://github.com/klxdev/eider-toml.git#d82baf1888c016e1eb234fd709fa0577ca613187"
+hash = "sha256-85ae80b12505ee77cd24b295051b7973ebecbc8a4625846379aa6adde8c7c328"

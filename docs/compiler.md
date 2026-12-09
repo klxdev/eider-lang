@@ -1525,9 +1525,17 @@ letter, the path one or more non-empty segments. (So a path import without its e
   E0804; when the path has a `deps/` segment the help says to import the package by name.
 
 `lock.ei` is the compiler's own reader (the compiler depends only on core and std, LAYERS.md):
-the TOML subset packages/toml reads, flattened the same way, keeping what the compiler needs
-(the package name, entry and dependency names; per lock entry the name, path or git source
-and hash).
+the TOML subset eider-toml's flattened reader (`toml.parse`) takes, flattened the same way,
+keeping what the compiler needs (the package name, entry and dependency names; per lock entry
+the name, path or git source and hash). eider-pkg and the `eider` launcher read
+eider.toml, eider.lock, audits.toml and config.toml as typed records
+(`@[derive(Deserialize)]`) through eider-toml's document tree (`toml.doc`, #174), and report
+each error at the line the document records for the value (`doc.line`). The document parser
+takes all of TOML 1.0 and this reader does not, and a manifest this reader cannot read is
+skipped where nothing is imported through it (its `eider` and `sandbox` are then not seen),
+so eider-pkg and the launcher first hold eider.toml to this subset (packages/pkg/manifest.ei
+`in_subset`: the flattened reader's own error for what is outside it). That check goes when
+this reader is replaced, which waits for the seed to know package imports (LAYERS.md).
 
 **eider-pkg.** `fetch` (and `add`, `remove`, `update`, `vendor`) resolves and writes
 eider.lock and fills the store or .vendor/; it no longer makes `deps/` (compatibility: a

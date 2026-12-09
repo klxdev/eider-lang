@@ -1,0 +1,146 @@
+-- every table
+app 0.1.0 entry=lib.ei main=main.ei
+  dep json git=https://example.com/json.git version=1.2.0 rev= uses=io,fs line=12
+  dep geom path=../geom uses= line=20
+  dep util git=https://example.com/util.git version= rev=main uses= line=23
+  dep crypto toolchain uses=ffi line=1
+  deny sysadmin line=31
+  allow net: json,util line=34
+  allow fs: geom line=35
+-- the least
+app 0.1.0 entry=app.ei main=
+-- inline tables and dotted keys
+app 0.1.0 entry=app.ei main=
+  dep json git=u version=1.0.0 rev= uses=io line=5
+  dep geom path=../g uses= line=6
+-- tables in any order; dependencies in the order of the file
+app 0.1.0 entry=app.ei main=
+  dep b path=b uses= line=2
+  dep a path=a uses= line=9
+  allow net: b line=4
+-- a table with nothing in it declares nothing
+app 0.1.0 entry=app.ei main=
+== errors: the first in this order
+-- a key that is not known, wherever it is
+eider.toml:4:1: unknown key `package.verison`
+-- the first unknown key in the order of the file, before anything else
+eider.toml:3:1: unknown key `deps.x.bogus`
+-- in an inline table
+eider.toml:5:1: unknown key `deps.x.branch`
+-- a table where a value belongs
+eider.toml:4:1: the key is already defined and is not a table
+-- an array of tables
+eider.toml:2:1: unknown key `package.0.name`
+-- at the top
+eider.toml:1:1: unknown key `name`
+-- a key quoted with a dot in it is one key
+eider.toml:5:1: unknown key `deps."x.path"`
+-- a lint level is a string
+eider.toml:5:1: `lints.unused` must be a string: "allow", "warn" or "deny"
+-- [ffi] symbols
+eider.toml:6:1: `1bad` is not a C identifier (`symbols` lists the C symbols the package's externs may bind)
+-- [ffi] libs
+eider.toml:6:1: `ffi.libs` must be an array of strings
+-- [ffi] libs holds strings
+eider.toml:6:14: arrays may only hold strings here
+-- no name
+eider.toml:1:1: missing `name` in [package]
+-- name is not a string
+eider.toml:2:1: `package.name` must be a string
+-- a bad name
+eider.toml:3:1: package names are lowercase letters, digits and `_`, starting with a letter
+-- a toolchain name
+eider.toml:2:1: `core` and `std` are the toolchain's packages; pick another name
+-- no version
+eider.toml:1:1: missing `version` in [package]
+-- a bad version
+eider.toml:3:1: `version` must be MAJOR.MINOR.PATCH, e.g. "0.1.0"
+-- version before entry
+eider.toml:4:1: `package.version` must be a string
+-- eider
+eider.toml:4:1: `eider` is the toolchain the package needs: "X.Y" (that series only), ">=X.Y" (X.Y or any later toolchain) or ">=X.Y, <A.B" (from X.Y up to, not including, A.B)
+-- entry is not a string
+eider.toml:4:1: `package.entry` must be a string
+-- main is not a string
+eider.toml:4:1: `package.main` must be a string
+-- a dependency name
+eider.toml:5:1: dependency names are lowercase letters, digits and `_`
+-- a toolchain package
+eider.toml:5:1: `core` is part of the toolchain: import its modules (`import core.<module>`) without declaring it
+-- itself
+eider.toml:5:1: a package can't depend on itself
+-- path is not a string
+eider.toml:6:1: `deps.x.path` must be a string
+-- uses is not an array
+eider.toml:6:1: `uses` must be an array of capability names
+-- uses holds strings
+eider.toml:6:15: arrays may only hold strings here
+-- a capability, on the line of the array
+eider.toml:6:1: unknown capability `disk` (known: io, clock, fs, net, threads, ffi)
+-- toolchain is a boolean
+eider.toml:5:1: `toolchain` must be true (or left out)
+-- toolchain and a path
+eider.toml:6:1: a toolchain dependency takes no `path`, `git`, `version` or `rev`: the package comes with the toolchain
+-- not shipped
+eider.toml:1:1: `json` is not a package this toolchain ships (crypto)
+-- a path with a version
+eider.toml:5:1: a path dependency takes no `version` or `rev`
+-- a git version
+eider.toml:6:1: `version` must be MAJOR.MINOR.PATCH
+-- git without a version
+eider.toml:5:1: a git dependency needs `version` (a minimum) or `rev`
+-- version and rev
+eider.toml:5:1: give either `version` or `rev`, not both
+-- neither path nor git: reported at line 1
+eider.toml:1:1: a dependency needs `path`, `git` or `toolchain = true`
+-- path and git
+eider.toml:5:1: give either `path` or `git`, not both
+-- the first dependency that is wrong, before [policy]
+eider.toml:9:1: a git dependency needs `version` (a minimum) or `rev`
+-- deny is not an array
+eider.toml:5:1: `deny` in [policy] must be an array of capability names
+-- deny names a capability
+eider.toml:5:1: unknown capability `disk` (known: io, clock, fs, net, threads, ffi)
+-- allow names a capability
+eider.toml:6:1: unknown capability `disk` in [policy.allow] (known: io, clock, fs, net, threads, ffi)
+-- allow lists packages
+eider.toml:5:1: [policy.allow] lists package names; `Bad` isn't one
+-- allow is an array
+eider.toml:5:1: [policy.allow] entries are `<capability> = ["package", ...]`
+-- description is a string (checked last)
+eider.toml:6:1: `deps.x.path` must be a string
+-- description is a string
+eider.toml:4:1: `package.description` must be a string
+-- sandbox is a boolean
+eider.toml:4:1: `package.sandbox` must be true or false
+-- [crypto] provider is a string
+eider.toml:5:1: `crypto.provider` must be a string
+-- [build] target is a string
+eider.toml:5:1: `build.target` must be a string
+-- [build] has no other key
+eider.toml:5:1: unknown key `build.static`
+== syntax: what is not TOML, or not the TOML the compiler's reader takes, with line and column
+-- a key twice
+eider.toml:4:1: duplicate key
+-- a table twice
+eider.toml:6:1: the table is defined twice
+-- a string that does not end
+eider.toml:2:12: unterminated string
+-- an escape
+eider.toml:2:11: unsupported escape (use \n \t \r \" or \\)
+-- no value
+eider.toml:2:7: expected a value (string, integer, true/false, array or inline table)
+-- not a value
+eider.toml:2:8: expected a value (string, integer, true/false, array or inline table)
+-- a header that does not close
+eider.toml:1:9: expected `]`
+-- after a value
+eider.toml:2:14: expected the end of the line
+-- an array
+eider.toml:5:14: expected `,` or `]`
+-- a literal string: not in the TOML the compiler's reader takes, so refused with its words
+eider.toml:2:8: expected a value (string, integer, true/false, array or inline table)
+-- a multi-line string
+eider.toml:4:17: expected the end of the line
+-- a byte order mark
+eider.toml:1:1: expected a key
