@@ -76,6 +76,17 @@ console.log(bad.length === 0 && start ? "ok " + WebAssembly.Module.imports(m).le
 ' $T/core.wasm 2>&1)
   case "$imps" in "ok "*) echo "ok   wasm core module: compiler/tests/wasm/core/prog.ei imports only env.ec_* (${imps#ok } functions) and exports _start" ;; *) echo "FAIL wasm core module: $imps"; fail=1 ;; esac
 fi
+# a module that needs the native C core (compiler/tests/wasm/link): the build fails with E0806
+# naming each missing ec_* function and leaves no module behind (#151)
+mkdir -p $T/link
+for f in compiler/tests/wasm/link/*.ei; do
+  x=$(basename "$f" .ei)
+  if $E build --wasm "$f" -o $T/link/$x >$T/log 2>&1; then echo "FAIL wasm link $f: the build succeeded"; fail=1; continue; fi
+  if ! grep -q '^error\[E0806\]: a WebAssembly module can.t use `ec_' $T/log; then echo "FAIL wasm link $f: no E0806 naming an ec_ function:"; head -5 $T/log; fail=1; continue; fi
+  if grep -q 'wasm-ld\|LinkError' $T/log; then echo "FAIL wasm link $f: the linker's own output is shown:"; head -5 $T/log; fail=1; continue; fi
+  if [ -f $T/link/$x.wasm ]; then echo "FAIL wasm link $f: a module was written"; fail=1; continue; fi
+  echo "ok   wasm link $f: $(head -1 $T/log | cut -c1-120)"
+done
 rm -rf $T
 if [ "$ok" = "$n" ]; then v="ok  "; else v="FAIL"; fi
 echo "$v wasm: $ok/$n eiderc build --wasm modules give the expected node output, and the oracle's node output and .d.ts/.js"

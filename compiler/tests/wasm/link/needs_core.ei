@@ -1,0 +1,13 @@
+// A module that calls functions of the native C core (the clock and the environment): the build
+// names them (E0806) instead of producing a module that fails when it is loaded (#151).
+import std.time
+import std.env
+
+export fn ticks() -> i64 uses clock { time.mono_ms() }
+
+export fn has_home() -> bool uses io {
+    match env.get("HOME".bytes()) {
+        Some(_) => true
+        None => false
+    }
+}
