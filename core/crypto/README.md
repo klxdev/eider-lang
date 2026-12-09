@@ -72,6 +72,8 @@ written since the last wipe, so it stays cheap).
 | `ec_crypto_hmac(hash, key_len)` | key, message | tag |
 | `ec_crypto_hkdf_extract(hash, salt_len)` | salt, IKM | PRK |
 | `ec_crypto_hkdf_expand(hash, prk_len, len)` | PRK, info | `len` bytes |
+| `ec_crypto_pbkdf2(hash, password_len, iterations, len)` | password, salt | `len` bytes (PBKDF2 with HMAC-`hash`; "Password hashing" below) |
+| `ec_crypto_scrypt(password_len, n, r, p, len)` | password, salt | `len` bytes, or `EUNSUPPORTED` where there is no scrypt |
 | `ec_crypto_aead_seal(alg, key_len, nonce_len, aad_len)` | key, nonce, aad, plaintext | ciphertext ‖ 16-byte tag |
 | `ec_crypto_aead_open(...)` | key, nonce, aad, ciphertext ‖ tag | plaintext, or `EAUTH` and nothing |
 | `ec_crypto_x25519_public()` / `ec_crypto_x25519()` | private / private, peer | public / shared (`EKEY` if all zero) |
@@ -102,6 +104,9 @@ import and those that reject it at verification answer alike.
 | SHA3-256/384/512 | yes | yes | yes | yes (`BORINGSSL_API_VERSION` 45, the pinned release, or later) |
 | BLAKE2b-256 | yes | no | no | yes |
 | BLAKE2b-512 | no | yes | no | no |
+| PBKDF2 with HMAC-SHA-256/384/512 | yes | yes | yes | yes |
+| scrypt | yes (not in the FIPS build: refused) | yes (refused when FIPS is the default property) | no | yes |
+| Argon2id | no | 3.2 and later have it; not offered | no | no |
 | AES-128-GCM, AES-256-GCM | yes | yes | yes | yes |
 | ChaCha20-Poly1305 | yes (EVP_CIPHER; `awslc-aead`: EVP_AEAD) | yes | yes | yes (EVP_AEAD) |
 | X25519, Ed25519, ECDSA P-256 (SHA-256), ECDH P-256 | yes | yes | yes | yes |
@@ -125,6 +130,11 @@ Every function and macro `eider_crypto.c` uses, so a new backend can be checked 
   `EVP_PKEY_CTX_set1_hkdf_key`, `EVP_PKEY_CTX_add1_hkdf_info`, `EVP_PKEY_derive` (the
   `EVP_PKEY_HKDF` interface is the one all four share; the `HKDF()` function is
   BoringSSL-family only).
+- **Password hashing:** `PKCS5_PBKDF2_HMAC` (all four; OpenSSL and LibreSSL declare it with `int`
+  lengths and count, AWS-LC and BoringSSL with `size_t` and `uint32_t`: the glue has a typedef per
+  family), `EVP_PBE_scrypt` (OpenSSL, AWS-LC, BoringSSL; `#if`: LibreSSL has none), and to refuse
+  scrypt on a FIPS module `FIPS_mode` (AWS-LC, BoringSSL) and `EVP_default_properties_is_fips_enabled`
+  (OpenSSL).
 - **AEAD:** `EVP_CIPHER_CTX_new`/`_free`, `EVP_EncryptInit_ex`, `EVP_EncryptUpdate`,
   `EVP_EncryptFinal_ex`, `EVP_DecryptInit_ex`, `EVP_DecryptUpdate`, `EVP_DecryptFinal_ex`,
   `EVP_CIPHER_CTX_ctrl` with `EVP_CTRL_GCM_GET_TAG` / `EVP_CTRL_GCM_SET_TAG` (the same values
@@ -188,6 +198,44 @@ Verification and signing are what X.509 chains and TLS servers need; nothing els
   glue and the package branch only on lengths and public data. The tests do not measure timing.
 - **P-384:** `ec_crypto_ec_*` with curve 2; the hash is independent of the curve, so ECDSA with SHA-384 on
   P-256 (`ecdsa_secp256r1_sha384` of X.509) and SHA-256 on P-384 work too.
+
+## Password hashing
+
+`ec_crypto_pbkdf2` and `ec_crypto_scrypt` (packages/crypto: `pbkdf2`, `scrypt`) derive bytes from a
+password with the library's own functions, `PKCS5_PBKDF2_HMAC` and `EVP_PBE_scrypt`. A PBKDF2 written
+in Eider over `ec_crypto_hmac` crosses the ABI once per iteration (eider-auth 0.10.0 did that), and
+the defender then pays more per guess than an attacker does: 600,000 iterations of HMAC-SHA-256 took
+0.58 to 0.63 s that way and 0.07 s through `ec_crypto_pbkdf2` (OpenSSL 3.5.9, an AMD EPYC with SHA
+extensions, one thread; the other backends were not measured).
+
+- **PBKDF2** (RFC 8018 5.2) with HMAC-SHA-256, -SHA-384 or -SHA-512, on every backend.
+- **scrypt** (RFC 7914) on AWS-LC, BoringSSL and OpenSSL. LibreSSL 4.4.0 has no `EVP_PBE_scrypt`
+  (its `evp.h` does not declare it and `Symbols.list` does not export it), so the call is compiled
+  out there and the operation is `EUNSUPPORTED`. It is also `EUNSUPPORTED` when the library runs as a
+  FIPS module (`FIPS_mode() == 1` on AWS-LC-FIPS; FIPS as OpenSSL's default property, whose FIPS
+  provider has no scrypt): scrypt is not a FIPS-approved algorithm, and in AWS-LC-FIPS it is
+  `crypto/evp_extra/scrypt.c`, outside `bcm.o`. This is the one operation the glue refuses for
+  being in FIPS mode; the others run and leave the judgement to the service indicator ("FIPS"
+  below). A hash made with scrypt elsewhere cannot be checked on such a backend.
+- **No Argon2id.** Of the four libraries only OpenSSL has it (3.2 and later, `EVP_KDF` "ARGON2ID");
+  AWS-LC (v5.12.0 and AWS-LC-FIPS 3.1.0), BoringSSL (0.20261208.0) and LibreSSL (4.4.0) have no
+  Argon2. The package offers what every backend's library computes, or says `Unsupported` for a
+  library that lacks it; an algorithm the default backend lacks would be `Unsupported` for every
+  program that does not choose its backend, and Eider implements no primitive itself. It would take
+  an Argon2 in AWS-LC, or a second vetted C library next to libcrypto (the reference implementation,
+  or libsodium's) with its own pin, build and tests, which is a decision of its own.
+
+**Limits**, the glue's, so that every backend refuses the same inputs with `ELENGTH` before the
+library is called (the package checks them too and returns `BadLength`): output 1 to 1024 bytes;
+PBKDF2 iterations 1 to 100,000,000; scrypt `n` a power of two from 2 (below 2^16 when `r` is 1,
+RFC 7914's `N < 2^(128r/8)`), `r` and `p` from 1, memory `128 * r * (n + p + 2)` at most 2^30 bytes
+(1 GiB) and work `n * r * p` at most 2^26. Both functions run to the end once started, so the caps
+bound one call to tens of seconds; they are far above what a login should use, and a server that
+checks stored hashes needs a lower bound of its own. The memory formula is what the libraries
+allocate (OpenSSL counts `128 * r * (n + p + 2)`, AWS-LC and BoringSSL one block less); the glue
+passes its cap as the library's limit, whose default would be 32 MiB. `n` = 2^20 with `r` = 8, the
+fourth test vector of RFC 7914, needs 1 GiB and 3 kB and is refused; `n` = 2^19 with `r` = 8 is the
+largest of that shape. The password and the salt may be empty and of any length the ABI takes.
 
 ## Choosing a backend
 
@@ -356,7 +404,11 @@ being in FIPS mode**, because this module refuses nothing: an algorithm outside 
 validation runs exactly as in the default build, and the module only records, per call,
 whether what it did was an approved service (the service indicator, policy sections 2.4 and
 4.3). A program that must use approved services only has to ask the indicator or keep to
-them itself; the glue and `packages/crypto` do neither.
+them itself; the glue and `packages/crypto` do neither. (Those counts are from before password
+hashing was added. scrypt is the exception since: the glue refuses it on a FIPS module, "Password
+hashing" above, so `kdf.ei` skips its three scrypt vectors there and checks the refusal. The
+PBKDF2 and scrypt rows below are written from the module's source, `service_indicator.c` and
+`crypto/evp_extra/scrypt.c` of AWS-LC-FIPS 3.1.0, and have not been run yet.)
 
 So the runner adds one step for this backend instead of skipping anything:
 `tests/crypto/fips-indicator.c` makes each call of the ABI (twice: the first use of an
@@ -372,6 +424,9 @@ operation is seen. What AWS-LC FIPS 3.1.0 answered:
 | ECDSA P-256 and P-384 sign and verify; ECDH P-256 and P-384 | approved | |
 | RSA 2048 PKCS#1 v1.5 and PSS, sign and verify | approved | |
 | `RAND_bytes` | approved | |
+| PBKDF2 with HMAC-SHA-256/384/512, a password of 14 bytes or more, a salt of 16 or more, 1000 iterations or more | approved (expected, not yet run) | the module's conditions for PBKDF2 (SP 800-132) |
+| PBKDF2 with a shorter password or salt, or fewer iterations | **not approved** (expected, not yet run) | it runs; the glue's own limits are wider than the module's conditions |
+| scrypt | refused: `EUNSUPPORTED` | not a FIPS-approved algorithm and outside the module; the glue does not call it when `FIPS_mode()` is 1 |
 | AES-128-GCM and AES-256-GCM, seal and open | **not approved** | the algorithm is validated, this way of calling it is not: the module counts AES-GCM as approved only where it makes or controls the nonce itself (its `EVP_AEAD` interfaces with internal or TLS nonces; SP 800-38D 8.2.2). The ABI takes the caller's 12-byte nonce and goes through `EVP_CIPHER` |
 | ChaCha20-Poly1305, X25519, BLAKE2b-256 | **not approved** | not FIPS-approved algorithms; the security policy does not list them |
 | P-256/P-384 public key from the scalar; private key from DER | not approved | arithmetic and parsing the module does not count as a service |
@@ -444,15 +499,16 @@ are optional: scripts/release.sh accepts their skips):
 |---|---|---|
 | `rfc.ei` | RFC 8439 2.8.2 and A.5, RFC 7748 5.2 (incl. 1 and 1000 iterations) and 6.1, RFC 8032 7.1 (tests 1, 2, 3, SHA(abc)), RFC 5869 A.1-A.3, RFC 4231 4.2-4.8 (SHA-256/384/512), plus the package's misuse checks (tampered ciphertext/tag/AAD/nonce give `AuthFailed` and no plaintext, wrong lengths, out-of-range P-256 scalars, HKDF limits, constant-time compare, DER conversion, empty inputs) | 110 |
 | `cavp.ei` | NIST CAVP: SHA-256/384/512 and SHA3-256/384/512 ShortMsg, SHA-256 LongMsg (3), HMAC SHA-256/384/512 (20 per tag size), AES-128/256-GCM encrypt and decrypt (96-bit IV, 128-bit tag, incl. tag failures), ECDSA P-256 KeyPair, SigVer, SigGen, sign-then-verify, ECDH P-256 (KAS ECC CDH); P-384 with SHA-256/384/512 and P-256 with SHA-384/512 (SigVer, SigGen, KeyPair), ECDH P-384, FIPS 186-3 RSA SigVer PKCS#1 v1.5 and PSS (SHA-256/384/512, moduli 1024 (must be refused), 2048, 3072; 162 records each) | 1781 |
-| `wycheproof.ei` | Wycheproof (C2SP, commit d17cc89): X25519, Ed25519, ECDSA P-256/SHA-256, ECDH P-256, AES-GCM, ChaCha20-Poly1305, HKDF-SHA-256/384, HMAC-SHA-256/384, RSA PKCS#1 v1.5 (`rsa_signature_{2048,3072,4096,8192}_sha{256,384,512}`: 8 files, each key built from its SPKI and from (n, e), which must agree), RSA-PSS (`rsa_pss_*`: 7 files + `rsa_pss_misc`, groups with SHA-1 or a different MGF1 hash skipped), ECDSA P-384 (`ecdsa_secp384r1_sha384`, `_sha512`, `_sha384_p1363`), ECDH P-384 (`ecdh_secp384r1_ecpoint`); valid must pass, invalid must fail, acceptable may go either way (counted; identical on every backend: X25519 223 of 254 accepted, the rest are all-zero shared secrets, which the glue refuses; every acceptable RSA and P-384 case is refused) | 10987 (+324 skipped: IV/tag sizes the package doesn't offer, SHA-1, MGF1 with another hash) |
+| `wycheproof.ei` | Wycheproof (C2SP, commit d17cc89): X25519, Ed25519, ECDSA P-256/SHA-256, ECDH P-256, AES-GCM, ChaCha20-Poly1305, HKDF-SHA-256/384, HMAC-SHA-256/384, RSA PKCS#1 v1.5 (`rsa_signature_{2048,3072,4096,8192}_sha{256,384,512}`: 8 files, each key built from its SPKI and from (n, e), which must agree), RSA-PSS (`rsa_pss_*`: 7 files + `rsa_pss_misc`, groups with SHA-1 or a different MGF1 hash skipped), PBKDF2 (`pbkdf2_hmacsha256`, `_hmacsha384`, `_hmacsha512`: 60, 58 and 58 cases, all valid), ECDSA P-384 (`ecdsa_secp384r1_sha384`, `_sha512`, `_sha384_p1363`), ECDH P-384 (`ecdh_secp384r1_ecpoint`); valid must pass, invalid must fail, acceptable may go either way (counted; identical on every backend: X25519 223 of 254 accepted, the rest are all-zero shared secrets, which the glue refuses; every acceptable RSA and P-384 case is refused) | 11163 (10987 before the 176 PBKDF2 cases; +324 skipped: IV/tag sizes the package doesn't offer, SHA-1, MGF1 with another hash) |
+| `kdf.ei` | Password hashing: RFC 7914 section 11 (PBKDF2-HMAC-SHA-256, 2 vectors) and section 12 (scrypt: 3 vectors run; the fourth, N = 2^20 and r = 8, needs 1 GiB, is over the cap and is checked to be refused), PBKDF2-HMAC-SHA-256 over the inputs of RFC 6070 (5 vectors, `vectors/kdf.rsp`; not its 16,777,216-iteration case), PBKDF2 with SHA-256/384/512 against RFC 8018 5.2 computed over the package's HMAC (1, 2, 3 and 1000 iterations, part of a block and several blocks, empty and long passwords), and the refusals: iterations 0 and above the cap, output 0 and above 1024, a non-SHA-2 hash, scrypt with N 0, 1, not a power of two, r or p 0, memory or work above the caps, values near 2^32 and 2^63 | 98 with scrypt; without it the scrypt vectors are skipped and the refusal is checked: 96 (+5 skipped), measured on OpenSSL 3.5.9 with its FIPS provider as the default (LibreSSL and AWS-LC-FIPS: not yet run) |
 | `pubkey.ei` | RSA and EC keys and signatures made by the system `openssl` (`vectors/openssl_pubkey.rsp`, `gen-pubkey-fixtures.sh`: 7 keys incl. 1024-bit, e = 3 and P-384; 20 signatures: PKCS#1 v1.5 (Eider must reproduce openssl's bytes), PSS with salt 0, 20 and the hash length, ECDSA with three hashes on two curves), the key policy (2047/2048/8192/8193 bits, e = 1, 2, 3, 65537, 2^32+1, 2^33+1, even n, tiny n), key parsing from SPKI, PKCS#8, PKCS#1 and SEC1 (trailing bytes, truncation, wrong kinds), and per signature the negatives: altered message, signature or key, short, long, leading-zero, all-zero and above-the-modulus signatures, hash mismatch, PKCS#1 vs PSS, salt length off by one, wrong curve; signing every scheme (random salt and k), message sizes up to 100 kB, ECDH P-384 | 461 |
 | `openssl-diff.sh` | the system `openssl` command, both directions, fresh keys each run (RSA 2048/3072/4096/e = 3, P-256, P-384): it signs 21 combinations (PKCS#1 with 3 hashes, PSS with 5 salt and hash pairs, ECDSA with 3 hashes on 2 curves) and Eider verifies them; Eider signs the same and `openssl dgst -verify` checks; PKCS#1 signatures must be byte-identical; ECDH P-256/P-384 secrets compared with `openssl pkeyutl -derive` | 29 per backend (`skip` without an openssl command) |
-| `fips-indicator.c` | `awslc-fips` only: the module's service indicator around each operation of the ABI, against the recorded table ("FIPS" above) | 41 operations |
-| `cross.ei` | every pair of backends: byte-identical output for each deterministic operation both provide (hashes, HMAC, HKDF, AEAD seal, Ed25519 sign, X25519, P-256 public and ECDH over 7 message sizes: 147-154 outputs per pair), and each backend verifies the others' fresh P-256 (random k) and Ed25519 signatures | 24 per pair |
+| `fips-indicator.c` | `awslc-fips` only: the module's service indicator around each operation of the ABI, against the recorded table ("FIPS" above), and that scrypt is refused | 45 operations (41 before the four PBKDF2 ones) |
+| `cross.ei` | every pair of backends: byte-identical output for each deterministic operation both provide (hashes, HMAC, HKDF, AEAD seal, Ed25519 sign, X25519, P-256 public and ECDH over 7 message sizes: 147-154 outputs per pair, and since password hashing 21 PBKDF2 outputs more and 7 scrypt outputs where both have scrypt), and each backend verifies the others' fresh P-256 (random k) and Ed25519 signatures | 24 per pair |
 
 The vectors are committed in `tests/crypto/vectors/` (`scripts/fetch-crypto-vectors.sh`
 re-creates them from pinned upstream files: Wycheproof JSON unmodified, NIST files whole or
-whole sections, the RFC vectors transcribed by program from the RFC texts). (RSA and P-384 vectors: `scripts/fetch-crypto-vectors.sh` also fetches the Wycheproof `rsa_*` and `*_secp384r1_*` files and NIST's `186-3rsatestvectors.zip`.) The glue builds
+whole sections, the RFC vectors transcribed by program from the RFC texts; `kdf.rsp` is RFC 7914 sections 11 and 12 transcribed the same way, followed by the PBKDF2-HMAC-SHA-256 results for RFC 6070's inputs, which no RFC prints: the set of stackoverflow.com/questions/5130513 as Go's `crypto/pbkdf2` tests carry it). (RSA and P-384 vectors: `scripts/fetch-crypto-vectors.sh` also fetches the Wycheproof `rsa_*` and `*_secp384r1_*` files and NIST's `186-3rsatestvectors.zip`.) The glue builds
 with `-Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Werror`
 against every backend's headers; `--san` runs the RFC vectors with the glue and the program
 under ASan+UBSan.

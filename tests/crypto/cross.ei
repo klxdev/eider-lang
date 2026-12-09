@@ -96,11 +96,14 @@ fn emit() uses io, fs {
                 Ok(p) => line(named2("hkdf", hnames[i], n), crypto.hkdf_expand(p, msg(10, 7), 100))
                 Err(e) => line(named2("hkdf", hnames[i], n), Err(e))
             }
+            // password hashing: the message as the password (scrypt below; "unsupported" where there is none)
+            line(named2("pbkdf2", hnames[i], n), crypto.pbkdf2(hashes[i], m.copy(), msg(16, 18), 3, 70))
             let key = crypto.aead_key(aeads[i], msg(crypto.aead_key_len(aeads[i]), 8)).unwrap()
             let nonce = crypto.nonce(msg(12, 9)).unwrap()
             line(named(anames[i], n), crypto.seal(key, nonce, msg(n % 40, 10), m.copy()))
             i += 1
         }
+        line(named("scrypt", n), crypto.scrypt(m.copy(), msg(16, 19), 16, 2, 2, 40))
         let seed = crypto.ed25519_seed(msg(32, n as u32 + 11)).unwrap()
         line(named("ed25519_public", n), crypto.ed25519_public(seed).map(|p| p.bytes))
         line(named("ed25519_sign", n), crypto.ed25519_sign(seed, m.copy()).map(|s| s.bytes))

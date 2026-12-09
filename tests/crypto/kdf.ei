@@ -1,0 +1,213 @@
+// Password hashing (packages/crypto `pbkdf2`, `scrypt`) against whichever backend this program
+// is linked with (tests/crypto/run.sh runs it on each): tests/crypto/vectors/kdf.rsp (RFC 7914
+// section 11, PBKDF2-HMAC-SHA-256, and section 12, scrypt; PBKDF2-HMAC-SHA-256 over the inputs
+// of RFC 6070), PBKDF2 against its definition over the package's HMAC for SHA-256, SHA-384 and
+// SHA-512, and the parameters that must be refused. The Wycheproof PBKDF2 vectors for the three
+// hashes are in wycheproof.ei.
+//
+// Not run: the fourth scrypt vector of RFC 7914 (N = 2^20, r = 8: 1 GiB) is over the package's
+// memory cap, so it is checked to be refused; and RFC 6070's 16,777,216-iteration case.
+// A backend without scrypt (`scrypt_supported` false: LibreSSL, AWS-LC-FIPS) must answer
+// Unsupported for parameters that are in range, and its scrypt vectors count as skipped.
+
+import std.bytes
+import std.io
+import vec
+import "../../packages/crypto/crypto.ei"
+
+fn eqb(a: List[u8], b: List[u8]) -> bool { bytes.eq(a, b) }
+
+fn sec(r: vec.Rec, s: str) -> bool { bytes.starts_with(r.section, s.bytes()) }
+
+// a field given as text (P, S) or as hex (PHex, SHex)
+fn text_or_hex(r: vec.Rec, text: str, hex: str) -> List[u8] {
+    if vec.has(r, hex) { return vec.get_hex(r, hex) }
+    vec.get(r, text)
+}
+
+fn bad_length(r: Result[List[u8], crypto.Error]) -> bool {
+    match r {
+        Ok(_) => false
+        Err(e) => match e {
+            crypto.BadLength => true
+            _ => false
+        }
+    }
+}
+
+fn unsupported(r: Result[List[u8], crypto.Error]) -> bool {
+    match r {
+        Ok(_) => false
+        Err(e) => match e {
+            crypto.Unsupported => true
+            _ => false
+        }
+    }
+}
+
+fn gives(r: Result[List[u8], crypto.Error], want: List[u8]) -> bool {
+    match r {
+        Ok(b) => eqb(b, want)
+        Err(_) => false
+    }
+}
+
+fn pbkdf2_case(inout t: vec.Tally, r: vec.Rec) uses io {
+    let p = text_or_hex(r, "P", "PHex")
+    let s = text_or_hex(r, "S", "SHex")
+    let got = crypto.pbkdf2(crypto.Sha256, p, s, vec.get_int(r, "c") as u32, vec.get_int(r, "dkLen") as usize)
+    vec.check(inout t, gives(got, vec.get_hex(r, "DK")), vec.label("pbkdf2-hmac-sha256", r.section))
+}
+
+fn scrypt_case(inout t: vec.Tally, r: vec.Rec) uses io {
+    let n = vec.get_int(r, "N")
+    let rr = vec.get_int(r, "r") as u32
+    let p = vec.get_int(r, "p") as u32
+    let len = vec.get_int(r, "dkLen") as usize
+    let got = crypto.scrypt(vec.get(r, "P"), vec.get(r, "S"), n, rr, p, len)
+    // the 1 GiB vector: over the cap on every backend, so refused and never run
+    if n >= 1048576 {
+        vec.check(inout t, bad_length(got), "scrypt: N = 2^20, r = 8 (RFC 7914's 1 GiB vector) is over the memory cap".bytes())
+        vec.check(inout t, crypto.scrypt_memory(n, rr, p).is_none(), "scrypt_memory: none over the cap".bytes())
+        return
+    }
+    if !crypto.scrypt_supported() {
+        vec.check(inout t, unsupported(got), vec.label("scrypt is Unsupported on this backend", r.section))
+        vec.skip(inout t, 1)
+        return
+    }
+    vec.check(inout t, gives(got, vec.get_hex(r, "DK")), vec.label("scrypt", r.section))
+}
+
+fn be32(i: u32) -> List[u8] {
+    let mut b: List[u8] = List.new()
+    b.push(((i >> 24) & 255) as u8)
+    b.push(((i >> 16) & 255) as u8)
+    b.push(((i >> 8) & 255) as u8)
+    b.push((i & 255) as u8)
+    b
+}
+
+// T_block of RFC 8018 section 5.2 over the package's HMAC: U_1 = PRF(P, S || INT(block)),
+// U_j = PRF(P, U_{j-1}), T = U_1 xor ... xor U_c
+fn t_block(h: crypto.Hash, p: List[u8], s: List[u8], c: u32, block: u32) -> List[u8] {
+    let key = crypto.hmac_key(h, p)
+    let mut first = s.copy()
+    bytes.append(inout first, be32(block))
+    let mut u = crypto.hmac(key, first).unwrap().bytes
+    let mut out = u.copy()
+    let mut i: u32 = 1
+    while i < c {
+        u = crypto.hmac(key, u).unwrap().bytes
+        for j in 0..out.len() { out[j] = out[j] ^ u[j] }
+        i += 1
+    }
+    out
+}
+
+// PBKDF2 by the backend against PBKDF2 by its definition, for each hash: one and several
+// iterations, one block, a part of a block, and more than one block
+fn definition(inout t: vec.Tally) uses io {
+    let hashes = [crypto.Sha256, crypto.Sha384, crypto.Sha512]
+    let names = ["pbkdf2-hmac-sha256 = RFC 8018 5.2 over hmac", "pbkdf2-hmac-sha384 = RFC 8018 5.2 over hmac", "pbkdf2-hmac-sha512 = RFC 8018 5.2 over hmac"]
+    let p = "correct horse battery staple".bytes()
+    let s = vec.h("000102030405060708090a0b0c0d0e0f")
+    let mut i: usize = 0
+    while i < 3 {
+        let h = hashes[i]
+        let hl = crypto.hash_len(h)
+        let counts: [u32; 4] = [1, 2, 3, 1000]
+        for c in counts {
+            let mut want = t_block(h, p.copy(), s.copy(), c, 1)
+            vec.check(inout t, gives(crypto.pbkdf2(h, p.copy(), s.copy(), c, hl), want), names[i].bytes())
+            vec.check(inout t, gives(crypto.pbkdf2(h, p.copy(), s.copy(), c, 5), bytes.slice(want, 0, 5)), names[i].bytes())
+            bytes.append(inout want, t_block(h, p.copy(), s.copy(), c, 2))
+            bytes.append(inout want, t_block(h, p.copy(), s.copy(), c, 3))
+            vec.check(inout t, gives(crypto.pbkdf2(h, p.copy(), s.copy(), c, 2 * hl + 7), bytes.slice(want, 0, 2 * hl + 7)), names[i].bytes())
+        }
+        // an empty password, an empty salt, both
+        let none: List[u8] = List.new()
+        vec.check(inout t, gives(crypto.pbkdf2(h, none.copy(), s.copy(), 2, hl), t_block(h, none.copy(), s.copy(), 2, 1)), "pbkdf2 with an empty password".bytes())
+        vec.check(inout t, gives(crypto.pbkdf2(h, p.copy(), none.copy(), 2, hl), t_block(h, p.copy(), none.copy(), 2, 1)), "pbkdf2 with an empty salt".bytes())
+        vec.check(inout t, gives(crypto.pbkdf2(h, none.copy(), none.copy(), 2, hl), t_block(h, none.copy(), none.copy(), 2, 1)), "pbkdf2 with an empty password and salt".bytes())
+        // a password longer than the hash's block (HMAC hashes it first)
+        let long = vec.rep(97, 300)
+        vec.check(inout t, gives(crypto.pbkdf2(h, long.copy(), s.copy(), 2, hl), t_block(h, long.copy(), s.copy(), 2, 1)), "pbkdf2 with a 300-byte password".bytes())
+        vec.check(inout t, crypto.pbkdf2_supported(h), "pbkdf2_supported".bytes())
+        i += 1
+    }
+}
+
+fn refused(inout t: vec.Tally) uses io {
+    let p = "password".bytes()
+    let s = "NaCl".bytes()
+    // PBKDF2
+    vec.check(inout t, bad_length(crypto.pbkdf2(crypto.Sha256, p.copy(), s.copy(), 0, 32)), "pbkdf2: 0 iterations is refused".bytes())
+    vec.check(inout t, bad_length(crypto.pbkdf2(crypto.Sha256, p.copy(), s.copy(), crypto.PBKDF2_MAX_ITERATIONS + 1, 32)), "pbkdf2: more than PBKDF2_MAX_ITERATIONS is refused".bytes())
+    vec.check(inout t, bad_length(crypto.pbkdf2(crypto.Sha256, p.copy(), s.copy(), 4294967295, 32)), "pbkdf2: 2^32 - 1 iterations is refused".bytes())
+    vec.check(inout t, bad_length(crypto.pbkdf2(crypto.Sha256, p.copy(), s.copy(), 1, 0)), "pbkdf2: an output of 0 bytes is refused".bytes())
+    vec.check(inout t, bad_length(crypto.pbkdf2(crypto.Sha512, p.copy(), s.copy(), 1, crypto.KDF_MAX_OUTPUT + 1)), "pbkdf2: an output above KDF_MAX_OUTPUT is refused".bytes())
+    vec.check(inout t, bad_length(crypto.pbkdf2(crypto.Sha512, p.copy(), s.copy(), 1, 1073741824)), "pbkdf2: an output of 1 GiB is refused".bytes())
+    match crypto.pbkdf2(crypto.Sha256, p.copy(), s.copy(), 1, crypto.KDF_MAX_OUTPUT) {
+        Ok(b) => vec.check(inout t, b.len() == crypto.KDF_MAX_OUTPUT, "pbkdf2: an output of KDF_MAX_OUTPUT bytes".bytes())
+        Err(_) => vec.check(inout t, false, "pbkdf2: an output of KDF_MAX_OUTPUT bytes".bytes())
+    }
+    vec.check(inout t, unsupported(crypto.pbkdf2(crypto.Sha3_256, p.copy(), s.copy(), 1, 32)), "pbkdf2 with a non-SHA-2 hash is Unsupported".bytes())
+    vec.check(inout t, unsupported(crypto.pbkdf2(crypto.Blake2b512, p.copy(), s.copy(), 0, 0)), "pbkdf2 with a non-SHA-2 hash is Unsupported whatever the parameters".bytes())
+    vec.check(inout t, !crypto.pbkdf2_supported(crypto.Sha3_256), "pbkdf2_supported: not with SHA-3".bytes())
+    // scrypt: the same answers on every backend, with or without scrypt
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 0, 8, 1, 32)), "scrypt: N = 0 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 1, 8, 1, 32)), "scrypt: N = 1 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 1000, 8, 1, 32)), "scrypt: N not a power of two is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 16385, 8, 1, 32)), "scrypt: N = 2^14 + 1 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 16, 0, 1, 32)), "scrypt: r = 0 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 16, 8, 0, 32)), "scrypt: p = 0 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 16, 8, 1, 0)), "scrypt: an output of 0 bytes is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 16, 8, 1, crypto.KDF_MAX_OUTPUT + 1)), "scrypt: an output above KDF_MAX_OUTPUT is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 65536, 1, 1, 32)), "scrypt: N = 2^16 with r = 1 is refused (RFC 7914: N < 2^(128r/8))".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 1048576, 8, 1, 32)), "scrypt: 1 GiB (N = 2^20, r = 8) is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 4194304, 2, 1, 32)), "scrypt: 1 GiB (N = 2^22, r = 2) is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 2, 1, 8388608, 32)), "scrypt: 1 GiB (p = 2^23) is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 1099511627776, 8, 1, 32)), "scrypt: N = 2^40 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 9223372036854775808, 8, 1, 32)), "scrypt: N = 2^63 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 16, 4294967295, 1, 32)), "scrypt: r = 2^32 - 1 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 16, 1, 4294967295, 32)), "scrypt: p = 2^32 - 1 is refused".bytes())
+    vec.check(inout t, bad_length(crypto.scrypt(p.copy(), s.copy(), 65536, 8, 256, 32)), "scrypt: work above SCRYPT_MAX_WORK (N = 2^16, r = 8, p = 256) is refused".bytes())
+    // what scrypt_memory says: 128 * r * (N + p + 2)
+    vec.check(inout t, crypto.scrypt_memory(16384, 8, 1).unwrap_or(0) == 16780288, "scrypt_memory: N = 2^14, r = 8, p = 1".bytes())
+    vec.check(inout t, crypto.scrypt_memory(131072, 8, 1).unwrap_or(0) == 134220800, "scrypt_memory: N = 2^17, r = 8, p = 1".bytes())
+    vec.check(inout t, crypto.scrypt_memory(524288, 8, 1).unwrap_or(0) <= crypto.SCRYPT_MAX_MEMORY && crypto.scrypt_memory(524288, 8, 1).is_some(), "scrypt_memory: N = 2^19, r = 8 is within the cap".bytes())
+    vec.check(inout t, crypto.scrypt_memory(1048576, 8, 1).is_none(), "scrypt_memory: none for N = 2^20, r = 8".bytes())
+    vec.check(inout t, crypto.scrypt_memory(3, 8, 1).is_none(), "scrypt_memory: none for an N that is refused".bytes())
+    // the smallest parameters, and what a backend without scrypt answers
+    let small = crypto.scrypt(p.copy(), s.copy(), 2, 1, 1, 1)
+    if crypto.scrypt_supported() {
+        match small {
+            Ok(b) => vec.check(inout t, b.len() == 1, "scrypt: N = 2, r = 1, p = 1, one byte".bytes())
+            Err(_) => vec.check(inout t, false, "scrypt: N = 2, r = 1, p = 1, one byte".bytes())
+        }
+        match crypto.scrypt(p.copy(), s.copy(), 16, 1, 1, crypto.KDF_MAX_OUTPUT) {
+            Ok(b) => vec.check(inout t, b.len() == crypto.KDF_MAX_OUTPUT, "scrypt: an output of KDF_MAX_OUTPUT bytes".bytes())
+            Err(_) => vec.check(inout t, false, "scrypt: an output of KDF_MAX_OUTPUT bytes".bytes())
+        }
+        // the same inputs twice, and another salt
+        let a = crypto.scrypt(p.copy(), s.copy(), 16, 2, 2, 32).unwrap()
+        let b = crypto.scrypt(p.copy(), s.copy(), 16, 2, 2, 32).unwrap()
+        let c = crypto.scrypt(p.copy(), "NaCk".bytes(), 16, 2, 2, 32).unwrap()
+        vec.check(inout t, eqb(a, b) && !eqb(a, c), "scrypt: deterministic, and the salt matters".bytes())
+    } else {
+        vec.check(inout t, unsupported(small), "scrypt: Unsupported on this backend".bytes())
+        vec.skip(inout t, 2)
+    }
+}
+
+fn main() uses io, fs {
+    let mut t = vec.tally()
+    for r in vec.records(vec.read_vectors("kdf.rsp")) {
+        if sec(r, "[RFC 7914 11 PBKDF2") || sec(r, "[PBKDF2-HMAC-SHA-256") { pbkdf2_case(inout t, r) }
+        if sec(r, "[RFC 7914 12 scrypt") { scrypt_case(inout t, r) }
+    }
+    definition(inout t)
+    refused(inout t)
+    vec.finish(t, "kdf")
+}

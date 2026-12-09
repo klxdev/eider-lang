@@ -57,6 +57,10 @@
 #define EC_CRYPTO_RSA_PKCS1_SHA256 37 /* RSA verify and sign, PKCS#1 v1.5 (the SHA-384/512 forms are the same code) */
 #define EC_CRYPTO_RSA_PSS_SHA256 38   /* RSASSA-PSS with MGF1 of the same hash */
 #define EC_CRYPTO_RANDOM 40
+#define EC_CRYPTO_PBKDF2_SHA256 50
+#define EC_CRYPTO_PBKDF2_SHA384 51
+#define EC_CRYPTO_PBKDF2_SHA512 52
+#define EC_CRYPTO_SCRYPT 53 /* not in LibreSSL, and refused when the library runs as a FIPS module */
 
 /* curves (ec_crypto_ec_*) */
 #define EC_CRYPTO_CURVE_P256 1
@@ -93,6 +97,18 @@ int64_t ec_crypto_hash(int32_t alg);
 int64_t ec_crypto_hmac(int32_t hash, int64_t key_len);             /* in = key, message; out = tag */
 int64_t ec_crypto_hkdf_extract(int32_t hash, int64_t salt_len);    /* in = salt, ikm; out = PRK (RFC 5869) */
 int64_t ec_crypto_hkdf_expand(int32_t hash, int64_t prk_len, int64_t len); /* in = PRK, info; out = len bytes */
+
+/* ---- password hashing: PBKDF2 (RFC 8018 5.2) with HMAC-`hash`, and scrypt (RFC 7914), both by the
+   library's own function (PKCS5_PBKDF2_HMAC, EVP_PBE_scrypt). in = password, salt (either may be
+   empty); out = len bytes, 1 <= len <= 1024. Parameters outside the ranges below are ELENGTH, on
+   every backend, before the library is called.
+   PBKDF2: 1 <= iterations <= 100,000,000.
+   scrypt: n a power of two, n >= 2; r >= 1; p >= 1; n < 2^16 when r = 1 (RFC 7914: N < 2^(128r/8));
+   memory 128 * r * (n + p + 2) <= 2^30 bytes (1 GiB); work n * r * p <= 2^26. EUNSUPPORTED where
+   the library has no scrypt (LibreSSL) or runs as a FIPS module (scrypt is not FIPS-approved:
+   AWS-LC-FIPS, or OpenSSL with FIPS properties as the default). */
+int64_t ec_crypto_pbkdf2(int32_t hash, int64_t password_len, int64_t iterations, int64_t len);
+int64_t ec_crypto_scrypt(int64_t password_len, int64_t n, int64_t r, int64_t p, int64_t len);
 
 /* ---- AEAD (EC_CRYPTO_AES_128_GCM, _AES_256_GCM, _CHACHA20_POLY1305): 16-byte tags,
    12-byte nonces (the only size every backend accepts for all three), explicit nonce and

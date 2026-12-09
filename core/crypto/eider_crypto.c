@@ -70,6 +70,21 @@
 #define USE_EVP_AEAD_CHACHA 1
 #endif
 
+/* Password hashing (README, "Password hashing"). PKCS5_PBKDF2_HMAC is in all four libraries, with
+   two sets of parameter types: OpenSSL and LibreSSL take int lengths and an int iteration count,
+   AWS-LC and BoringSSL size_t and uint32_t. EVP_PBE_scrypt is in OpenSSL, AWS-LC and BoringSSL
+   and not in LibreSSL (4.4.0 neither declares nor exports it). */
+#if FAMILY == EC_CRYPTO_AWSLC || FAMILY == EC_CRYPTO_BORINGSSL
+typedef size_t pbkdf2_len_t;
+typedef uint32_t pbkdf2_iter_t;
+#else
+typedef int pbkdf2_len_t;
+typedef int pbkdf2_iter_t;
+#endif
+#if FAMILY != EC_CRYPTO_LIBRESSL
+#define HAVE_SCRYPT 1 /* EVP_PBE_scrypt */
+#endif
+
 /* Eider binds externs by raw symbol name; pin it where the platform decorates C names
    (Mach-O), as eider_core.c does. */
 #if defined(__APPLE__)
@@ -187,6 +202,64 @@ static int64_t op_hkdf(int extract, int32_t hash, const unsigned char *a, size_t
   }
   EVP_PKEY_CTX_free(c);
   return r;
+}
+
+/* The limits of the password-hashing functions, the same on every backend (eider_crypto.h). */
+#define KDF_MAX_OUT 1024
+#define PBKDF2_MAX_ITERATIONS 100000000
+#define SCRYPT_MAX_MEMORY ((uint64_t)1 << 30)
+#define SCRYPT_MAX_WORK ((uint64_t)1 << 26)
+
+/* PBKDF2 (RFC 8018 5.2) with HMAC-`hash`, by the library's own loop. */
+static int64_t op_pbkdf2(int32_t hash, const unsigned char *pw, size_t pn, const unsigned char *salt, size_t sn, int64_t iterations,
+                         unsigned char *out, size_t outn) {
+  const EVP_MD *md = mac_md(hash);
+  if (!md) return EC_CRYPTO_EUNSUPPORTED;
+  if (iterations < 1 || iterations > PBKDF2_MAX_ITERATIONS || outn == 0 || outn > KDF_MAX_OUT) return EC_CRYPTO_ELENGTH;
+  if (PKCS5_PBKDF2_HMAC((const char *)nz(pw), (pbkdf2_len_t)pn, nz(salt), (pbkdf2_len_t)sn, (pbkdf2_iter_t)iterations, md,
+                        (pbkdf2_len_t)outn, out) != 1)
+    return EC_CRYPTO_EBACKEND;
+  return (int64_t)outn;
+}
+
+/* Whether scrypt can be used here: the library has it, and it is not running as a FIPS module
+   (scrypt is not a FIPS-approved algorithm and is outside the module's boundary: AWS-LC-FIPS
+   would run it unapproved, OpenSSL's FIPS provider does not have it). */
+static int scrypt_available(void) {
+#if !defined(HAVE_SCRYPT)
+  return 0;
+#elif FAMILY == EC_CRYPTO_OPENSSL
+  return EVP_default_properties_is_fips_enabled(NULL) != 1;
+#else
+  return FIPS_mode() != 1;
+#endif
+}
+
+/* scrypt (RFC 7914). The parameter rules are checked here, so that every backend refuses the
+   same inputs with the same status: N a power of two from 2, r and p from 1, N < 2^(128r/8)
+   (RFC 7914 section 6: only r = 1 can break it under the caps), the memory the libraries
+   allocate, 128 * r * (N + p + 2) bytes, at most SCRYPT_MAX_MEMORY, and N * r * p at most
+   SCRYPT_MAX_WORK. The library gets SCRYPT_MAX_MEMORY as its own limit (its default is 32 MiB),
+   which the check above never exceeds: OpenSSL counts 128 * r * (N + p + 2), AWS-LC and BoringSSL
+   128 * r * (N + p + 1). */
+static int64_t op_scrypt(const unsigned char *pw, size_t pn, const unsigned char *salt, size_t sn, int64_t n, int64_t r, int64_t p,
+                         unsigned char *out, size_t outn) {
+  if (!scrypt_available()) return EC_CRYPTO_EUNSUPPORTED;
+  const int64_t top = (int64_t)(SCRYPT_MAX_MEMORY / 128);
+  if (outn == 0 || outn > KDF_MAX_OUT) return EC_CRYPTO_ELENGTH;
+  if (n < 2 || n > top || (n & (n - 1)) != 0 || r < 1 || r > top || p < 1 || p > top) return EC_CRYPTO_ELENGTH;
+  /* each is at most 2^23, so the memory product fits; the work product is only computed when the
+     memory check passed, which bounds R * N and R * P by 2^23 */
+  uint64_t N = (uint64_t)n, R = (uint64_t)r, P = (uint64_t)p;
+  if (R == 1 && N >= ((uint64_t)1 << 16)) return EC_CRYPTO_ELENGTH;
+  if (R * (N + P + 2) > SCRYPT_MAX_MEMORY / 128 || N * R * P > SCRYPT_MAX_WORK) return EC_CRYPTO_ELENGTH;
+#if defined(HAVE_SCRYPT)
+  if (EVP_PBE_scrypt((const char *)nz(pw), pn, nz(salt), sn, N, R, P, (size_t)SCRYPT_MAX_MEMORY, out, outn) != 1) return EC_CRYPTO_EBACKEND;
+  return (int64_t)outn;
+#else
+  (void)pw; (void)pn; (void)salt; (void)sn; (void)out;
+  return EC_CRYPTO_EUNSUPPORTED;
+#endif
 }
 
 static const EVP_CIPHER *aead_cipher(int32_t alg, size_t *key_len) {
@@ -752,6 +825,10 @@ EC_FN(int32_t, ec_crypto_supports, (int32_t alg)) {
     if (r > 0) r = op_hkdf(0, h, out, (size_t)r, m, 1, o2, 42);
     break;
   }
+  case EC_CRYPTO_PBKDF2_SHA256: case EC_CRYPTO_PBKDF2_SHA384: case EC_CRYPTO_PBKDF2_SHA512:
+    r = op_pbkdf2(EC_CRYPTO_SHA256 + (alg - EC_CRYPTO_PBKDF2_SHA256), k, 32, k, 32, 1, out, 32); break;
+  case EC_CRYPTO_SCRYPT:
+    r = op_scrypt(k, 32, k, 32, 2, 1, 1, out, 32); break;
   case EC_CRYPTO_AES_128_GCM: case EC_CRYPTO_AES_256_GCM: case EC_CRYPTO_CHACHA20_POLY1305: {
     size_t kn = alg == EC_CRYPTO_AES_128_GCM ? 16 : 32;
     r = op_aead(1, alg, k, kn, k, NONCE_LEN, m, 1, m, 1, out);
@@ -848,6 +925,24 @@ EC_FN(int64_t, ec_crypto_hkdf_expand, (int32_t hash, int64_t prk_len, int64_t le
   if (len <= 0 || len > 255 * 64 || !split(NULL, NULL, &prk_len, 1, p, &n)) return done(EC_CRYPTO_ELENGTH);
   unsigned char *o = ec_ext_out((size_t)len);
   return done(op_hkdf(0, hash, p[0], (size_t)prk_len, p[1], n, o, (size_t)len));
+}
+
+/* in = password, salt; out = len bytes */
+EC_FN(int64_t, ec_crypto_pbkdf2, (int32_t hash, int64_t password_len, int64_t iterations, int64_t len)) {
+  const unsigned char *p[2];
+  size_t n;
+  if (len <= 0 || len > KDF_MAX_OUT || !split(NULL, NULL, &password_len, 1, p, &n)) return done(EC_CRYPTO_ELENGTH);
+  unsigned char *o = ec_ext_out((size_t)len);
+  return done(op_pbkdf2(hash, p[0], (size_t)password_len, p[1], n, iterations, o, (size_t)len));
+}
+
+/* in = password, salt; out = len bytes */
+EC_FN(int64_t, ec_crypto_scrypt, (int64_t password_len, int64_t n, int64_t r, int64_t p, int64_t len)) {
+  const unsigned char *part[2];
+  size_t sn;
+  if (len <= 0 || len > KDF_MAX_OUT || !split(NULL, NULL, &password_len, 1, part, &sn)) return done(EC_CRYPTO_ELENGTH);
+  unsigned char *o = ec_ext_out((size_t)len);
+  return done(op_scrypt(part[0], (size_t)password_len, part[1], sn, n, r, p, o, (size_t)len));
 }
 
 static int64_t aead(int seal, int32_t alg, int64_t key_len, int64_t nonce_len, int64_t aad_len) {

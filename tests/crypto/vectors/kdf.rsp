@@ -1,0 +1,88 @@
+# Password-hashing vectors (scripts/fetch-crypto-vectors.sh): RFC 7914 sections 11 (PBKDF2-HMAC-SHA-256)
+# and 12 (scrypt), P and S as the RFC's ASCII strings; then PBKDF2-HMAC-SHA-256 over the inputs of
+# RFC 6070 (stackoverflow.com/questions/5130513, as in Go's crypto/pbkdf2 tests; PHex and SHex are hex)
+
+[RFC 7914 11 PBKDF2-HMAC-SHA-256]
+P = passwd
+S = salt
+c = 1
+dkLen = 64
+DK = 55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783
+
+[RFC 7914 11 PBKDF2-HMAC-SHA-256]
+P = Password
+S = NaCl
+c = 80000
+dkLen = 64
+DK = 4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d
+
+[RFC 7914 12 scrypt]
+P = 
+S = 
+N = 16
+r = 1
+p = 1
+dkLen = 64
+DK = 77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906
+
+[RFC 7914 12 scrypt]
+P = password
+S = NaCl
+N = 1024
+r = 8
+p = 16
+dkLen = 64
+DK = fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640
+
+[RFC 7914 12 scrypt]
+P = pleaseletmein
+S = SodiumChloride
+N = 16384
+r = 8
+p = 1
+dkLen = 64
+DK = 7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2d5432955613f0fcf62d49705242a9af9e61e85dc0d651e40dfcf017b45575887
+
+[RFC 7914 12 scrypt]
+P = pleaseletmein
+S = SodiumChloride
+N = 1048576
+r = 8
+p = 1
+dkLen = 64
+DK = 2101cb9b6a511aaeaddbbe09cf70f881ec568d574a2ffd4dabe5ee9820adaa478e56fd8f4ba5d09ffa1c6d927c40f4c337304049e8a952fbcbf45c6fa77a41a4
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+P = password
+S = salt
+c = 1
+dkLen = 20
+DK = 120fb6cffcf8b32c43e7225256c4f837a86548c9
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+P = password
+S = salt
+c = 2
+dkLen = 20
+DK = ae4d0c95af6b46d32d0adff928f06dd02a303f8e
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+P = password
+S = salt
+c = 4096
+dkLen = 20
+DK = c5e478d59288c841aa530db6845c4c8d962893a0
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+P = passwordPASSWORDpassword
+S = saltSALTsaltSALTsaltSALTsaltSALTsalt
+c = 4096
+dkLen = 25
+DK = 348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+PHex = 7061737300776f7264
+SHex = 7361006c74
+c = 4096
+dkLen = 16
+DK = 89b69d0516f829893c696226650a8687

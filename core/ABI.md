@@ -704,7 +704,7 @@ volatile function pointer to `memset`, so it is not removed as a dead store.
 ## Crypto
 
 `core/crypto/eider_crypto.h` is the crypto half of the ABI: `ec_crypto_*` operations
-(hashes, HMAC, HKDF, AEAD, X25519, Ed25519, ECDSA and ECDH on P-256 and P-384 with SHA-256/384/512,
+(hashes, HMAC, HKDF, PBKDF2 and scrypt, AEAD, X25519, Ed25519, ECDSA and ECDH on P-256 and P-384 with SHA-256/384/512,
 RSA PKCS#1 v1.5 and PSS verification and signing, key import from DER (SubjectPublicKeyInfo, PKCS#8,
 PKCS#1, SEC1), constant-time compare, randomness, and a capability query), one call sequence into an OpenSSL-compatible libcrypto each, in the one
 file `core/crypto/eider_crypto.c`. The rules above hold: fixed-width arguments, inputs
