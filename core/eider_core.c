@@ -445,9 +445,44 @@ __attribute__((constructor)) static void save_args(int argc, char **argv) {
 }
 #endif
 
+#if defined(__linux__)
+/* The arguments as /proc/self/cmdline had them when the sandbox was applied (eider_sandbox.inc):
+   a sandboxed program without `fs` cannot open the file later. NULL in every other program. */
+static char *args_saved;
+static size_t args_saved_len;
+static void args_snapshot(void) {
+  if (args_saved) return;
+  FILE *f = fopen("/proc/self/cmdline", "rb");
+  if (!f) return;
+  size_t cap = 4096, len = 0, n;
+  char *b = malloc(cap);
+  while (b && (n = fread(b + len, 1, cap - len, f)) > 0) {
+    len += n;
+    if (len == cap) {
+      char *nb = realloc(b, cap * 2);
+      if (!nb) {
+        free(b);
+        b = NULL;
+      }
+      b = nb;
+      cap *= 2;
+    }
+  }
+  fclose(f);
+  args_saved = b;
+  args_saved_len = len;
+}
+#endif
+
 /* argv into out, each argument followed by NUL. */
 EC_FN(int64_t, ec_args, (void)) {
   out_len = 0;
+#if defined(__linux__)
+  if (args_saved) {
+    out_put(args_saved, args_saved_len);
+    return 0;
+  }
+#endif
 #if defined(__APPLE__)
   int n = *_NSGetArgc();
   char **v = *_NSGetArgv();
@@ -3886,3 +3921,5 @@ EC_FN(float, ec_f32_from_bits, (uint32_t b)) {
   memcpy(&x, &b, 4);
   return x;
 }
+
+#include "eider_sandbox.inc"

@@ -10,6 +10,10 @@
 # runtime built without the flag must contain none of the profiler.
 # tests/core/uring_test.c (the file operations of tasks on io_uring, and their fallbacks) runs on
 # Linux against the runtime and the core, plain and under the sanitizers.
+# tests/core/sandbox_test.c (the runtime capability sandbox, #84: core/eider_sandbox.inc) runs on
+# Linux against the runtime and the core, and built for musl and for AArch64 with zig's cross
+# compiler; the table of system call numbers there is checked against <sys/syscall.h> of each
+# target. Not under ASan and TSan, whose runtimes make system calls of their own.
 cd "$(dirname "$0")/../.." || exit 1
 CC=${CC:-cc}
 STRICT="-std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror"
@@ -89,6 +93,40 @@ uring() {
   fi
 }
 
+# sandbox NAME FLAGS...: build sandbox_test (the runtime capability sandbox, #84) with FLAGS and
+# run it: it re-executes itself for each case, and skips the cases that need a seccomp filter
+# or Landlock where the kernel has none to give (its last line says which). Linux only.
+sandbox() {
+  name=$1; shift
+  [ "$(uname -s)" = Linux ] || return
+  if ! $CC $STRICT "$@" -o "$T/sandbox_$name" tests/core/sandbox_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
+    echo "FAIL sandbox ($name): build"; cat "$T/log"; fail=1; return
+  fi
+  if "$T/sandbox_$name" >"$T/out" 2>&1; then
+    echo "ok   sandbox ($name): $(tail -1 "$T/out")"
+  else
+    echo "FAIL sandbox ($name)"; cat "$T/out"; fail=1
+  fi
+}
+
+# sandbox_numbers NAME COMPILER...: every system call number of the sandbox's table
+# (core/eider_sandbox.inc: S(name, x86-64, AArch64, group)) equals SYS_<name> of the target's
+# <sys/syscall.h>, where the header has the name; a call the table says the target lacks has no
+# SYS_ name there. Compile-time only.
+sandbox_numbers() {
+  name=$1; shift
+  {
+    printf '#define _GNU_SOURCE 1\n#include <sys/syscall.h>\n'
+    awk -F'[(,) ]+' '/^  S\(/ {
+      printf "#if defined(__x86_64__)\n#define NR %s\n#elif defined(__aarch64__)\n#define NR %s\n#endif\n", $4, $5
+      printf "#ifdef SYS_%s\n_Static_assert(NR == SYS_%s, \"%s\");\n#endif\n#undef NR\n", $3, $3, $3
+      n++ }
+      END { printf "_Static_assert(%d > 200, \"the table was not read\");\nint main(void) { return 0; }\n", n }' core/eider_sandbox.inc
+  } > "$T/nr.c"
+  if "$@" -c "$T/nr.c" -o "$T/nr.o" 2>"$T/log"; then echo "ok   sandbox ($name): the system call numbers are the target's"
+  else echo "FAIL sandbox ($name): system call numbers"; grep error "$T/log" | head -10; fail=1; fi
+}
+
 # prof NAME FLAGS...: build prof_test with FLAGS against the profiling runtime and run it
 prof() {
   name=$1; shift
@@ -129,6 +167,8 @@ sanitizer() {
     proftask "$name" -O1 -g "$@"
     task "$name" -O1 -g "$@" -DEI_TEST_SANITIZED
     uring "$name" -O1 -g "$@" -DEI_TEST_SANITIZED
+    # (ASan's and TSan's runtimes make system calls of their own: no sandbox legs there)
+    case $name in ubsan-trap) sandbox "$name" -O1 -g "$@" ;; esac
   else
     echo "skip rt ($name): $CC cannot build or run with $*"
   fi
@@ -152,6 +192,10 @@ if $CC -o "$T/uc" "$T/uc.c" >/dev/null 2>&1 && "$T/uc" >/dev/null 2>&1; then uco
 [ $ucontext = 1 ] && proftask ucontext -O2 -DEI_TASK_UCONTEXT
 uring O2 -O2
 [ $ucontext = 1 ] && uring ucontext -O2 -DEI_TASK_UCONTEXT
+sandbox O2 -O2
+sandbox hardened -O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fstack-clash-protection
+[ $ucontext = 1 ] && sandbox ucontext -O2 -DEI_TASK_UCONTEXT
+[ "$(uname -s)" = Linux ] && sandbox_numbers "$(uname -m)" $CC
 # the stack of an ended task is discarded before it is published as free (decision C917): the hook widens the window;
 # the hooks build also counts slabs and wake-ups (#181: test_slabs, test_spawn_join_local)
 task hooks -O2 -DEI_RT_TEST_HOOKS
@@ -182,10 +226,31 @@ if [ -n "${ZIG:-}" ]; then zig=$ZIG
 elif command -v zig >/dev/null 2>&1 && zig version >/dev/null 2>&1; then zig=$(command -v zig)
 elif command -v mise >/dev/null 2>&1 && [ -x "$(mise where zig 2>/dev/null)/zig" ]; then zig=$(mise where zig)/zig
 fi
+# the sandbox test for the same targets: run where the binary runs (x86-64 with musl here; AArch64
+# on an AArch64 machine: under qemu-aarch64 there is no seccomp, so it would only show the skips),
+# built otherwise; and the numbers of every target's headers
+sandbox_cross() {
+  tgt=$1; shift
+  sandbox_numbers "$tgt" "$zig" cc -target "$tgt"
+  if ! "$zig" cc -target "$tgt" $STRICT -O2 -o "$T/sandbox_$tgt" tests/core/sandbox_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
+    echo "FAIL sandbox ($tgt): build"; cat "$T/log"; fail=1; return
+  fi
+  if [ $# = 0 ]; then echo "ok   sandbox ($tgt): built, not run (no machine of that kind here)"; return; fi
+  if "$T/sandbox_$tgt" >"$T/out" 2>&1; then
+    echo "ok   sandbox ($tgt): $(tail -1 "$T/out")"
+  else
+    echo "FAIL sandbox ($tgt)"; cat "$T/out"; fail=1
+  fi
+}
 if [ -z "$zig" ]; then
-  echo "skip task (cross: x86_64-linux-musl, aarch64-linux-gnu, aarch64-linux-musl): needs zig (ZIG, PATH, or mise)"
+  echo "skip task, sandbox (cross: x86_64-linux-musl, aarch64-linux-gnu, aarch64-linux-musl): needs zig (ZIG, PATH, or mise)"
 else
   [ "$(uname -m)" = x86_64 ] && task_cross x86_64-linux-musl env
+  if [ "$(uname -s)" = Linux ]; then
+    if [ "$(uname -m)" = x86_64 ]; then sandbox_cross x86_64-linux-musl run; sandbox_cross aarch64-linux-musl; sandbox_cross aarch64-linux-gnu
+    elif [ "$(uname -m)" = aarch64 ]; then sandbox_cross aarch64-linux-musl run; sandbox_cross x86_64-linux-musl
+    fi
+  fi
   qemu=${QEMU_AARCH64:-qemu-aarch64}
   if [ "$(uname -m)" = aarch64 ]; then
     task_cross aarch64-linux-musl env

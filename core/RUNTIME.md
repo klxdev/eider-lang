@@ -472,6 +472,12 @@ program built with AddressSanitizer (which warns about every trap, a no-return c
 |---|---|
 | `int ei_main(int (*body)(void))` | the program entry: generated C `main` is `return ei_main(ei_main_body);`, where `ei_main_body` is what `main` used to be (`ei_set_file`, the file and profiler tables, the Eider `main` or the test driver, the leak check, the exit code). Runs `body` on a runtime thread with a guarded stack and returns its result |
 
+A program built with `--sandbox` calls the core's `ec_sandbox(caps)` first, with the
+capability set of the Eider `main` (core/ABI.md "Sandbox", docs/design/runtime-sandbox.md):
+`ec_sandbox(caps); return ei_main(ei_main_body);`. It is in the core and not here because it
+is system calls and nothing of the language; the runtime does not know about it, and every
+thread it starts inherits what was applied.
+
 The Eider `main` runs on a runtime thread like every spawned one: the same mapping
 (alternate stack, guard, 512 MiB stack, see above) and the same fault handler, so overflowing it is the
 trap `eider: runtime error: stack overflow (<file>:0)`, exit 101, with what `print`

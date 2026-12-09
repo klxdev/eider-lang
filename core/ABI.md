@@ -669,6 +669,24 @@ failure: no partial run, and the name says which primitive was wanted. A host th
 offer one (say, a clock) passes it in the loader's `imports`. Mirroring them in `core/wasm/`
 would only be meaningful for the clocks, and `now_ms` already covers that.
 
+## Sandbox
+
+Two calls that are not OS primitives for Eider code: the generated `main` of a program built
+with `--sandbox` makes the first, before `ei_main`; nothing in std binds either. The design,
+the table of system calls and what is not covered: docs/design/runtime-sandbox.md.
+
+| Function | Meaning |
+|---|---|
+| `void ec_sandbox(uint64_t caps)` | confine the process to what the capability set allows, for good: a seccomp filter, and Landlock rules where `fs` or `net` is missing (Linux on x86-64 and AArch64; elsewhere nothing). `caps`: bit i is capability i in the compiler's order (`io` 1, `clock` 2, `fs` 4, `net` 8, `threads` 16, `ffi` 32, `python` 64, `js` 128, `wasm` 256, `sysadmin` 512); bit 16 (65536) says the program has unmanaged code outside core and std. Reads `EIDER_SANDBOX`: `off` applies nothing, `strict` exits 101 with a message when a layer the set calls for cannot be applied, `report` prints one line on stderr saying what was applied. Call it once, on the first thread, before any other thread exists |
+| `int64_t ec_sandbox_state(void)` | what `ec_sandbox` did: 0 never called; bit 0 a seccomp filter, bit 1 it is a deny-list (unmanaged code, or children), bit 2 its refusals are `EPERM` (the program can start children), bit 3 Landlock, bit 4 turned off by the environment, bit 5 nothing to refuse (`io`, `fs`, `net` and `sysadmin`); the Landlock ABI used in bits 8 and up |
+
+After `ec_sandbox` a call the set does not allow ends the program: `eider: runtime error:
+sandbox: system call <name> needs capability `<cap>`, which `main` does not declare` on
+stderr, exit 101. The operations of this file keep their contracts for a program whose
+capabilities cover them, with two differences: `ec_io_uring` answers `-ENOSYS` unless the set
+has both `fs` and `net` (the file operations of tasks are then the blocking calls), and
+`ec_args` answers from a copy of `/proc/self/cmdline` taken by `ec_sandbox`.
+
 ## Core extensions
 
 C that is linked into the same program and implements more of this ABI over the same buffers
