@@ -9490,22 +9490,27 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
     // begins, and the callee can't see the place change under it (two-phase, decision C902), which
     // is decided once the argument has a type, below. Any other place is passed as a reference to
     // where it is, and conflicts.
-    let mut late: List[Option[diag.Diag]] = List.new()
-    for i in 0..np {
-        late.push(None)
-        if arr.ids[i as usize] == NONE { continue }
-        let a = nd(c, arr.ids[i as usize])
-        let pn = ndm(c, fm, atm(c, fm, fnode.e, i + skip))
-        if pn.c != 1 && !evaluated_first(c, a.a) {
-            let mut rds: List[Rd] = List.new()
-            reads(c, a.a, inout rds)
-            let x = nd(c, a.a)
-            let mut found = false
-            for o in roots {
-                for rd in rds {
-                    if found || !bor_overlap(o, rd.b) { continue }
-                    found = true
-                    late[i as usize] = Some(read_conflict(c, x.line, x.col, rd, o))
+    // (Only a call that borrows something can have such a conflict, and few do, so the reads are
+    // collected for those alone, and the conflicts kept by argument index: `late_at`, `late_d`.)
+    let mut late_at: List[u32] = List.new()
+    let mut late_d: List[diag.Diag] = List.new()
+    if roots.len() > 0 {
+        for i in 0..np {
+            if arr.ids[i as usize] == NONE { continue }
+            let a = nd(c, arr.ids[i as usize])
+            let pn = ndm(c, fm, atm(c, fm, fnode.e, i + skip))
+            if pn.c != 1 && !evaluated_first(c, a.a) {
+                let mut rds: List[Rd] = List.new()
+                reads(c, a.a, inout rds)
+                let x = nd(c, a.a)
+                let mut found = false
+                for o in roots {
+                    for rd in rds {
+                        if found || !bor_overlap(o, rd.b) { continue }
+                        found = true
+                        late_at.push(i)
+                        late_d.push(read_conflict(c, x.line, x.col, rd, o))
+                    }
                 }
             }
         }
@@ -9602,13 +9607,11 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
                 }
             }
             let mut v = expr(inout c, a.a, hint2)?
-            match late[i as usize] {
-                Some(ld) => {
-                    // a number, bool or enum tag read from a place is a value by the time the call starts
-                    if !scalar_copy(c, v.ty) { return Err(ld) }
-                    v = snap_read(inout c, v, x.line)
-                }
-                None => {}
+            for li in 0..late_at.len() {
+                if late_at[li] != i { continue }
+                // a number, bool or enum tag read from a place is a value by the time the call starts
+                if !scalar_copy(c, v.ty) { return Err(late_d[li]) }
+                v = snap_read(inout c, v, x.line)
             }
             if value_arg_after(c, n.c, n.d, arr.widx[i as usize]) || (owns(c, v.ty) && call_arg_after(c, n.c, n.d, arr.widx[i as usize]) && later_may_write(c, n.c, n.d, arr.widx[i as usize])) {
                 let was = v.op
