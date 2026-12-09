@@ -870,7 +870,7 @@ check "eider is a MAJOR.MINOR, not a full version" "eider-pkg: <T>/bad/eider.tom
 exit 1" "$(pkg bad fetch)"
 
 # ---- the toolchain a package asks for (#269): a series, a floor, or a floor and a ceiling
-for v in '<=0.9' '>0.9' '^0.9' '>=0.9, <0.9' '>=0.9, <=0.12' '>=0.9.0'; do
+for v in '<=0.9' '>0.9' '^0.9' '>=0.9, <0.9' '>=0.9, <=0.12' '>=0.9.0.1' '>=0.9.x' '>=0.9.' '>0.9.1' '>=0.9, <0.12.1' '>=0.9.1, <0.9' '0.9.1, <0.12'; do
   manifest "$T/bad" bad 0.1.0 "eider = \"$v\"
 "
   check "eider = \"$v\" is refused" "eider-pkg: <T>/bad/eider.toml:4:1: $needmsg
@@ -908,6 +908,60 @@ manifest "$T/floorlib" floorlib 0.1.0 'eider = ">=0.1"
 printf 'pub fn n() -> i64 { true }\n' > "$T/floorlib/floorlib.ei"
 check "a floor, a failure on a newer toolchain: the note" "  note: package \`floorlib\` declares \`eider = \">=0.1\"\` and this toolchain is $series: a change after 0.1 may be the cause
 exit 1" "$(run rng | grep -e 'note:' -e '^exit')"
+
+# ---- a floor may name a patch: `>=X.Y.Z`, `>=X.Y.Z, <A.B` (a package that needs what a
+# patch release added). The patch counts in the floor's own series only.
+tver=$(sed -n 1p VERSION)
+tpatch=${tver##*.}
+printf 'pub fn n() -> i64 { 7 }\n' > "$T/floorlib/floorlib.ei"
+for v in ">=$tver" ">=$series.0" ">=$tver, <99.0" " >= $tver , < 99.0 " '>=0.1.99'; do
+  manifest "$T/floorlib" floorlib 0.1.0 "eider = \"$v\"
+"
+  check "eider = \"$v\": eider-pkg and the compiler accept it" "exit 0
+7
+exit 0" "$(pkg rng fetch | tail -1; run rng)"
+done
+above="$series.$((tpatch + 1))"
+manifest "$T/floorlib" floorlib 0.1.0 "eider = \">=$above\"
+"
+check "fetch accepts a patch floor above the toolchain" "exit 0" "$(pkg rng fetch | tail -1)"
+check "E0811 below a patch floor names both versions in full" "error[E0811]: package \`floorlib\` needs Eider $above or newer (\`eider = \">=$above\"\` in <T>/floorlib/eider.toml), but this toolchain is $tver
+  help: build it with an Eider $above or newer toolchain
+exit 1" "$(run rng | grep -e '^error\[' -e 'help:' -e '^exit')"
+manifest "$T/floorlib" floorlib 0.1.0 "eider = \">=$above, <99.0\"
+"
+check "E0811 below a patch floor with a ceiling" "error[E0811]: package \`floorlib\` needs Eider from $above up to, not including, 99.0 (\`eider = \">=$above, <99.0\"\` in <T>/floorlib/eider.toml), but this toolchain is $tver
+  help: build it with an Eider $above or newer toolchain (older than 99.0)
+exit 1" "$(run rng | grep -e '^error\[' -e 'help:' -e '^exit')"
+# another series: the patch plays no part, and the toolchain is named by its series as before
+manifest "$T/floorlib" floorlib 0.1.0 'eider = ">=99.0.1"
+'
+check "E0811 below a patch floor of a later series" "error[E0811]: package \`floorlib\` needs Eider 99.0.1 or newer (\`eider = \">=99.0.1\"\` in <T>/floorlib/eider.toml), but this toolchain is $series
+exit 1" "$(run rng | sed -n '1p;$p')"
+manifest "$T/floorlib" floorlib 0.1.0 'eider = ">=0.1.99, <0.2"
+'
+check "E0811 at the ceiling of a range with a patch floor" "error[E0811]: package \`floorlib\` needs Eider from 0.1.99 up to, not including, 0.2 (\`eider = \">=0.1.99, <0.2\"\` in <T>/floorlib/eider.toml), but this toolchain is $series
+exit 1" "$(run rng | sed -n '1p;$p')"
+# the root manifest may state one too
+manifest "$T/floorlib" floorlib 0.1.0 'eider = ">=0.1"
+'
+manifest "$T/rng" rng 0.1.0 "main = \"main.ei\"
+eider = \">=$above\"
+
+[deps.floorlib]
+path = \"../floorlib\"
+"
+check "the program's own patch floor: E0811 at 1:1" "error[E0811]: package \`rng\` needs Eider $above or newer (\`eider = \">=$above\"\` in <T>/rng/eider.toml), but this toolchain is $tver
+  --> main.ei:1:1
+exit 1" "$(run rng | grep -e '^error\[' -e '-->' -e '^exit')"
+manifest "$T/rng" rng 0.1.0 "main = \"main.ei\"
+eider = \">=$tver\"
+
+[deps.floorlib]
+path = \"../floorlib\"
+"
+check "the program's own patch floor, met" "7
+exit 0" "$(run rng)"
 
 # ---- the capability probe is a package (#10): eider-pkg asks `eiderc caps` about a scratch
 # package whose program imports the dependency's modules by name, located through an

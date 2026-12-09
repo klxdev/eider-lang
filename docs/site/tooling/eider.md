@@ -82,7 +82,8 @@ The first of these that applies:
    it says `eider = "..."` under `[package]` ([Versions and
    releases](releases.md)): for `"MAJOR.MINOR"` the newest installed patch of that series;
    for a range (`">=X.Y"`, or `">=X.Y, <A.B"` with a ceiling that is excluded) the newest
-   installed toolchain in the range.
+   installed toolchain in the range. A floor may name a patch (`">=X.Y.Z"`): installed
+   toolchains older than that version are not in the range.
 4. **The default**: `eider toolchain use <version>`, kept in `~/.eider/config.toml`.
 
 When the version asked for isn't installed, eider stops and names the command that
@@ -122,6 +123,12 @@ A project that should follow the toolchain states a floor instead: `eider = ">=0
 `eider = ">=0.10, <0.12"` to stop before a series it was not checked on. `eider` then runs
 the newest installed toolchain in the range (it does not look for a newer release; `eider
 toolchain install latest` does), and the compiler refuses one outside it (E0811).
+
+A project that needs what a patch release added names the patch in the floor:
+`eider = ">=0.10.3"` (or `">=0.10.3, <0.12"`). With 0.10.2 and 0.10.3 installed `eider` runs
+0.10.3; with only 0.10.2 it stops and names the install command, as for any range no
+installed toolchain is in. An `eider` launcher from 0.10.2 or older does not know the form
+and says the value is not a toolchain version or range.
 
 ## Where things go
 

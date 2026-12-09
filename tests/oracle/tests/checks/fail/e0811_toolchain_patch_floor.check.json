@@ -1,0 +1,1 @@
+{"error":"E0811","span":{"file":"tests/checks/fail/e0811_toolchain_patch_floor.ei","line":3,"col":1},"message":"package `patchfloor` needs Eider 9.9.9 or newer (`eider = \">=9.9.9\"` in <root>/tests/checks/fail/lib/patchfloor/eider.toml), but this toolchain is 0.10","help":"build it with an Eider 9.9.9 or newer toolchain"}

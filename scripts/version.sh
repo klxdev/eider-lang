@@ -101,18 +101,23 @@ toolchain_manifests() {
     [ -f "$f" ] && echo "$f"
   done
 }
-# accepts <eider value> <series>: whether `eider = "<value>"` accepts toolchain <series>: the
-# series itself, a floor at or below it (">=X.Y"), or a floor and a ceiling around it
-# (">=X.Y, <A.B", the ceiling excluded). The forms the compiler reads (E0811).
+# accepts <eider value> <series> [<version>]: whether `eider = "<value>"` accepts toolchain
+# <series>: the series itself, a floor at or below it (">=X.Y"), or a floor and a ceiling
+# around it (">=X.Y, <A.B", the ceiling excluded). A floor may name a patch (">=X.Y.Z"): in
+# the floor's own series it must not be above <version>'s (not checked when no <version> is
+# given). The forms the compiler reads (E0811).
 accepts() {
-  awk -v v="$1" -v s="$2" '
+  awk -v v="$1" -v s="$2" -v full="$3" '
     function num(x, p) { if (x !~ /^[0-9]+\.[0-9]+$/) return -1; split(x, p, "."); return p[1] * 1000000 + p[2] }
     BEGIN {
       gsub(/[ \t]/, "", v); sv = num(s)
       if (v !~ /^>=/) exit !(num(v) >= 0 && num(v) == sv)
       n = split(substr(v, 3), part, ",")
-      lo = num(part[1])
+      floor = part[1]; patch = -1
+      if (floor ~ /^[0-9]+\.[0-9]+\.[0-9]+$/) { split(floor, fp, "."); patch = fp[3] + 0; floor = fp[1] "." fp[2] }
+      lo = num(floor)
       if (lo < 0 || n > 2) exit 1
+      if (lo == sv && patch >= 0 && full != "") { split(full, vp, "."); if (vp[3] + 0 < patch) exit 1 }
       if (n == 1) exit !(lo <= sv)
       if (part[2] !~ /^</) exit 1
       hi = num(substr(part[2], 2))
@@ -140,7 +145,7 @@ check_here() {
     e=$(toml_value "$f" eider); n=$((n + 1))
     case $e in
       "$S") ;;
-      '>='*) ranges=$((ranges + 1)); accepts "$e" "$S" || { echo "FAIL version: \`eider\` in $f is \`$e\`, which does not accept $S (VERSION is $V)"; bad=1; } ;;
+      '>='*) ranges=$((ranges + 1)); accepts "$e" "$S" "$V" || { echo "FAIL version: \`eider\` in $f is \`$e\`, which does not accept $S (VERSION is $V)"; bad=1; } ;;
       *) want "\`eider\` in $f" "$e" "$S" ;;
     esac
   done
@@ -176,7 +181,7 @@ check_siblings() {
       # no check of its own: every `eider = "..."` in its manifests is this series, or a
       # range that accepts it
       for f in $(cd "$d" && find . -name eider.toml -not -path '*/target/*' -not -path './.git/*' -not -path '*/node_modules/*'); do
-        if grep -q '^eider = "' "$d/$f" && ! accepts "$(toml_value "$d/$f" eider)" "$S"; then
+        if grep -q '^eider = "' "$d/$f" && ! accepts "$(toml_value "$d/$f" eider)" "$S" "$V"; then
           echo "FAIL $name $sv: \`$(sed -n 's/^eider = //p' "$d/$f" | head -1)\` in $f, not \`\"$S\"\` or a range that accepts $S"; bad=1; continue 2
         fi
       done

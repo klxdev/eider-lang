@@ -8,6 +8,8 @@ Eider's version is `MAJOR.MINOR.PATCH` ([Versions and releases](releases.md)). A
 which toolchain it is written for with `eider = "MAJOR.MINOR"` in its `eider.toml`; that
 MAJOR.MINOR is its *series*. A package can instead state a floor (`eider = ">=0.10"`), with
 or without a ceiling (`eider = ">=0.10, <0.12"`), when it builds on more than one series.
+A floor may name a patch (`eider = ">=0.10.3"`) when the package uses something a patch
+release added.
 
 | Upgrade | What can change |
 |---|---|
@@ -43,6 +45,16 @@ later toolchain. Before 1.0 that can turn out wrong, since a MINOR may break cod
 package is then not refused; it fails where the change is, and the first error in it carries
 a note naming the floor and the toolchain. Use the plain form or a ceiling when a build
 that stops at the manifest is preferred to one that stops in the source.
+
+A PATCH release may add to std and the tools (it breaks nothing), so a package can need a
+patch: it uses a function that 0.10.3 added, and on 0.10.2 its users would get an "unknown
+function" error in the package's source. The floor then names the patch,
+`eider = ">=0.10.3"` or `eider = ">=0.10.3, <0.12"`, and an older toolchain is refused with
+E0811 at the manifest. The patch counts in the floor's own series only: `">=0.10.3"` accepts
+0.10.3, 0.10.4 and 0.11.0, and refuses 0.10.2. Only a floor names a patch: the plain form
+stays one MAJOR.MINOR and a ceiling stays `<A.B`. Toolchains 0.10.2 and older do not know
+this form and refuse it with E0811 ("not a toolchain version or range"), which is still an
+error at the manifest line and not in the source.
 
 ## Editions
 

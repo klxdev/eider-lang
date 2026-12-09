@@ -2081,8 +2081,10 @@ writes `eider.lock` and puts each package where the lock says.
 **A package written for another toolchain**: a package's `eider.toml` says which toolchain
 it needs and this compiler (`eiderc --version`) is not one of them: `eider = "X.Y"` and
 this is another MAJOR.MINOR; `eider = ">=X.Y"` and this is older than X.Y;
-`eider = ">=X.Y, <A.B"` and this is older than X.Y, or is A.B or newer. Or the value is
-none of these three forms (`"0.1.0"`, `"latest"`, `"^0.9"`, `"<=0.9"`). Before 1.0
+`eider = ">=X.Y, <A.B"` and this is older than X.Y, or is A.B or newer. A floor may name
+a patch (`">=X.Y.Z"`, `">=X.Y.Z, <A.B"`): this toolchain's full version is then compared
+with it. Or the value is none of these forms (`"0.1.0"`, `"latest"`, `"^0.9"`, `"<=0.9"`,
+`">=0.9, <0.12.1"`). Before 1.0
 a MINOR release may break compatibility, so every build checks it. Reported at 1:1 of the
 entry file for the entry file's own package, and at the first import that loads a module of
 any other package; each package once. A package without `eider` is not checked. See
@@ -2116,6 +2118,22 @@ error[E0811]: package `floor` needs Eider 9.9 or newer (`eider = ">=9.9"` in <di
 error[E0811]: package `capped` needs Eider from 0.1 up to, not including, 0.2 (`eider = ">=0.1, <0.2"` in <dir>/lib/capped/eider.toml), but this toolchain is 0.10
   help: build it with an Eider toolchain older than 0.2, or check the package on this toolchain and raise the ceiling in <dir>/lib/capped/eider.toml
 ```
+
+A floor that names a patch is for a package that needs what a patch release added
+([`e0811_toolchain_patch_floor.ei`](../../../tests/checks/fail/e0811_toolchain_patch_floor.ei)).
+The patch counts in the floor's own series only (`">=0.10.3"` accepts 0.11.0), and when
+that is the series of this toolchain the message names its full version:
+
+```text
+error[E0811]: package `auth` needs Eider 0.10.3 or newer (`eider = ">=0.10.3"` in <dir>/auth/eider.toml), but this toolchain is 0.10.2
+  help: build it with an Eider 0.10.3 or newer toolchain
+error[E0811]: package `patchfloor` needs Eider 9.9.9 or newer (`eider = ">=9.9.9"` in <dir>/lib/patchfloor/eider.toml), but this toolchain is 0.10
+  help: build it with an Eider 9.9.9 or newer toolchain
+```
+
+The first of these is what a toolchain from 0.10.3 on prints. Toolchains 0.10.2 and older
+do not know the form and report it as a value that is none of the accepted forms (below):
+also E0811, at the same place.
 
 A value that is none of the accepted forms
 ([`e0811_toolchain_range_form.ei`](../../../tests/checks/fail/e0811_toolchain_range_form.ei)):

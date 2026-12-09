@@ -1021,6 +1021,9 @@ pub fn migrate_imports(file: List[u8], src: List[u8], json: bool) -> List[u8] us
 //     eider = "0.10"            exactly 0.10.x
 //     eider = ">=0.10"          0.10 or any later toolchain
 //     eider = ">=0.10, <0.12"   from 0.10 up to, not including, 0.12
+//     eider = ">=0.10.3"        0.10.3 or any later toolchain (a floor may name a patch:
+//                               a package that needs what a patch release added)
+//     eider = ">=0.10.3, <0.12" from 0.10.3 up to, not including, 0.12
 //
 // Before 1.0 a MINOR bump may break compatibility, so the plain form means that series
 // only. A toolchain outside what the package asks for (this compiler's MAJOR.MINOR:
@@ -1029,8 +1032,9 @@ pub fn migrate_imports(file: List[u8], src: List[u8], json: bool) -> List[u8] us
 // module of the package. Each package is checked once.
 
 /// What `eider = "..."` asks for: one series (`exact`: `lo`), or every toolchain from `lo`
-/// on, up to but not including `hi` when `capped`.
-pub type Need = { exact: bool, capped: bool, lo_major: u64, lo_minor: u64, hi_major: u64, hi_minor: u64 }
+/// on, up to but not including `hi` when `capped`. A floor may name a patch (`patched`:
+/// `lo_patch`, else 0): the toolchain's full version is then compared with it.
+pub type Need = { exact: bool, capped: bool, lo_major: u64, lo_minor: u64, hi_major: u64, hi_minor: u64, patched: bool, lo_patch: u64 }
 
 /// MAJOR.MINOR: two runs of digits joined by one `.`.
 fn series_of(v: List[u8]) -> Option[(u64, u64)] {
@@ -1048,24 +1052,48 @@ fn series_of(v: List[u8]) -> Option[(u64, u64)] {
 
 fn series_lt(a: u64, b: u64, c: u64, d: u64) -> bool { a < c || (a == c && b < d) }
 
-/// The value of `eider = "..."`: `X.Y`, `>=X.Y` or `>=X.Y, <A.B` (A.B above X.Y). Spaces
-/// around the parts are allowed. None for anything else.
+/// A floor, `X.Y` or `X.Y.Z`, as a Need with no ceiling.
+fn floor_of(v: List[u8]) -> Option[Need] {
+    let parts = bytes.split(v, 46)
+    if parts.len() != 3 {
+        return match series_of(v) {
+            Some((a, b)) => Some(Need(false, false, a, b, 0, 0, false, 0))
+            None => None
+        }
+    }
+    if parts[2].len() > 9 { return None }
+    let mut head = parts[0].copy()
+    head.push(46)
+    bytes.append(inout head, parts[1])
+    match series_of(head) {
+        Some((a, b)) => match bytes.parse_u64(parts[2]) {
+            Some(z) => Some(Need(false, false, a, b, 0, 0, true, z))
+            None => None
+        }
+        None => None
+    }
+}
+
+/// The value of `eider = "..."`: `X.Y`, `>=X.Y` or `>=X.Y, <A.B` (A.B above X.Y), where the
+/// floor may name a patch (`>=X.Y.Z`, `>=X.Y.Z, <A.B`). Spaces around the parts are allowed.
+/// None for anything else.
 pub fn parse_need(v0: List[u8]) -> Option[Need] {
     let v = bytes.trim(v0)
     if !(v.len() >= 2 && v[0] == 62 && v[1] == 61) {
         return match series_of(v) {
-            Some((a, b)) => Some(Need(true, false, a, b, 0, 0))
+            Some((a, b)) => Some(Need(true, false, a, b, 0, 0, false, 0))
             None => None
         }
     }
     let parts = bytes.split(bytes.slice(v, 2, v.len()), 44)
     if parts.len() > 2 { return None }
-    let lo = match series_of(bytes.trim(parts[0])) {
+    let lo = match floor_of(bytes.trim(parts[0])) {
         Some(x) => x
         None => return None
     }
-    let (a, b) = lo
-    if parts.len() == 1 { return Some(Need(false, false, a, b, 0, 0)) }
+    let a = lo.lo_major
+    let b = lo.lo_minor
+    if parts.len() == 1 { return Some(lo) }
     let top = bytes.trim(parts[1])
     if top.len() < 2 || top[0] != 60 { return None }
     let hi = match series_of(bytes.trim(bytes.slice(top, 1, top.len()))) {
@@ -1074,13 +1102,20 @@ pub fn parse_need(v0: List[u8]) -> Option[Need] {
     }
     let (c, d) = hi
     if !series_lt(a, b, c, d) { return None }
-    Some(Need(false, true, a, b, c, d))
+    Some(Need(false, true, a, b, c, d, lo.patched, lo.lo_patch))
 }
 
-/// Whether toolchain MAJOR.MINOR `major`.`minor` is what `n` asks for.
-pub fn need_met(n: Need, major: u64, minor: u64) -> bool {
+/// Whether toolchain `major`.`minor`.`patch` is below the floor of `n`. The patch counts
+/// only in the floor's own series (`lo_patch` is 0 when the floor names none).
+fn below_floor(n: Need, major: u64, minor: u64, patch: u64) -> bool {
+    if series_lt(major, minor, n.lo_major, n.lo_minor) { return true }
+    major == n.lo_major && minor == n.lo_minor && patch < n.lo_patch
+}
+
+/// Whether toolchain `major`.`minor`.`patch` is what `n` asks for.
+pub fn need_met(n: Need, major: u64, minor: u64, patch: u64) -> bool {
     if n.exact { return n.lo_major == major && n.lo_minor == minor }
-    if series_lt(major, minor, n.lo_major, n.lo_minor) { return false }
+    if below_floor(n, major, minor, patch) { return false }
     !n.capped || series_lt(major, minor, n.hi_major, n.hi_minor)
 }
 
@@ -1091,9 +1126,20 @@ fn series_text(major: u64, minor: u64) -> List[u8] {
     out
 }
 
-/// `n` in words: `0.9`, `0.9 or newer`, `from 0.9 up to, not including, 0.12`.
+/// The floor of `n` as written: `0.9`, or `0.9.3` when it names a patch.
+fn floor_text(n: Need) -> List[u8] {
+    let mut out = series_text(n.lo_major, n.lo_minor)
+    if n.patched {
+        out.push(46)
+        bytes.append(inout out, bytes.from_u64(n.lo_patch))
+    }
+    out
+}
+
+/// `n` in words: `0.9`, `0.9 or newer`, `from 0.9 up to, not including, 0.12` (`0.9.3 or
+/// newer`, `from 0.9.3 up to, not including, 0.12` for a floor that names a patch).
 fn need_text(n: Need) -> List[u8] {
-    let lo = series_text(n.lo_major, n.lo_minor)
+    let lo = floor_text(n)
     if n.exact { return lo }
     if !n.capped { return bytes.concat(lo, sys.lit(" or newer")) }
     let mut out = sys.lit("from ")
@@ -1129,7 +1175,10 @@ fn check_series(inout p: Program, pk: u32, line: u32, col: u32, file: List[u8], 
             return
         }
     }
-    if need_met(n, version.MAJOR, version.MINOR) { return }
+    if need_met(n, version.MAJOR, version.MINOR, version.PATCH) { return }
+    // in the series of a floor that names a patch, the patch is what is missing: the
+    // toolchain is named in full
+    let this = if n.patched && n.lo_major == version.MAJOR && n.lo_minor == version.MINOR { sys.lit(version.VERSION) } else { want.copy() }
     bytes.append(inout m, sys.lit("` needs Eider "))
     bytes.append(inout m, need_text(n))
     bytes.append(inout m, sys.lit(" (`eider = \""))
@@ -1137,7 +1186,7 @@ fn check_series(inout p: Program, pk: u32, line: u32, col: u32, file: List[u8], 
     bytes.append(inout m, sys.lit("\"` in "))
     bytes.append(inout m, mf)
     bytes.append(inout m, sys.lit("), but this toolchain is "))
-    bytes.append(inout m, want)
+    bytes.append(inout m, this)
     let mut d = diag.new("E0811", line, col, m)
     let mut h = sys.lit("")
     if n.exact {
@@ -1155,8 +1204,8 @@ fn check_series(inout p: Program, pk: u32, line: u32, col: u32, file: List[u8], 
             bytes.append(inout h, k.eider)
             bytes.append(inout h, sys.lit(" on)"))
         }
-    } else if series_lt(version.MAJOR, version.MINOR, n.lo_major, n.lo_minor) {
-        h = quoted("build it with an Eider ", series_text(n.lo_major, n.lo_minor), " or newer toolchain")
+    } else if below_floor(n, version.MAJOR, version.MINOR, version.PATCH) {
+        h = quoted("build it with an Eider ", floor_text(n), " or newer toolchain")
         if n.capped { bytes.append(inout h, quoted(" (older than ", series_text(n.hi_major, n.hi_minor), ")")) }
     } else {
         h = quoted("build it with an Eider toolchain older than ", series_text(n.hi_major, n.hi_minor), ", or check the package on this toolchain and raise the ceiling in ")
@@ -1221,7 +1270,7 @@ fn floor_note(mf: List[u8]) -> List[u8] uses fs {
         None => return none
     }
     if n.exact || n.capped || !series_lt(n.lo_major, n.lo_minor, version.MAJOR, version.MINOR) { return none }
-    let lo = series_text(n.lo_major, n.lo_minor)
+    let lo = floor_text(n)
     let mut m = sys.lit("package `")
     bytes.append(inout m, x.name)
     bytes.append(inout m, sys.lit("` declares `eider = \""))

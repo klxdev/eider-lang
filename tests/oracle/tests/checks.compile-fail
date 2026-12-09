@@ -201,6 +201,10 @@ compile-fail tests (tests/checks/fail)
   ok   e0810_no_lock.ei             E0810 at 2:1
   ok   e0811_toolchain_ceiling.ei   E0811 at 3:1
   ok   e0811_toolchain_floor.ei     E0811 at 3:1
+  ok   e0811_toolchain_patch_bare_form.ei E0811 at 3:1
+  ok   e0811_toolchain_patch_ceiling_form.ei E0811 at 3:1
+  ok   e0811_toolchain_patch_floor.ei E0811 at 3:1
+  ok   e0811_toolchain_patch_floor_ceiling.ei E0811 at 3:1
   ok   e0811_toolchain_range_form.ei E0811 at 3:1
   ok   e0811_toolchain_series.ei    E0811 at 3:1
   ok   e0812_ambiguous_package.ei   E0812 at 2:1
@@ -252,11 +256,12 @@ compile-pass tests (tests/checks/pass)
   ok   pass_named_args.ei
   ok   pass_scalar_let_copies.ei
   ok   pass_shadow_in_inner_scope.ei
+  ok   pass_toolchain_patch_floor.ei
   ok   pass_two_phase_and_fields.ei
   ok   pass_type_args.ei
   ok   pass_value_args.ei
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-256 passed, 0 failed; error-code coverage 78/78
+261 passed, 0 failed; error-code coverage 78/78
 --- exit 0

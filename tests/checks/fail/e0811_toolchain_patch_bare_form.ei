@@ -1,0 +1,5 @@
+// expect: E0811 3:1
+// the imported package says `eider = "0.1.5"`: a patch is named only in a floor (`>=0.1.5`)
+import lib.patchbare.patchbare
+
+fn main() {}

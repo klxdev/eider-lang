@@ -73,6 +73,8 @@ eider = "0.10"       # the toolchain it needs: exactly 0.10.x
 | `eider = "0.10"` | exactly 0.10.x |
 | `eider = ">=0.10"` | 0.10 and every later toolchain |
 | `eider = ">=0.10, <0.12"` | from 0.10 up to, not including, 0.12 |
+| `eider = ">=0.10.3"` | 0.10.3 and every later toolchain (a floor that names a patch) |
+| `eider = ">=0.10.3, <0.12"` | from 0.10.3 up to, not including, 0.12 |
 
 The plain form is one MAJOR.MINOR because a MINOR release may break compatibility before
 1.0. A floor (`>=`) is for a package that should keep building as the toolchain moves: it
@@ -81,6 +83,13 @@ about toolchains not yet released, so when such a package fails to compile on a 
 toolchain the first error says that the package declares `>=X.Y` and names the toolchain. A
 ceiling (`<A.B`) limits the claim to the releases the package was checked on. There are no
 other operators.
+
+A floor may name a patch (`>=X.Y.Z`), for a package that needs what a patch release added:
+the toolchain's full version is then compared with it, so `">=0.10.3"` refuses 0.10.2 and
+accepts 0.10.3, 0.10.4 and every later series. Only a floor may: the plain form is always
+one MAJOR.MINOR (`"0.10.3"` is an error) and a ceiling is always `<A.B`. Toolchains 0.10.2
+and older do not know the form and refuse it with E0811 ("not a toolchain version or
+range"): still an error at the manifest line, which names the value.
 
 The compiler checks the field on every build. A package whose `eider` does not accept the
 running toolchain is error E0811:
@@ -95,7 +104,8 @@ error[E0811]: package `newer` needs Eider 9.9 (`eider = "9.9"` in <dir>/lib/newe
 ```
 
 `eider-pkg init` writes the field (the plain form, for the toolchain that ran it), and
-eider-pkg checks its form (`"0.1"`, `">=0.1"` or `">=0.1, <0.3"`; not `"0.1.0"`). `eider`
+eider-pkg checks its form (`"0.1"`, `">=0.1"` or `">=0.1, <0.3"`, the floor with or without
+a patch; not `"0.1.0"`). `eider`
 runs the newest installed toolchain the field accepts ([eider](eider.md)).
 A package without it isn't checked. Every eider.toml in eider-lang has it, and so do the
 sibling tools' manifests.

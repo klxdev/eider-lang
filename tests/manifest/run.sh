@@ -181,6 +181,17 @@ printf '\n[lints]\nescape_copy = "allow"\n' >> "$q/eider.toml"
 both "$q" build main.ei -o prog; ck miss "eider.toml changed"
 both "$q" build main.ei -o prog; ck hit "a package, after eider.toml's rebuild"
 ok "an edit to eider.toml is a full build"
+# the toolchain the package asks for is a line of eider.toml: a floor raised above this
+# toolchain is refused (E0811), not served from the manifest of the build that accepted it
+printf '[package]\nname = "app"\nversion = "0.1.0"\nmain = "main.ei"\neider = ">=0.1.0"\n' > "$q/eider.toml"
+both "$q" build main.ei -o prog; ck miss "a patch floor this toolchain meets"
+both "$q" build main.ei -o prog; ck hit "the patch floor, unchanged"
+printf '[package]\nname = "app"\nversion = "0.1.0"\nmain = "main.ei"\neider = ">=99.0.1"\n' > "$q/eider.toml"
+both "$q" build main.ei -o prog; ck any "the patch floor raised above this toolchain"
+{ [ "$(cat "$work/m.rc")" != 0 ] && grep -q 'E0811' "$work/m.err"; } || { echo "FAIL manifest: a floor raised above this toolchain should be E0811, and the build gave exit $(cat "$work/m.rc"): $(head -1 "$work/m.err")"; fail=1; }
+printf '[package]\nname = "app"\nversion = "0.1.0"\nmain = "main.ei"\neider = ">=0.1.0"\n' > "$q/eider.toml"
+both "$q" build main.ei -o prog; ck hit "the patch floor as it was"
+ok "a changed \`eider\` floor is a changed eider.toml: E0811 when this toolchain is below it"
 
 # a git dependency: the store's copy, until a .vendor copy shadows it; eider.lock is an input
 v=$work/v

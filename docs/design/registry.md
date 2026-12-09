@@ -103,7 +103,7 @@ One JSON object per line, one line per version, oldest first:
 | `source`, `version`, `commit` | what an `eider.lock` entry records |
 | `hash` | the tree hash, as in `eider.lock` |
 | `manifest` | SHA-256 of that version's `eider.toml` |
-| `eider` | the toolchain the version asks for (`"0.10"`, `">=0.10"`, `">=0.10, <0.12"`; absent when the manifest has none) |
+| `eider` | the toolchain the version asks for (`"0.10"`, `">=0.10"`, `">=0.10, <0.12"`, a floor with or without a patch: `">=0.10.3"`; absent when the manifest has none) |
 | `deps` | its git dependencies: name, source and minimum version |
 | `uses` | the capabilities the compiler reported for the package when it was published |
 | `yanked` | `null`, or `{"at": time, "reason": text, "level": "yanked"}` (see Yanking) |

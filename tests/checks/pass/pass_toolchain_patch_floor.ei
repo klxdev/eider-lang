@@ -1,0 +1,7 @@
+// A floor that names a patch (`eider = ">=0.1.99"`, and with a ceiling `">=0.1.99, <99.0"`)
+// accepts every later toolchain: the patch counts only within the floor's own series, so a
+// toolchain of a later series is accepted whatever its patch.
+import lib.patchfloor.patchfloor
+import lib.patchfloorcap.patchfloorcap
+
+fn main() uses io { print(patchfloor.n() + patchfloorcap.n()) }

@@ -1,0 +1,4 @@
+[package]
+name = "patchbare"
+version = "0.1.0"
+eider = "0.1.5"

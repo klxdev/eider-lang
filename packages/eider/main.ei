@@ -193,6 +193,8 @@ fn missing_head(w: vers.Want, why: List[u8]) -> List[u8] {
     match w {
         vers.From(_, _) => bytes.append(inout m, ", and no installed toolchain is in that range".bytes())
         vers.Between(_, _, _, _) => bytes.append(inout m, ", and no installed toolchain is in that range".bytes())
+        vers.FromPatch(_) => bytes.append(inout m, ", and no installed toolchain is in that range".bytes())
+        vers.BetweenPatch(_, _, _) => bytes.append(inout m, ", and no installed toolchain is in that range".bytes())
         _ => bytes.append(inout m, ", which is not installed".bytes())
     }
     m
