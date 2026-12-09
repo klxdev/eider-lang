@@ -1,0 +1,15 @@
+Test data for tests/std/regex_re2.ei.
+
+re2-search.txt is the log of RE2's basic search tests (re2/testing/search_test.cc run
+with logging, "make log" in https://github.com/google/re2): every pattern of that test,
+alone and wrapped as ^(?:p)$, ^(?:p) and (?:p)$, against its texts, with the match and
+group offsets RE2 reports. The copy here is the one the Go project keeps at
+src/regexp/testdata/re2-search.txt (https://github.com/golang/go), unchanged. Its format
+is described at the top of tests/std/regex_re2.ei.
+
+RE2 is Copyright (c) 2009 The RE2 Authors and distributed under the BSD 3-clause license
+in LICENSE, next to this file. Go is Copyright 2009 The Go Authors and distributed under
+the BSD 3-clause license in LICENSE-go.
+
+tests/std/regex.ei also has cases written out from RE2's re2/testing/re2_test.cc and
+re2/testing/parse_test.cc (marked there), under the same license.

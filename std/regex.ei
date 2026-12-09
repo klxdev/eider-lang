@@ -1,0 +1,1692 @@
+//! std/regex: regular expressions in RE2's syntax, matched in linear time. Pure, no
+//! capabilities.
+//!
+//!     let re = regex.compile(r"(?P<key>\w+)=(?P<value>\d+)")?
+//!     re.is_match("retries=3")                       // true
+//!     re.find("a=1, b=22")                           // Some(Match { start: 0, end: 3 })
+//!     re.captures("b=22").unwrap().name("value")     // Some(Match { start: 2, end: 4 })
+//!     re.replace_all("a=1, b=22", "${value}:$key")   // "1:a, 22:b"
+//!     re.split("x a=1 y b=2 z")                      // ["x ", " y ", " z"]
+//!
+//! **How it matches.** A pattern is compiled to a small program and run as a Pike VM: a
+//! simulation of the pattern's NFA that keeps, for each position of the text, the set of
+//! program states that can be reached there, in priority order. There is no backtracking.
+//! One search takes time O(len(program) * len(text)) (times the number of capture slots
+//! when groups are asked for) and memory O(len(program) * slots), whatever the pattern:
+//! `(a*)*b` and `(a|aa)+$` on a long run of `a` take as long as any other pattern of their
+//! size. `find_all`, `replace_all` and `split` run one search per match, each from where
+//! the last match ended; a search reads on past its match while a longer alternative is
+//! still possible, so a pattern like `a.*z|a` on a text of `a`s costs one pass over the
+//! rest of the text per match.
+//!
+//! **Which match.** The leftmost one, and among those that start there the one a
+//! backtracking engine would find first (Perl's, RE2's and Go's rule): alternatives are
+//! tried left to right, `*`, `+`, `?` and `{n,m}` take as much as they can, and `*?`, `+?`,
+//! `??`, `{n,m}?` as little. A group that took part more than once reports its last
+//! iteration.
+//!
+//! **Text.** The text is UTF-8: `.`, classes and literals match whole characters (Unicode
+//! scalar values), and every offset in a result is a byte offset on a character boundary.
+//! The `_bytes` forms take any bytes; invalid UTF-8 there is read as U+FFFD, one per
+//! maximal subpart (std/utf8).
+//!
+//! **Syntax** (a subset of RE2's, https://github.com/google/re2/wiki/Syntax):
+//!
+//! | | |
+//! |---|---|
+//! | `x` | a character; `\` before punctuation makes it literal (`\.`, `\\`, `\$`) |
+//! | `.` | any character but `\n` (any character with `(?s)`) |
+//! | `[abc]` `[a-z]` `[^a-z]` | a class, a range, a negated class; `]` first and `-` first or last are literal |
+//! | `\d` `\w` `\s` `\D` `\W` `\S` | `[0-9]`, `[0-9A-Za-z_]`, `[\t\n\f\r ]` and their negations, also inside `[...]` |
+//! | `[[:alpha:]]` `[[:^alpha:]]` | the POSIX classes, ASCII only: alnum, alpha, ascii, blank, cntrl, digit, graph, lower, print, punct, space, upper, word, xdigit |
+//! | `\a \f \n \r \t \v` `\123` `\x7F` `\x{10FFFF}` | escapes: control characters, octal (one to three digits; a lone `\1`..`\9` is refused), hexadecimal |
+//! | `\Q...\E` | the text between them, literally |
+//! | `xy` `x\|y` | x then y; x or else y |
+//! | `x*` `x+` `x?` `x{n}` `x{n,}` `x{n,m}` | repetition, greedy; counts up to 1000; a `{` that does not start a count is a literal |
+//! | `x*?` `x+?` `x??` `x{n,m}?` | the same, taking as little as possible |
+//! | `(x)` `(?P<name>x)` `(?<name>x)` `(?:x)` | a numbered group, a named one (also numbered), no group |
+//! | `^` `$` | the start and the end of the text; of a line with `(?m)`. `$` does not match before a final `\n` |
+//! | `\A` `\z` | the start and the end of the text, also with `(?m)` |
+//! | `\b` `\B` | at, not at, a boundary between `\w` and not `\w` (ASCII) |
+//! | `(?i)` `(?m)` `(?s)` `(?U)` `(?i-s)` `(?i:x)` | flags, for the rest of the group or for `x`: ignore case, multi-line `^` and `$`, `.` matches `\n`, swap greedy and non-greedy |
+//!
+//! **Not supported**, each refused by `compile` with an error that says so:
+//! backreferences (`\1`, `(?P=name)`), which cannot be matched in linear time, and
+//! lookaround (`(?=x)`, `(?!x)`, `(?<=x)`, `(?<!x)`), both refused by RE2 too; Unicode
+//! classes (`\pL`, `\p{Greek}`); `\C` (one byte); `\Z`, `\G`, `\X`; comments `(?#...)`.
+//! `(?i)` folds the ASCII letters only (`(?i)é` does not match `É`; RE2 folds all of
+//! Unicode), and `\w`, `\d`, `\s` and `\b` are ASCII, as in RE2.
+//!
+//! **Limits**, so that compiling and matching stay bounded for a pattern from outside:
+//! a repetition count is at most 1000, and so is the product of the counts of nested
+//! repetitions (`(a{10}){100}` is fine, `(a{10}){101}` is refused, as in RE2); groups nest
+//! at most 250 deep; a program has at most 100,000 instructions (`\w{1000}` is 1,003;
+//! `[a-z]{1000}[a-z]{1000}...` is refused at the hundredth); a pattern has at most 1000
+//! groups, and its instructions times its capture slots (two per group, and two for the
+//! whole match) is at most 4,000,000. The size is checked while parsing, before anything of
+//! that size is built.
+
+import std.error
+import std.sort
+import std.strings
+import std.utf8
+
+// ---- errors
+
+/// What was wrong with a pattern.
+pub type ErrorKind =
+    | BadEscape
+    | TrailingBackslash
+    | MissingBracket
+    | BadClassRange
+    | BadClassName
+    | MissingParen
+    | UnexpectedParen
+    | MissingRepeatArgument
+    | BadRepeatOp
+    | BadRepeatSize
+    | BadGroup
+    | BadGroupName
+    | DuplicateGroupName
+    | Backreference
+    | Lookaround
+    | UnicodeClass
+    | AnyByte
+    | TooDeep
+    | TooLarge
+
+/// A pattern that `compile` refused: the kind, and the byte offset in the pattern of the
+/// construct it is about (the `(` of a group, the `\` of an escape, the `[` of a class,
+/// the repetition operator).
+pub type Error = { kind: ErrorKind, at: usize }
+
+impl Show for Error {
+    fn show(self, inout out: String) {
+        match self.kind {
+            BadEscape => out.push_str("invalid escape sequence")
+            TrailingBackslash => out.push_str("trailing backslash")
+            MissingBracket => out.push_str("missing ]")
+            BadClassRange => out.push_str("invalid character class range")
+            BadClassName => out.push_str("unknown character class name")
+            MissingParen => out.push_str("missing )")
+            UnexpectedParen => out.push_str("unexpected )")
+            MissingRepeatArgument => out.push_str("nothing to repeat")
+            BadRepeatOp => out.push_str("repetition of a repetition")
+            BadRepeatSize => out.push_str("invalid repetition count")
+            BadGroup => out.push_str("invalid group syntax or flag")
+            BadGroupName => out.push_str("invalid group name")
+            DuplicateGroupName => out.push_str("duplicate group name")
+            Backreference => out.push_str("backreferences are not supported")
+            Lookaround => out.push_str("lookahead and lookbehind are not supported")
+            UnicodeClass => out.push_str("Unicode classes (\\p) are not supported")
+            AnyByte => out.push_str("\\C is not supported")
+            TooDeep => out.push_str("groups nested too deep")
+            TooLarge => out.push_str("pattern too large")
+        }
+        out.push_str(" at offset ")
+        out.append(self.at.to_string())
+    }
+}
+
+/// An Error is an `error.Error` (its text, no source).
+impl error.Error for Error {
+    fn message(self) -> String {
+        let mut m = String.from("regex: ")
+        m.append(self.to_string())
+        m
+    }
+    fn source(self) -> Option[error.Failure] { None }
+}
+
+// ---- limits
+
+/// The largest count in `x{n}`, `x{n,}` and `x{n,m}`.
+pub const MAX_REPEAT: usize = 1000
+
+/// The most instructions a compiled pattern may have.
+pub const MAX_PROGRAM: usize = 100000
+
+/// The deepest nesting of groups.
+pub const MAX_DEPTH: usize = 250
+
+// instructions times capture slots: what one `captures` call may allocate, in words, per
+// thread list
+const MAX_CELLS: usize = 4000000
+
+// more groups than this cannot fit in MAX_CELLS (a group is at least 2 instructions and
+// 2 slots)
+const MAX_GROUPS: usize = 1000
+
+// the `max` of an open repetition `x{n,}`
+const INF: usize = 1000000
+
+// the "character" at the end of the text: above every scalar value
+const EOF: u32 = 1114112
+
+const MAX_RUNE: u32 = 1114111
+
+// ---- the program
+
+// OpChar: the character `arg`. OpCharFold: the ASCII lower-case letter `arg` or its upper
+// case. OpClass: a character of class `arg`. OpSplit: go on at `out` and, with lower
+// priority, at `arg`. OpSave: record the position in capture slot `arg`. OpAssert: go on
+// only where the position has the context bit `arg`.
+type Op = | OpChar | OpCharFold | OpAny | OpAnyNotNl | OpClass | OpSplit | OpSave | OpAssert | OpMatch
+
+type Inst = { op: Op, out: usize, arg: usize }
+
+// context bits of a position (OpAssert)
+const AT_BEGIN_TEXT: usize = 1
+const AT_END_TEXT: usize = 2
+const AT_BEGIN_LINE: usize = 4
+const AT_END_LINE: usize = 8
+const AT_WORD_BOUNDARY: usize = 16
+const AT_NO_WORD_BOUNDARY: usize = 32
+
+// Character classes: class k is the sorted, disjoint ranges lo[i]..hi[i] (inclusive) for
+// i in start[k]..start[k + 1], and a bitmap of its members below 128 (bits0: 0..63, bits1:
+// 64..127).
+type Classes = { lo: List[u32], hi: List[u32], start: List[usize], bits0: List[u64], bits1: List[u64] }
+
+fn class_has(cl: Classes, k: usize, c: u32) -> bool {
+    if c < 64 { return ((cl.bits0[k] >> (c as u64)) & 1) == 1 }
+    if c < 128 { return ((cl.bits1[k] >> ((c - 64) as u64)) & 1) == 1 }
+    let mut a = cl.start[k]
+    let mut b = cl.start[k + 1]
+    while a < b {
+        let mid = a + (b - a) / 2
+        if c > cl.hi[mid] {
+            a = mid + 1
+        } else if c < cl.lo[mid] {
+            b = mid
+        } else {
+            return true
+        }
+    }
+    false
+}
+
+/// A compiled pattern. Make one with `compile` and use its methods; it is a value that
+/// can be kept, copied and shared between tasks, and matching never changes it. The fields
+/// are the compiled program and are not part of the interface.
+pub type Regex = {
+    source: String,
+    prog: List[Inst],
+    start: usize,
+    classes: Classes,
+    names: List[String],
+    anchored: bool,
+    first: usize,
+}
+
+/// A match: the byte offsets `start..end` of the text.
+pub type Match = { start: usize, end: usize }
+
+impl Match {
+    /// The length in bytes.
+    fn len(self) -> usize { self.end - self.start }
+
+    fn is_empty(self) -> bool { self.end == self.start }
+
+    /// The matched part of `text`, which must be the text that was searched.
+    fn text[A: strings.Text](self, text: A) -> String { text.text().slice(self.start, self.end) }
+}
+
+/// The groups of one match. Group 0 is the whole match; group i is the i-th `(` of the
+/// pattern, counting capturing groups only. A group that took no part in the match
+/// (the other side of a `|`, an optional part that was skipped) is None.
+pub type Captures = { groups: List[Option[Match]], names: List[String] }
+
+impl Captures {
+    /// The number of groups, group 0 included.
+    fn len(self) -> usize { self.groups.len() }
+
+    /// Group `i`: None when it took no part in the match or the pattern has no group `i`.
+    fn get(self, i: usize) -> Option[Match] {
+        if i >= self.groups.len() { return None }
+        self.groups[i]
+    }
+
+    /// The group named `name` (`(?P<name>...)`): None when it took no part in the match
+    /// or the pattern has no such group.
+    fn name[A: strings.Text](self, name: A) -> Option[Match] {
+        match index_of(self.names, name.text()) {
+            Some(i) => self.groups[i]
+            None => None
+        }
+    }
+
+    /// The text of group `i` in `text` (the text that was searched), or None as `get`.
+    fn text[A: strings.Text](self, text: A, i: usize) -> Option[String] {
+        match self.get(i) {
+            Some(m) => Some(text.text().slice(m.start, m.end))
+            None => None
+        }
+    }
+}
+
+fn index_of(names: List[String], name: String) -> Option[usize] {
+    if name.len() == 0 { return None }
+    let mut i: usize = 1
+    while i < names.len() {
+        if names[i] == name { return Some(i) }
+        i += 1
+    }
+    None
+}
+
+// ---- parsing: the pattern to a tree
+//
+// The tree is an arena: `nodes`, with the children of a concatenation or alternation as a
+// run of `kids`. Every node knows the number of instructions it compiles to (`size`), so a
+// pattern that would be too large is refused before the program is built, whether it can
+// match the empty string (`nullable`), and the largest product of the counts of counted
+// repetitions nested in it (`reps`): RE2 refuses a product over 1000, so `(x{10}){10}{10}`
+// is fine and `((x{10}){10}){11}` is not.
+
+// NChar: a = the character. NClass: a = the class. NAssert: a = the context bit. NCat,
+// NAlt: kids[a..a + b]. NGroup: a = the child, b = the group number. NStar, NPlus, NQuest:
+// a = the child. NRepeat: a = the child, b..c = the counts (c = INF: no upper bound).
+type NodeOp =
+    | NEmpty | NChar | NCharFold | NAny | NAnyNotNl | NClass | NAssert
+    | NCat | NAlt | NGroup | NStar | NPlus | NQuest | NRepeat
+
+type Node = { op: NodeOp, a: usize, b: usize, c: usize, lazy: bool, size: usize, nullable: bool, reps: usize }
+
+// flags
+const F_FOLD: u32 = 1
+const F_MULTI: u32 = 2
+const F_DOTNL: u32 = 4
+const F_SWAP: u32 = 8
+
+type Parser = {
+    src: List[u8],
+    pos: usize,
+    depth: usize,
+    nodes: List[Node],
+    kids: List[usize],
+    classes: Classes,
+    names: List[String],
+    // no `:]` from here to the end of the pattern (so that looking for one is done once)
+    no_posix_end: bool,
+}
+
+// what `(` led to: a node, or (for `(?i)`) new flags for the rest of the group
+type Group = { node: usize, flags: u32, only_flags: bool }
+
+fn fail[T](kind: ErrorKind, at: usize) -> Result[T, Error] { Err(Error(kind, at)) }
+
+fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+fn is_alpha(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+fn is_word(b: u8) -> bool { is_digit(b) || is_alpha(b) || b == 95 }
+
+fn hex_value(b: u8) -> Option[u32] {
+    if is_digit(b) { return Some((b - 48) as u32) }
+    if b >= 97 && b <= 102 { return Some((b - 87) as u32) }
+    if b >= 65 && b <= 70 { return Some((b - 55) as u32) }
+    None
+}
+
+// a range as one sortable number
+fn range(lo: u32, hi: u32) -> u64 { ((lo as u64) << 32) | (hi as u64) }
+
+fn range_lo(r: u64) -> u32 { (r >> 32) as u32 }
+
+fn range_hi(r: u64) -> u32 { (r & 4294967295) as u32 }
+
+// sorted, with overlapping and adjacent ranges merged
+fn normalize(rs: List[u64]) -> List[u64] {
+    let sorted = sort.sort(rs)
+    let mut out: List[u64] = List.new()
+    let mut have = false
+    let mut lo: u32 = 0
+    let mut hi: u32 = 0
+    for r in sorted {
+        let a = range_lo(r)
+        let b = range_hi(r)
+        if have && a <= hi + 1 {
+            if b > hi { hi = b }
+        } else {
+            if have { out.push(range(lo, hi)) }
+            lo = a
+            hi = b
+            have = true
+        }
+    }
+    if have { out.push(range(lo, hi)) }
+    out
+}
+
+// every scalar value not in the normalized ranges `rs`
+fn negate(rs: List[u64]) -> List[u64] {
+    let mut out: List[u64] = List.new()
+    let mut next: u32 = 0
+    for r in rs {
+        let a = range_lo(r)
+        if a > next { out.push(range(next, a - 1)) }
+        next = range_hi(r) + 1
+    }
+    if next <= MAX_RUNE { out.push(range(next, MAX_RUNE)) }
+    out
+}
+
+// the other case of every ASCII letter in `rs`, added to it
+fn fold_ascii(inout rs: List[u64]) {
+    let n = rs.len()
+    let mut i: usize = 0
+    while i < n {
+        let a = range_lo(rs[i])
+        let b = range_hi(rs[i])
+        // the part in a..z, in upper case
+        let la = if a > 97 { a } else { 97 }
+        let lb = if b < 122 { b } else { 122 }
+        if la <= lb { rs.push(range(la - 32, lb - 32)) }
+        // the part in A..Z, in lower case
+        let ua = if a > 65 { a } else { 65 }
+        let ub = if b < 90 { b } else { 90 }
+        if ua <= ub { rs.push(range(ua + 32, ub + 32)) }
+        i += 1
+    }
+}
+
+// \d, \s, \w (100, 115, 119) and \D, \S, \W (68, 83, 87)
+fn is_perl_class(b: u8) -> bool { b == 100 || b == 115 || b == 119 || b == 68 || b == 83 || b == 87 }
+
+fn add_perl_class(inout rs: List[u64], b: u8) {
+    let mut c: List[u64] = List.new()
+    if b == 100 || b == 68 {
+        c.push(range(48, 57))
+    } else if b == 115 || b == 83 {
+        c.push(range(9, 10))
+        c.push(range(12, 13))
+        c.push(range(32, 32))
+    } else {
+        c.push(range(48, 57))
+        c.push(range(65, 90))
+        c.push(range(95, 95))
+        c.push(range(97, 122))
+    }
+    if b < 97 { c = negate(c) }
+    rs.extend(c)
+}
+
+// a POSIX class by name; false for a name that is none
+fn add_posix_class(inout rs: List[u64], name: String, negated: bool) -> bool {
+    let mut c: List[u64] = List.new()
+    if name == String.from("alnum") {
+        c.push(range(48, 57))
+        c.push(range(65, 90))
+        c.push(range(97, 122))
+    } else if name == String.from("alpha") {
+        c.push(range(65, 90))
+        c.push(range(97, 122))
+    } else if name == String.from("ascii") {
+        c.push(range(0, 127))
+    } else if name == String.from("blank") {
+        c.push(range(9, 9))
+        c.push(range(32, 32))
+    } else if name == String.from("cntrl") {
+        c.push(range(0, 31))
+        c.push(range(127, 127))
+    } else if name == String.from("digit") {
+        c.push(range(48, 57))
+    } else if name == String.from("graph") {
+        c.push(range(33, 126))
+    } else if name == String.from("lower") {
+        c.push(range(97, 122))
+    } else if name == String.from("print") {
+        c.push(range(32, 126))
+    } else if name == String.from("punct") {
+        c.push(range(33, 47))
+        c.push(range(58, 64))
+        c.push(range(91, 96))
+        c.push(range(123, 126))
+    } else if name == String.from("space") {
+        c.push(range(9, 13))
+        c.push(range(32, 32))
+    } else if name == String.from("upper") {
+        c.push(range(65, 90))
+    } else if name == String.from("word") {
+        c.push(range(48, 57))
+        c.push(range(65, 90))
+        c.push(range(95, 95))
+        c.push(range(97, 122))
+    } else if name == String.from("xdigit") {
+        c.push(range(48, 57))
+        c.push(range(65, 70))
+        c.push(range(97, 102))
+    } else {
+        return false
+    }
+    if negated { c = negate(c) }
+    rs.extend(c)
+    true
+}
+
+// a String of ASCII bytes
+fn ascii(b: List[u8], from: usize, to: usize) -> String {
+    let mut s = String.from("")
+    let mut i = from
+    while i < to {
+        s.push_byte(b[i])
+        i += 1
+    }
+    s
+}
+
+// the byte at `i`, 0 past the end
+fn byte_at(src: List[u8], i: usize) -> u8 {
+    if i < src.len() { src[i] } else { 0 }
+}
+
+impl Parser {
+    fn node(inout self, op: NodeOp, a: usize, b: usize, c: usize, lazy: bool, size: usize, nullable: bool, reps: usize, at: usize) -> Result[usize, Error] {
+        // one instruction is kept for the final match
+        if size >= MAX_PROGRAM { return fail(TooLarge, at) }
+        self.nodes.push(Node(op, a, b, c, lazy, size, nullable, reps))
+        Ok(self.nodes.len() - 1)
+    }
+
+    // a node of one instruction that takes one character
+    fn leaf(inout self, op: NodeOp, a: usize, at: usize) -> Result[usize, Error] {
+        self.node(op, a, 0, 0, false, 1, false, 1, at)
+    }
+
+    fn literal(inout self, c: u32, flags: u32, at: usize) -> Result[usize, Error] {
+        if (flags & F_FOLD) != 0 {
+            if c >= 65 && c <= 90 { return self.leaf(NCharFold, (c + 32) as usize, at) }
+            if c >= 97 && c <= 122 { return self.leaf(NCharFold, c as usize, at) }
+        }
+        self.leaf(NChar, c as usize, at)
+    }
+
+    fn cat(inout self, items: List[usize], at: usize) -> Result[usize, Error] {
+        if items.len() == 1 { return Ok(items[0]) }
+        if items.len() == 0 { return self.node(NEmpty, 0, 0, 0, false, 0, true, 1, at) }
+        let mut size: usize = 0
+        let mut nullable = true
+        let mut reps: usize = 1
+        for k in items {
+            size += self.nodes[k].size
+            if size >= MAX_PROGRAM { return fail(TooLarge, at) }
+            if !self.nodes[k].nullable { nullable = false }
+            if self.nodes[k].reps > reps { reps = self.nodes[k].reps }
+        }
+        let first = self.kids.len()
+        self.kids.extend(items)
+        self.node(NCat, first, items.len(), 0, false, size, nullable, reps, at)
+    }
+
+    fn alt(inout self, branches: List[usize], at: usize) -> Result[usize, Error] {
+        if branches.len() == 1 { return Ok(branches[0]) }
+        let mut size: usize = branches.len() - 1
+        let mut nullable = false
+        let mut reps: usize = 1
+        for k in branches {
+            size += self.nodes[k].size
+            if size >= MAX_PROGRAM { return fail(TooLarge, at) }
+            if self.nodes[k].nullable { nullable = true }
+            if self.nodes[k].reps > reps { reps = self.nodes[k].reps }
+        }
+        let first = self.kids.len()
+        self.kids.extend(branches)
+        self.node(NAlt, first, branches.len(), 0, false, size, nullable, reps, at)
+    }
+
+    // `child` repeated min..max times (max = INF: any number)
+    fn repeat(inout self, child: usize, min: usize, max: usize, lazy: bool, at: usize) -> Result[usize, Error] {
+        let s = self.nodes[child].size
+        let nl = self.nodes[child].nullable
+        let r = self.nodes[child].reps
+        if max == INF && min == 0 {
+            // a nullable body compiles as (x+)?, see emit_star
+            let extra: usize = if nl { 2 } else { 1 }
+            return self.node(NStar, child, 0, 0, lazy, s + extra, true, r, at)
+        }
+        if max == INF && min == 1 { return self.node(NPlus, child, 0, 0, lazy, s + 1, nl, r, at) }
+        if min == 0 && max == 1 { return self.node(NQuest, child, 0, 0, lazy, s + 1, true, r, at) }
+        // the counts of this repetition and of those inside it, multiplied (both factors are
+        // at most MAX_REPEAT)
+        let count = if max == INF { min } else { max }
+        let reps = if count > 0 { r * count } else { r }
+        if reps > MAX_REPEAT { return fail(BadRepeatSize, at) }
+        // s < MAX_PROGRAM and the counts are at most MAX_REPEAT, so this cannot overflow
+        let size = if max == INF { s * min + 1 } else { s * max + (max - min) }
+        self.node(NRepeat, child, min, max, lazy, size, nl || min == 0, reps, at)
+    }
+
+    // The counts of `{n}`, `{n,}` or `{n,m}` at `pos` (on the `{`): (min, max, the offset
+    // after the `}`), or None when the text there is not a count, which makes the `{` a
+    // literal. A number of more than four digits reads as 9999, past MAX_REPEAT.
+    fn counts(self) -> Option[(usize, usize, usize)] {
+        let mut i = self.pos + 1
+        let mut min: usize = 0
+        let d0 = i
+        while is_digit(byte_at(self.src, i)) {
+            if min < 9999 { min = min * 10 + ((byte_at(self.src, i) - 48) as usize) }
+            if min > 9999 { min = 9999 }
+            i += 1
+        }
+        if i == d0 { return None }
+        let mut max = min
+        if byte_at(self.src, i) == 44 {
+            i += 1
+            if byte_at(self.src, i) == 125 {
+                max = INF
+            } else {
+                let d1 = i
+                max = 0
+                while is_digit(byte_at(self.src, i)) {
+                    if max < 9999 { max = max * 10 + ((byte_at(self.src, i) - 48) as usize) }
+                    if max > 9999 { max = 9999 }
+                    i += 1
+                }
+                if i == d1 { return None }
+            }
+        }
+        if byte_at(self.src, i) != 125 { return None }
+        Some((min, max, i + 1))
+    }
+
+    // The character of an escape; `pos` is on the byte after the backslash, which is at `at`.
+    fn escape(inout self, at: usize) -> Result[u32, Error] {
+        if self.pos >= self.src.len() { return fail(TrailingBackslash, at) }
+        let b = self.src[self.pos]
+        self.pos += 1
+        // octal: \0, \01, \012, and \12, \123; a lone \1..\9 would be a backreference
+        if b >= 49 && b <= 57 {
+            let d = byte_at(self.src, self.pos)
+            if b > 55 || d < 48 || d > 55 { return fail(Backreference, at) }
+        }
+        if b >= 48 && b <= 55 {
+            let mut v = (b - 48) as u32
+            let mut k = 0
+            while k < 2 {
+                let d = byte_at(self.src, self.pos)
+                if d < 48 || d > 55 { break }
+                v = v * 8 + ((d - 48) as u32)
+                self.pos += 1
+                k += 1
+            }
+            return Ok(v)
+        }
+        // \x7F, \x{10FFFF}
+        if b == 120 {
+            if byte_at(self.src, self.pos) == 123 {
+                let mut i = self.pos + 1
+                let mut v: u32 = 0
+                let mut digits = 0
+                while true {
+                    match hex_value(byte_at(self.src, i)) {
+                        Some(h) => {
+                            v = v * 16 + h
+                            if v > MAX_RUNE { return fail(BadEscape, at) }
+                            digits += 1
+                            i += 1
+                        }
+                        None => break
+                    }
+                }
+                if digits == 0 || byte_at(self.src, i) != 125 { return fail(BadEscape, at) }
+                self.pos = i + 1
+                return Ok(v)
+            }
+            let h1 = hex_value(byte_at(self.src, self.pos))
+            let h2 = hex_value(byte_at(self.src, self.pos + 1))
+            match (h1, h2) {
+                (Some(x), Some(y)) => {
+                    self.pos += 2
+                    return Ok(x * 16 + y)
+                }
+                _ => return fail(BadEscape, at)
+            }
+        }
+        if b == 97 { return Ok(7) }
+        if b == 102 { return Ok(12) }
+        if b == 110 { return Ok(10) }
+        if b == 114 { return Ok(13) }
+        if b == 116 { return Ok(9) }
+        if b == 118 { return Ok(11) }
+        if b == 112 || b == 80 { return fail(UnicodeClass, at) }
+        if b == 67 { return fail(AnyByte, at) }
+        // punctuation stands for itself
+        if b < 128 && !is_alpha(b) { return Ok(b as u32) }
+        fail(BadEscape, at)
+    }
+
+    // the character at `pos`, which is not past the end
+    fn char(inout self) -> u32 {
+        let b = self.src[self.pos]
+        if b < 128 {
+            self.pos += 1
+            return b as u32
+        }
+        let d = utf8.decode(self.src, self.pos)
+        self.pos += d.len
+        d.cp
+    }
+
+    // one end of a range in a class: a character or an escape
+    fn class_char(inout self) -> Result[u32, Error] {
+        if self.src[self.pos] == 92 {
+            let at = self.pos
+            self.pos += 1
+            if is_perl_class(byte_at(self.src, self.pos)) { return fail(BadClassRange, at) }
+            return self.escape(at)
+        }
+        Ok(self.char())
+    }
+
+    // registers a class of the ranges `rs` and gives its node
+    fn class_node(inout self, rs: List[u64], negated: bool, flags: u32, at: usize) -> Result[usize, Error] {
+        let mut all = rs.copy()
+        if (flags & F_FOLD) != 0 { fold_ascii(inout all) }
+        let mut norm = normalize(all)
+        if negated { norm = negate(norm) }
+        let mut bits0: u64 = 0
+        let mut bits1: u64 = 0
+        for r in norm {
+            let a = range_lo(r)
+            let b = range_hi(r)
+            self.classes.lo.push(a)
+            self.classes.hi.push(b)
+            let mut c = a
+            while c <= b && c < 128 {
+                if c < 64 {
+                    bits0 = bits0 | ((1 as u64) << (c as u64))
+                } else {
+                    bits1 = bits1 | ((1 as u64) << ((c - 64) as u64))
+                }
+                c += 1
+            }
+        }
+        self.classes.start.push(self.classes.lo.len())
+        self.classes.bits0.push(bits0)
+        self.classes.bits1.push(bits1)
+        self.leaf(NClass, self.classes.bits0.len() - 1, at)
+    }
+
+    // `[...]`; `pos` is on the `[`
+    fn class(inout self, flags: u32) -> Result[usize, Error] {
+        let at = self.pos
+        let n = self.src.len()
+        self.pos += 1
+        let mut negated = false
+        if byte_at(self.src, self.pos) == 94 {
+            negated = true
+            self.pos += 1
+        }
+        let mut rs: List[u64] = List.new()
+        let mut first = true
+        while true {
+            if self.pos >= n { return fail(MissingBracket, at) }
+            let b = self.src[self.pos]
+            if b == 93 && !first {
+                self.pos += 1
+                break
+            }
+            first = false
+            // [:alpha:]
+            if b == 91 && byte_at(self.src, self.pos + 1) == 58 && !self.no_posix_end {
+                let mut e = self.pos + 2
+                while e + 1 < n && !(self.src[e] == 58 && self.src[e + 1] == 93) { e += 1 }
+                if e + 1 >= n { self.no_posix_end = true }
+                if e + 1 < n {
+                    let mut s = self.pos + 2
+                    let mut neg = false
+                    if self.src[s] == 94 {
+                        neg = true
+                        s += 1
+                    }
+                    let mut word = true
+                    let mut k = s
+                    while k < e {
+                        if !is_alpha(self.src[k]) { word = false }
+                        k += 1
+                    }
+                    if !word || !add_posix_class(inout rs, ascii(self.src, s, e), neg) {
+                        return fail(BadClassName, self.pos)
+                    }
+                    self.pos = e + 2
+                    continue
+                }
+            }
+            // \d and the like
+            if b == 92 && is_perl_class(byte_at(self.src, self.pos + 1)) {
+                add_perl_class(inout rs, self.src[self.pos + 1])
+                self.pos += 2
+                continue
+            }
+            let lo_at = self.pos
+            let lo = self.class_char()?
+            let mut hi = lo
+            if byte_at(self.src, self.pos) == 45 && self.pos + 1 < n && self.src[self.pos + 1] != 93 {
+                self.pos += 1
+                hi = self.class_char()?
+                if hi < lo { return fail(BadClassRange, lo_at) }
+            }
+            rs.push(range(lo, hi))
+        }
+        self.class_node(rs, negated, flags, at)
+    }
+
+    // `(...)` in all its forms; `pos` is on the `(`
+    fn group(inout self, flags: u32) -> Result[Group, Error] {
+        let at = self.pos
+        let n = self.src.len()
+        self.pos += 1
+        let mut inner = flags
+        let mut capture = true
+        let mut name = String.from("")
+        if byte_at(self.src, self.pos) == 63 {
+            self.pos += 1
+            let b = byte_at(self.src, self.pos)
+            if b == 61 || b == 33 { return fail(Lookaround, at) }
+            if b == 80 || b == 60 {
+                // (?P<name>...) or (?<name>...)
+                let mut q = self.pos
+                if b == 80 {
+                    q += 1
+                    if byte_at(self.src, q) == 61 { return fail(Backreference, at) }
+                    if byte_at(self.src, q) != 60 { return fail(BadGroup, at) }
+                } else if byte_at(self.src, q + 1) == 61 || byte_at(self.src, q + 1) == 33 {
+                    return fail(Lookaround, at)
+                }
+                let s = q + 1
+                let mut e = s
+                while is_word(byte_at(self.src, e)) { e += 1 }
+                if e == s || is_digit(self.src[s]) || byte_at(self.src, e) != 62 { return fail(BadGroupName, at) }
+                name = ascii(self.src, s, e)
+                match index_of(self.names, name) {
+                    Some(_) => return fail(DuplicateGroupName, at)
+                    None => {}
+                }
+                self.pos = e + 1
+            } else {
+                // flags: (?i), (?i-s), (?i:...)
+                capture = false
+                let mut minus = false
+                let mut seen = false
+                while true {
+                    if self.pos >= n { return fail(MissingParen, at) }
+                    let f = self.src[self.pos]
+                    self.pos += 1
+                    let mut bit: u32 = 0
+                    if f == 105 { bit = F_FOLD }
+                    if f == 109 { bit = F_MULTI }
+                    if f == 115 { bit = F_DOTNL }
+                    if f == 85 { bit = F_SWAP }
+                    if bit != 0 {
+                        if minus { inner = inner & ~bit } else { inner = inner | bit }
+                        seen = true
+                    } else if f == 45 {
+                        if minus { return fail(BadGroup, at) }
+                        minus = true
+                        seen = false
+                    } else if f == 58 || f == 41 {
+                        if minus && !seen { return fail(BadGroup, at) }
+                        if f == 41 { return Ok(Group(0, inner, true)) }
+                        break
+                    } else {
+                        return fail(BadGroup, at)
+                    }
+                }
+            }
+        }
+        let mut index: usize = 0
+        if capture {
+            index = self.names.len()
+            // with this many groups the program times its capture slots is past MAX_CELLS
+            // whatever the groups hold; stopping here keeps the duplicate-name check cheap
+            if index > MAX_GROUPS { return fail(TooLarge, at) }
+            self.names.push(name)
+        }
+        if self.depth >= MAX_DEPTH { return fail(TooDeep, at) }
+        self.depth += 1
+        let body = self.alternation(inner)?
+        self.depth -= 1
+        if byte_at(self.src, self.pos) != 41 { return fail(MissingParen, at) }
+        self.pos += 1
+        if !capture { return Ok(Group(body, flags, false)) }
+        let size = self.nodes[body].size + 2
+        let nullable = self.nodes[body].nullable
+        let reps = self.nodes[body].reps
+        let g = self.node(NGroup, body, index, 0, false, size, nullable, reps, at)?
+        Ok(Group(g, flags, false))
+    }
+
+    // one item that is not a group, a repetition, `|` or `)`
+    fn atom(inout self, flags: u32) -> Result[usize, Error] {
+        let at = self.pos
+        let b = self.src[at]
+        if b == 91 { return self.class(flags) }
+        if b == 46 {
+            self.pos += 1
+            return self.leaf(if (flags & F_DOTNL) != 0 { NAny } else { NAnyNotNl }, 0, at)
+        }
+        if b == 94 {
+            self.pos += 1
+            return self.assertion(if (flags & F_MULTI) != 0 { AT_BEGIN_LINE } else { AT_BEGIN_TEXT }, at)
+        }
+        if b == 36 {
+            self.pos += 1
+            return self.assertion(if (flags & F_MULTI) != 0 { AT_END_LINE } else { AT_END_TEXT }, at)
+        }
+        if b == 92 {
+            let e = byte_at(self.src, at + 1)
+            if e == 65 || e == 122 || e == 98 || e == 66 {
+                self.pos += 2
+                let mut bit = AT_BEGIN_TEXT
+                if e == 122 { bit = AT_END_TEXT }
+                if e == 98 { bit = AT_WORD_BOUNDARY }
+                if e == 66 { bit = AT_NO_WORD_BOUNDARY }
+                return self.assertion(bit, at)
+            }
+            if is_perl_class(e) {
+                self.pos += 2
+                let mut rs: List[u64] = List.new()
+                add_perl_class(inout rs, e)
+                return self.class_node(rs, false, 0, at)
+            }
+            self.pos += 1
+            let c = self.escape(at)?
+            return self.literal(c, flags, at)
+        }
+        let c = self.char()
+        self.literal(c, flags, at)
+    }
+
+    fn assertion(inout self, bit: usize, at: usize) -> Result[usize, Error] {
+        self.node(NAssert, bit, 0, 0, false, 1, true, 1, at)
+    }
+
+    // alternatives up to a `)` or the end
+    fn alternation(inout self, flags0: u32) -> Result[usize, Error] {
+        let at = self.pos
+        let n = self.src.len()
+        let mut flags = flags0
+        let mut branches: List[usize] = List.new()
+        let mut items: List[usize] = List.new()
+        // whether the last item can take a repetition, and whether it is one already
+        let mut operand = false
+        let mut repeated = false
+        while self.pos < n {
+            let b = self.src[self.pos]
+            if b == 41 { break }
+            if b == 124 {
+                branches.push(self.cat(items, self.pos)?)
+                items = List.new()
+                self.pos += 1
+                operand = false
+                repeated = false
+                continue
+            }
+            let mut min: usize = 0
+            let mut max: usize = INF
+            let mut after: usize = 0
+            if b == 42 || b == 43 || b == 63 {
+                if b == 43 { min = 1 }
+                if b == 63 { max = 1 }
+                after = self.pos + 1
+            } else if b == 123 {
+                match self.counts() {
+                    Some((lo, hi, next)) => {
+                        min = lo
+                        max = hi
+                        after = next
+                    }
+                    None => {}
+                }
+            }
+            if after > 0 {
+                let op_at = self.pos
+                if !operand { return fail(MissingRepeatArgument, op_at) }
+                if repeated { return fail(BadRepeatOp, op_at) }
+                if min > MAX_REPEAT || (max != INF && (max > MAX_REPEAT || max < min)) {
+                    return fail(BadRepeatSize, op_at)
+                }
+                self.pos = after
+                let mut lazy = false
+                if byte_at(self.src, self.pos) == 63 {
+                    lazy = true
+                    self.pos += 1
+                }
+                if (flags & F_SWAP) != 0 { lazy = !lazy }
+                let child = items.pop().unwrap()
+                items.push(self.repeat(child, min, max, lazy, op_at)?)
+                repeated = true
+                continue
+            }
+            if b == 40 {
+                let g = self.group(flags)?
+                if g.only_flags {
+                    flags = g.flags
+                    operand = false
+                } else {
+                    items.push(g.node)
+                    operand = true
+                }
+                repeated = false
+                continue
+            }
+            // \Q...\E: every character up to the \E (or the end) is a literal
+            if b == 92 && byte_at(self.src, self.pos + 1) == 81 {
+                self.pos += 2
+                operand = false
+                while self.pos < n {
+                    if self.src[self.pos] == 92 && byte_at(self.src, self.pos + 1) == 69 {
+                        self.pos += 2
+                        break
+                    }
+                    let c_at = self.pos
+                    let c = self.char()
+                    items.push(self.literal(c, flags, c_at)?)
+                    operand = true
+                }
+                repeated = false
+                continue
+            }
+            items.push(self.atom(flags)?)
+            operand = true
+            repeated = false
+        }
+        branches.push(self.cat(items, at)?)
+        self.alt(branches, at)
+    }
+}
+
+// ---- compiling: the tree to a program
+//
+// `emit` compiles node `n` given `next`, the instruction to go on with after it, and
+// returns the node's first instruction. Compiling backwards from the continuation needs no
+// patch lists: the only instruction filled in later is the split of a loop.
+
+fn split(inout prog: List[Inst], body: usize, exit: usize, lazy: bool) -> usize {
+    if lazy { prog.push(Inst(OpSplit, exit, body)) } else { prog.push(Inst(OpSplit, body, exit)) }
+    prog.len() - 1
+}
+
+fn emit_plus(nodes: List[Node], kids: List[usize], inout prog: List[Inst], child: usize, lazy: bool, next: usize) -> usize {
+    let s = prog.len()
+    prog.push(Inst(OpSplit, 0, 0))
+    let body = emit(nodes, kids, inout prog, child, s)
+    if lazy { prog[s] = Inst(OpSplit, next, body) } else { prog[s] = Inst(OpSplit, body, next) }
+    body
+}
+
+fn emit_star(nodes: List[Node], kids: List[usize], inout prog: List[Inst], child: usize, lazy: bool, next: usize) -> usize {
+    if nodes[child].nullable {
+        // x* with an x that can match nothing is compiled as (x+)?: with the plain loop,
+        // the thread that leaves after an empty iteration would be cut off as a state
+        // already seen, and a lower-priority non-empty iteration would win ((|a)* on "a"
+        // must match "", as with backtracking). RE2 and Go do the same.
+        let body = emit_plus(nodes, kids, inout prog, child, lazy, next)
+        return split(inout prog, body, next, lazy)
+    }
+    let s = prog.len()
+    prog.push(Inst(OpSplit, 0, 0))
+    let body = emit(nodes, kids, inout prog, child, s)
+    if lazy { prog[s] = Inst(OpSplit, next, body) } else { prog[s] = Inst(OpSplit, body, next) }
+    s
+}
+
+fn emit(nodes: List[Node], kids: List[usize], inout prog: List[Inst], n: usize, next: usize) -> usize {
+    let op = nodes[n].op
+    let a = nodes[n].a
+    let b = nodes[n].b
+    let c = nodes[n].c
+    let lazy = nodes[n].lazy
+    match op {
+        NEmpty => next
+        NChar => {
+            prog.push(Inst(OpChar, next, a))
+            prog.len() - 1
+        }
+        NCharFold => {
+            prog.push(Inst(OpCharFold, next, a))
+            prog.len() - 1
+        }
+        NAny => {
+            prog.push(Inst(OpAny, next, 0))
+            prog.len() - 1
+        }
+        NAnyNotNl => {
+            prog.push(Inst(OpAnyNotNl, next, 0))
+            prog.len() - 1
+        }
+        NClass => {
+            prog.push(Inst(OpClass, next, a))
+            prog.len() - 1
+        }
+        NAssert => {
+            prog.push(Inst(OpAssert, next, a))
+            prog.len() - 1
+        }
+        NCat => {
+            let mut t = next
+            let mut i = b
+            while i > 0 {
+                i -= 1
+                t = emit(nodes, kids, inout prog, kids[a + i], t)
+            }
+            t
+        }
+        NAlt => {
+            // a chain of splits, the last alternative first so that the first has priority
+            let mut i = b - 1
+            let mut t = emit(nodes, kids, inout prog, kids[a + i], next)
+            while i > 0 {
+                i -= 1
+                let x = emit(nodes, kids, inout prog, kids[a + i], next)
+                t = split(inout prog, x, t, false)
+            }
+            t
+        }
+        NGroup => {
+            prog.push(Inst(OpSave, next, 2 * b + 1))
+            let close = prog.len() - 1
+            let body = emit(nodes, kids, inout prog, a, close)
+            prog.push(Inst(OpSave, body, 2 * b))
+            prog.len() - 1
+        }
+        NStar => emit_star(nodes, kids, inout prog, a, lazy, next)
+        NPlus => emit_plus(nodes, kids, inout prog, a, lazy, next)
+        NQuest => {
+            let body = emit(nodes, kids, inout prog, a, next)
+            split(inout prog, body, next, lazy)
+        }
+        NRepeat => {
+            if c == INF {
+                // x{n,} is n - 1 copies of x, then x+
+                let mut t = emit_plus(nodes, kids, inout prog, a, lazy, next)
+                let mut k: usize = 1
+                while k < b {
+                    t = emit(nodes, kids, inout prog, a, t)
+                    k += 1
+                }
+                return t
+            }
+            // x{n,m} is n copies of x, then m - n nested optional ones: x x (x (x)?)?
+            let mut t = next
+            let mut k = b
+            while k < c {
+                let body = emit(nodes, kids, inout prog, a, t)
+                t = split(inout prog, body, next, lazy)
+                k += 1
+            }
+            k = 0
+            while k < b {
+                t = emit(nodes, kids, inout prog, a, t)
+                k += 1
+            }
+            t
+        }
+    }
+}
+
+/// Compiles `pattern`. The error says what is wrong and where; see the module comment for
+/// the syntax and the limits.
+pub fn compile[A: strings.Text](pattern: A) -> Result[Regex, Error] {
+    let source = pattern.text()
+    let mut names: List[String] = List.new()
+    names.push(String.from(""))
+    let mut start: List[usize] = List.new()
+    start.push(0)
+    let mut p = Parser(source.bytes(), 0, 0, List.new(), List.new(), Classes(List.new(), List.new(), start, List.new(), List.new()), names, false)
+    let root = p.alternation(0)?
+    if p.pos < p.src.len() { return fail(UnexpectedParen, p.pos) }
+    // the whole match is group 0: save 0, the pattern, save 1, match
+    let size = p.nodes[root].size + 3
+    if size > MAX_PROGRAM || size * 2 * p.names.len() > MAX_CELLS { return fail(TooLarge, 0) }
+    let mut prog: List[Inst] = List.new()
+    prog.push(Inst(OpMatch, 0, 0))
+    prog.push(Inst(OpSave, 0, 1))
+    let body = emit(p.nodes, p.kids, inout prog, root, 1)
+    prog.push(Inst(OpSave, body, 0))
+    let entry = prog.len() - 1
+    // what the pattern must start with: the start of the text, or one ASCII character
+    let mut anchored = false
+    let mut first: usize = 0
+    let mut pc = body
+    while true {
+        match prog[pc].op {
+            OpSave => { pc = prog[pc].out }
+            OpAssert => {
+                anchored = prog[pc].arg == AT_BEGIN_TEXT
+                break
+            }
+            OpChar => {
+                if prog[pc].arg > 0 && prog[pc].arg < 128 { first = prog[pc].arg }
+                break
+            }
+            _ => break
+        }
+    }
+    Ok(Regex(source, prog, entry, p.classes, p.names, anchored, first))
+}
+
+/// `text` with a backslash before every character that means something in a pattern, so
+/// that it matches itself: `regex.escape("a.b")` is `a\.b`.
+pub fn escape[A: strings.Text](text: A) -> String {
+    let t = text.text()
+    let mut out = String.from("")
+    let mut from: usize = 0
+    let mut i: usize = 0
+    while i < t.len() {
+        let b = t.byte(i)
+        // \ . + * ? ( ) | [ ] { } ^ $
+        let special = b == 92 || b == 46 || b == 43 || b == 42 || b == 63 || b == 40 || b == 41 || b == 124 || b == 91 || b == 93 || b == 123 || b == 125 || b == 94 || b == 36
+        if special {
+            out.append(t.slice(from, i))
+            out.push_byte(92)
+            from = i
+        }
+        i += 1
+    }
+    out.append(t.slice(from, t.len()))
+    out
+}
+
+// ---- matching: the Pike VM
+//
+// A thread is a program counter with its capture slots. `Threads` is the ordered list of
+// the threads at one position of the text: a sparse set of program counters (membership
+// and insertion in O(1), no clearing), highest priority first, and for the thread at
+// index j its slots in caps[j * nslots ..]. A slot holds an offset plus one; 0 is unset.
+
+type Threads = { dense: List[usize], sparse: List[usize], n: usize, caps: List[usize] }
+
+// What one call needs, allocated once and used for every search of the call: the two
+// thread lists, the stack of `add_thread`, the slots of the thread being followed (`cap`)
+// and those of the best match so far (`out`).
+type Vm = { q0: Threads, q1: Threads, stack: List[usize], cap: List[usize], out: List[usize], nslots: usize }
+
+fn vm_new(re: Regex, nslots: usize) -> Vm {
+    let m = re.prog.len()
+    Vm(
+        Threads(List.filled(0, m), List.filled(0, m), 0, List.filled(0, m * nslots)),
+        Threads(List.filled(0, m), List.filled(0, m), 0, List.filled(0, m * nslots)),
+        List.filled(0, 4 * m + 4),
+        List.filled(0, nslots),
+        List.filled(0, nslots),
+        nslots,
+    )
+}
+
+// the context bits of position `pos`: what ^, $, \A, \z, \b and \B ask about
+fn context(text: List[u8], pos: usize) -> usize {
+    let n = text.len()
+    let mut bits: usize = 0
+    let mut before = false
+    let mut after = false
+    if pos == 0 {
+        bits = AT_BEGIN_TEXT | AT_BEGIN_LINE
+    } else {
+        let b = text[pos - 1]
+        if b == 10 { bits = AT_BEGIN_LINE }
+        before = is_word(b)
+    }
+    if pos >= n {
+        bits = bits | AT_END_TEXT | AT_END_LINE
+    } else {
+        let b = text[pos]
+        if b == 10 { bits = bits | AT_END_LINE }
+        after = is_word(b)
+    }
+    if before != after { bits | AT_WORD_BOUNDARY } else { bits | AT_NO_WORD_BOUNDARY }
+}
+
+// Adds to `q` the thread at `pc0` with the slots in `cap`, and every thread reached from it
+// without taking a character (splits, saves, assertions that hold at `pos`), in priority
+// order. A program counter already in `q` is skipped: a higher-priority thread got there
+// first. This is what bounds the work per position by the size of the program. The stack
+// holds pairs: (pc, unused) to visit, or (ninst + slot, value) to put a slot back once
+// everything behind its save has been followed.
+fn add_thread(prog: List[Inst], inout q: Threads, inout stack: List[usize], inout cap: List[usize], nslots: usize, pc0: usize, pos: usize, ctx: usize) {
+    let ninst = prog.len()
+    stack[0] = pc0
+    let mut top: usize = 2
+    while top > 0 {
+        top -= 2
+        let e = stack[top]
+        if e >= ninst {
+            cap[e - ninst] = stack[top + 1]
+            continue
+        }
+        let mut pc = e
+        while true {
+            let s = q.sparse[pc]
+            if s < q.n && q.dense[s] == pc { break }
+            let j = q.n
+            q.sparse[pc] = j
+            q.dense[j] = pc
+            q.n = j + 1
+            let op = prog[pc].op
+            let arg = prog[pc].arg
+            match op {
+                OpSplit => {
+                    stack[top] = arg
+                    top += 2
+                    pc = prog[pc].out
+                }
+                OpSave => {
+                    if arg < nslots {
+                        stack[top] = ninst + arg
+                        stack[top + 1] = cap[arg]
+                        top += 2
+                        cap[arg] = pos + 1
+                    }
+                    pc = prog[pc].out
+                }
+                OpAssert => {
+                    if (ctx & arg) == 0 { break }
+                    pc = prog[pc].out
+                }
+                _ => {
+                    // a thread that waits for a character, or the match
+                    let base = j * nslots
+                    let mut k: usize = 0
+                    while k < nslots {
+                        q.caps[base + k] = cap[k]
+                        k += 1
+                    }
+                    break
+                }
+            }
+        }
+    }
+}
+
+// Runs every thread of `cur` on the character `c` at the current position; those that take
+// it go to `nxt`, for the position `npos` after it (context `nctx`). A thread at the match
+// instruction ends the step: the threads after it have lower priority and are dropped. Its
+// slots go to `out`, and the result is true.
+fn step(re: Regex, inout cur: Threads, inout nxt: Threads, inout stack: List[usize], inout cap: List[usize], inout out: List[usize], nslots: usize, c: u32, npos: usize, nctx: usize) -> bool {
+    let mut hit = false
+    let mut j: usize = 0
+    while j < cur.n {
+        let pc = cur.dense[j]
+        let op = re.prog[pc].op
+        let arg = re.prog[pc].arg
+        let mut go = false
+        match op {
+            OpChar => { go = (c as usize) == arg }
+            OpCharFold => { go = (c as usize) == arg || (c as usize) + 32 == arg }
+            OpAny => { go = c != EOF }
+            OpAnyNotNl => { go = c != EOF && c != 10 }
+            OpClass => { go = class_has(re.classes, arg, c) }
+            OpMatch => {
+                let base = j * nslots
+                let mut k: usize = 0
+                while k < nslots {
+                    out[k] = cur.caps[base + k]
+                    k += 1
+                }
+                hit = true
+                break
+            }
+            _ => {}
+        }
+        if go {
+            let base = j * nslots
+            let mut k: usize = 0
+            while k < nslots {
+                cap[k] = cur.caps[base + k]
+                k += 1
+            }
+            add_thread(re.prog, inout nxt, inout stack, inout cap, nslots, re.prog[pc].out, npos, nctx)
+        }
+        j += 1
+    }
+    cur.n = 0
+    hit
+}
+
+// The leftmost-first match of `re` in `text` that starts at `from` or later (the text
+// before `from` still counts as context for ^ and \b). True when there is one; its slots
+// are then in vm.out. With no slots it stops at the first position where a match is known.
+fn exec(re: Regex, inout vm: Vm, text: List[u8], from: usize) -> bool {
+    let n = text.len()
+    let nslots = vm.nslots
+    vm.q0.n = 0
+    vm.q1.n = 0
+    let mut matched = false
+    let mut pos = from
+    // which list holds the threads of `pos`: q0, or q1 when `flip`
+    let mut flip = false
+    while true {
+        let mut live = if flip { vm.q1.n } else { vm.q0.n }
+        // a new thread at the start of the pattern, after (below) the ones already running,
+        // unless a match is known: a later start cannot be the leftmost
+        if !matched && (pos == 0 || !re.anchored) {
+            if live == 0 && re.first > 0 {
+                // nothing is running and the pattern starts with one ASCII character: skip to it
+                let fb = re.first as u8
+                while pos < n && text[pos] != fb { pos += 1 }
+                if pos >= n { break }
+            }
+            let mut k: usize = 0
+            while k < nslots {
+                vm.cap[k] = 0
+                k += 1
+            }
+            let ctx = context(text, pos)
+            if flip {
+                add_thread(re.prog, inout vm.q1, inout vm.stack, inout vm.cap, nslots, re.start, pos, ctx)
+            } else {
+                add_thread(re.prog, inout vm.q0, inout vm.stack, inout vm.cap, nslots, re.start, pos, ctx)
+            }
+            live = if flip { vm.q1.n } else { vm.q0.n }
+        }
+        if live == 0 && (matched || re.anchored) { break }
+        let mut c = EOF
+        let mut npos = pos
+        if pos < n {
+            let b = text[pos]
+            if b < 128 {
+                c = b as u32
+                npos = pos + 1
+            } else {
+                let d = utf8.decode(text, pos)
+                c = d.cp
+                npos = pos + d.len
+            }
+        }
+        if live > 0 {
+            let nctx = context(text, npos)
+            let hit = if flip {
+                step(re, inout vm.q1, inout vm.q0, inout vm.stack, inout vm.cap, inout vm.out, nslots, c, npos, nctx)
+            } else {
+                step(re, inout vm.q0, inout vm.q1, inout vm.stack, inout vm.cap, inout vm.out, nslots, c, npos, nctx)
+            }
+            if hit {
+                if nslots == 0 { return true }
+                matched = true
+            }
+        }
+        if pos >= n { break }
+        pos = npos
+        flip = !flip
+    }
+    matched
+}
+
+// Successive matches, as RE2's GlobalReplace and Go's FindAll define them: each search
+// starts where the last match ended, an empty match right after a match is skipped, and
+// after an empty match the search moves on by one character.
+type Scan = { pos: usize, last_end: usize, done: bool }
+
+fn scan_new() -> Scan { Scan(0, 0, false) }
+
+// the next match (in vm.out), or false when there is no more; last_end is the end of the
+// last match plus one, 0 before the first
+fn scan_next(re: Regex, inout vm: Vm, text: List[u8], inout sc: Scan) -> bool {
+    let n = text.len()
+    while !sc.done && sc.pos <= n {
+        if !exec(re, inout vm, text, sc.pos) { break }
+        let a = vm.out[0] - 1
+        let b = vm.out[1] - 1
+        let mut accept = true
+        if b == sc.pos {
+            // an empty match at the search position
+            if a + 1 == sc.last_end { accept = false }
+            if sc.pos < n {
+                if text[sc.pos] < 128 { sc.pos += 1 } else { sc.pos += utf8.decode(text, sc.pos).len }
+            } else {
+                sc.done = true
+            }
+        } else {
+            sc.pos = b
+        }
+        sc.last_end = b + 1
+        if accept { return true }
+    }
+    sc.done = true
+    false
+}
+
+fn captures_of(re: Regex, out: List[usize]) -> Captures {
+    let mut groups: List[Option[Match]] = List.new()
+    let mut i: usize = 0
+    while i < re.names.len() {
+        if out[2 * i] > 0 && out[2 * i + 1] > 0 {
+            groups.push(Some(Match(out[2 * i] - 1, out[2 * i + 1] - 1)))
+        } else {
+            groups.push(None)
+        }
+        i += 1
+    }
+    Captures(groups, re.names)
+}
+
+// Appends the replacement template `rep` for the match whose slots are `out`: `$1` and
+// `${1}` are a group by number, `$name` and `${name}` by name, `$$` is a `$`.
+fn expand(re: Regex, rep: String, text: String, out: List[usize], inout dst: String) {
+    let n = rep.len()
+    let mut lit: usize = 0
+    let mut i: usize = 0
+    while i < n {
+        if rep.byte(i) != 36 {
+            i += 1
+            continue
+        }
+        dst.append(rep.slice(lit, i))
+        if i + 1 < n && rep.byte(i + 1) == 36 {
+            dst.push_byte(36)
+            i += 2
+            lit = i
+            continue
+        }
+        let mut s = i + 1
+        let mut braced = false
+        if s < n && rep.byte(s) == 123 {
+            braced = true
+            s += 1
+        }
+        let mut e = s
+        let mut digits = true
+        while e < n && is_word(rep.byte(e)) {
+            if !is_digit(rep.byte(e)) { digits = false }
+            e += 1
+        }
+        if e == s || (braced && (e >= n || rep.byte(e) != 125)) {
+            // not a reference: the $ is text
+            lit = i
+            i += 1
+            continue
+        }
+        let mut group: Option[usize] = None
+        if digits {
+            // more digits than any group number has: no such group
+            if e - s <= 7 {
+                let mut v: usize = 0
+                let mut k = s
+                while k < e {
+                    v = v * 10 + ((rep.byte(k) - 48) as usize)
+                    k += 1
+                }
+                if v < re.names.len() { group = Some(v) }
+            }
+        } else {
+            group = index_of(re.names, rep.slice(s, e))
+        }
+        match group {
+            Some(g) => {
+                if out[2 * g] > 0 && out[2 * g + 1] > 0 { dst.append(text.slice(out[2 * g] - 1, out[2 * g + 1] - 1)) }
+            }
+            None => {}
+        }
+        i = if braced { e + 1 } else { e }
+        lit = i
+    }
+    dst.append(rep.slice(lit, n))
+}
+
+impl Regex {
+    /// The pattern this was compiled from.
+    fn pattern(self) -> String { self.source.copy() }
+
+    /// The number of capturing groups, not counting group 0 (the whole match).
+    fn group_count(self) -> usize { self.names.len() - 1 }
+
+    /// The name of every group by number (group 0 first); "" for a group without one.
+    fn group_names(self) -> List[String] { self.names.copy() }
+
+    /// The number of the group named `name`.
+    fn group_index[A: strings.Text](self, name: A) -> Option[usize] { index_of(self.names, name.text()) }
+
+    /// The number of instructions of the compiled program (at most MAX_PROGRAM): what the
+    /// time of a search is proportional to, with the length of the text.
+    fn program_size(self) -> usize { self.prog.len() }
+
+    /// Whether the pattern matches anywhere in `text`. Anchor the pattern (`^...$`) to ask
+    /// about the whole text.
+    fn is_match[A: strings.Text](self, text: A) -> bool { self.is_match_bytes(text.text().bytes()) }
+
+    /// `is_match` on bytes.
+    fn is_match_bytes(self, text: List[u8]) -> bool {
+        let mut vm = vm_new(self, 0)
+        exec(self, inout vm, text, 0)
+    }
+
+    /// The first (leftmost) match in `text`.
+    fn find[A: strings.Text](self, text: A) -> Option[Match] { self.find_bytes(text.text().bytes(), 0) }
+
+    /// The first match that starts at byte `from` or later. The text before `from` is still
+    /// there for `^`, `\A` and `\b` to look at, so this is not the same as searching
+    /// `text.slice(from, text.len())`. None when `from` is past the end; `from` must be on a
+    /// character boundary.
+    fn find_at[A: strings.Text](self, text: A, from: usize) -> Option[Match] { self.find_bytes(text.text().bytes(), from) }
+
+    /// `find_at` on bytes.
+    fn find_bytes(self, text: List[u8], from: usize) -> Option[Match] {
+        if from > text.len() { return None }
+        let mut vm = vm_new(self, 2)
+        if !exec(self, inout vm, text, from) { return None }
+        Some(Match(vm.out[0] - 1, vm.out[1] - 1))
+    }
+
+    /// Every match, left to right, none overlapping another. An empty match directly after
+    /// another match is left out (`a*` in "baac" matches at 0..0, 1..3 and 4..4).
+    fn find_all[A: strings.Text](self, text: A) -> List[Match] {
+        let b = text.text().bytes()
+        let mut vm = vm_new(self, 2)
+        let mut sc = scan_new()
+        let mut all: List[Match] = List.new()
+        while scan_next(self, inout vm, b, inout sc) {
+            all.push(Match(vm.out[0] - 1, vm.out[1] - 1))
+        }
+        all
+    }
+
+    /// The first match with its groups.
+    fn captures[A: strings.Text](self, text: A) -> Option[Captures] { self.captures_bytes(text.text().bytes(), 0) }
+
+    /// `captures` for the first match that starts at byte `from` or later (see `find_at`).
+    fn captures_at[A: strings.Text](self, text: A, from: usize) -> Option[Captures] { self.captures_bytes(text.text().bytes(), from) }
+
+    /// `captures_at` on bytes.
+    fn captures_bytes(self, text: List[u8], from: usize) -> Option[Captures] {
+        if from > text.len() { return None }
+        let mut vm = vm_new(self, 2 * self.names.len())
+        if !exec(self, inout vm, text, from) { return None }
+        Some(captures_of(self, vm.out))
+    }
+
+    /// Every match with its groups, as `find_all`.
+    fn captures_all[A: strings.Text](self, text: A) -> List[Captures] {
+        let b = text.text().bytes()
+        let mut vm = vm_new(self, 2 * self.names.len())
+        let mut sc = scan_new()
+        let mut all: List[Captures] = List.new()
+        while scan_next(self, inout vm, b, inout sc) {
+            all.push(captures_of(self, vm.out))
+        }
+        all
+    }
+
+    /// `text` with the first match replaced by `replacement`, in which `$1` or `${1}` is
+    /// the text of group 1, `$name` or `${name}` that of a named group, `$0` the whole match
+    /// and `$$` a `$`. A name is as long as it can be (`$1x` is the group named `1x`: write
+    /// `${1}x`); a group that took no part, or that the pattern does not have, is empty.
+    /// `text` unchanged when there is no match.
+    fn replace[A: strings.Text, B: strings.Text](self, text: A, replacement: B) -> String {
+        replace_n(self, text.text(), replacement.text(), 1)
+    }
+
+    /// `replace` for every match (as `find_all` lists them).
+    fn replace_all[A: strings.Text, B: strings.Text](self, text: A, replacement: B) -> String {
+        replace_n(self, text.text(), replacement.text(), 0)
+    }
+
+    /// The parts of `text` between the matches: `compile(",\\s*")` splits "a, b,c" into
+    /// ["a", "b", "c"]. Always at least one part. A match at the very start gives an empty
+    /// first part, one at the very end an empty last part; empty matches split between
+    /// characters, but give no empty part at either end.
+    fn split[A: strings.Text](self, text: A) -> List[String] {
+        let t = text.text()
+        let b = t.bytes()
+        let mut parts: List[String] = List.new()
+        let mut vm = vm_new(self, 2)
+        let mut sc = scan_new()
+        let mut from: usize = 0
+        let mut last: usize = 0
+        while scan_next(self, inout vm, b, inout sc) {
+            last = vm.out[0] - 1
+            let end = vm.out[1] - 1
+            if end != 0 { parts.push(t.slice(from, last)) }
+            from = end
+        }
+        if last != t.len() || parts.len() == 0 { parts.push(t.slice(from, t.len())) }
+        parts
+    }
+}
+
+// replaces the first `limit` matches (0: all)
+fn replace_n(re: Regex, text: String, rep: String, limit: usize) -> String {
+    let b = text.bytes()
+    let mut vm = vm_new(re, 2 * re.names.len())
+    let mut sc = scan_new()
+    let mut dst = String.from("")
+    let mut from: usize = 0
+    let mut count: usize = 0
+    while scan_next(re, inout vm, b, inout sc) {
+        dst.append(text.slice(from, vm.out[0] - 1))
+        expand(re, rep, text, vm.out, inout dst)
+        from = vm.out[1] - 1
+        count += 1
+        if count == limit { break }
+    }
+    dst.append(text.slice(from, text.len()))
+    dst
+}
+
+test "a match and its groups" {
+    let re = compile(r"(\w+)@(?P<host>\w+)\.com").unwrap()
+    let c = re.captures("mail bob@example.com now").unwrap()
+    assert c.get(0) == Some(Match(5, 20))
+    assert c.text("mail bob@example.com now", 1) == Some(String.from("bob"))
+    assert c.name("host") == Some(Match(9, 16))
+    assert re.group_count() == 2
+}
+
+test "leftmost-first" {
+    let re = compile("a+?|b+").unwrap()
+    assert re.find("xaaabbb") == Some(Match(1, 2))
+    assert compile("(a|ab)(c|bcd)(d*)").unwrap().find("abcd") == Some(Match(0, 4))
+}
+
+test "an error has an offset" {
+    match compile("ab(c") {
+        Ok(_) => assert false
+        Err(e) => assert e.kind == MissingParen && e.at == 2
+    }
+}
+
+test "replace and split" {
+    let re = compile(r"\s*,\s*").unwrap()
+    assert re.replace_all("a , b,c", ";") == String.from("a;b;c")
+    assert re.split("a , b,c").len() == 3
+}

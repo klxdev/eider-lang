@@ -1,0 +1,239 @@
+// std/regex against RE2's own results: the log of RE2's basic search tests
+// (re2/testing/search_test.cc), tests/std/regex/re2-search.txt. See tests/std/regex/README
+// for where the file comes from and tests/std/regex/LICENSE for RE2's license (BSD
+// 3-clause).
+//
+// The format: a line `strings` starts a list of texts and a line `regexps` a list of
+// patterns, both as quoted strings with C escapes. Each pattern is followed by one result
+// line per text of the list before it. A result line has four fields separated by `;`: the
+// match of \A(?:pattern)\z, the match of the pattern anywhere, and the same two under
+// leftmost-longest rules (not checked here: std/regex is leftmost-first). A field is `-`
+// for no match, or the byte offsets `start-end` of the match and of every group (`-` for a
+// group that took no part), separated by spaces.
+//
+// Left out, as Go's regexp package leaves them out when it runs this file: patterns with
+// \C (one byte), and \B on a text that is not ASCII (RE2 sees a non-boundary inside a
+// multi-byte character; std/regex only looks between characters). Also left out: patterns
+// with Unicode classes (\p), which std/regex does not have. The counts of each are printed,
+// so a change in what is left out shows.
+
+import std.regex
+
+const DATA: List[u8] = comptime embed("regex/re2-search.txt")
+
+// the bytes of a quoted string with C escapes (\\ \" \n \t \r \a \b \f \v \xHH \NNN)
+fn unquote(line: List[u8]) -> List[u8] {
+    let mut out: List[u8] = List.new()
+    let mut i: usize = 1
+    while i + 1 < line.len() {
+        let b = line[i]
+        if b != 92 {
+            out.push(b)
+            i += 1
+            continue
+        }
+        let e = line[i + 1]
+        i += 2
+        if e == 110 {
+            out.push(10)
+        } else if e == 116 {
+            out.push(9)
+        } else if e == 114 {
+            out.push(13)
+        } else if e == 97 {
+            out.push(7)
+        } else if e == 98 {
+            out.push(8)
+        } else if e == 102 {
+            out.push(12)
+        } else if e == 118 {
+            out.push(11)
+        } else if e == 120 {
+            out.push((hex(line[i]) * 16 + hex(line[i + 1])) as u8)
+            i += 2
+        } else if e >= 48 && e <= 55 {
+            let mut v = (e - 48) as u32
+            let mut k = 0
+            while k < 2 && line[i] >= 48 && line[i] <= 55 {
+                v = v * 8 + ((line[i] - 48) as u32)
+                i += 1
+                k += 1
+            }
+            out.push(v as u8)
+        } else {
+            out.push(e)
+        }
+    }
+    out
+}
+
+fn hex(b: u8) -> u32 {
+    if b >= 97 { return (b - 87) as u32 }
+    if b >= 65 { return (b - 55) as u32 }
+    (b - 48) as u32
+}
+
+fn text(b: List[u8]) -> String {
+    match String.from_bytes(b) {
+        Ok(s) => s
+        Err(_) => String.from("?")
+    }
+}
+
+// a match in the notation of the file
+fn show(c: Option[regex.Captures]) -> String {
+    let mut s = String.from("")
+    match c {
+        None => s.push_str("-")
+        Some(caps) => {
+            for i in 0..caps.len() {
+                if i > 0 { s.push_str(" ") }
+                match caps.get(i) {
+                    Some(m) => s.append("{m.start}-{m.end}")
+                    None => s.push_str("-")
+                }
+            }
+        }
+    }
+    s
+}
+
+fn contains(b: List[u8], x: u8, y: u8) -> bool {
+    let mut i: usize = 0
+    while i + 1 < b.len() {
+        if b[i] == x && b[i + 1] == y { return true }
+        i += 1
+    }
+    false
+}
+
+fn is_ascii(b: List[u8]) -> bool {
+    for x in b {
+        if x >= 128 { return false }
+    }
+    true
+}
+
+type Counts = { patterns: usize, checks: usize, failed: usize, any_byte: usize, unicode: usize, not_b: usize }
+
+// the first two fields of a result line
+fn fields(line: List[u8]) -> (String, String) {
+    let mut a = String.from("")
+    let mut b = String.from("")
+    let mut n = 0
+    for x in line {
+        if x == 59 {
+            n += 1
+        } else if n == 0 {
+            a.push_byte(x)
+        } else if n == 1 {
+            b.push_byte(x)
+        }
+    }
+    (a, b)
+}
+
+fn report(inout c: Counts, pattern: String, input: List[u8], what: str, got: String, want: String) uses io {
+    c.checks += 1
+    if got == want { return }
+    c.failed += 1
+    if c.failed <= 20 { print("FAIL {what} /{pattern}/ on {text(input)}: got {got}, want {want}") }
+}
+
+fn main() uses io {
+    let data = DATA
+    let mut c = Counts(0, 0, 0, 0, 0, 0)
+    let mut texts: List[List[u8]] = List.new()
+    let mut in_texts = false
+    // the pattern being checked: as it is, and anchored at both ends
+    let mut partial: Option[regex.Regex] = None
+    let mut full: Option[regex.Regex] = None
+    let mut pattern = String.from("")
+    let mut has_not_b = false
+    let mut at: usize = 0
+    let mut start: usize = 0
+    while start < data.len() {
+        let mut end = start
+        while end < data.len() && data[end] != 10 { end += 1 }
+        let line = data.slice(start, end)
+        start = end + 1
+        if line.len() == 0 { continue }
+        if text(line) == String.from("strings") {
+            texts = List.new()
+            in_texts = true
+            continue
+        }
+        if text(line) == String.from("regexps") {
+            in_texts = false
+            continue
+        }
+        if line[0] == 34 {
+            if in_texts {
+                texts.push(unquote(line))
+                continue
+            }
+            let q = unquote(line)
+            pattern = text(q)
+            at = 0
+            partial = None
+            full = None
+            has_not_b = contains(q, 92, 66)
+            match regex.compile(pattern) {
+                Ok(re) => {
+                    c.patterns += 1
+                    partial = Some(re)
+                    let mut anchored = String.from("\\A(?:")
+                    anchored.append(pattern)
+                    anchored.push_str(")\\z")
+                    full = Some(regex.compile(anchored).unwrap())
+                }
+                Err(e) => {
+                    if e.kind == regex.AnyByte {
+                        c.any_byte += 1
+                    } else if e.kind == regex.UnicodeClass {
+                        c.unicode += 1
+                    } else {
+                        c.failed += 1
+                        print("FAIL /{pattern}/ does not compile: {e}")
+                    }
+                }
+            }
+            continue
+        }
+        if line[0] != 45 && (line[0] < 48 || line[0] > 57) { continue }
+        // a result line, for the text `at`
+        let input = texts[at]
+        at += 1
+        if has_not_b && !is_ascii(input) {
+            if partial.is_some() { c.not_b += 1 }
+            continue
+        }
+        let (want_full, want_partial) = fields(line)
+        match full {
+            Some(re) => report(inout c, pattern, input, "full", show(re.captures_bytes(input, 0)), want_full)
+            None => {}
+        }
+        match partial {
+            Some(re) => {
+                let got = re.captures_bytes(input, 0)
+                report(inout c, pattern, input, "search", show(got), want_partial)
+                // the other entry points agree with captures
+                let whole = match got {
+                    Some(caps) => caps.get(0)
+                    None => None
+                }
+                if re.find_bytes(input, 0) != whole || re.is_match_bytes(input) != whole.is_some() {
+                    c.failed += 1
+                    print("FAIL /{pattern}/ on {text(input)}: find or is_match disagrees with captures")
+                }
+            }
+            None => {}
+        }
+    }
+    print("patterns: {c.patterns}")
+    print("results checked: {c.checks}")
+    print("patterns left out: {c.any_byte} with \\C, {c.unicode} with \\p")
+    print("results left out: {c.not_b} for \\B on text that is not ASCII")
+    print("failed: {c.failed}")
+    if c.failed > 0 { panic("std/regex disagrees with RE2") }
+}

@@ -1,0 +1,8 @@
+interface: 76 checks
+syntax: 132 checks
+refused: 63 checks
+re2_test.cc: 79 checks
+parse_test.cc: 40 checks
+linear time: 12 checks
+failed: 0
+exit 0

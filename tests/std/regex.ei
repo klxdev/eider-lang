@@ -1,0 +1,614 @@
+// std/regex: the interface (is_match, find, find_at, find_all, captures by number and by
+// name, replace with $1 and ${name}, split, escape, the bytes forms), every piece of the
+// syntax, what compile refuses and where, the limits, cases from RE2's re2_test.cc and
+// parse_test.cc, and patterns that take exponential time with backtracking on 100,000
+// characters. The search results of RE2's own test log are in regex_re2.ei.
+//
+// Every check compares with a value written here; a failed one prints a FAIL line. The
+// output is the number of checks per section.
+
+import std.error
+import std.regex
+import std.strings
+
+type T = { section: str, n: usize, failed: usize }
+
+fn check[A: strings.Text](inout t: T, what: A, got: String, want: str) uses io {
+    t.n += 1
+    if got == String.from(want) { return }
+    t.failed += 1
+    print("FAIL {t.section}: {what.text()}: got {got}, want {want}")
+}
+
+fn section(inout t: T, name: str) uses io {
+    if t.n > 0 { print("{t.section}: {t.n} checks") }
+    t.section = name
+    t.n = 0
+}
+
+fn span(m: Option[regex.Match]) -> String {
+    match m {
+        Some(x) => "{x.start}-{x.end}"
+        None => String.from("-")
+    }
+}
+
+fn spans(ms: List[regex.Match]) -> String {
+    let mut s = String.from("")
+    for m in ms {
+        if s.len() > 0 { s.push_str(" ") }
+        s.append("{m.start}-{m.end}")
+    }
+    s
+}
+
+// the match and its groups: "0-3 1-2 -", or "-" for no match
+fn groups(c: Option[regex.Captures]) -> String {
+    match c {
+        None => String.from("-")
+        Some(caps) => {
+            let mut s = String.from("")
+            for i in 0..caps.len() {
+                if i > 0 { s.push_str(" ") }
+                s.append(span(caps.get(i)))
+            }
+            s
+        }
+    }
+}
+
+fn must(pattern: str) -> regex.Regex {
+    match regex.compile(pattern) {
+        Ok(re) => re
+        Err(e) => panic("{pattern}: {e}")
+    }
+}
+
+// pattern on text: the match and its groups
+fn m(inout t: T, pattern: str, text: str, want: str) uses io {
+    match regex.compile(pattern) {
+        Ok(re) => check(inout t, "/{pattern}/ on \"{text}\"", groups(re.captures(text)), want)
+        Err(e) => check(inout t, "/{pattern}/", "error: {e}", want)
+    }
+}
+
+// what compile refuses: the kind and the offset, as the error shows them
+fn bad(inout t: T, pattern: str, want: str) uses io {
+    match regex.compile(pattern) {
+        Ok(_) => check(inout t, "/{pattern}/", String.from("compiled"), want)
+        Err(e) => check(inout t, "/{pattern}/", e.to_string(), want)
+    }
+}
+
+fn list(parts: List[String]) -> String {
+    let mut s = String.from("")
+    for p in parts {
+        s.push_str("[")
+        s.append(p)
+        s.push_str("]")
+    }
+    s
+}
+
+fn times(piece: str, n: usize) -> String {
+    let mut s = String.from("")
+    for i in 0..n { s.push_str(piece) }
+    s
+}
+
+fn interface(inout t: T) uses io {
+    section(inout t, "interface")
+    let re = must(r"(?P<key>\w+)=(?P<value>\d+)")
+    let text = "a=1, b=22"
+    check(inout t, "is_match", re.is_match(text).to_string(), "true")
+    check(inout t, "is_match", re.is_match("a=b").to_string(), "false")
+    check(inout t, "is_match String", re.is_match(String.from("x=9")).to_string(), "true")
+    check(inout t, "find", span(re.find(text)), "0-3")
+    check(inout t, "find none", span(re.find("nothing")), "-")
+    check(inout t, "find_at", span(re.find_at(text, 1)), "5-9")
+    check(inout t, "find_at end", span(re.find_at(text, 9)), "-")
+    check(inout t, "find_at past end", span(re.find_at(text, 10)), "-")
+    check(inout t, "find_all", spans(re.find_all(text)), "0-3 5-9")
+    check(inout t, "pattern", re.pattern(), r"(?P<key>\w+)=(?P<value>\d+)")
+    check(inout t, "group_count", re.group_count().to_string(), "2")
+    check(inout t, "group_names", list(re.group_names()), "[][key][value]")
+    check(inout t, "group_index", re.group_index("value").to_string(), "Some(2)")
+    check(inout t, "group_index none", re.group_index("nope").to_string(), "None")
+    check(inout t, "program_size", (re.program_size() > 4).to_string(), "true")
+
+    // the text before `from` is context
+    check(inout t, "find_at ^", span(must("^a").find_at("aa", 1)), "-")
+    check(inout t, "find_at \\b", span(must(r"\ba").find_at("aa a", 1)), "3-4")
+    check(inout t, "find_at (?m)^", span(must("(?m)^b").find_at("a\nb", 2)), "2-3")
+    check(inout t, "find_at empty at end", span(must("").find_at("ab", 2)), "2-2")
+
+    let caps = re.captures(text).unwrap()
+    check(inout t, "captures", groups(Some(caps)), "0-3 0-1 2-3")
+    check(inout t, "captures len", caps.len().to_string(), "3")
+    check(inout t, "captures name", span(caps.name("value")), "2-3")
+    check(inout t, "captures name String", span(caps.name(String.from("key"))), "0-1")
+    check(inout t, "captures unknown name", span(caps.name("nope")), "-")
+    check(inout t, "captures empty name", span(caps.name("")), "-")
+    check(inout t, "captures past the groups", span(caps.get(3)), "-")
+    check(inout t, "captures text", caps.text(text, 2).to_string(), "Some(\"1\")")
+    check(inout t, "match text", caps.get(0).unwrap().text(text), "a=1")
+    check(inout t, "match len", caps.get(0).unwrap().len().to_string(), "3")
+    check(inout t, "captures_at", groups(re.captures_at(text, 2)), "5-9 5-6 7-9")
+    check(inout t, "captures none", groups(re.captures("x")), "-")
+    let all = re.captures_all(text)
+    check(inout t, "captures_all", all.len().to_string(), "2")
+    check(inout t, "captures_all second", all[1].text(text, 1).to_string(), "Some(\"b\")")
+    check(inout t, "unset group", groups(must("(a)|(b)").captures("b")), "0-1 - 0-1")
+
+    // empty matches: none directly after a match, one character forward after each
+    check(inout t, "find_all a*", spans(must("a*").find_all("baac")), "0-0 1-3 4-4")
+    check(inout t, "find_all empty pattern", spans(must("").find_all("aé")), "0-0 1-1 3-3")
+    check(inout t, "find_all (?m)^", spans(must("(?m)^").find_all("a\nb\n")), "0-0 2-2 4-4")
+    check(inout t, "find_all \\b", spans(must(r"\b").find_all("ab cd")), "0-0 2-2 3-3 5-5")
+    check(inout t, "find_all on empty text", spans(must("a*").find_all("")), "0-0")
+    check(inout t, "find_all none", spans(must("z").find_all("abc")), "")
+
+    check(inout t, "replace", re.replace(text, r"${value}:$key"), "1:a, b=22")
+    check(inout t, "replace_all", re.replace_all(text, r"${value}:$key"), "1:a, 22:b")
+    check(inout t, "replace_all String", re.replace_all(String.from(text), String.from("-")), "-, -")
+    check(inout t, "replace no match", re.replace_all("nothing", "x"), "nothing")
+    check(inout t, "replace $0", re.replace_all(text, "<$0>"), "<a=1>, <b=22>")
+    check(inout t, r"replace ${0}", re.replace_all(text, r"<${0}>"), "<a=1>, <b=22>")
+    check(inout t, "replace $1", re.replace_all(text, "$2$1"), "1a, 22b")
+    check(inout t, "replace $$", re.replace_all(text, "$$1"), "$1, $1")
+    check(inout t, "replace $1x is a name", re.replace_all(text, "$1x"), ", ")
+    check(inout t, r"replace ${1}x", re.replace_all(text, r"${1}x"), "ax, bx")
+    check(inout t, "replace no such group", re.replace_all(text, r"[$9][${nope}][$12345678901]"), "[][][], [][][]")
+    check(inout t, "replace lone $", re.replace_all(text, r"$ ${ ${1 $"), r"$ ${ ${1 $, $ ${ ${1 $")
+    check(inout t, "replace unset group", must("(a)|(b)").replace_all("ab", "[$1$2]"), "[a][b]")
+    check(inout t, "replace empty matches", must("x*").replace_all("abc", "-"), "-a-b-c-")
+    check(inout t, "replace UTF-8", must("é").replace_all("café é", "e"), "cafe e")
+    check(inout t, "replace with text around", must("b+").replace("abbbc", "<$0>"), "a<bbb>c")
+
+    check(inout t, "split", list(must(r",\s*").split("a, b,c")), "[a][b][c]")
+    check(inout t, "split empty text", list(must(",").split("")), "[]")
+    check(inout t, "split no match", list(must(",").split("abc")), "[abc]")
+    check(inout t, "split at both ends", list(must(",").split(",a,")), "[][a][]")
+    check(inout t, "split a*", list(must("a*").split("abaabaccadaaae")), "[][b][b][c][c][d][e]")
+    check(inout t, "split between characters", list(must("").split("héy")), "[h][é][y]")
+    check(inout t, "split whole text", list(must("abc").split("abc")), "[][]")
+
+    check(inout t, "escape", regex.escape("a.b*c"), r"a\.b\*c")
+    check(inout t, "escape nothing", regex.escape("héllo_1"), "héllo_1")
+    let odd = r"1.5+2*3?(x)[y]{z}^$|\ é"
+    let quoted = regex.compile(regex.escape(odd)).unwrap()
+    check(inout t, "escape matches itself", span(quoted.find(odd)), "0-24")
+
+    // bytes: any bytes, invalid UTF-8 is one U+FFFD per maximal subpart
+    let mut raw: List[u8] = List.new()
+    raw.push(97)
+    raw.push(255)
+    raw.push(98)
+    raw.push(0)
+    check(inout t, "find_bytes", span(must("a.b").find_bytes(raw, 0)), "0-3")
+    check(inout t, "find_bytes U+FFFD", span(must("\u{fffd}").find_bytes(raw, 0)), "1-2")
+    check(inout t, "find_bytes NUL", span(must(r"\x00").find_bytes(raw, 0)), "3-4")
+    check(inout t, "is_match_bytes", must("^ab").is_match_bytes(raw).to_string(), "false")
+    check(inout t, "captures_bytes", groups(must("(.)(.)$").captures_bytes(raw, 0)), "2-4 2-3 3-4")
+
+    // errors: text, the std error trait, ? into a Failure
+    match regex.compile("ab(c") {
+        Ok(_) => check(inout t, "error", String.from("compiled"), "an error")
+        Err(e) => {
+            check(inout t, "error text", e.to_string(), "missing ) at offset 2")
+            check(inout t, "error kind", (e.kind == regex.MissingParen).to_string(), "true")
+            check(inout t, "error at", e.at.to_string(), "2")
+            check(inout t, "error message", error.Error.message(e), "regex: missing ) at offset 2")
+        }
+    }
+    match regex.compile("a**").context("loading the rules") {
+        Ok(_) => check(inout t, "context", String.from("compiled"), "an error")
+        Err(f) => check(inout t, "context", f.to_string(), "loading the rules: regex: repetition of a repetition at offset 2")
+    }
+}
+
+fn syntax(inout t: T) uses io {
+    section(inout t, "syntax")
+    // literals, the dot, classes
+    m(inout t, "abc", "xabcx", "1-4")
+    m(inout t, "a.c", "a\nc abc", "4-7")
+    m(inout t, "(?s)a.c", "a\nc", "0-3")
+    m(inout t, "[a-c]+", "xxabcabx", "2-7")
+    m(inout t, "[^a-c]+", "abxyzc", "2-5")
+    m(inout t, "[^a]", "\n", "0-1")
+    m(inout t, "[]a]+", "x]a]", "1-4")
+    m(inout t, "[^]a]+", "]xy]", "1-3")
+    m(inout t, r"[a\-z]+", "a-z", "0-3")
+    m(inout t, "[a-]+", "-a-b", "0-3")
+    m(inout t, "[-a]+", "-a-b", "0-3")
+    m(inout t, "[a-b-c]+", "a-c", "0-3")
+    m(inout t, "[$^.*]+", "a^$.*", "1-5")
+    m(inout t, r"[\]]", "a]", "1-2")
+    m(inout t, r"[\n\t]+", "a\n\tb", "1-3")
+    m(inout t, r"[\x41-\x43]+", "ABCD", "0-3")
+    m(inout t, r"\d+", "ab123c", "2-5")
+    m(inout t, r"\D+", "12ab3", "2-4")
+    m(inout t, r"\w+", "  foo_1 ", "2-7")
+    m(inout t, r"\W+", "a - b", "1-4")
+    m(inout t, r"\s+", "a \t\n\r\u{c}b", "1-6")
+    m(inout t, r"\s", "\u{b}", "-")
+    m(inout t, r"\S+", "  ab ", "2-4")
+    m(inout t, r"[\d\s]+", "a1 2b", "1-4")
+    m(inout t, r"[^\d\s]+", "1 ab 2", "2-4")
+    m(inout t, r"[\D]+", "12ab3", "2-4")
+    m(inout t, r"[\d-z]+", "1-z", "0-3")
+    m(inout t, "[[:alpha:]]+", "12abC3", "2-5")
+    m(inout t, "[[:^alpha:]]+", "ab12c", "2-4")
+    m(inout t, "[[:digit:][:upper:]]+", "aB1c", "1-3")
+    m(inout t, "[[:punct:]]+", "a!?b", "1-3")
+    m(inout t, "[[:xdigit:]]+", "xyzBeef09g", "3-9")
+    m(inout t, "[[:space:]]+", "a \u{b}b", "1-3")
+    m(inout t, "[[:word:]]+", "-a_1-", "1-4")
+    m(inout t, "[[:alnum:]]+[[:blank:]][[:lower:]][[:cntrl:]]", "A1 b\t", "0-5")
+    m(inout t, "[[:ascii:]]+[[:graph:]][[:print:]]", "é a! ", "2-6")
+    m(inout t, "[[:x]+", "x:[", "0-3")
+    m(inout t, "[[:x][[:y]", "[y", "0-2")
+    m(inout t, r"[^\x00-\x{10FFFF}]", "a", "-")
+    m(inout t, r"[\x00-\x{10FFFF}]+", "aé\n", "0-4")
+    // escapes
+    m(inout t, r"\x41\x{42}\103", "ABC", "0-3")
+    m(inout t, r"\n\t\r\f\v\a", "\n\t\r\u{c}\u{b}\u{7}", "0-6")
+    m(inout t, r"a\.b\\c\$", "a.b\\c$", "0-6")
+    m(inout t, r"\_\-\ \!", "_- !", "0-4")
+    m(inout t, r"\101\60\0601", "A001", "0-4")
+    m(inout t, r"\x{65e5}\x{1F600}", "日😀", "0-7")
+    m(inout t, r"\Qa.b*\E+", "a.b**", "0-5")
+    m(inout t, r"\Q(a|b)\E", "(a|b)", "0-5")
+    m(inout t, r"\Qab", "xab", "1-3")
+    m(inout t, r"\Q\\E", "a\\", "1-2")
+    // anchors and boundaries
+    m(inout t, "^abc$", "abc", "0-3")
+    m(inout t, "^abc$", "abc\n", "-")
+    m(inout t, "^b", "a\nb", "-")
+    m(inout t, "(?m)^b$", "a\nb\nc", "2-3")
+    m(inout t, "(?m)a$", "a\n", "0-1")
+    m(inout t, r"\Aab", "ab", "0-2")
+    m(inout t, r"(?m)\Ab", "a\nb", "-")
+    m(inout t, r"(?m)b\z", "b\nb", "2-3")
+    m(inout t, r"\bfoo\b", "afoo foo b", "5-8")
+    m(inout t, r"\Boo\B", "foo fooo", "5-7")
+    m(inout t, r"\bé", "é", "-")
+    m(inout t, "^*", "ab", "0-0")
+    m(inout t, "$^", "", "0-0")
+    // groups and alternation
+    m(inout t, "(a)(b)?", "ac", "0-1 0-1 -")
+    m(inout t, "(a|b)*c", "abac", "0-4 2-3")
+    m(inout t, "(?:ab)+", "ababx", "0-4")
+    m(inout t, "(?P<x>a)(?<y>b)", "ab", "0-2 0-1 1-2")
+    m(inout t, "((a)|(b))+", "ab", "0-2 1-2 0-1 1-2")
+    m(inout t, "a|ab", "ab", "0-1")
+    m(inout t, "ab|a", "ab", "0-2")
+    m(inout t, "(a|ab)(c|bcd)(d*)", "abcd", "0-4 0-1 1-4 4-4")
+    m(inout t, "", "abc", "0-0")
+    m(inout t, "()", "", "0-0 0-0")
+    m(inout t, "a||b", "b", "0-0")
+    m(inout t, "(|a)+", "aaa", "0-0 0-0")
+    m(inout t, "(|a)*", "aaa", "0-0 0-0")
+    m(inout t, "(a|)+", "aaa", "0-3 2-3")
+    m(inout t, "(a*)*", "b", "0-0 0-0")
+    m(inout t, "(a*)+", "b", "0-0 0-0")
+    m(inout t, "(a*)*", "aa", "0-2 0-2")
+    m(inout t, "(a+|b+)*c", "aabbc", "0-5 2-4")
+    // repetition
+    m(inout t, "a*", "aaa", "0-3")
+    m(inout t, "a*?", "aaa", "0-0")
+    m(inout t, "a+?", "aaa", "0-1")
+    m(inout t, "a??b", "ab", "0-2")
+    m(inout t, "a?", "b", "0-0")
+    m(inout t, r"a{2}", "aaa", "0-2")
+    m(inout t, r"a{2,}", "aaaa", "0-4")
+    m(inout t, r"a{2,}?", "aaaa", "0-2")
+    m(inout t, r"a{2,3}", "aaaa", "0-3")
+    m(inout t, r"a{2,3}?", "aaaa", "0-2")
+    m(inout t, r"a{2,3}", "a", "-")
+    m(inout t, r"a{0}b", "ab", "1-2")
+    m(inout t, r"(a){0}b", "ab", "1-2 -")
+    m(inout t, r"a{0,1}b", "aab", "1-3")
+    m(inout t, r"(ab){2}c", "ababc", "0-5 2-4")
+    m(inout t, r"(a{2}){3}", "aaaaaaa", "0-6 4-6")
+    m(inout t, r"a{1000}", "aaa", "-")
+    m(inout t, "x*", "", "0-0")
+    // a { that starts no count is a literal
+    m(inout t, r"a{,2}", r"a{,2}", "0-5")
+    m(inout t, r"a{", r"a{", "0-2")
+    m(inout t, r"a{1", r"a{1", "0-3")
+    m(inout t, r"a{1,2", r"a{1,2", "0-5")
+    m(inout t, r"a{x}", r"a{x}", "0-4")
+    m(inout t, r"{", r"{", "0-1")
+    m(inout t, r"a{}+", r"a{}}", "0-4")
+    // flags
+    m(inout t, "(?i)abc", "xABcx", "1-4")
+    m(inout t, "(?i)[a-c]+", "ABCd", "0-3")
+    m(inout t, "(?i)[^a]", "Ab", "1-2")
+    m(inout t, "(?i)[k-m]+z", "KlMZ", "0-4")
+    m(inout t, r"(?i)\x41", "a", "0-1")
+    m(inout t, "a(?i)b|c", "C", "0-1")
+    m(inout t, "(?i:a)b", "aB Ab", "3-5")
+    m(inout t, "(?i)a(?-i)b", "AB Ab", "3-5")
+    m(inout t, "((?i)a)b", "AB Ab", "3-5 3-4")
+    m(inout t, "(?is)a.b", "A\nB", "0-3")
+    m(inout t, "(?s-i:a.)B", "a\nb a\nB", "4-7")
+    m(inout t, "(?U)a+", "aaa", "0-1")
+    m(inout t, "(?U)a+?", "aaa", "0-3")
+    m(inout t, r"(?U)a{1,2}", "aaa", "0-1")
+    m(inout t, "(?m:^a$)\nb$", "a\nb", "0-3")
+    m(inout t, "(?)a", "a", "0-1")
+    // UTF-8: one character is one step, offsets are bytes
+    m(inout t, ".", "é", "0-2")
+    m(inout t, r"^.{3}$", "日本語", "0-9")
+    m(inout t, "[à-ÿ]+", "aéèb", "1-5")
+    m(inout t, "[^a]", "日", "0-3")
+    m(inout t, "日本", "x日本", "1-7")
+    m(inout t, "é+", "éé", "0-4")
+    m(inout t, "(.)(.)", "a😀", "0-5 0-1 1-5")
+    m(inout t, r"\W", "é", "0-2")
+    m(inout t, "(?i)é", "É", "-")
+    m(inout t, "x*", "é", "0-0")
+}
+
+fn refused(inout t: T) uses io {
+    section(inout t, "refused")
+    bad(inout t, "a)", "unexpected ) at offset 1")
+    bad(inout t, "(a|b", "missing ) at offset 0")
+    bad(inout t, "a(b(c)", "missing ) at offset 1")
+    bad(inout t, "(?i", "missing ) at offset 0")
+    bad(inout t, "x[a", "missing ] at offset 1")
+    bad(inout t, "[]", "missing ] at offset 0")
+    bad(inout t, "[^]", "missing ] at offset 0")
+    bad(inout t, "[z-a]", "invalid character class range at offset 1")
+    bad(inout t, r"[a-\d]", "invalid character class range at offset 3")
+    bad(inout t, "[[:nope:]]", "unknown character class name at offset 1")
+    bad(inout t, "[[:^:]]", "unknown character class name at offset 1")
+    bad(inout t, "*", "nothing to repeat at offset 0")
+    bad(inout t, "a|*", "nothing to repeat at offset 2")
+    bad(inout t, "(+)", "nothing to repeat at offset 1")
+    bad(inout t, "(?i)*", "nothing to repeat at offset 4")
+    bad(inout t, r"{2}", "nothing to repeat at offset 0")
+    bad(inout t, "a*??", "repetition of a repetition at offset 3")
+    bad(inout t, r"a{2}{3}", "repetition of a repetition at offset 4")
+    bad(inout t, r"a{2,1}", "invalid repetition count at offset 1")
+    bad(inout t, r"a{1001}", "invalid repetition count at offset 1")
+    bad(inout t, r"a{0,1001}", "invalid repetition count at offset 1")
+    bad(inout t, r"a{99999999999999999999}", "invalid repetition count at offset 1")
+    bad(inout t, r"(a{10}){101}", "invalid repetition count at offset 7")
+    bad(inout t, "(?P<1a>b)", "invalid group name at offset 0")
+    bad(inout t, "(?P<a-b>c)", "invalid group name at offset 0")
+    bad(inout t, "(?P<n>a)(?<n>b)", "duplicate group name at offset 8")
+    bad(inout t, "(?Pn)", "invalid group syntax or flag at offset 0")
+    bad(inout t, "(?x)", "invalid group syntax or flag at offset 0")
+    bad(inout t, "(?#note)", "invalid group syntax or flag at offset 0")
+    bad(inout t, "(?i-)", "invalid group syntax or flag at offset 0")
+    bad(inout t, "(?--i)", "invalid group syntax or flag at offset 0")
+    bad(inout t, "(?-:a)", "invalid group syntax or flag at offset 0")
+    bad(inout t, r"(a)\1", "backreferences are not supported at offset 3")
+    bad(inout t, r"\8", "backreferences are not supported at offset 0")
+    bad(inout t, r"[\1]", "backreferences are not supported at offset 1")
+    bad(inout t, "(?P<n>a)(?P=n)", "backreferences are not supported at offset 8")
+    bad(inout t, "a(?=b)", "lookahead and lookbehind are not supported at offset 1")
+    bad(inout t, "a(?!b)", "lookahead and lookbehind are not supported at offset 1")
+    bad(inout t, "(?<=a)b", "lookahead and lookbehind are not supported at offset 0")
+    bad(inout t, "(?<!a)b", "lookahead and lookbehind are not supported at offset 0")
+    bad(inout t, r"\pL", "Unicode classes (\\p) are not supported at offset 0")
+    bad(inout t, r"a\p{Greek}", "Unicode classes (\\p) are not supported at offset 1")
+    bad(inout t, r"\PL", "Unicode classes (\\p) are not supported at offset 0")
+    bad(inout t, r"[\pN]", "Unicode classes (\\p) are not supported at offset 1")
+    bad(inout t, r"a\C", "\\C is not supported at offset 1")
+    bad(inout t, "ab\\", "trailing backslash at offset 2")
+    bad(inout t, "[a\\", "trailing backslash at offset 2")
+    bad(inout t, r"\q", "invalid escape sequence at offset 0")
+    bad(inout t, r"\Z", "invalid escape sequence at offset 0")
+    bad(inout t, r"\G", "invalid escape sequence at offset 0")
+    bad(inout t, r"\E", "invalid escape sequence at offset 0")
+    bad(inout t, r"[\b]", "invalid escape sequence at offset 1")
+    bad(inout t, r"\x{110000}", "invalid escape sequence at offset 0")
+    bad(inout t, r"\x{}", "invalid escape sequence at offset 0")
+    bad(inout t, r"\é", "invalid escape sequence at offset 0")
+
+    // the limits
+    let mut deep = times("(", 250)
+    deep.push_str("a")
+    deep.append(times(")", 250))
+    check(inout t, "250 groups deep", span(regex.compile(deep).unwrap().find("a")), "0-1")
+    let mut deeper = times("(", 251)
+    deeper.push_str("a")
+    deeper.append(times(")", 251))
+    match regex.compile(deeper) {
+        Ok(_) => check(inout t, "251 groups deep", String.from("compiled"), "an error")
+        Err(e) => check(inout t, "251 groups deep", e.to_string(), "groups nested too deep at offset 250")
+    }
+    // 99 of these are 99,003 instructions, 100 are too many
+    let fits = regex.compile(times(r"[a-z]{1000}", 99)).unwrap()
+    check(inout t, "program size", fits.program_size().to_string(), "99003")
+    match regex.compile(times(r"[a-z]{1000}", 100)) {
+        Ok(_) => check(inout t, "too large", String.from("compiled"), "an error")
+        Err(e) => check(inout t, "too large", (e.kind == regex.TooLarge).to_string(), "true")
+    }
+    // instructions times capture slots
+    check(inout t, "500 groups", regex.compile(times("(a)", 500)).unwrap().group_count().to_string(), "500")
+    match regex.compile(times("(a)", 2000)) {
+        Ok(_) => check(inout t, "2000 groups", String.from("compiled"), "an error")
+        Err(e) => check(inout t, "2000 groups", e.to_string(), "pattern too large at offset 3000")
+    }
+    match regex.compile(times(r"(a{20})", 700)) {
+        Ok(_) => check(inout t, "700 groups of 22 instructions", String.from("compiled"), "an error")
+        Err(e) => check(inout t, "700 groups of 22 instructions", e.to_string(), "pattern too large at offset 0")
+    }
+    // a long pattern is not a deep one
+    let long = regex.compile(times("ab|", 20000)).unwrap()
+    check(inout t, "20000 alternatives", span(long.find("abab")), "0-2")
+}
+
+// Cases from RE2's tests (https://github.com/google/re2, BSD 3-clause, Copyright (c) 2009
+// The RE2 Authors; the license text is in tests/std/regex/LICENSE): re2/testing/re2_test.cc
+// and re2/testing/parse_test.cc. RE2 writes a group in a replacement as \1; here it is ${1}.
+fn re2(inout t: T) uses io {
+    section(inout t, "re2_test.cc")
+    // TEST(RE2, Replace): pattern, rewrite, text, Replace, GlobalReplace, its count
+    rep(inout t, "(qu|[b-df-hj-np-tv-z]*)([a-z]+)", r"${2}${1}ay", "the quick brown fox jumps over the lazy dogs.",
+        "ethay quick brown fox jumps over the lazy dogs.", "ethay ickquay ownbray oxfay umpsjay overay ethay azylay ogsday.", "9")
+    rep(inout t, r"\w+", r"${0}-NOSPAM", "abcd.efghi@google.com",
+        "abcd-NOSPAM.efghi@google.com", "abcd-NOSPAM.efghi-NOSPAM@google-NOSPAM.com-NOSPAM", "4")
+    rep(inout t, "^", "(START)", "foo", "(START)foo", "(START)foo", "1")
+    rep(inout t, "^", "(START)", "", "(START)", "(START)", "1")
+    rep(inout t, "$", "(END)", "", "(END)", "(END)", "1")
+    rep(inout t, "b", "bb", "ababababab", "abbabababab", "abbabbabbabbabb", "5")
+    rep(inout t, "b", "bb", "bbbbbb", "bbbbbbb", "bbbbbbbbbbbb", "6")
+    rep(inout t, "b+", "bb", "bbbbbb", "bb", "bb", "1")
+    rep(inout t, "b*", "bb", "bbbbbb", "bb", "bb", "1")
+    rep(inout t, "b*", "bb", "aaaaa", "bbaaaaa", "bbabbabbabbabbabb", "6")
+    rep(inout t, "a.*a", r"(${0})", "aba\naba", "(aba)\naba", "(aba)\n(aba)", "2")
+    // TEST(RE2, Issue104): an empty match moves on by a character, not a byte
+    rep(inout t, "a*", "d", "bc", "dbc", "dbdcd", "3")
+    rep(inout t, "Ć*", "Ĉ", "ąć", "Ĉąć", "ĈąĈćĈ", "3")
+    rep(inout t, "大*", "小", "人类", "小人类", "小人小类小", "3")
+    // TEST(RE2, Issue310): (?:|a)* matched more text than (?:|a)+ did
+    m(inout t, "(?:|a)*", "aaa", "0-0")
+    m(inout t, "(?:|a)+", "aaa", "0-0")
+    // TEST(Capture, NamedGroups), TEST(RE2, CapturedGroupTest), TEST(RE2, CapturingGroupNames)
+    let named = must("(?P<A>expr(?P<B>expr)(?P<C>expr))((expr)(?P<D>expr))")
+    check(inout t, "NamedGroups", list(named.group_names()), "[][A][B][C][][][D]")
+    check(inout t, "NamedGroups count", must("(hello world)").group_count().to_string(), "1")
+    let dir = must("^directions from (?P<S>.*) to (?P<D>.*)$")
+    let route = "directions from mountain view to san jose"
+    let caps = dir.captures(route).unwrap()
+    check(inout t, "CapturedGroupTest S", caps.name("S").unwrap().text(route), "mountain view")
+    check(inout t, "CapturedGroupTest D", caps.name("D").unwrap().text(route), "san jose")
+    bad(inout t, "((abc)(?P<G2>)|((e+)(?P<G2>.*)(?P<G1>u+)))", "duplicate group name at offset 20")
+    // TEST(RE2, UTF8)
+    m(inout t, "^...$", "日本語", "0-9")
+    m(inout t, "(.)", "日本語", "0-3 0-3")
+    m(inout t, "^日本語$", "日本語", "0-9")
+    m(inout t, "^.本.$", "日本語", "0-9")
+    // TEST(RE2, UngreedyUTF8)
+    m(inout t, r"^\w+X$", "a aX", "-")
+    m(inout t, r"^(?U)\w+X$", "a aX", "-")
+    // TEST(RE2, Rejects)
+    bad(inout t, r"a\1", "backreferences are not supported at offset 1")
+    bad(inout t, "a[x", "missing ] at offset 1")
+    bad(inout t, "a[z-a]", "invalid character class range at offset 2")
+    bad(inout t, "a[[:foobar:]]", "unknown character class name at offset 2")
+    bad(inout t, "a(b", "missing ) at offset 1")
+    bad(inout t, "a\\", "trailing backslash at offset 1")
+    // TEST(RE2, NoCrash), TEST(RE2, BigCountedRepetition)
+    bad(inout t, r"(((.{100}){100}){100}){100}", "invalid repetition count at offset 10")
+    let mut cs = times("c", 515)
+    cs.push_str("x")
+    check(inout t, r".{512}x", span(must(r".{512}x").find(cs)), "3-516")
+    // TEST(RE2, Bug1816809), TEST(RE2, Bug3061120)
+    m(inout t, "^(((((llx((-3)|(4)))(;(llx((-3)|(4))))*))))", "llx-3;llx4", "0-10 0-10 0-10 0-10 0-10 0-5 3-5 3-5 - 5-10 6-10 9-10 - 9-10")
+    m(inout t, r"(?i)\W", "x", "-")
+    m(inout t, r"(?i)\W", "k", "-")
+    m(inout t, r"(?i)\W", "s", "-")
+    // error_tests of TEST(RE2, ErrorCodeAndArg): where RE2 points
+    bad(inout t, r"ab\αcd", "invalid escape sequence at offset 2")
+    bad(inout t, r"ef\x☺01", "invalid escape sequence at offset 2")
+    bad(inout t, r"gh\x1☺01", "invalid escape sequence at offset 2")
+    bad(inout t, r"ij\x1", "invalid escape sequence at offset 2")
+    bad(inout t, r"kl\x", "invalid escape sequence at offset 2")
+    bad(inout t, r"uv\x{0000☺}", "invalid escape sequence at offset 2")
+    bad(inout t, r"wx\p{ABC", "Unicode classes (\\p) are not supported at offset 2")
+    bad(inout t, "yz(?smiUX:abc)", "invalid group syntax or flag at offset 2")
+    bad(inout t, "aa(?sm☺i", "invalid group syntax or flag at offset 2")
+    bad(inout t, "bb[abc", "missing ] at offset 2")
+    bad(inout t, "abc(def", "missing ) at offset 3")
+    bad(inout t, "abc)def", "unexpected ) at offset 3")
+
+    section(inout t, "parse_test.cc")
+    // badtests (those that are valid UTF-8)
+    bad(inout t, "(", "missing ) at offset 0")
+    bad(inout t, ")", "unexpected ) at offset 0")
+    bad(inout t, "(a", "missing ) at offset 0")
+    bad(inout t, "(a|b|", "missing ) at offset 0")
+    bad(inout t, "(a|b", "missing ) at offset 0")
+    bad(inout t, "[a-z", "missing ] at offset 0")
+    bad(inout t, "([a-z)", "missing ] at offset 1")
+    bad(inout t, r"x{1001}", "invalid repetition count at offset 1")
+    bad(inout t, "(?P<name>a", "missing ) at offset 0")
+    bad(inout t, "(?P<name>", "missing ) at offset 0")
+    bad(inout t, "(?P<name", "invalid group name at offset 0")
+    bad(inout t, "(?P<x y>a)", "invalid group name at offset 0")
+    bad(inout t, "(?P<>a)", "invalid group name at offset 0")
+    bad(inout t, "(?<name>a", "missing ) at offset 0")
+    bad(inout t, "(?<name>", "missing ) at offset 0")
+    bad(inout t, "(?<name", "invalid group name at offset 0")
+    bad(inout t, "(?<x y>a)", "invalid group name at offset 0")
+    bad(inout t, "(?<>a)", "invalid group name at offset 0")
+    bad(inout t, "[a-Z]", "invalid character class range at offset 1")
+    bad(inout t, "(?i)[a-Z]", "invalid character class range at offset 5")
+    bad(inout t, r"a{100000}", "invalid repetition count at offset 1")
+    bad(inout t, r"a{100000,}", "invalid repetition count at offset 1")
+    bad(inout t, r"((((((((((x{2}){2}){2}){2}){2}){2}){2}){2}){2}){2})", "invalid repetition count at offset 47")
+    bad(inout t, r"(((x{7}){11}){13})", "invalid repetition count at offset 13")
+    bad(inout t, r"\Q\E*", "nothing to repeat at offset 4")
+    // only_posix: bad with Perl syntax, which is the syntax here
+    bad(inout t, "a++", "repetition of a repetition at offset 2")
+    bad(inout t, "a**", "repetition of a repetition at offset 2")
+    bad(inout t, "a?*", "repetition of a repetition at offset 2")
+    bad(inout t, "a+*", "repetition of a repetition at offset 2")
+    bad(inout t, r"a{1}*", "repetition of a repetition at offset 4")
+    // only_perl: good
+    m(inout t, "[a-b-c]", "-", "0-1")
+    m(inout t, r"\Qabc\E", "abc", "0-3")
+    m(inout t, r"\Q*+?{[\E", r"*+?{[", "0-5")
+    m(inout t, r"\Q\\E", "\\", "0-1")
+    m(inout t, r"\Q\\\E", "\\\\", "0-2")
+    m(inout t, r"\Q\\\\E", "\\\\\\E", "0-3")
+    m(inout t, r"\Q\\\\\E", "\\\\\\\\", "0-4")
+    m(inout t, "(?:a)", "a", "0-1")
+    m(inout t, "(?P<name>a)", "a", "0-1 0-1")
+    m(inout t, "(?<name>a)", "a", "0-1 0-1")
+}
+
+fn rep(inout t: T, pattern: str, rewrite: str, text: str, one: str, all: str, count: str) uses io {
+    let re = must(pattern)
+    check(inout t, "/{pattern}/ replace", re.replace(text, rewrite), one)
+    check(inout t, "/{pattern}/ replace_all", re.replace_all(text, rewrite), all)
+    check(inout t, "/{pattern}/ matches", re.find_all(text).len().to_string(), count)
+}
+
+// Patterns that take a backtracking matcher exponential (or quadratic) time, on 100,000
+// characters. With backtracking the first of them alone would take longer than the
+// universe has; here the whole section is some millions of steps.
+fn linear(inout t: T) uses io {
+    section(inout t, "linear time")
+    let n: usize = 100000
+    let a = times("a", n)
+    check(inout t, "(a*)*b", must("(a*)*b").is_match(a).to_string(), "false")
+    check(inout t, "(a|aa)+$", span(must("(a|aa)+$").find(a)), "0-100000")
+    check(inout t, "(a+)+$", groups(must("^(a+)+$").captures(a)), "0-100000 0-100000")
+    check(inout t, "(x+x+)+y", must("(x+x+)+y").is_match(times("x", n)).to_string(), "false")
+    check(inout t, "(.*)(.*)(.*)(.*)(.*)b", must("(.*)(.*)(.*)(.*)(.*)b").is_match(a).to_string(), "false")
+    check(inout t, "(a|a)*c", must("^(a|a)*c").is_match(a).to_string(), "false")
+    // a?{n}a{n} on a^n: the classic (Cox, "Regular Expression Matching Can Be Simple And Fast")
+    let few = times("a", 400)
+    check(inout t, r"(a?){400}a{400}", span(must(r"^(a?){400}a{400}$").find(few)), "0-400")
+    // many matches, many groups
+    check(inout t, "find_all a", must("a").find_all(a).len().to_string(), "100000")
+    check(inout t, "replace_all", must(r"a{1,7}").replace_all(a, "b").len().to_string(), "14286")
+    let mut ab = times("ab", n / 2)
+    check(inout t, "captures", groups(must("^((a)(b))*$").captures(ab)), "0-100000 99998-100000 99998-99999 99999-100000")
+    ab.push_str("c")
+    check(inout t, "no match at the end", must("^((a)(b))*$").is_match(ab).to_string(), "false")
+    // TEST(RE2, DeepRecursion) of re2_test.cc: deep recursion in a backtracking matcher
+    let mut comment = String.from("x*")
+    comment.append(times("a", 131072))
+    comment.push_str("*x")
+    check(inout t, "DeepRecursion", groups(must("^((?:\\s|xx.*\n|x[*](?:\n|.)*?[*]x)*)$").captures(comment)), "0-131076 0-131076")
+}
+
+fn main() uses io {
+    let mut t = T("", 0, 0)
+    interface(inout t)
+    syntax(inout t)
+    refused(inout t)
+    re2(inout t)
+    linear(inout t)
+    section(inout t, "")
+    print("failed: {t.failed}")
+    if t.failed > 0 { panic("std/regex: failed checks") }
+}

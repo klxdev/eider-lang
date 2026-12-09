@@ -1,0 +1,6 @@
+patterns: 856
+results checked: 3416
+patterns left out: 40 with \C, 48 with \p
+results left out: 4 for \B on text that is not ASCII
+failed: 0
+exit 0
