@@ -1,0 +1,188 @@
+// track: the file system as the front end saw it (docs/compiler.md, "C8.118: the program
+// manifest"). Loading and comptime evaluation ask the file system through these functions
+// instead of std/fs; with a recorder that is on, each question is noted with its answer:
+//
+//   R  read       `<length>:<SHA-256 of the bytes>`, or `!` when the file can't be read
+//   E  exists     `1` or `0`
+//   D  is_dir     `1` or `0`
+//   K  kind       `0` missing, `1` file, `2` directory, `4` link, `9` other
+//   C  canonical  `=<the canonical path>`, or `!` when it can't be resolved
+//   L  list       `<count>:<SHA-256 of the names, each followed by a 0 byte>`, or `!`
+//
+// So a question that found nothing (no eider.toml in a directory, no .vendor copy) is recorded
+// like one that found something. `holds` asks one recorded question again and says whether the
+// answer is the same. The front end is a function of its arguments, the environment and these
+// answers: when every recorded question has its recorded answer, loading would ask exactly the
+// same questions again and build the same program (manifest.ei).
+//
+// A recorder that is off records nothing and the functions are std/fs's.
+
+import core.sys
+import std.bytes
+import std.fs
+import eiderc.sha256
+
+pub const READ: u8 = 82
+pub const EXISTS: u8 = 69
+pub const IS_DIR: u8 = 68
+pub const KIND: u8 = 75
+pub const CANONICAL: u8 = 67
+pub const LIST: u8 = 76
+
+/// The questions asked so far (`kinds`, `paths`, `vals`, parallel), each once (`seen`: kind byte
+/// and path -> index). `bad`: something that can't be recorded faithfully happened (a path with a
+/// newline or a tab, one question with two answers during one build): no manifest is written.
+pub type Rec = { on: bool, bad: bool, kinds: List[u8], paths: List[List[u8]], vals: List[List[u8]], seen: Map[List[u8], u32] }
+
+pub fn off() -> Rec { Rec(false, false, List.new(), List.new(), List.new(), Map.new()) }
+
+pub fn new() -> Rec { Rec(true, false, List.new(), List.new(), List.new(), Map.new()) }
+
+/// `<length>:<SHA-256>` of `data`.
+pub fn sig(data: List[u8]) -> List[u8] {
+    let mut v = bytes.from_u64(data.len() as u64)
+    v.push(58)
+    bytes.append(inout v, bytes.hex(sha256.digest(sha256.new(), data)))
+    v
+}
+
+fn names_sig(names: List[List[u8]]) -> List[u8] {
+    let mut h = sha256.start(sha256.new())
+    let mut zero: List[u8] = List.new()
+    zero.push(0)
+    for n in names {
+        sha256.update(inout h, n)
+        sha256.update(inout h, zero)
+    }
+    let mut v = bytes.from_u64(names.len() as u64)
+    v.push(58)
+    bytes.append(inout v, bytes.hex(sha256.finish(h)))
+    v
+}
+
+fn flag(b: bool) -> List[u8] { if b { sys.lit("1") } else { sys.lit("0") } }
+
+fn kind_val(k: fs.Kind) -> List[u8] {
+    match k {
+        fs.Missing => sys.lit("0")
+        fs.File => sys.lit("1")
+        fs.Dir => sys.lit("2")
+        fs.Link => sys.lit("4")
+        _ => sys.lit("9")
+    }
+}
+
+fn canon_val(r: Result[List[u8], String]) -> List[u8] {
+    match r {
+        Ok(c) => {
+            let mut v = sys.lit("=")
+            bytes.append(inout v, c)
+            v
+        }
+        Err(_) => sys.lit("!")
+    }
+}
+
+/// Whether `t` can be a field of a manifest line: no newline, no tab.
+pub fn plain(t: List[u8]) -> bool {
+    for b in t {
+        if b == 10 || b == 9 || b == 13 || b == 0 { return false }
+    }
+    true
+}
+
+/// Note that question `kind` about `path` was answered `val`.
+pub fn note(inout r: Rec, kind: u8, path: List[u8], val: List[u8]) {
+    if !r.on { return }
+    if !plain(path) || !plain(val) {
+        r.bad = true
+        return
+    }
+    let mut k: List[u8] = List.new()
+    k.push(kind)
+    bytes.append(inout k, path)
+    match r.seen.get(k) {
+        Some(i) => {
+            // asked before: the same answer, or the files changed while we were reading them
+            if !bytes.eq(r.vals[i as usize], val) { r.bad = true }
+            return
+        }
+        None => {}
+    }
+    r.seen.insert(k, r.kinds.len() as u32)
+    r.kinds.push(kind)
+    r.paths.push(path)
+    r.vals.push(val)
+}
+
+pub fn read(inout r: Rec, path: List[u8]) -> Result[List[u8], String] uses fs {
+    let got = fs.read(path)
+    if r.on {
+        match got {
+            Ok(t) => note(inout r, READ, path, sig(t))
+            Err(_) => note(inout r, READ, path, sys.lit("!"))
+        }
+    }
+    got
+}
+
+pub fn exists(inout r: Rec, path: List[u8]) -> bool uses fs {
+    let b = fs.exists(path)
+    if r.on { note(inout r, EXISTS, path, flag(b)) }
+    b
+}
+
+pub fn is_dir(inout r: Rec, path: List[u8]) -> bool uses fs {
+    let b = fs.is_dir(path)
+    if r.on { note(inout r, IS_DIR, path, flag(b)) }
+    b
+}
+
+pub fn kind(inout r: Rec, path: List[u8]) -> fs.Kind uses fs {
+    let k = fs.kind(path)
+    if r.on { note(inout r, KIND, path, kind_val(k)) }
+    k
+}
+
+pub fn canonical(inout r: Rec, path: List[u8]) -> Result[List[u8], String] uses fs {
+    let c = fs.canonical(path)
+    if r.on { note(inout r, CANONICAL, path, canon_val(c)) }
+    c
+}
+
+pub fn list(inout r: Rec, path: List[u8]) -> Result[List[List[u8]], String] uses fs {
+    let l = fs.list(path)
+    if r.on {
+        match l {
+            Ok(names) => note(inout r, LIST, path, names_sig(names))
+            Err(_) => note(inout r, LIST, path, sys.lit("!"))
+        }
+    }
+    l
+}
+
+/// Whether question `kind` about `path` is answered `val` now. An unknown kind is not.
+pub fn holds(kind: u8, path: List[u8], val: List[u8]) -> bool uses fs {
+    if kind == EXISTS { return bytes.eq(flag(fs.exists(path)), val) }
+    if kind == IS_DIR { return bytes.eq(flag(fs.is_dir(path)), val) }
+    if kind == KIND { return bytes.eq(kind_val(fs.kind(path)), val) }
+    if kind == CANONICAL { return bytes.eq(canon_val(fs.canonical(path)), val) }
+    if kind == LIST {
+        return match fs.list(path) {
+            Ok(names) => bytes.eq(names_sig(names), val)
+            Err(_) => bytes.eq(val, sys.lit("!"))
+        }
+    }
+    if kind == READ {
+        return match fs.read(path) {
+            Ok(t) => {
+                // the length first: an edit usually changes it, and then nothing is hashed
+                let mut pre = bytes.from_u64(t.len() as u64)
+                pre.push(58)
+                bytes.starts_with(val, pre) && bytes.eq(sig(t), val)
+            }
+            Err(_) => bytes.eq(val, sys.lit("!"))
+        }
+    }
+    false
+}

@@ -53,6 +53,8 @@ import eiderc.lint
 import eiderc.lock
 import eiderc.reach
 import eiderc.interp
+import eiderc.manifest
+import eiderc.track
 
 type Args = {
     cmd: List[u8], file: List[u8], json: bool, out: List[u8], release: bool, tests: bool,
@@ -214,6 +216,7 @@ fn usage_text() -> List[u8] {
         "  EIDER_CFLAGS  extra C compiler flags, split at spaces",
         "  EIDER_CACHE   `off`, or the cache directory (default $XDG_CACHE_HOME/eider, else ~/.cache/eider)",
         "  EIDER_CACHE_MAX  the cache's size limit (bytes, or with K, M or G; default 5G; 0: none)",
+        "  EIDER_MANIFEST  `0` or `off`: no program manifest (every build loads and checks the program)",
         "  EIDER_JOBS    parallel compile jobs when there is no -j (default: one per CPU)",
         "  EIDER_ROOT    the toolchain, the directory holding core/ (default: found above the eiderc binary)",
         "  EIDER_PROF    a --profile program's profile file (default eider.prof; `off`: none)",
@@ -994,6 +997,107 @@ fn run_watch(a: Args) -> i32 uses io, fs, net, clock {
     watch.run_tests(me, a.file, args)
 }
 
+/// Whether `a` is a build that keeps a program manifest (manifest.ei; docs/compiler.md "C8.118"):
+/// `build`, `run` or `test` of one file into a native program. Not a library, a WebAssembly
+/// module, an object file or a coverage run, which are built another way.
+fn manifest_cmd(a: Args) -> bool {
+    (is(a.cmd, "build") || is(a.cmd, "run") || is(a.cmd, "test")) && !a.lib && !a.wasm && !a.wasm_core && !a.object && !a.coverage && !a.watch && !a.compile_fail && a.file.len() > 0
+}
+
+fn key_flag(inout parts: List[List[u8]], name: str, on: bool) {
+    let mut t = sys.lit(name)
+    t.push(61)
+    t.push(if on { 49 } else { 48 })
+    parts.push(t)
+}
+
+fn key_text(inout parts: List[List[u8]], name: str, v: List[u8]) {
+    let mut t = sys.lit(name)
+    t.push(61)
+    bytes.append(inout t, v)
+    parts.push(t)
+}
+
+/// A variable as a key part: its value, or that it is not set.
+fn key_env(inout parts: List[List[u8]], name: str) uses io {
+    match env.get(sys.lit(name)) {
+        Some(v) => key_text(inout parts, name, v)
+        None => parts.push(sys.lit(name))
+    }
+}
+
+/// The key of the manifest of the build `a` asks for (manifest.ei): everything that decides what
+/// the front end makes and is known before a file is read. The compiler itself (its version and
+/// its binary); the toolchain root (toolchain.find: EIDER_ROOT, else where the binary is) and its
+/// VERSION, which the IR records; the working directory (relative paths, debug info); EIDER_HOME
+/// and HOME (the package store, resolve.eider_home); EIDER_LLVM_UNITS; and the options: the file
+/// as it is spelled, whether it is `test`, `--test`, the optimization level, `-g`, `--profile`,
+/// `--sandbox`, the target (`--target` or eider.toml's, as parse_args found it), `--crypto` and
+/// the `-l` libraries. Not `-o`, `-j`, the program's arguments or `test`'s `--filter`, `--bench`,
+/// `--fuzz` and `--strict`, which change where the program goes or how it is run, not what it is.
+/// What the driver reads (CC, EIDER_CFLAGS, EIDER_SYSROOT, EIDER_CRYPTO, the compilers' versions,
+/// the libraries' contents) is not here: a hit computes the link key from them as a build does
+/// (driver.cached_llvm). "" when this compiler can't identify itself: no manifest then.
+fn manifest_key(a: Args) -> List[u8] uses io, fs {
+    let me = driver.self_id()
+    if me.len() == 0 { return List.new() }
+    let mut parts: List[List[u8]] = List.new()
+    parts.push(sys.lit(manifest.TAG))
+    parts.push(sys.lit(version.VERSION))
+    parts.push(me)
+    key_text(inout parts, "root", driver.find_root())
+    key_text(inout parts, "version", driver.version())
+    match fs.cwd() {
+        Ok(x) => key_text(inout parts, "cwd", x)
+        Err(_) => parts.push(sys.lit("cwd"))
+    }
+    key_env(inout parts, "EIDER_HOME")
+    key_env(inout parts, "HOME")
+    key_flag(inout parts, "units", driver.llvm_units_on())
+    key_text(inout parts, "file", a.file)
+    key_flag(inout parts, "test", is(a.cmd, "test"))
+    key_flag(inout parts, "tests", a.tests)
+    key_flag(inout parts, "release", if is(a.cmd, "build") { !a.no_opt } else { a.release })
+    key_flag(inout parts, "debug", a.debug)
+    key_text(inout parts, "profile", bytes.from_u64(a.profile as u64))
+    key_text(inout parts, "sandbox", bytes.from_u64(a.sandbox as u64))
+    key_text(inout parts, "target", a.target)
+    key_text(inout parts, "crypto", a.crypto)
+    parts.push(bytes.from_u64(a.libs.len() as u64))
+    for l in a.libs { parts.push(l) }
+    build.key(parts)
+}
+
+/// The build `a` asks for, from the cache, when the manifest with key `key` says it is there
+/// (manifest.ei): every question loading asked the file system has its recorded answer, the tools
+/// answer as they did, and the linked program of those units, with the compilers, flags, C core
+/// and libraries as they are now, is a cache entry. `build` copies it out and this returns true;
+/// `run` and `test` run it and exit with its code. False: nothing was done that a full build would
+/// not do, and the full build follows.
+fn serve_cached(a: Args, key: List[u8], cross: driver.Cross) -> bool uses io, fs, net, clock {
+    let st = match manifest.load(driver.cache_dir(), key) {
+        Some(x) => x
+        None => { return false }
+    }
+    if !manifest.holds(st) { return false }
+    // what main asks the tools between loading and emission
+    let (t_arch, t_os) = driver.target_names(a.target, false)
+    if !bytes.eq(t_arch, st.t_arch) || !bytes.eq(t_os, st.t_os) { return false }
+    if driver.target_arch(a.target) != st.arch { return false }
+    let said = driver.clang_said()
+    if driver.llvm_f0x_of(said) != st.f0x { return false }
+    // the libraries, as main lists them: -l, the packages' `[ffi] libs`, the crypto backend
+    let mut libs = a.libs.copy()
+    for x in st.ffi { libs.push(x) }
+    if st.crypto {
+        for x in driver.crypto_libs_for(a.file, a.crypto) { libs.push(x) }
+    }
+    if (libs.len() > 0) != st.any_libs { return false }
+    if is(a.cmd, "build") { return driver.build_cached(st, a.file, a.out, libs, a.debug, a.profile > 0, a.jobs, !a.no_opt, a.target, cross, said) }
+    driver.run_cached(st, a.release, libs, a.debug, a.profile > 0, a.pargs, test_env(a), a.jobs, said)
+    false
+}
+
 fn main() uses io, fs, net, clock {
     sanitize.run_if_asked()
     let a = parse_args()
@@ -1034,7 +1138,19 @@ fn main() uses io, fs, net, clock {
     // a cross build that this machine can't link says so now, not after the front end (#263)
     let mut cross = driver.no_cross()
     if is(a.cmd, "build") && a.target.len() > 0 && !a.object { cross = driver.cross_check(a.target) }
-    let src = match fs.read(a.file) {
+    // an unchanged program is its cache entry (manifest.ei, "C8.118"); else this build records
+    // what it reads (`mf.rec`) and leaves a manifest with the program it makes
+    let mut mf = manifest.none()
+    if manifest_cmd(a) && driver.manifest_on() {
+        let mkey = manifest_key(a)
+        if mkey.len() > 0 {
+            if serve_cached(a, mkey, cross) { return }
+            mf.on = true
+            mf.key = mkey
+            mf.rec = track.new()
+        }
+    }
+    let src = match track.read(inout mf.rec, a.file) {
         Ok(s) => s
         Err(e) => {
             let mut m = String.from("eiderc: ")
@@ -1090,7 +1206,7 @@ fn main() uses io, fs, net, clock {
     let p = pr.p
     let backend = is(a.cmd, "emit-llvm") || is(a.cmd, "emit-header") || is(a.cmd, "build") || is(a.cmd, "run") || is(a.cmd, "test")
     // every pass goes on after an error, with what it has (docs/compiler.md, "Several errors")
-    let mut ld = resolve.load_from(a.file, src, p, resolve.disk())
+    let mut ld = resolve.load_tracked(a.file, src, p, resolve.disk(), mf.rec)
     resolve.note_syntax(inout ld.p, 0, fdiags)
     let mut diags = fdiags.copy()
     for d in ld.diags { diags.push(d) }
@@ -1182,7 +1298,21 @@ fn main() uses io, fs, net, clock {
         if program && (a.sandbox == 1 || (a.sandbox == 0 && a.profile == 0 && resolve.entry_sandbox(c.p))) {
             sandbox = if libs.len() > 0 || resolve.unmanaged_outside_core(c.p) { 2 } else { 1 }
         }
-        let out = match llvm.program_prof(lp, a.file, tests, a.lib, paths, here, a.debug && !wt, arch, a.profile, driver.version(), !wt && driver.llvm_f0x(), sandbox) {
+        let ver = driver.version()
+        let f0x = !wt && driver.llvm_f0x()
+        if mf.on {
+            // what the front end asked and was told, for the manifest
+            mf.rec = c.p.rec
+            mf.arch = arch
+            mf.f0x = f0x
+            mf.t_arch = t_arch
+            mf.t_os = t_os
+            mf.ffi = resolve.ffi_libs(c.p)
+            mf.crypto = driver.uses_crypto(paths)
+            mf.any_libs = libs.len() > 0
+            mf.sandbox = sandbox
+        }
+        let out = match llvm.program_prof(lp, a.file, tests, a.lib, paths, here, a.debug && !wt, arch, a.profile, ver, f0x, sandbox) {
             Ok(o) => o
             Err(m) => {
                 let mut msg = sys.lit("eiderc: internal error: ")
@@ -1220,14 +1350,14 @@ fn main() uses io, fs, net, clock {
             if is(a.cmd, "build") && a.object {
                 driver.build_object(llvm.whole(out), a.file, a.out, a.debug, !a.no_opt, a.target)
             } else if is(a.cmd, "build") {
-                driver.build_llvm(lnames, lls, a.file, a.out, libs, a.debug, a.profile > 0, a.jobs, !a.no_opt, a.target, cross)
+                driver.build_llvm(lnames, lls, a.file, a.out, libs, a.debug, a.profile > 0, a.jobs, !a.no_opt, a.target, cross, mf)
             } else if a.coverage {
-                let r = driver.run_llvm_ran(lnames, lls, a.file, a.release, libs, a.debug, a.profile > 0, a.pargs, test_env(a), a.jobs, true)
+                let r = driver.run_llvm_ran(lnames, lls, a.file, a.release, libs, a.debug, a.profile > 0, a.pargs, test_env(a), a.jobs, true, manifest.none())
                 let enough = finish_coverage(a, plan, r.cov)
                 // below `--coverage-min`: a failure of its own when the tests passed
                 env.exit(if r.code == 0 && !enough { 1 } else { r.code })
             } else {
-                driver.run_llvm(lnames, lls, a.file, a.release, libs, a.debug, a.profile > 0, a.pargs, test_env(a), a.jobs)
+                driver.run_llvm(lnames, lls, a.file, a.release, libs, a.debug, a.profile > 0, a.pargs, test_env(a), a.jobs, mf)
             }
         }
     } else if is(a.cmd, "ir") {

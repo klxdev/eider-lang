@@ -304,6 +304,7 @@ exits 101.
 | `EIDER_CACHE_MAX` | the cache's size limit: bytes, or with `K`, `M` or `G` (powers of 1024); default `5G`, `0` for none |
 | `EIDER_JOBS` | parallel compile jobs when there is no `-j` |
 | `EIDER_LLVM_UNITS` | `0`: build the LLVM module as one unit instead of one per module |
+| `EIDER_MANIFEST` | `0` (or `off`): no program manifest; a build of an unchanged program loads and checks it again and then finds its objects and the linked program in the cache ([the cache](#the-cache)) |
 | `EIDER_ROOT` | the toolchain, the directory holding `core/` and `std/` (default: the nearest directory above the eiderc binary, symlinks resolved, that holds `core/eider_rt.h`, else the same search from the working directory) |
 | `EIDER_SYSROOT` | where `build --target` looks for the target's C library, kernel headers and compiler runtime ([cross-compiling](cross.md#where-the-c-library-is-looked-for)) |
 | `WASM_CC` | the clang used by `build --wasm` and `--wasm-core` (default `clang`) |
@@ -325,13 +326,36 @@ unchanged program again runs neither the compiler nor the linker. A library foun
 your own C library links the program again. Entries appear atomically,
 so concurrent builds into one cache are safe. System libraries (those the linker finds itself)
 and system headers are known by name only: after changing one, run with `EIDER_CACHE=off` or
-`eiderc cache clean`. The front end (parsing and checking) runs every time; it is whole-program.
+`eiderc cache clean`.
+
+The front end (parsing and checking) is whole-program, and it runs whenever something changed.
+For a program that did not change it does not run at all: a build leaves a **manifest** in the
+cache beside the program it linked, the list of everything the front end depended on. That is
+every file it read, with a SHA-256 of its contents: the source files, the modules of `std` and
+`core` and of packages, the files and directories of `comptime embed` and `embed_dir`, each
+`eider.toml` and `eider.lock`; and every place it looked and found nothing, such as a directory
+above a source file that has no `eider.toml`, or a `.vendor` copy of a package that is not
+there. The next `build`, `run` or `test` of the same file with the same options, from the same
+directory, with the same toolchain and the same eiderc, reads those files again and compares.
+When nothing differs, it takes the linked program from the cache; the compilers' versions,
+`CC`, `EIDER_CFLAGS`, the C core and the libraries are checked as on every build, since they
+are part of the program's key and not of the manifest. Anything else is a full build: a
+changed or new file, another option, another directory, a manifest that is damaged, a program
+that the cache no longer holds. So the result is the one a full build gives, to the byte; what
+changes is the time: for a program the size of eiderc itself, from about 0.9 s to under
+0.1 s on a local disk (measured in docs/compiler.md, "Compile speed"). A build prints the same either way: an error stops a build before any manifest is
+written, and a build that succeeds prints nothing (the lints are `eiderc lint`'s).
+
+`EIDER_MANIFEST=0` turns the manifest off: nothing is recorded and nothing is taken from one.
+`build --lib`, `--wasm`, `--object`, `test --coverage` and `test` of a whole package's directory
+(which runs `eiderc test` for each file, each with its own manifest) don't keep one.
 
 The cache stays under `EIDER_CACHE_MAX` (default 5 GiB): after a build that added entries
 (at most every 15 minutes), the least recently used entries are removed until it is under
 90% of the limit; nothing used in the last 10 minutes is removed. `eiderc cache size` prints
 what each kind of entry takes, `eiderc cache trim` applies the limit now, and `eiderc cache
-clean` removes every entry.
+clean` removes every entry. Manifests count and go like the other entries; when a program is
+taken by its manifest, its objects are marked used at most once in five minutes.
 
 ## Compile times
 
