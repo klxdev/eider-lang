@@ -39,7 +39,32 @@ static int sb_state;
 EC_FN(int64_t, ec_sandbox_state, (void)) { return sb_state; }
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+/* as for the netlink code in eider_core.c: the kernel's header when it is there, else the same ABI written out */
+#if !defined(EI_NO_LINUX_HEADERS) && defined(__has_include) && __has_include(<linux/filter.h>)
 #include <linux/filter.h>
+#else
+struct sock_filter {
+  uint16_t code;
+  uint8_t jt, jf;
+  uint32_t k;
+};
+struct sock_fprog {
+  unsigned short len;
+  struct sock_filter *filter;
+};
+#define BPF_LD 0x00
+#define BPF_JMP 0x05
+#define BPF_RET 0x06
+#define BPF_W 0x00
+#define BPF_ABS 0x20
+#define BPF_JEQ 0x10
+#define BPF_JGE 0x30
+#define BPF_JSET 0x40
+#define BPF_K 0x00
+#endif
+#if !defined(SECCOMP_MODE_FILTER)
+#define SECCOMP_MODE_FILTER 2
+#endif
 #include <stdbool.h>
 #include <sys/prctl.h>
 

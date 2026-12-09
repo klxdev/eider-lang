@@ -67,7 +67,7 @@ $E fmt --write --check $W/clean.ei > /dev/null 2>&1; [ $? = 2 ] || { echo "FAIL 
 $E fmt $W/multi.ei > $T/m.out 2>&1; cmp -s $T/m.out $W/multi.ei || { echo "FAIL fmt of a formatted multi-line file changes it"; fail=1; }
 echo "fmt: --check and --write (directory, multi-line strings, CRLF, skipped target/)"
 
-# diagnostics are the same before and after (the copy has another file name, so the module E0801 names is cut)
+# diagnostics are the same before and after (the copy has another file name, so the module E0801 names and the place of a comptime trap are cut)
 c=0
 for f in compiler/tests/parse_ok/*.ei compiler/tests/check/pass/*.ei compiler/tests/check/fail/*.ei; do
   [ -f "$f" ] || continue
@@ -75,8 +75,8 @@ for f in compiler/tests/parse_ok/*.ei compiler/tests/check/pass/*.ei compiler/te
   # (next to the original, so that its imports still resolve)
   side="$(dirname "$f")/zz_fmtcheck_$$.ei"
   cp $T/a.ei "$side"
-  $E check --json "$f" 2>&1 | sed 's/"line":[0-9]*,"col":[0-9]*//g; s/"file":"[^"]*"//g; s/"fix":{[^}]*}//g; s/requested by the call at [^ ",)]*//g; s/used from module `[^`]*`//g' > $T/c1
-  $E check --json "$side" 2>&1 | sed 's/"line":[0-9]*,"col":[0-9]*//g; s/"file":"[^"]*"//g; s/"fix":{[^}]*}//g; s/requested by the call at [^ ",)]*//g; s/used from module `[^`]*`//g' > $T/c2
+  $E check --json "$f" 2>&1 | sed 's/"line":[0-9]*,"col":[0-9]*//g; s/"file":"[^"]*"//g; s/"fix":{[^}]*}//g; s/requested by the call at [^ ",)]*//g; s/used from module `[^`]*`//g; s/ ([^ ()]*\.ei:[0-9]*)//g' > $T/c1
+  $E check --json "$side" 2>&1 | sed 's/"line":[0-9]*,"col":[0-9]*//g; s/"file":"[^"]*"//g; s/"fix":{[^}]*}//g; s/requested by the call at [^ ",)]*//g; s/used from module `[^`]*`//g; s/ ([^ ()]*\.ei:[0-9]*)//g' > $T/c2
   rm -f "$side"
   cmp -s $T/c1 $T/c2 || { echo "FAIL fmt $f: diagnostics differ after formatting"; diff $T/c1 $T/c2 | head -4; fail=1; }
   c=$((c + 1))

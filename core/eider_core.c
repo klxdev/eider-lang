@@ -3018,10 +3018,32 @@ extern char **environ;
    32 IPC, 64 cgroup. */
 #define EC_NS_ALL 127
 #if defined(__linux__)
-#include <linux/if_tun.h>
-#include <linux/netlink.h>
 #include <net/if.h>
 #include <sys/ioctl.h>
+/* The kernel's headers when the C library's directory has them; a musl sysroot often has not, so the
+   few numbers and the one record used here are also written out: they are kernel ABI and the same on
+   every architecture Eider builds for (EI_NO_LINUX_HEADERS forces this branch, for the test). */
+#if !defined(EI_NO_LINUX_HEADERS) && defined(__has_include) && __has_include(<linux/if_tun.h>) && __has_include(<linux/netlink.h>)
+#include <linux/if_tun.h>
+#include <linux/netlink.h>
+#else
+#if !defined(IFF_TUN)
+#define IFF_TUN 0x0001
+#define IFF_TAP 0x0002
+#endif
+#define IFF_MULTI_QUEUE 0x0100
+#define IFF_NO_PI 0x1000
+#define IFF_VNET_HDR 0x4000
+#define TUNSETIFF _IOW('T', 202, int)
+#define TUNSETPERSIST _IOW('T', 203, int)
+#define NETLINK_EXT_ACK 11
+struct sockaddr_nl {
+  sa_family_t nl_family;
+  unsigned short nl_pad;
+  uint32_t nl_pid;
+  uint32_t nl_groups;
+};
+#endif
 #if !defined(CLONE_NEWCGROUP)
 #define CLONE_NEWCGROUP 0x02000000 /* Linux 4.6; the number is the kernel's on every architecture */
 #endif

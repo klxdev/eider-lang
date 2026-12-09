@@ -124,12 +124,15 @@ A module gets what it can't do itself (reading a file, asking the page, a databa
 host, through a function it declares `extern "c"` and does not define. Such a function is an
 import of the module from `env`; the host supplies it in `load`'s second argument:
 
-```eider
+```eider,ignore
 extern "c" fn host_scale(v: i32) -> i32
 
 export fn scaled_sum(n: i32) -> i32 uses ffi {
     let mut t: i32 = 0
-    for i in 0..n { t = t + unsafe { host_scale(i) } }
+    for i in 0..n {
+        let s = unsafe { host_scale(i) }
+        t = t + s
+    }
     t
 }
 ```

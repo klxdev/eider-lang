@@ -397,7 +397,7 @@ fn shown_lines(inout m: List[u8], why: List[u8]) {
 pub fn cross_check(tgt: List[u8]) -> Cross uses io, fs, net, clock {
     let dir = work_dir()
     let src = fs.join(dir, s("probe.c"))
-    let _w = fs.write(src, s("#include <stdio.h>\n#include <pthread.h>\n#include <linux/netlink.h>\n#if defined(__GLIBC__) && !defined(EI_CROSS_PROBE_ANY_LIBC)\n#error \"these are glibc's headers, not musl's\"\n#endif\nint main(void) {{ long double x = 1.5L; printf(\"%Lf\\n\", x * 2); return 0; }}\n"))
+    let _w = fs.write(src, s("#include <stdio.h>\n#include <pthread.h>\n#if defined(__GLIBC__) && !defined(EI_CROSS_PROBE_ANY_LIBC)\n#error \"these are glibc's headers, not musl's\"\n#endif\nint main(void) {{ long double x = 1.5L; printf(\"%Lf\\n\", x * 2); return 0; }}\n"))
     let exe = fs.join(dir, s("probe"))
     let why = cross_probe(src, exe, tgt, no_cross())
     if why.len() == 0 {
@@ -457,7 +457,7 @@ pub fn cross_check(tgt: List[u8]) -> Cross uses io, fs, net, clock {
             bytes.append(inout m, s(" is missing: compiler-rt's builtins (libclang_rt.builtins) or libgcc.a for the target, in the sysroot or beside this clang's own\n"))
         }
     }
-    bytes.append(inout m, s("a cross build needs clang, lld and the target's musl headers and libraries, the kernel's headers and the compiler runtime; EIDER_SYSROOT names where they are ("))
+    bytes.append(inout m, s("a cross build needs clang, lld and the target's musl headers and libraries and the compiler runtime; EIDER_SYSROOT names where they are ("))
     match env.get(s("EIDER_SYSROOT")) {
         Some(r) => {
             if r.len() > 0 {

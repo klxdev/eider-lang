@@ -33,22 +33,25 @@ like one given by `--target`.
 ## What the build host provides
 
 Eider adds no tool of its own for this. `--target` uses the clang that already builds your
-programs, and four things for the target that a distribution packages:
+programs, and three things for the target that a distribution packages (the kernel's headers are used
+when they are there and not needed):
 
 | What | Files | Fedora | Debian, Ubuntu | Alpine |
 |---|---|---|---|---|
 | the linker | `ld.lld` | `lld` | `lld` | `lld` |
 | musl, headers and static libraries | `stdio.h`, `bits/alltypes.h`; `libc.a`, `crt1.o`, `crti.o`, `crtn.o` | `musl-devel`, `musl-libc-static` | `musl-dev` | `musl-dev` |
-| the Linux kernel's headers | `linux/netlink.h`, `asm/unistd.h` | `kernel-headers` | `linux-libc-dev` | `linux-headers` |
+| the Linux kernel's headers (optional) | `linux/netlink.h`, `asm/unistd.h` | `kernel-headers` | `linux-libc-dev` | `linux-headers` |
 | the compiler runtime | `libclang_rt.builtins*.a`, or `libgcc.a` | `compiler-rt` | `libclang-rt-<n>-dev` | `compiler-rt` |
 
-The kernel's headers are needed because the C core includes them (netlink, TUN/TAP). The compiler
+The C core includes the kernel's headers for netlink, TUN/TAP and the sandbox's filter when the
+sysroot has them, and writes the few numbers out itself when it has not, so a musl sysroot without
+them builds as it did before 0.10.2. The compiler
 runtime holds the helpers the compiler calls instead of emitting code; on AArch64 musl's `printf`
 needs them for `long double` (`__multf3`, `__fixtfsi` and the like), so nothing links without it.
 
 For the machine's own architecture the packages installed in the usual way are enough (the
 compiler runtime is clang's own, or the machine's libgcc): on an x86-64 Fedora,
-`dnf install clang lld musl-devel musl-libc-static kernel-headers`, then
+`dnf install clang lld musl-devel musl-libc-static`, then
 `eiderc build app.ei --target x86_64-linux-musl`.
 
 For another architecture, put the target's packages in a directory and name it with

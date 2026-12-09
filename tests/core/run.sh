@@ -193,6 +193,13 @@ if $CC -o "$T/uc" "$T/uc.c" >/dev/null 2>&1 && "$T/uc" >/dev/null 2>&1; then uco
 uring O2 -O2
 [ $ucontext = 1 ] && uring ucontext -O2 -DEI_TASK_UCONTEXT
 sandbox O2 -O2
+# the same without the kernel's headers, as in a musl sysroot that has none: the numbers the core writes out itself
+sandbox no-linux-headers -O2 -DEI_NO_LINUX_HEADERS
+if [ "$(uname -s)" = Linux ]; then
+  if $CC $STRICT -O2 -DEI_NO_LINUX_HEADERS -o "$T/ns_nolinux" tests/core/ns_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log" && "$T/ns_nolinux" >"$T/out" 2>&1; then
+    echo "ok   ns (no-linux-headers): $(tail -1 "$T/out")"
+  else echo "FAIL ns (no-linux-headers)"; cat "$T/log" "$T/out" 2>/dev/null | tail -20; fail=1; fi
+fi
 sandbox hardened -O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fstack-clash-protection
 [ $ucontext = 1 ] && sandbox ucontext -O2 -DEI_TASK_UCONTEXT
 [ "$(uname -s)" = Linux ] && sandbox_numbers "$(uname -m)" $CC

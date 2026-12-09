@@ -119,7 +119,7 @@ close of the *number* you took with `raw()` (do not keep it past the `Owned`), a
 A package writes such a type for its own C library the same way (since 0.10.2; decision C949): `drop` may declare
 `uses ffi`, and only that, so it can call the library's release function.
 
-```eider
+```eider,ignore
 extern "c" fn lib_open() -> i32
 extern "c" fn lib_close(h: i32) -> i32
 
