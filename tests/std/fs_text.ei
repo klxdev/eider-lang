@@ -1,0 +1,67 @@
+// fs.read_text and fs.write_text: a file as text. `write_text` takes a str or a String,
+// `read_text` gives a String or says where the file stops being UTF-8.
+import std.fs
+import std.io
+
+fn run() -> Result[bool, String] uses io, fs {
+    let dir = "target/tmp/std_fs_text".bytes()
+    fs.remove_all(dir)?
+    fs.mkdir_all(dir)?
+
+    // a str, with a character of two bytes
+    let a = fs.join(dir, "a.txt".bytes())
+    fs.write_text(a, "héllo\n")?
+    let t = fs.read_text(a)?
+    print(t.len())
+    io.out(t.bytes())
+    print(fs.read(a)?.len())
+
+    // a String (an interpolated literal, and one built)
+    let b = fs.join(dir, "b.txt".bytes())
+    fs.write_text(b, "n = {1 + 2}\n")?
+    io.out(fs.read(b)?)
+    let mut s = String.from("one\n")
+    s.push_str("two\n")
+    fs.write_text(b, s)?
+    io.out(fs.read_text(b)?.bytes())
+
+    // it replaces the file, as `write` does; `append` still adds bytes
+    fs.write_text(b, "short\n")?
+    fs.append(b, "more\n".bytes())?
+    io.out(fs.read_text(b)?.bytes())
+
+    // an empty file is empty text
+    let e = fs.join(dir, "empty".bytes())
+    fs.write_text(e, "")?
+    print(fs.read_text(e)?.len())
+
+    // not UTF-8, a NUL byte, a missing file, a directory that isn't there
+    let bad = fs.join(dir, "bad.bin".bytes())
+    fs.write(bad, List[104 as u8, 105 as u8, 255 as u8])?
+    match fs.read_text(bad) {
+        Ok(_) => print("text?")
+        Err(m) => print(m)
+    }
+    fs.write(bad, List[104 as u8, 0 as u8, 105 as u8])?
+    match fs.read_text(bad) {
+        Ok(_) => print("text?")
+        Err(m) => print(m)
+    }
+    match fs.read_text(fs.join(dir, "missing".bytes())) {
+        Ok(_) => print("found?")
+        Err(m) => print(m)
+    }
+    match fs.write_text(fs.join(dir, "no/such/dir.txt".bytes()), "x") {
+        Ok(_) => print("written?")
+        Err(m) => print(m)
+    }
+    fs.remove_all(dir)?
+    Ok(true)
+}
+
+fn main() uses io, fs {
+    match run() {
+        Ok(_) => print("ok")
+        Err(m) => print("failed: {m}")
+    }
+}

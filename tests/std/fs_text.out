@@ -1,0 +1,15 @@
+7
+héllo
+7
+n = 3
+one
+two
+short
+more
+0
+cannot read target/tmp/std_fs_text/bad.bin: not UTF-8 text at byte 2
+cannot read target/tmp/std_fs_text/bad.bin: not UTF-8 text at byte 1
+cannot read target/tmp/std_fs_text/missing: No such file or directory
+cannot write target/tmp/std_fs_text/no/such/dir.txt: No such file or directory
+ok
+exit 0

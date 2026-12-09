@@ -44,6 +44,26 @@ fn put(path: List[u8], data: List[u8], append: bool) -> Result[bool, String] use
 pub fn write(path: List[u8], data: List[u8]) -> Result[bool, String] uses fs { put(path, data, false) }
 pub fn append(path: List[u8], data: List[u8]) -> Result[bool, String] uses fs { put(path, data, true) }
 
+/// The file at `path` as text: an error when it isn't UTF-8 (or holds a NUL byte), with the
+/// offset of the first byte that is wrong.
+pub fn read_text(path: List[u8]) -> Result[String, String] uses fs {
+    let data = read(path)?
+    match String.from_bytes(data) {
+        Ok(s) => Ok(s)
+        Err(at) => {
+            let mut m = String.from("cannot read ")
+            m.append(sys.to_string(path))
+            m.push_str(": not UTF-8 text at byte ")
+            m.append(at.to_string())
+            Err(m)
+        }
+    }
+}
+
+/// `write` for text: `text` is a `str` or a `String` (`fs.write_text(path, "one line\n")`,
+/// `fs.write_text(path, "n = {n}\n")`). The file is replaced, as by `write`.
+pub fn write_text[T](path: List[u8], text: T) -> Result[bool, String] uses fs { put(path, text.bytes(), false) }
+
 // ---- what a file is: stat, ranged reads, the file system's space
 
 /// What is at `path`: size, kind (`fd.FILE`, `fd.DIR`, `fd.SYMLINK`, ...), permission bits,

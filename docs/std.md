@@ -291,6 +291,13 @@ reads its text takes `T: strings.Text` and accepts either: `stream.error`, `os_e
 at run time (an interpolated literal, a field) can be passed as it is. Every call that passed a `str` still compiles
 (tests/std/text_generic.ei). A library that has its own `str` parameter does the same.
 
+## Files as text (`std/fs`)
+
+`fs.read_text(path)` is the file as a `String`: `Result[String, String]`, an error when the file is not UTF-8 or holds a NUL
+byte, with the offset of the first byte that is wrong (`cannot read notes.txt: not UTF-8 text at byte 2`). `fs.write_text(path,
+text)` writes a `str` or a `String` (`fs.write_text(path, "n = {n}\n")`), replacing the file as `fs.write` does. The path is
+bytes, as everywhere in std/fs (`"notes.txt".bytes()`). Tests: tests/std/fs_text.ei.
+
 ## Files: stat, ranges, space (`std/fs`)
 
 `fs.stat(path)` and `fs.lstat(path)` (the link itself) give a `fd.Stat`: `size`, `kind` (`fd.FILE`, `fd.DIR`, `fd.SYMLINK`, ...),
