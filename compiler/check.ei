@@ -3876,7 +3876,7 @@ fn check_lang_impl(inout c: C, m: u32, im: ast.Node, tr: u32, igens: List[u32]) 
                     if ndm(c, m, atm(c, m, mn.i, k)).a != c.w.caps[5] { only_ffi = false }
                 }
                 if !only_ffi {
-                    record(inout c, errh("E0606", mn.line, mn.col, s("`drop` can't declare capabilities other than `ffi`: it runs wherever the value's last holder goes"), "do the work that needs a capability in a method the program calls before the value goes; `uses ffi` is allowed, to release a C resource of the package"))
+                    record(inout c, errh("E0606", mn.line, mn.col, s("`drop` can't declare capabilities other than `ffi`: it runs wherever the value's last holder goes"), "do the work that needs a capability in a method the program calls before the value goes; `ffi` alone is allowed, to release a C resource of the package"))
                     return false
                 }
             }
