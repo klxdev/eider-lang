@@ -44,7 +44,10 @@ n=$(printf '%s' "$body" | grep -c 'own_at(')
 # 3. the places a thread starts
 n=$(grep -c 'ei_h_start' compiler/llvm.ei)
 [ "$n" = 1 ] || { echo "FAIL crossing: ei_h_start appears $n times in compiler/llvm.ei (expected the one in spawn_)"; fail=1; }
-for spec in core/eider_rt.c:2 core/eider_core.c:1 core/eider_prof.c:1; do
+# core/eider_core.c: the resolver's thread, the io_uring reaper (takes no argument: it completes the ring's own
+# records, #41) and the namespace job (a C record of numbers and names, joined before the call returns, #245).
+# None is handed an Eider value.
+for spec in core/eider_rt.c:2 core/eider_core.c:3 core/eider_prof.c:1; do
   f=${spec%:*}; want=${spec#*:}; got=$(grep -c 'pthread_create(' "$f")
   [ "$got" = "$want" ] || { echo "FAIL crossing: $f has $got pthread_create calls (expected $want): a new thread start must be reviewed against S11"; fail=1; }
 done
