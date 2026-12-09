@@ -1,0 +1,90 @@
+// File I/O from tasks (#41): whole files, parts of files, positioned reads and writes and
+// sync, from many tasks at once. On Linux these park the task on io_uring; with
+// EIDER_IO_URING=off, with EIDER_TASKS=threads and on a system without io_uring they are
+// system calls. The output is the same every way (tests/std/run.sh runs all three).
+
+import core.sys
+import core.os
+import std.fs
+import std.fd
+import std.task
+import std.time
+import std.atomic
+import std.env
+
+fn name(dir: List[u8], i: i64) -> List[u8] {
+    let mut n = sys.lit("f")
+    for c in i.to_string().bytes() { n.push(c) }
+    fs.join(dir, n)
+}
+
+// i's file: `len` bytes that depend on i and the position
+fn body(i: i64, len: i64) -> List[u8] {
+    let mut b: List[u8] = List.new()
+    for k in 0..len { b.push(((i * 31 + k * 7) % 251) as u8) }
+    b
+}
+
+fn same(a: List[u8], b: List[u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if a[k] != b[k] { return false } }
+    true
+}
+
+fn one(dir: List[u8], i: i64) -> Result[bool, String] uses io, fs {
+    let path = name(dir, i)
+    let len = 1000 + i * 4099
+    let want = body(i, len)
+    fs.write(path, want)?
+    if !same(fs.read(path)?, want) { return Err("read differs".to_string()) }
+    fs.append(path, sys.lit("tail"))?
+    if fs.read(path)?.len() as i64 != len + 4 { return Err("append".to_string()) }
+    let part = fs.read_range(path, len - 2, 100)?
+    let n = len as usize
+    let mut tail: List[u8] = List[want[n - 2], want[n - 1]]
+    for c in sys.lit("tail") { tail.push(c) }
+    if !same(part, tail) { return Err("range".to_string()) }
+    let f = fd.open(path, fd.READ_WRITE, 0)?
+    if fd.write_at(f, sys.lit("XYZ"), 10)? != 3 { return Err("write_at".to_string()) }
+    fd.sync_data(f)?
+    if !same(fd.read_at(f, 5, 9)?, List[want[9], 88 as u8, 89 as u8, 90 as u8, want[13]]) { return Err("read_at".to_string()) }
+    if fd.read_at(f, 10, len + 4)?.len() != 0 { return Err("read past the end".to_string()) }
+    fd.sync(f)?
+    fd.close(f)?
+    // errors come back as they do from a thread
+    if fs.read(fs.join(path, sys.lit("x"))).is_ok() { return Err("read under a file".to_string()) }
+    let d = fd.open(dir, fd.READ, 0)?
+    let r = fd.read_at(d, 1, 0)
+    fd.close(d)?
+    if r.is_ok() { return Err("read of a directory".to_string()) }
+    Ok(true)
+}
+
+fn main() uses io, fs, ffi, clock, threads {
+    let dir = sys.lit("target/tmp/std_fs_tasks")
+    fs.remove_all(dir).unwrap()
+    fs.mkdir_all(dir).unwrap()
+    let good = atomic.new(0)
+    let mut ts: List[Task[bool]] = List.new()
+    for j in 0..40 {
+        let i = j as i64
+        let g = good
+        let d = dir
+        ts.push(spawn(|| -> bool {
+            match one(d, i) {
+                Ok(_) => { g.add(1, atomic.SeqCst) }
+                Err(e) => { print(e) }
+            }
+            true
+        }))
+    }
+    for t in ts { t.join() }
+    print(good.load(atomic.SeqCst))
+    // the main thread is not a task: the same calls, as system calls
+    print(one(dir, 99).is_ok())
+    // the ring is used exactly when it is on and spawn makes tasks
+    let on = os.io_uring() == 1 && !env.get(sys.lit("EIDER_TASKS")).is_some()
+    print((os.io_uring_count() > 0) == on)
+    fs.remove_all(dir).unwrap()
+    print("end")
+}

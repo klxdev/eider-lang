@@ -25,6 +25,7 @@ extern "c" fn ec_fd_pread(fd: i32, max: i64, off: i64) -> i64
 extern "c" fn ec_fd_pwrite(fd: i32, off: i64) -> i64
 extern "c" fn ec_fd_seek(fd: i32, off: i64, whence: i32) -> i64
 extern "c" fn ec_fd_sync(fd: i32, data_only: i32) -> i64
+extern "c" fn ec_io_uring(q: i32) -> i64
 extern "c" fn ec_fd_truncate(fd: i32, len: i64) -> i64
 extern "c" fn ec_fd_stat(fd: i32) -> i64
 extern "c" fn ec_stat(follow: i32) -> i64
@@ -128,6 +129,11 @@ pub fn fd_sync(fd: i32, data_only: bool) -> i64 uses fs, ffi {
     let d = flag(data_only)
     unsafe { ec_fd_sync(fd, d) }
 }
+// Whether the file operations of a task go through io_uring (ABI.md "Async file I/O"): 1 yes,
+// 0 turned off with EIDER_IO_URING=off, a negative status when the system has none or forbids it.
+pub fn io_uring() -> i64 uses ffi { unsafe { ec_io_uring(0) } }
+// How many operations the ring has completed since the program started.
+pub fn io_uring_count() -> i64 uses ffi { unsafe { ec_io_uring(1) } }
 pub fn fd_truncate(fd: i32, len: i64) -> i64 uses fs, ffi { unsafe { ec_fd_truncate(fd, len) } }
 pub fn fd_stat(fd: i32) -> i64 uses fs, ffi { unsafe { ec_fd_stat(fd) } }
 pub fn stat(follow: bool) -> i64 uses fs, ffi {

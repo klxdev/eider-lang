@@ -8,6 +8,8 @@
 # way. tests/core/prof_test.c runs against the profiling runtime (core/eider_prof.c, eider_rt.c
 # built with -DEI_RT_PROFILE) and eider_core.c, plain and under the same sanitizers; and the
 # runtime built without the flag must contain none of the profiler.
+# tests/core/uring_test.c (the file operations of tasks on io_uring, and their fallbacks) runs on
+# Linux against the runtime and the core, plain and under the sanitizers.
 cd "$(dirname "$0")/../.." || exit 1
 CC=${CC:-cc}
 STRICT="-std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror"
@@ -70,6 +72,23 @@ task() {
   fi
 }
 
+# uring NAME FLAGS...: build uring_test (file I/O of tasks, #41) with FLAGS and run it: it
+# re-executes itself with io_uring, with every read sent through the ring, with
+# EIDER_IO_URING=off, under seccomp filters that refuse io_uring_setup (EPERM, ENOSYS) or
+# epoll_pwait2, and on threads. Linux only.
+uring() {
+  name=$1; shift
+  [ "$(uname -s)" = Linux ] || return
+  if ! $CC $STRICT -DEC_TEST_HOOKS "$@" -o "$T/uring_$name" tests/core/uring_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
+    echo "FAIL uring ($name): build"; cat "$T/log"; fail=1; return
+  fi
+  if "$T/uring_$name" >"$T/out" 2>&1; then
+    echo "ok   uring ($name): $(tail -1 "$T/out")"
+  else
+    echo "FAIL uring ($name)"; cat "$T/out"; fail=1
+  fi
+}
+
 # prof NAME FLAGS...: build prof_test with FLAGS against the profiling runtime and run it
 prof() {
   name=$1; shift
@@ -109,6 +128,7 @@ sanitizer() {
     prof "$name" -O1 -g "$@"
     proftask "$name" -O1 -g "$@"
     task "$name" -O1 -g "$@" -DEI_TEST_SANITIZED
+    uring "$name" -O1 -g "$@" -DEI_TEST_SANITIZED
   else
     echo "skip rt ($name): $CC cannot build or run with $*"
   fi
@@ -127,6 +147,8 @@ core dns-hook -O2 -DEI_CORE_TEST_HOOKS
 prof O2 -O2
 proftask O2 -O2
 proftask ucontext -O2 -DEI_TASK_UCONTEXT
+uring O2 -O2
+uring ucontext -O2 -DEI_TASK_UCONTEXT
 # the stack cache discards a finished task's pages before publishing its stack (decision C917): the hook widens the window
 task hooks -O2 -DEI_RT_TEST_HOOKS
 task O2 -O2

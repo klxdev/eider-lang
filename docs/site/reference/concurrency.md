@@ -81,6 +81,11 @@ What the program still has to know:
   been stuck for 10 ms with tasks waiting, the runtime starts another (up to
   `EIDER_WORKERS_MAX`, default 256). Prefer waits that park (`fd.wait_ready`,
   non-blocking descriptors) to blocking system calls.
+- Reading and writing a file parks the task on Linux, where the kernel has io_uring and lets
+  the program use it: `fs.read`, `fs.write`, `fs.append`, `fs.read_range`, `fd.read_at`,
+  `fd.write_at`, `fd.sync`. Elsewhere, and with `EIDER_IO_URING=off`, these are blocking
+  system calls as above. Sequential `fd.read` and `fd.write` on a file, opening and `stat`
+  always are.
 - A task may not wait while it holds a `Mutex` (inside `Mutex.update`): that is a trap,
   `cannot wait while holding a Mutex`.
 - The stack is fixed at spawn: 8 MiB of address space, `EIDER_TASK_STACK` bytes to change it

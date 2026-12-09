@@ -487,6 +487,14 @@ its worker; a blocking system call too, which the starvation guard answers by st
 worker after 10 ms); a task cannot wait inside `Mutex.update`; `EIDER_TASKS=threads` restores
 one OS thread per `spawn`.
 
+File I/O in a task (#41): on Linux `fs.read`, `fs.write`, `fs.append` (and the `_mode` forms),
+`fs.read_range`, `fd.read_at`, `fd.write_at`, `fd.sync` and `fd.sync_data` park the task on
+io_uring instead of blocking its worker; a read of data the kernel has in memory does not
+park at all. Where the kernel has no io_uring or forbids it (an old kernel, a seccomp filter,
+many containers) they are the system calls they were, without a message; `EIDER_IO_URING=off`
+chooses that. core/ABI.md "Async file I/O" has the contract; "Known limits" below what is not
+covered.
+
 ### Tasks: measured
 
 Linux 7.2, 16 CPUs, gcc -O2, `tests/bench/scale/tasks_scale.ei` (`TASKS=n`, run
@@ -556,6 +564,17 @@ Pool numbers above come from threads; the Pool is the same code on tasks now.
 - `Lock.modify_by(dl, f)` bounds the wait for the lock, not the closure, and can give up as
   much as a millisecond after `dl` (it waits with the built-in channel's `recv_timeout`,
   which counts in milliseconds). `with`, `update` and `get` have no deadline.
+- File I/O that still blocks a worker in a task (the starvation guard starts another after
+  10 ms): `fd.read`, `fd.write` and `fd.write_all` on a file, so `stream.Fd` and `io` on
+  files too (they use the descriptor's position, which a request through io_uring does not
+  serialize as `read(2)` and `write(2)` do); opening, `stat`, listing and the other metadata
+  calls; everything on a system other than Linux. A file operation has no deadline and is
+  not a cancellation point, in a task or in a thread.
+- A small write through io_uring costs more than the system call where the file system
+  cannot write without waiting (ext4: the kernel hands the request to one of its worker
+  threads): about 9 us against 2 us for a 4 KiB `write_at` plus `read_at` on the machine
+  this was measured on. A program that writes many small pieces from tasks and does not
+  mind blocking a worker can set `EIDER_IO_URING=off`.
 - A Lock call visits every buffer of the value once (to make it unique before it is sent
   back; it copies none): O(size of the value) pointer checks, no copying ("Next" 4).
 - A value given to `Channel.send` (or `Pool.submit`) is a borrow, so the parts the caller

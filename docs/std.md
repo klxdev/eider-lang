@@ -299,6 +299,11 @@ at run time (an interpolated literal, a field) can be passed as it is. Every cal
 it, and `fs.statvfs(path)` is the file system's block size, total, free and available bytes and inodes (`available` is what an
 unprivileged process can use). Tests: tests/std/fs_stat.ei.
 
+In a task on Linux, reading and writing a file (`fs.read`, `fs.write`, `fs.append`, `fs.read_range`, `fd.read_at`,
+`fd.write_at`, `fd.sync`, `fd.sync_data`) parks the task on io_uring instead of blocking a scheduler worker, and falls back to
+the system calls where io_uring is missing or forbidden, or with `EIDER_IO_URING=off` (docs/runtime.md "Tasks", #41). Tests:
+tests/std/fs_tasks.ei.
+
 `fd.Owned` is a descriptor that closes itself when its last holder goes (`fd.own(n)` takes one over, `fd.open_owned(path, flags, mode)`
 opens one, `raw()` gives the number for the `fd` functions).
 

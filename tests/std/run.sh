@@ -2,6 +2,7 @@
 # Runs every tests/std/*.ei through scripts/ei (C core linked) and compares stdout+stderr
 # and the exit code with the .out file (last line `exit N`). stdin is the .in file next to
 # the test when there is one, else /dev/null.
+# fs_tasks.ei runs again with EIDER_IO_URING=off and with EIDER_TASKS=threads.
 # Then the runtime-layer tests that use threads (atomics, channels, tasks, the event loop)
 # are built once under ThreadSanitizer and run $EIDER_TSAN_RUNS times each
 # (default 3), when the C compiler can build and run a TSan program (else `skip`). Not
@@ -24,6 +25,12 @@ for f in tests/std/*.ei; do
   got=$(EIDER_STD_TEST=set scripts/ei run "$f" <"$in" 2>&1; echo "exit $?")
   if [ "$got" = "$(cat "$exp")" ]; then echo "ok   $f"; else echo "FAIL $f"; echo "$got" | diff "$exp" -; keep "$(basename "${f%.ei}")" "$exp" "$got"; fail=1; fi
 done
+# file I/O from tasks (#41) without io_uring, and on threads: the same output
+for e in EIDER_IO_URING=off EIDER_TASKS=threads; do
+  f=tests/std/fs_tasks.ei
+  got=$(env $e EIDER_STD_TEST=set scripts/ei run "$f" </dev/null 2>&1; echo "exit $?")
+  if [ "$got" = "$(cat "${f%.ei}.out")" ]; then echo "ok   $f ($e)"; else echo "FAIL $f ($e)"; echo "$got" | diff "${f%.ei}.out" -; keep "fs_tasks.$e" "${f%.ei}.out" "$got"; fail=1; fi
+done
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -33,7 +40,7 @@ if [ "${EIDER_SANITIZERS:-1}" = 0 ]; then
   :
 elif ${CC:-cc} -fsanitize=thread -o "$T/probe" "$T/probe.c" 2>/dev/null && "$T/probe" >/dev/null 2>&1; then
   runs=${EIDER_TSAN_RUNS:-3}
-  for t in atomic sync chan chan_wake task task_trap pool_drop lock_trap rwlock event service tasks cancel_fd; do
+  for t in atomic sync chan chan_wake task task_trap pool_drop lock_trap rwlock event service tasks cancel_fd fs_tasks; do
     f=tests/std/$t.ei
     if ! EIDER_CACHE=off EIDER_CFLAGS="-fsanitize=thread -g" scripts/ei build "$f" -o "$T/$t" >"$T/log" 2>&1; then
       echo "FAIL $f (tsan): build"; cat "$T/log"; fail=1; continue

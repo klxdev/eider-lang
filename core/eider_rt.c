@@ -2338,6 +2338,7 @@ typedef struct {
   int64_t (*fd_wait2)(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ns);
   int64_t (*wait_ev)(int32_t fd, int32_t interest, int64_t parker, int64_t timeout_ns);
   void (*dump)(void);
+  int (*in_task)(void);
 } ec_block_ops;
 extern _Atomic(const ec_block_ops *) ec_block_hook __attribute__((weak));
 
@@ -2378,7 +2379,9 @@ static int64_t hook_sleep_ns(int64_t ns) {
   return 0;
 }
 
-static const ec_block_ops block_ops = {hook_fd_wait, hook_sleep_ns, hook_fd_wait2, hook_wait_ev, task_dump_all};
+static int hook_in_task(void) { return task_self() != NULL; }
+
+static const ec_block_ops block_ops = {hook_fd_wait, hook_sleep_ns, hook_fd_wait2, hook_wait_ev, task_dump_all, hook_in_task};
 
 static int64_t env_int(const char *name, int64_t dflt) {
   const char *v = getenv(name);

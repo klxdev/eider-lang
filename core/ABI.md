@@ -178,7 +178,7 @@ wrap them. They follow the rules above, plus:
   (close, write, pread, pwrite, seek, dup, non-blocking, `fd_wait`), `pipe`, `poll_*`, `waker_*`,
   `parker_*`, `signal_*`, `random` and `getpid`; `net` for `sock_*` and `dns_*`; `clock` for
   `time_mono_ns`, `time_wall_ns`, `sleep_ns`; `io, fs, net` for `spawn`, `wait` and `kill`
-  (a child, or a signal to a process, can do anything; as `sys.run`). `err_kind` and the
+  (a child, or a signal to a process, can do anything; as `sys.run`). `err_kind`, `io_uring`, `io_uring_count` and the
   `atomic_*` cells (memory shared between threads, like a Mutex, not the OS) take only
   `ffi`, the `le_*` readers nothing. `fd_release` (a close) and `parker_release` (an unpark)
   take only `ffi` too: they are for a `Drop`, which cannot declare a capability and only
@@ -242,6 +242,52 @@ symlink, `5` FIFO, `6` socket, `7` character device, `8` block device; the first
 `ec_kind`); u64 permission bits (`st_mode & 07777`); u64 modification time in nanoseconds
 since the Unix epoch (signed; `st_mtim`, `st_mtimespec` on macOS); u64 bytes allocated on disk
 (`st_blocks * 512`: less than the size for a sparse file).
+
+## Async file I/O
+
+On Linux a task's file operations go through io_uring (#41): the task parks until the kernel
+has finished, and its worker runs other tasks meanwhile. Nothing changes for the caller: the
+functions, their arguments in `in`, their results in `out` and their statuses are the same,
+and a thread that is not a task (the main thread before the first `spawn`, any thread with
+`EIDER_TASKS=threads`) makes the system calls as before.
+
+| Function | In a task |
+|---|---|
+| `ec_fd_pread` | first what the page cache has, without waiting (`preadv2` with `RWF_NOWAIT`): data in memory costs one system call and no park. Else a read through the ring |
+| `ec_fd_pwrite` | a write through the ring |
+| `ec_fd_sync` | `fsync` / `fdatasync` through the ring |
+| `ec_read_file`, `ec_write_file`, `ec_write_file_mode` | `open` and `fstat` are system calls; the reads and writes go through the ring |
+| `int64_t ec_io_uring(int32_t q)` | `q == 0`: `1` when the operations of tasks go through the ring (it is made now if it was not), `0` when `EIDER_IO_URING` turned it off, `-errno` when the system has none or forbids it (what `io_uring_setup` answered; `-ENOSYS` on a system that is not Linux). `q == 1`: the number of operations the ring has completed |
+
+- **Fallback.** The ring is made by the first file operation of a task. Where
+  `io_uring_setup` fails (`ENOSYS`: a kernel without it; `EPERM`: a seccomp filter, a
+  container's policy, `kernel.io_uring_disabled`), where the kernel is older than 5.6 (no
+  read, write and fsync operations, or completions that can be dropped), and with
+  `EIDER_IO_URING=off` (or `0`) in the environment, every operation is the system call it
+  was. So is a single operation the ring does not take: more requests in flight than the
+  completion queue holds (512), or one the kernel hands back (`-EAGAIN`, `-ECANCELED`).
+  `-EINTR` from the ring is retried, as from the system call.
+- **What stays a system call**, and blocks the worker as before: `ec_read_fd` and
+  `ec_fd_write` (they use the descriptor's position: the kernel serializes `read(2)` and
+  `write(2)` on it, and does not for requests through a ring, so two tasks writing one
+  descriptor would overwrite each other); `ec_fd_open` and the whole-file functions' `open`
+  (the kernel first tries an open that comes through a ring with `O_NONBLOCK`, which
+  changes what opening a FIFO or a terminal does); `ec_stat`, `ec_fd_stat` and the other
+  metadata calls (the kernel cannot try them without waiting, so each would be handed to a
+  kernel worker: more than the call costs on a local file system).
+- **Buffers.** `in` and `out` belong to a thread, and a task that parks can go on on another
+  one. An operation through the ring therefore never names them: the bytes to write are
+  copied from `in` to heap memory before the request is made, and a read goes into heap
+  memory that is copied to the `out` of the thread the task is on when it goes on. That
+  memory, and the request's record, are freed by the task only after it has seen the
+  request's completion. Nothing ends the wait earlier: a file operation has no deadline and
+  is not a cancellation point (as the system call is not), so there is no path on which the
+  kernel still has a request whose memory is gone. A program that exits with requests in
+  flight exits; the kernel finishes or drops them.
+- **One ring per process**, 256 entries, a mutex around submission; one thread (the
+  reaper, with all signals blocked) waits for completions while any task is parked on one
+  and unparks the task through a Parker. The child of a `fork` lets go of the parent's ring
+  and makes its own when it needs one.
 
 ## SIGPIPE
 
@@ -651,7 +697,7 @@ backend. Contract, backends, the API subset and tests: `core/crypto/README.md`.
 
 | Target | Status |
 |---|---|
-| Linux (glibc), x86-64 | exercised by `tests/core` (`core_test.c`: `ec_run`, `ec_read_fd`; `os_test.c`: every OS primitive, with epoll, and the atomic cells), `tests/std` and the package tests, with gcc and clang, under ASan+UBSan and TSan |
+| Linux (glibc), x86-64 | exercised by `tests/core` (`core_test.c`: `ec_run`, `ec_read_fd`; `os_test.c`: every OS primitive, with epoll, and the atomic cells; `uring_test.c`: file I/O of tasks with io_uring, without it, and with it refused), `tests/std` and the package tests, with gcc and clang, under ASan+UBSan and TSan |
 | Linux, other architectures (aarch64, riscv64, 32-bit) | expected to work (C11 + POSIX only, fixed-width ABI); not yet run |
 | macOS | written (`_NSGetArgv`, `EC_SYM` names, kqueue, `arc4random_buf`, `F_FULLFSYNC`, `SO_NOSIGPIPE`); not yet compiled or run |
 | FreeBSD / OpenBSD / NetBSD / DragonFly | written (args via an init-array constructor, kqueue, `accept4`, `arc4random_buf`); not yet compiled or run |

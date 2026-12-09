@@ -70,7 +70,9 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/random.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #define EC_EPOLL 1
 #elif defined(__APPLE__) || defined(EC_BSD)
 #include <sys/event.h>
@@ -519,17 +521,116 @@ EC_FN(int64_t, ec_write_fd, (int32_t fd)) {
   return 0;
 }
 
+// ---- file operations of a task (ABI.md "Async file I/O"; the ring itself is further down)
+
+/* A task's file operations go through io_uring where the system has it: the task parks until
+   the kernel has finished, and its worker runs other tasks meanwhile. ur_on says whether the
+   caller is such a task; ur_run is one operation: the system call's result (>= 0, or -errno),
+   or UR_NONE when the ring did not take it (it is full, or the kernel sent the operation
+   back), and the caller then makes the system call itself.
+
+   A function that calls ur_run can come back on another thread (the task parked and another
+   worker resumed it), and while it was parked the thread it left ran other tasks, which used
+   that thread's `in` and `out`. So such a function
+   - copies what it needs of `in` to the heap before the first ur_run (in_dup),
+   - gives the kernel heap memory only, which is freed after the operation's completion has
+     been read and never before, and
+   - afterwards touches thread-local state (`in`, `out`, errno) only through EC_NOINLINE
+     functions: the address of a thread-local that was computed before the park is the old
+     thread's (#204). */
+#define EC_NOINLINE __attribute__((noinline))
+EC_NOINLINE static void out_reset(void);
+#define UR_NONE INT64_MIN
+enum { UR_FSYNC = 3, UR_READ = 22, UR_WRITE = 23 };
+#if defined(__linux__)
+static int ur_on(void);
+static int64_t ur_run(int opcode, int fd, uint64_t off, const void *addr, uint32_t len, uint32_t op_flags);
+#else
+static int ur_on(void) { return 0; }
+static int64_t ur_run(int opcode, int fd, uint64_t off, const void *addr, uint32_t len, uint32_t op_flags) {
+  (void)opcode; (void)fd; (void)off; (void)addr; (void)len; (void)op_flags;
+  return UR_NONE;
+}
+#endif
+
+/* The whole of `in` as a heap copy with a NUL after it (NULL: no memory). */
+EC_NOINLINE static unsigned char *in_dup(size_t *n) {
+  unsigned char *b = malloc(in_len + 1);
+  if (!b) return NULL;
+  if (in_len) memcpy(b, in_p, in_len);
+  b[in_len] = 0;
+  *n = in_len;
+  return b;
+}
+
+/* A heap copy of what `in` or `out` holds is wiped before it is freed, as the buffers are. */
+static void heap_done(unsigned char *b, size_t n) {
+  wipe(b, n);
+  free(b);
+}
+
+/* The result of a read into this thread's out: the r bytes at b (r < 0: an error, out is
+   empty). b is wiped and freed. */
+EC_NOINLINE static int64_t out_take(unsigned char *b, int64_t r) {
+  out_len = 0;
+  reserve(&out_p, &out_cap, 1);
+  out_p[0] = 0;
+  if (r > 0) out_put(b, (size_t)r);
+  heap_done(b, r > 0 ? (size_t)r : 0);
+  return r;
+}
+
+/* The system calls behind the operations, for after a ur_run: -errno on failure, EINTR retried.
+   off < 0 reads or writes at the descriptor's position. */
+EC_NOINLINE static int64_t sys_read(int fd, void *b, size_t n, int64_t off) {
+  ssize_t r;
+  do r = off < 0 ? read(fd, b, n) : pread(fd, b, n, (off_t)off); while (r < 0 && errno == EINTR);
+  return r < 0 ? fail() : (int64_t)r;
+}
+
+EC_NOINLINE static int64_t sys_write(int fd, const void *b, size_t n, int64_t off) {
+  ssize_t w;
+  do w = off < 0 ? write(fd, b, n) : pwrite(fd, b, n, (off_t)off); while (w < 0 && errno == EINTR);
+  return w < 0 ? fail() : (int64_t)w;
+}
+
+/* open(2) of in[0] (before any ur_run: the path is still this thread's). Opening and stat
+   stay system calls in a task: the kernel tries an open that comes through the ring with
+   O_NONBLOCK first, which changes what opening a FIFO or a terminal does, and has no way to try
+   a stat without waiting, so each would cost a hand-off to a kernel worker to save a call that
+   takes a microsecond on any local file system. */
+EC_NOINLINE static int64_t open_in_path(int flags, int mode) {
+  int fd;
+  do fd = open(arg(0), flags, (mode_t)mode); while (fd < 0 && errno == EINTR);
+  return fd < 0 ? fail() : fd;
+}
+
+EC_NOINLINE static int64_t sys_close(int fd) { return close(fd) == 0 ? 0 : fail(); }
+
+/* The operations of a task: through the ring, else the system call. Positional only: the
+   kernel serializes read(2) and write(2) on a descriptor's position and io_uring does not, so
+   the calls that use the position (ec_read_fd, ec_fd_write) stay system calls. */
+#define UR_RW_MAX ((size_t)1 << 30)
+static int64_t f_read(int fd, void *b, size_t n, int64_t off) {
+  if (n > UR_RW_MAX) n = UR_RW_MAX;
+  int64_t r = ur_run(UR_READ, fd, (uint64_t)off, b, (uint32_t)n, 0);
+  return r != UR_NONE ? r : sys_read(fd, b, n, off);
+}
+
+static int64_t f_write(int fd, const void *b, size_t n, int64_t off) {
+  if (n > UR_RW_MAX) n = UR_RW_MAX;
+  int64_t r = ur_run(UR_WRITE, fd, (uint64_t)off, b, (uint32_t)n, 0);
+  return r != UR_NONE ? r : sys_write(fd, b, n, off);
+}
+
 #define EC_READ_MAX ((int64_t)1 << 20)
 
-/* Read up to max bytes (at most EC_READ_MAX per call) from fd into out, replacing it.
-   Returns the count, 0 at end of file, -errno on error; EINTR is retried. */
-EC_FN(int64_t, ec_read_fd, (int32_t fd, int64_t max)) {
+/* One read of up to n bytes from fd into out: read(2), or pread(2) at off when off >= 0. */
+EC_NOINLINE static int64_t read_out(int32_t fd, size_t n, int64_t off) {
   out_len = 0;
-  if (fd < 0 || max <= 0) return -EINVAL;
-  size_t n = (size_t)(max < EC_READ_MAX ? max : EC_READ_MAX);
   reserve(&out_p, &out_cap, n + 1);
   ssize_t r;
-  do r = read(fd, out_p, n); while (r < 0 && errno == EINTR);
+  do r = off < 0 ? read(fd, out_p, n) : pread(fd, out_p, n, (off_t)off); while (r < 0 && errno == EINTR);
   if (r < 0) {
     out_p[0] = 0;
     return fail();
@@ -537,6 +638,59 @@ EC_FN(int64_t, ec_read_fd, (int32_t fd, int64_t max)) {
   out_len = (size_t)r;
   out_p[out_len] = 0;
   return (int64_t)r;
+}
+
+/* What the page cache has of [off, off + n) of fd, into out, without waiting for the disk
+   (preadv2 with RWF_NOWAIT): the count (it can be short), 0 at the end of the file, or UR_NONE
+   when the kernel would have to wait or cannot say. Nothing parks here, so a task whose data is
+   in memory reads it with one system call, as a thread does. */
+#ifdef EC_TEST_HOOKS
+/* Test hook (tests/core/uring_test.c; built only with -DEC_TEST_HOOKS): non-zero makes every read
+   of a task take the ring, as if nothing were in the page cache. */
+atomic_int ec_test_cold_reads;
+#endif
+
+EC_NOINLINE static int64_t read_cached(int32_t fd, size_t n, int64_t off) {
+#ifdef EC_TEST_HOOKS
+  if (atomic_load(&ec_test_cold_reads)) return UR_NONE;
+#endif
+#if defined(__linux__) && defined(SYS_preadv2)
+  out_len = 0;
+  reserve(&out_p, &out_cap, n + 1);
+  struct iovec v = {out_p, n};
+  unsigned long lo = (unsigned long)(uint64_t)off, hi = sizeof(long) > 4 ? 0UL : (unsigned long)((uint64_t)off >> 32);
+  long r = syscall(SYS_preadv2, fd, &v, 1, lo, hi, 8 /* RWF_NOWAIT */);
+  if (r >= 0) {
+    out_len = (size_t)r;
+    out_p[out_len] = 0;
+    if (out_len > out_hw) out_hw = out_len;
+    return r;
+  }
+  out_p[0] = 0;
+#else
+  (void)fd; (void)n; (void)off;
+#endif
+  return UR_NONE;
+}
+
+/* ec_fd_pread in a task: from the page cache if it is there, else through the ring into a heap
+   buffer that is copied to the out of the thread the task is on by then. */
+EC_NOINLINE static int64_t pread_task(int32_t fd, size_t n, int64_t off) {
+  int64_t r = read_cached(fd, n, off);
+  if (r != UR_NONE) return r;
+  unsigned char *b = malloc(n);
+  if (!b) return read_out(fd, n, off);
+  return out_take(b, f_read(fd, b, n, off));
+}
+
+/* Read up to max bytes (at most EC_READ_MAX per call) from fd into out, replacing it.
+   Returns the count, 0 at end of file, -errno on error; EINTR is retried. */
+EC_FN(int64_t, ec_read_fd, (int32_t fd, int64_t max)) {
+  if (fd < 0 || max <= 0) {
+    out_reset();
+    return -EINVAL;
+  }
+  return read_out(fd, (size_t)(max < EC_READ_MAX ? max : EC_READ_MAX), -1);
 }
 
 /* A pipe with both ends close-on-exec (atomically where the OS has pipe2). */
@@ -576,8 +730,43 @@ static int above_stdio(int fd) {
 
 // ---- files: the path is in[0]
 
+/* ec_read_file in a task: open, read to the end through the ring, close. The same results as
+   below: the error of the open, -EIO for a failed read. */
+EC_NOINLINE static int64_t read_file_task(void) {
+  int64_t fd = open_in_path(O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) return fd;
+  struct stat st;
+  size_t cap = 65536, len = 0;
+  if (fstat((int)fd, &st) == 0 && st.st_size > 0 && (uint64_t)st.st_size < SIZE_MAX / 2) cap = (size_t)st.st_size + 1;
+  unsigned char *b = malloc(cap);
+  int64_t r = b ? 0 : -EIO;
+  while (b) {
+    if (len == cap) { /* the file is longer than it said: twice the room */
+      unsigned char *nb = cap > SIZE_MAX / 2 ? NULL : malloc(cap * 2);
+      if (!nb) {
+        r = -EIO;
+        break;
+      }
+      memcpy(nb, b, len);
+      heap_done(b, len);
+      b = nb;
+      cap *= 2;
+    }
+    r = f_read((int)fd, b + len, cap - len, (int64_t)len);
+    if (r <= 0) break;
+    len += (size_t)r;
+  }
+  sys_close((int)fd);
+  if (!b) {
+    out_reset(); /* this thread's: the task may have moved */
+    return -EIO;
+  }
+  return out_take(b, r < 0 ? -EIO : (int64_t)len);
+}
+
 EC_FN(int64_t, ec_read_file, (void)) {
-  out_len = 0;
+  out_reset();
+  if (ur_on()) return read_file_task();
   FILE *f = fopen(arg(0), "rb");
   if (!f) return fail();
   char buf[65536];
@@ -588,8 +777,41 @@ EC_FN(int64_t, ec_read_file, (void)) {
   return bad ? -EIO : (int64_t)out_len;
 }
 
+/* ec_write_file and ec_write_file_mode in a task: open, write everything through the ring,
+   close. b is the heap copy of in (path NUL data, n bytes). An error after the open is -EIO
+   for ec_write_file (`exact` 0), the write's own for ec_write_file_mode. */
+EC_NOINLINE static int64_t write_file_task(unsigned char *b, size_t n, int32_t append, int mode, int exact) {
+  size_t at = strlen((const char *)b) + 1;
+  if (at > n) at = n; /* no data: only the path */
+  int64_t fd = open_in_path(O_WRONLY | O_CREAT | O_CLOEXEC | (append ? O_APPEND : O_TRUNC), mode);
+  if (fd < 0) {
+    heap_done(b, n);
+    return fd;
+  }
+  int64_t r = 0, off = 0;
+  while (at < n) {
+    r = f_write((int)fd, b + at, n - at, off); /* an append ignores the offset */
+    if (r < 0) break;
+    if (r == 0) {
+      r = -EIO;
+      break;
+    }
+    at += (size_t)r;
+    off += r;
+  }
+  heap_done(b, n);
+  int64_t c = sys_close((int)fd);
+  if (r < 0) return exact ? r : -EIO;
+  return c < 0 ? -EIO : 0;
+}
+
 /* in = path NUL data... ; append != 0 appends instead of replacing. */
 EC_FN(int64_t, ec_write_file, (int32_t append)) {
+  if (ur_on()) {
+    size_t tn;
+    unsigned char *tb = in_dup(&tn);
+    if (tb) return write_file_task(tb, tn, append, 0666, 0);
+  }
   const char *path = arg(0);
   size_t off = strlen(path) + 1, n = in_len > off ? in_len - off : 0;
   FILE *f = fopen(path, append ? "ab" : "wb");
@@ -605,6 +827,11 @@ EC_FN(int64_t, ec_write_file_mode, (int32_t append, int32_t mode)) {
   const char *path = arg(0);
   size_t off = strlen(path) + 1, n = in_len > off ? in_len - off : 0;
   if (mode < 0 || mode > 07777) return -EINVAL;
+  if (ur_on()) {
+    size_t tn;
+    unsigned char *tb = in_dup(&tn);
+    if (tb) return write_file_task(tb, tn, append, mode, 1);
+  }
   int fd;
   do fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | (append ? O_APPEND : O_TRUNC), (mode_t)mode);
   while (fd < 0 && errno == EINTR);
@@ -706,24 +933,29 @@ EC_FN(int64_t, ec_fd_write, (int32_t fd)) {
 
 /* One pread(2) of up to max bytes (at most EC_READ_MAX) at offset off into out. */
 EC_FN(int64_t, ec_fd_pread, (int32_t fd, int64_t max, int64_t off)) {
-  out_len = 0;
-  if (fd < 0 || max <= 0 || off < 0) return -EINVAL;
-  size_t n = (size_t)(max < EC_READ_MAX ? max : EC_READ_MAX);
-  reserve(&out_p, &out_cap, n + 1);
-  ssize_t r;
-  do r = pread(fd, out_p, n, (off_t)off); while (r < 0 && errno == EINTR);
-  if (r < 0) {
-    out_p[0] = 0;
-    return fail();
+  if (fd < 0 || max <= 0 || off < 0) {
+    out_reset();
+    return -EINVAL;
   }
-  out_len = (size_t)r;
-  out_p[out_len] = 0;
-  return (int64_t)r;
+  size_t n = (size_t)(max < EC_READ_MAX ? max : EC_READ_MAX);
+  if (ur_on()) return pread_task(fd, n, off);
+  return read_out(fd, n, off);
 }
 
 /* One pwrite(2) of in at offset off: the count written. */
+EC_NOINLINE static int64_t pwrite_task(int32_t fd, unsigned char *b, size_t n, int64_t off) {
+  int64_t r = f_write(fd, b, n, off);
+  heap_done(b, n);
+  return r;
+}
+
 EC_FN(int64_t, ec_fd_pwrite, (int32_t fd, int64_t off)) {
   if (off < 0) return -EINVAL;
+  if (ur_on()) {
+    size_t tn;
+    unsigned char *tb = in_dup(&tn);
+    if (tb) return pwrite_task(fd, tb, tn, off);
+  }
   const unsigned char *b = in_bytes();
   ssize_t w;
   do w = pwrite(fd, b, in_len, (off_t)off); while (w < 0 && errno == EINTR);
@@ -740,7 +972,17 @@ EC_FN(int64_t, ec_fd_seek, (int32_t fd, int64_t off, int32_t whence)) {
 
 /* Flush to stable storage: data_only != 0 is fdatasync (metadata only as needed to read the
    data back). On macOS both are fcntl(F_FULLFSYNC): its fsync does not reach the disk. */
+EC_NOINLINE static int64_t sync_here(int32_t fd, int32_t data_only);
+
 EC_FN(int64_t, ec_fd_sync, (int32_t fd, int32_t data_only)) {
+  if (ur_on()) { /* the slowest of them: the task parks until the disk has the data */
+    int64_t r = ur_run(UR_FSYNC, fd, 0, NULL, 0, data_only ? 1 : 0 /* IORING_FSYNC_DATASYNC */);
+    if (r != UR_NONE) return r < 0 ? r : 0;
+  }
+  return sync_here(fd, data_only);
+}
+
+EC_NOINLINE static int64_t sync_here(int32_t fd, int32_t data_only) {
   int r;
 #if defined(__APPLE__)
   (void)data_only;
@@ -1524,6 +1766,7 @@ typedef struct {
   int64_t (*fd_wait2)(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ns);
   int64_t (*wait_ev)(int32_t fd, int32_t interest, int64_t parker, int64_t timeout_ns);
   void (*dump)(void);
+  int (*in_task)(void); /* whether the caller is a task (its file operations then go through io_uring) */
 } ec_block_ops;
 _Atomic(const ec_block_ops *) ec_block_hook;
 
@@ -1661,7 +1904,7 @@ EC_FN(int64_t, ec_poll_ctl, (int32_t pfd, int32_t op, int32_t fd, int32_t intere
    computed before the park (AArch64 keeps the thread pointer in a register, x86-64 compilers
    keep a computed address) would write the buffer of the thread it left (#204,
    docs/design/lightweight-tasks.md "Thread-locals across a park"). */
-__attribute__((noinline)) static void out_reset(void) { out_len = 0; }
+EC_NOINLINE static void out_reset(void) { out_len = 0; }
 __attribute__((noinline)) static int64_t poll_collect(int32_t pfd, int m, int64_t t);
 
 #if defined(EC_EPOLL)
@@ -2194,6 +2437,340 @@ EC_FN(int64_t, ec_fd_wait2_ns, (int32_t fd, int32_t interest, int32_t fd2, int32
 
 EC_FN(int64_t, ec_fd_wait2, (int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ms)) {
   return ec_fd_wait2_ns(fd, interest, fd2, interest2, ms_to_ns(timeout_ms));
+}
+
+// ---- io_uring (ABI.md "Async file I/O")
+
+#if defined(__linux__)
+/* One ring for the process, made by the first file operation of a task. Raw system calls and
+   our own copies of the kernel's structures: no liburing, and no kernel header newer than the
+   C library's.
+
+   An operation is a heap record (ur_op) whose address is the request's user_data. Its task
+   submits it under UR.mu and, unless the kernel finished it during the submission, parks on a
+   Parker of its own; the reaper thread waits in io_uring_enter for completions and unparks.
+   The record, and every buffer the request names, is freed by the task after it has seen
+   `done`, which is only set from the request's completion: nothing the kernel was given goes
+   away before the kernel is done with it. A wait has no deadline and nothing cancels it, so
+   there is no other way out. */
+int64_t ec_sleep_ns(int64_t ns) EC_SYM(ec_sleep_ns);
+
+#if !defined(SYS_io_uring_setup) && !defined(__alpha__)
+#define SYS_io_uring_setup 425
+#define SYS_io_uring_enter 426
+#define SYS_io_uring_register 427
+#endif
+
+struct ur_sqe {
+  uint8_t opcode, flags;
+  uint16_t ioprio;
+  int32_t fd;
+  uint64_t off, addr;
+  uint32_t len, op_flags;
+  uint64_t user_data;
+  uint16_t buf_index, personality;
+  int32_t splice_fd_in;
+  uint64_t pad[2];
+};
+struct ur_cqe {
+  uint64_t user_data;
+  int32_t res;
+  uint32_t flags;
+};
+struct ur_params {
+  uint32_t sq_entries, cq_entries, flags, sq_thread_cpu, sq_thread_idle, features, wq_fd, resv[3];
+  struct {
+    uint32_t head, tail, ring_mask, ring_entries, flags, dropped, array, resv1;
+    uint64_t user_addr;
+  } sq;
+  struct {
+    uint32_t head, tail, ring_mask, ring_entries, overflow, cqes, flags, resv1;
+    uint64_t user_addr;
+  } cq;
+};
+struct ur_probe {
+  uint8_t last_op, ops_len;
+  uint16_t resv;
+  uint32_t resv2[3];
+  struct {
+    uint8_t op, resv;
+    uint16_t flags;
+    uint32_t resv2;
+  } ops[64];
+};
+_Static_assert(sizeof(struct ur_sqe) == 64 && sizeof(struct ur_cqe) == 16 && sizeof(struct ur_params) == 120, "io_uring layouts");
+
+typedef struct {
+  int64_t parker;  /* what the task parks on; 0 until it has to (under UR.mu) */
+  int32_t res;     /* the completion's result */
+  int waiting;     /* counted in UR.pending (under UR.mu) */
+  atomic_int done; /* set by whoever reads the completion; the task frees the record after */
+} ur_op;
+
+enum { UR_NEW = 0, UR_ON = 1, UR_UNAVAILABLE = 2, UR_OFF = 3 };
+#define UR_ENTRIES 256
+
+static struct {
+  pthread_mutex_t mu;  /* the submission queue, the completion queue's head, the counts */
+  pthread_cond_t cv;   /* the reaper sleeps here while nobody is parked */
+  atomic_int state;
+  int err;             /* why the ring is unavailable (errno) */
+  int fd;
+  void *sq_map, *cq_map;
+  size_t sq_len, cq_len;
+  uint32_t *sq_head, *sq_tail, *sq_array, sq_mask;
+  uint32_t *cq_head, *cq_tail, cq_mask;
+  struct ur_sqe *sqes;
+  struct ur_cqe *cqes;
+  uint32_t inflight, limit; /* requests the kernel has; never more than the completion queue holds */
+  uint32_t pending;         /* of those, the ones whose task is parked */
+  atomic_uint_fast64_t count;
+} UR = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .fd = -1};
+
+/* The completions that are there, with UR.mu held: each one's record gets its result, and its
+   task is unparked if it parked. */
+static void ur_reap(void) {
+  uint32_t head = *UR.cq_head, tail = __atomic_load_n(UR.cq_tail, __ATOMIC_ACQUIRE);
+  while (head != tail) {
+    const struct ur_cqe *c = &UR.cqes[head & UR.cq_mask];
+    ur_op *op = (ur_op *)(uintptr_t)c->user_data;
+    head++;
+    op->res = c->res;
+    int64_t pk = op->parker;
+    if (op->waiting) UR.pending--;
+    UR.inflight--;
+    atomic_fetch_add_explicit(&UR.count, 1, memory_order_relaxed);
+    atomic_store(&op->done, 1); /* the record is its task's from here on: not touched again */
+    if (pk > 0) ec_parker_unpark(pk); /* a handle its task has closed meanwhile is refused */
+  }
+  __atomic_store_n(UR.cq_head, head, __ATOMIC_RELEASE);
+}
+
+/* The reaper: while some task is parked on an operation it waits in the kernel for a completion
+   and hands it out. It takes no signals. */
+static void *ur_reaper(void *arg) {
+  (void)arg;
+  for (;;) {
+    pthread_mutex_lock(&UR.mu);
+    while (UR.pending == 0) pthread_cond_wait(&UR.cv, &UR.mu);
+    int fd = UR.fd;
+    pthread_mutex_unlock(&UR.mu);
+    long n = syscall(SYS_io_uring_enter, fd, 0, 1, 1 /* IORING_ENTER_GETEVENTS */, NULL, (size_t)0);
+    if (n < 0 && errno != EINTR && errno != EAGAIN && errno != EBUSY) {
+      struct timespec ts = {0, 1000000}; /* the ring's descriptor is gone (the program closed it): look now and then */
+      nanosleep(&ts, NULL);
+    }
+    pthread_mutex_lock(&UR.mu);
+    ur_reap();
+    pthread_mutex_unlock(&UR.mu);
+  }
+  return NULL;
+}
+
+static void ur_unmap(void) {
+  if (UR.sqes) munmap(UR.sqes, (size_t)UR_ENTRIES * sizeof(struct ur_sqe));
+  if (UR.cq_map && UR.cq_map != UR.sq_map) munmap(UR.cq_map, UR.cq_len);
+  if (UR.sq_map) munmap(UR.sq_map, UR.sq_len);
+  if (UR.fd >= 0) close(UR.fd);
+  UR.sqes = NULL;
+  UR.sq_map = UR.cq_map = NULL;
+  UR.fd = -1;
+}
+
+/* After fork the ring is the parent's, and so are the reaper and the tasks: the child lets go
+   of it and would make its own. */
+static void ur_atfork_child(void) {
+  pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+  pthread_cond_t c = PTHREAD_COND_INITIALIZER;
+  UR.mu = m;
+  UR.cv = c;
+  if (atomic_load(&UR.state) == UR_ON) {
+    ur_unmap();
+    UR.inflight = UR.pending = 0;
+    atomic_store(&UR.count, 0);
+    atomic_store(&UR.state, UR_NEW);
+  }
+}
+
+/* Makes the ring, with UR.mu held: UR_ON, or why not in UR.err. EIDER_IO_URING=off (or 0)
+   turns it off; a kernel without io_uring (ENOSYS), one that forbids it (EPERM: a seccomp
+   filter, a container, kernel.io_uring_disabled) or one too old for the operations used here
+   (before 5.6) leaves the system calls. */
+static int ur_start(void) {
+  static int atfork_set;
+  const char *e = getenv("EIDER_IO_URING");
+  if (e && (strcmp(e, "off") == 0 || strcmp(e, "0") == 0)) return UR_OFF;
+  struct ur_params p;
+  memset(&p, 0, sizeof p);
+  UR.fd = (int)syscall(SYS_io_uring_setup, UR_ENTRIES, &p); /* close-on-exec by itself */
+  if (UR.fd < 0) {
+    UR.err = errno;
+    return UR_UNAVAILABLE;
+  }
+  UR.err = ENOSYS;
+  /* the features and operations of Linux 5.6: completions are never dropped (2), and the probe
+     says that read, write and fsync are there */
+  struct ur_probe pr;
+  memset(&pr, 0, sizeof pr);
+  if (!(p.features & 2) || syscall(SYS_io_uring_register, UR.fd, 8 /* IORING_REGISTER_PROBE */, &pr, 64) != 0) goto no;
+  static const uint8_t need[] = {UR_FSYNC, UR_READ, UR_WRITE};
+  for (size_t i = 0; i < sizeof need; i++)
+    if (need[i] > pr.last_op || !(pr.ops[need[i]].flags & 1)) goto no;
+  UR.sq_len = p.sq.array + p.sq_entries * sizeof(uint32_t);
+  UR.cq_len = p.cq.cqes + p.cq_entries * sizeof(struct ur_cqe);
+  if (p.features & 1) { /* IORING_FEAT_SINGLE_MMAP: both rings in one mapping */
+    if (UR.cq_len > UR.sq_len) UR.sq_len = UR.cq_len;
+    UR.cq_len = UR.sq_len;
+  }
+  UR.sq_map = mmap(NULL, UR.sq_len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, UR.fd, 0);
+  if (UR.sq_map == MAP_FAILED) {
+    UR.sq_map = NULL;
+    UR.err = errno;
+    goto no;
+  }
+  UR.cq_map = (p.features & 1) ? UR.sq_map : mmap(NULL, UR.cq_len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, UR.fd, 0x8000000);
+  void *sq = mmap(NULL, (size_t)UR_ENTRIES * sizeof(struct ur_sqe), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, UR.fd, 0x10000000);
+  if (UR.cq_map == MAP_FAILED || sq == MAP_FAILED || p.sq_entries != UR_ENTRIES) {
+    UR.err = errno ? errno : ENOMEM;
+    if (UR.cq_map == MAP_FAILED) UR.cq_map = NULL;
+    if (sq != MAP_FAILED) munmap(sq, (size_t)UR_ENTRIES * sizeof(struct ur_sqe));
+    goto no;
+  }
+  UR.sqes = sq;
+  unsigned char *s = UR.sq_map, *c = UR.cq_map;
+  UR.sq_head = (uint32_t *)(void *)(s + p.sq.head);
+  UR.sq_tail = (uint32_t *)(void *)(s + p.sq.tail);
+  UR.sq_array = (uint32_t *)(void *)(s + p.sq.array);
+  UR.sq_mask = *(uint32_t *)(void *)(s + p.sq.ring_mask);
+  UR.cq_head = (uint32_t *)(void *)(c + p.cq.head);
+  UR.cq_tail = (uint32_t *)(void *)(c + p.cq.tail);
+  UR.cq_mask = *(uint32_t *)(void *)(c + p.cq.ring_mask);
+  UR.cqes = (struct ur_cqe *)(void *)(c + p.cq.cqes);
+  UR.limit = p.cq_entries; /* every request in flight has a place for its completion */
+  UR.inflight = UR.pending = 0;
+  {
+    pthread_t th;
+    pthread_attr_t at;
+    sigset_t old;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    block_signals(&old);
+    int pe = pthread_create(&th, &at, ur_reaper, NULL);
+    restore_signals(&old);
+    pthread_attr_destroy(&at);
+    if (pe != 0) {
+      UR.err = pe;
+      goto no;
+    }
+  }
+  if (!atfork_set) {
+    atfork_set = 1;
+    pthread_atfork(NULL, NULL, ur_atfork_child);
+  }
+  return UR_ON;
+no:
+  ur_unmap();
+  return UR_UNAVAILABLE;
+}
+
+static int ur_state(void) {
+  int st = atomic_load(&UR.state);
+  if (st != UR_NEW) return st;
+  pthread_mutex_lock(&UR.mu);
+  st = atomic_load(&UR.state);
+  if (st == UR_NEW) {
+    st = ur_start();
+    atomic_store(&UR.state, st);
+  }
+  pthread_mutex_unlock(&UR.mu);
+  return st;
+}
+
+/* Whether the caller is a task whose file operations go through the ring. */
+static int ur_on(void) {
+  const ec_block_ops *blk = atomic_load(&ec_block_hook);
+  if (!blk || !blk->in_task || !blk->in_task()) return 0;
+  return ur_state() == UR_ON;
+}
+
+/* One operation through the ring (only after ur_on): the calling task parks until the kernel
+   has finished it. The system call's result, or UR_NONE: the ring did not take it (it has as
+   many requests as it has room for completions, or the kernel refused the submission), or the
+   kernel gave it back without doing it (-EAGAIN: a descriptor that does not wait; -ECANCELED). */
+EC_NOINLINE static int64_t ur_run(int opcode, int fd, uint64_t off, const void *addr, uint32_t len, uint32_t op_flags) {
+  for (;;) {
+    ur_op *op = calloc(1, sizeof *op);
+    if (!op) return UR_NONE;
+    pthread_mutex_lock(&UR.mu);
+    if (atomic_load(&UR.state) != UR_ON || UR.inflight >= UR.limit) {
+      pthread_mutex_unlock(&UR.mu);
+      free(op);
+      return UR_NONE;
+    }
+    uint32_t tail = *UR.sq_tail, at = tail & UR.sq_mask;
+    struct ur_sqe *q = &UR.sqes[at];
+    memset(q, 0, sizeof *q);
+    q->opcode = (uint8_t)opcode;
+    q->fd = fd;
+    q->off = off;
+    q->addr = (uint64_t)(uintptr_t)addr;
+    q->len = len;
+    q->op_flags = op_flags;
+    q->user_data = (uint64_t)(uintptr_t)op;
+    UR.sq_array[at] = at;
+    __atomic_store_n(UR.sq_tail, tail + 1, __ATOMIC_RELEASE);
+    long n = syscall(SYS_io_uring_enter, UR.fd, 1, 0, 0, NULL, (size_t)0);
+    /* whatever the call answered, the queue's head says whether the kernel took the request */
+    if (n != 1 && __atomic_load_n(UR.sq_head, __ATOMIC_ACQUIRE) != tail + 1) {
+      __atomic_store_n(UR.sq_tail, tail, __ATOMIC_RELEASE); /* it did not: take the entry back */
+      pthread_mutex_unlock(&UR.mu);
+      free(op);
+      return UR_NONE;
+    }
+    UR.inflight++;
+    ur_reap(); /* data that was in memory is there already: no park, and the reaper is not needed */
+    int64_t pk = 0;
+    if (!atomic_load(&op->done)) {
+      pk = ec_parker_new();
+      if (pk > 0) {
+        op->parker = pk;
+        op->waiting = 1;
+        UR.pending++;
+        pthread_cond_signal(&UR.cv);
+      }
+    }
+    pthread_mutex_unlock(&UR.mu);
+    while (!atomic_load(&op->done)) {
+      if (pk > 0 && pk_wait(-1, 0, pk, -1) >= 0) continue;
+      /* no parker to be had: look for the completion now and then */
+      ec_sleep_ns(200000);
+      pthread_mutex_lock(&UR.mu);
+      ur_reap();
+      pthread_mutex_unlock(&UR.mu);
+    }
+    if (pk > 0) ec_parker_close(pk);
+    int64_t res = op->res;
+    free(op);
+    if (res == -EINTR) continue; /* as the system call is retried */
+    if (res == -EAGAIN || res == -ECANCELED) return UR_NONE;
+    return res;
+  }
+}
+#endif
+
+/* q 0: whether file operations of tasks go through io_uring: 1 (the ring is made now if it was
+   not), 0 with EIDER_IO_URING=off, -errno when the system has no io_uring or forbids it
+   (io_uring_setup's error; -ENOSYS on a system that is not Linux). q 1: how many operations the
+   ring has completed. */
+EC_FN(int64_t, ec_io_uring, (int32_t q)) {
+#if defined(__linux__)
+  if (q == 1) return (int64_t)atomic_load(&UR.count);
+  if (q != 0) return -EINVAL;
+  int st = ur_state();
+  return st == UR_ON ? 1 : st == UR_OFF ? 0 : -(int64_t)(UR.err ? UR.err : ENOSYS);
+#else
+  return q == 0 ? -ENOSYS : q == 1 ? 0 : -EINVAL;
+#endif
 }
 
 // ---- time (ABI.md "Time")
