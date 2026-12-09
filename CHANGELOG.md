@@ -37,6 +37,12 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   `eider-pkg vet`'s audits.toml and the `eider` launcher's config.toml too. Messages and their
   lines are unchanged for manifests that were refused before. `sandbox = true` under `[package]`
   is accepted (eider-pkg called it an unknown key).
+- **`crypto`: `pbkdf2` and `scrypt` (#277).** `pbkdf2` (HMAC-SHA-256, -384, -512) and `scrypt`,
+  computed by the backend's own functions, with `pbkdf2_supported`, `scrypt_supported`,
+  `scrypt_memory` and the limit constants `PBKDF2_MAX_ITERATIONS`, `KDF_MAX_OUTPUT`,
+  `SCRYPT_MAX_MEMORY`, `SCRYPT_MAX_WORK`. Parameters outside the limits are `BadLength`.
+  `scrypt` is `Unsupported` on LibreSSL and on a FIPS module. No Argon2id: only OpenSSL has
+  one. Additions only; nothing existing changes.
 - **Newly refused manifests** (all were accepted by accident): `package.description`,
   `crypto.provider` and `build.target` that are not strings, and a `package.sandbox` that is not
   a boolean; invalid TOML that the old reader let through (a table defined twice, a key defined
