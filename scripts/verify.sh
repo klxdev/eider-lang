@@ -114,8 +114,9 @@ if [ "$1" = "--leg" ]; then
     sh tests/fmt/run.sh target/eiderc-next > $S/fmt 2>&1 && grep "^ok" $S/fmt || { echo "FAIL fmt: sh tests/fmt/run.sh"; grep -v "^fmt:" $S/fmt | head -12; }
     # eiderc run --watch and test --watch: restart on a change, stop the program, a build error, signals
     sh tests/watch/run.sh target/eiderc-next > $S/watch 2>&1 && grep "^ok" $S/watch || { echo "FAIL watch: sh tests/watch/run.sh"; cat $S/watch | head -12; }
-    # eiderc build --target (docs/site/tooling/cross.md): a static musl executable that runs; the build
-    # part is skipped, with the reason, without a musl sysroot ($EIDER_SYSROOT)
+    # eiderc build --target (docs/site/tooling/cross.md): the default target in eider.toml, the cache per target, and static
+    # musl executables for x86-64 (run) and AArch64 (run on AArch64 or under qemu-aarch64); a build
+    # leg is skipped, with the reason, without a musl for its target ($EIDER_SYSROOT, $EIDER_SYSROOT_AARCH64)
     sh tests/cross/run.sh target/eiderc-next > $S/cross 2>&1 || grep -q "^FAIL" $S/cross || echo "FAIL cross: sh tests/cross/run.sh"
     cat $S/cross
     fi

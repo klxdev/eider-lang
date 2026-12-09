@@ -218,11 +218,12 @@ pub fn parse(src: List[u8], file: List[u8], dir: List[u8]) -> Result[Manifest, S
     }
     // every key must be one we know: catches typos like `verison`
     // crypto.provider: the backend scripts/crypto-build.sh links (packages/crypto, core/crypto/README.md)
-    let top_ok = ["package.name", "package.version", "package.entry", "package.main", "package.description", "package.eider", "crypto.provider", "ffi.symbols", "ffi.libs"]
+    // build.target: the default target of `eiderc build` (compiler/driver.ei manifest_target, which judges the triple)
+    let top_ok = ["package.name", "package.version", "package.entry", "package.main", "package.description", "package.eider", "crypto.provider", "ffi.symbols", "ffi.libs", "build.target"]
     let dep_ok = ["path", "git", "version", "rev", "uses", "toolchain"]
     for e in doc {
         let mut ok = false
-        for i in 0..9 {
+        for i in 0..10 {
             if bytes.eq(e.key, sys.lit(top_ok[i as usize])) { ok = true }
         }
         if bytes.eq(e.key, sys.lit("policy.deny")) { ok = true }

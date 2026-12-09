@@ -149,36 +149,233 @@ pub fn target_triple(t: List[u8]) -> List[u8] {
 /// Whether `tgt` (a `target_triple`) is a glibc target: built only as an object (`build --object`).
 pub fn target_gnu(tgt: List[u8]) -> bool { bytes.ends_with(tgt, s("-linux-gnu")) }
 
-/// Stop now, with what is missing, when this machine can't build a static program for `tgt` (#263):
-/// a small C program is compiled and linked with the command a build uses for the C core (`$CC` or
-/// clang, the target, `-static`, lld, `--sysroot=$EIDER_SYSROOT`). Without the check the first sign
-/// was a C header error from the core, after the whole front end had run.
-pub fn cross_check(tgt: List[u8]) uses io, fs, net, clock {
-    let dir = work_dir()
-    let src = fs.join(dir, s("probe.c"))
-    let _w = fs.write(src, s("#include <stdio.h>\n#include <pthread.h>\nint main(void) {{ long double x = 1.5L; printf(\"%Lf\\n\", x * 2); return 0; }}\n"))
-    let mut argv = cc_argv(fs.join(root(), s("core")), false, tgt)
-    argv.push(s("-o"))
-    argv.push(fs.join(dir, s("probe")))
-    argv.push(src)
-    let mut why: List[u8] = List.new()
-    let mut ok = false
+/// How a cross build reaches the target's C library (#226). Empty (`no_cross`): clang finds it, on its
+/// own or under `--sysroot=$EIDER_SYSROOT`, and links its start files and compiler runtime as it does
+/// for any program. Otherwise the driver names the parts: `inc` musl's headers, `kinc` the directories
+/// of the Linux kernel's headers (`linux/`, `asm/`; none when musl's directory holds them), `lib` the
+/// directory of `libc.a`, `crt1.o`, `crti.o` and `crtn.o`, `rt` the compiler runtime's archive
+/// (compiler-rt's builtins or libgcc for the target; empty when none was found), and clang links with
+/// `-nostdlib`.
+pub type Cross = { inc: List[u8], kinc: List[List[u8]], lib: List[u8], rt: List[u8] }
+
+pub fn no_cross() -> Cross { Cross(List.new(), List.new(), List.new(), List.new()) }
+
+/// The architecture of triple `tgt` as file names spell it.
+fn target_cpu(tgt: List[u8]) -> List[u8] { if bytes.starts_with(tgt, s("aarch64")) { s("aarch64") } else { s("x86_64") } }
+
+/// Whether `dir` holds a static musl for `tgt`: `libc.a`, `crti.o`, `crtn.o`, and a `crt1.o` that is an
+/// ELF object for the target's machine (so an x86-64 musl is never taken for an AArch64 one).
+fn musl_lib(dir: List[u8], tgt: List[u8]) -> bool uses fs {
+    if !fs.exists(fs.join(dir, s("libc.a"))) || !fs.exists(fs.join(dir, s("crti.o"))) || !fs.exists(fs.join(dir, s("crtn.o"))) { return false }
+    let o: List[u8] = match fs.read(fs.join(dir, s("crt1.o"))) {
+        Ok(x) => x
+        Err(_) => List.new()
+    }
+    if o.len() < 20 || o[0] != 127 || o[1] != 69 || o[2] != 76 || o[3] != 70 { return false }
+    let machine: u8 = if bytes.starts_with(tgt, s("aarch64")) { 183 } else { 62 }
+    o[18] == machine && o[19] == 0
+}
+
+/// The compiler runtime for `cpu` under `dir`: the first `libclang_rt.builtins*.a` whose directory or
+/// name says the architecture (`lib/aarch64-.../libclang_rt.builtins.a`, `lib/linux/libclang_rt.builtins-aarch64.a`),
+/// else a `libgcc.a` under a directory named for it (`gcc/aarch64-.../<version>/libgcc.a`); "" if none.
+fn rt_under(dir: List[u8], cpu: List[u8]) -> List[u8] uses fs {
+    let none: List[List[u8]] = List.new()
+    let rels: List[List[u8]] = match fs.walk(dir, none) {
+        Ok(x) => x
+        Err(_) => List.new()
+    }
+    let mut in_dir = s("/")
+    bytes.append(inout in_dir, cpu)
+    let mut in_name = s("-")
+    bytes.append(inout in_name, cpu)
+    bytes.append(inout in_name, s(".a"))
+    let mut gcc: List[u8] = List.new()
+    for r in rels {
+        let mut p = s("/")
+        bytes.append(inout p, r)
+        let name = match bytes.rfind_byte(p, 47) {
+            Some(i) => bytes.slice(p, i + 1, p.len())
+            None => p
+        }
+        let here = bytes.find(bytes.slice(p, 0, p.len() - name.len()), in_dir, 0).is_some()
+        if bytes.starts_with(name, s("libclang_rt.builtins")) && bytes.ends_with(name, s(".a")) && (bytes.ends_with(name, in_name) || (here && bytes.eq(name, s("libclang_rt.builtins.a")))) { return fs.join(dir, r) }
+        // (not a multilib's 32-bit one, `<version>/32/libgcc.a`)
+        if gcc.len() == 0 && here && bytes.eq(name, s("libgcc.a")) && !bytes.ends_with(p, s("/32/libgcc.a")) { gcc = fs.join(dir, r) }
+    }
+    gcc
+}
+
+/// The first line of what `argv` prints ("" when it can't run or fails).
+fn first_line(argv: List[List[u8]]) -> List[u8] uses io, fs, net {
     match proc.run_with(argv, proc.captured()) {
         Ok(o) => {
-            ok = o.code == 0
-            why = o.err
+            if o.code != 0 { return List.new() }
+            for l in bytes.lines(o.out) { return bytes.trim(l) }
+            List.new()
         }
-        Err(_) => {
-            why = s("cannot run `")
-            bytes.append(inout why, argv[0])
-            bytes.append(inout why, s("`"))
+        Err(_) => List.new()
+    }
+}
+
+/// Look for a static musl for `tgt` where distributions and musl toolchains put one (#226;
+/// docs/site/tooling/cross.md, "Where the C library is looked for"): under `$EIDER_SYSROOT` when it is
+/// set, else on this machine, and only in directories named for the target there (never the host's own
+/// `/usr/include`). The kernel's headers: musl's own directory when they are there (Alpine), else
+/// `kernel_incs`. The compiler runtime: in the sysroot's clang, LLVM or gcc directories, else this
+/// clang's resource directory, else the libgcc clang names for the target. `lib` is empty when no musl
+/// was found.
+fn find_musl(cc: List[u8], tgt: List[u8]) -> Cross uses io, fs, net {
+    let mut sysroot: List[u8] = List.new()
+    match env.get(s("EIDER_SYSROOT")) {
+        Some(r) => { sysroot = r }
+        None => {}
+    }
+    let base = if sysroot.len() > 0 { sysroot.copy() } else { s("/") }
+    // pairs: headers, libraries
+    let mut incs: List[List[u8]] = List.new()
+    let mut libs: List[List[u8]] = List.new()
+    for l in ["lib64", "lib"] {
+        // Fedora: /usr/<triple>/{include,lib64}; a musl cross toolchain's root: <triple>/{include,lib}
+        for pre in ["usr/", ""] {
+            let mut d = s(pre)
+            bytes.append(inout d, tgt)
+            incs.push(fs.join(fs.join(base, d), s("include")))
+            libs.push(fs.join(fs.join(base, d), s(l)))
         }
     }
-    fs.remove_all(dir)
-    if ok { return }
-    let mut m = s("eiderc: this machine can't build a program for ")
-    bytes.append(inout m, tgt)
-    bytes.append(inout m, s(": a C test program does not compile and link for it\n"))
+    // Debian: /usr/include/<triple>, /usr/lib/<triple>
+    incs.push(fs.join(fs.join(base, s("usr/include")), tgt))
+    libs.push(fs.join(fs.join(base, s("usr/lib")), tgt))
+    // Arch: /usr/lib/musl/{include,lib} (the machine's own architecture: musl_lib checks)
+    incs.push(fs.join(base, s("usr/lib/musl/include")))
+    libs.push(fs.join(base, s("usr/lib/musl/lib")))
+    if sysroot.len() > 0 {
+        // a root file system of a musl distribution (Alpine), or a musl install prefix
+        for pre in ["usr/", ""] {
+            for l in ["lib", "lib64"] {
+                let mut i = s(pre)
+                bytes.append(inout i, s("include"))
+                let mut d = s(pre)
+                bytes.append(inout d, s(l))
+                incs.push(fs.join(base, i))
+                libs.push(fs.join(base, d))
+            }
+        }
+    }
+    let mut x = no_cross()
+    for k in 0..libs.len() {
+        if fs.exists(fs.join(incs[k], s("bits/alltypes.h"))) && musl_lib(libs[k], tgt) {
+            x = Cross(incs[k], List.new(), libs[k], List.new())
+            break
+        }
+    }
+    if x.lib.len() == 0 { return x }
+    let cpu = target_cpu(tgt)
+    let mut rt: List[u8] = List.new()
+    if sysroot.len() > 0 {
+        for top in ["usr/lib", "usr/lib64", "lib"] {
+            let d = fs.join(sysroot, s(top))
+            let names: List[List[u8]] = match fs.list(d) {
+                Ok(n) => n
+                Err(_) => List.new()
+            }
+            for n in names {
+                if rt.len() == 0 && (bytes.starts_with(n, s("clang")) || bytes.starts_with(n, s("llvm")) || bytes.starts_with(n, s("gcc"))) { rt = rt_under(fs.join(d, n), cpu) }
+            }
+        }
+    }
+    let mut tf = s("--target=")
+    bytes.append(inout tf, tgt)
+    if rt.len() == 0 {
+        let mut a: List[List[u8]] = List.new()
+        a.push(cc)
+        a.push(s("-print-resource-dir"))
+        let res = first_line(a)
+        if res.len() > 0 { rt = rt_under(fs.join(res, s("lib")), cpu) }
+    }
+    if rt.len() == 0 {
+        let mut a: List[List[u8]] = List.new()
+        a.push(cc)
+        a.push(tf)
+        a.push(s("-print-libgcc-file-name"))
+        let g = first_line(a)
+        if g.len() > 0 && g[0] == 47 && fs.exists(g) { rt = g }
+    }
+    let mut kinc: List[List[u8]] = List.new()
+    if !fs.exists(fs.join(x.inc, s("linux/version.h"))) { kinc = kernel_incs(base, sysroot.len() > 0, cpu) }
+    Cross(x.inc, kinc, x.lib, rt)
+}
+
+/// The directories of the Linux kernel's headers for `cpu` under `base`: the one that holds the
+/// architecture's `asm/` where a distribution keeps it apart (Debian: `usr/include/<cpu>-linux-gnu`,
+/// or `usr/<cpu>-linux-gnu/include` for its cross packages) and then `usr/include` for `linux/`. A
+/// `usr/include` with an `asm/` of its own is the answer alone, but only in a sysroot or when this
+/// machine is a `cpu` one: the host's `asm/` is the host's. They are searched after every other
+/// directory (`-idirafter`), so a C library's headers beside them never come before musl's.
+fn kernel_incs(base: List[u8], in_sysroot: bool, cpu: List[u8]) -> List[List[u8]] uses fs {
+    let mut out: List[List[u8]] = List.new()
+    let common = fs.join(base, s("usr/include"))
+    let has_linux = fs.exists(fs.join(common, s("linux/version.h")))
+    let mut gnu = cpu.copy()
+    bytes.append(inout gnu, s("-linux-gnu"))
+    let mut apart: List[List[u8]] = List.new()
+    apart.push(fs.join(common, gnu))
+    apart.push(fs.join(fs.join(fs.join(base, s("usr")), gnu), s("include")))
+    for d in apart {
+        if out.len() == 0 && fs.exists(fs.join(d, s("asm/unistd.h"))) {
+            out.push(d)
+            if has_linux { out.push(common) }
+        }
+    }
+    if out.len() == 0 && has_linux && fs.exists(fs.join(common, s("asm/unistd.h"))) && (in_sysroot || bytes.eq(s(sys.ARCH), cpu)) { out.push(common) }
+    out
+}
+
+/// What a link with the parts of `x` adds: before the objects `-nostdlib`, the library directory and
+/// musl's first start files (`pre`), after the libraries the C library, the compiler runtime and the
+/// last start file (`post`). Nothing for `no_cross`.
+fn cross_link(inout pre: List[List[u8]], inout post: List[List[u8]], x: Cross) {
+    if x.lib.len() == 0 { return }
+    pre.push(s("-nostdlib"))
+    let mut l = s("-L")
+    bytes.append(inout l, x.lib)
+    pre.push(l)
+    pre.push(fs.join(x.lib, s("crt1.o")))
+    pre.push(fs.join(x.lib, s("crti.o")))
+    post.push(s("-lc"))
+    if x.rt.len() > 0 { post.push(x.rt) }
+    post.push(fs.join(x.lib, s("crtn.o")))
+}
+
+/// Compile and link the C test program `src` into `exe` as a build for `tgt` does with `x`; "" when it
+/// links, else what the compiler said.
+fn cross_probe(src: List[u8], exe: List[u8], tgt: List[u8], x: Cross) -> List[u8] uses io, fs, net {
+    let mut argv = cc_argv(fs.join(root(), s("core")), false, tgt, x)
+    let mut post: List[List[u8]] = List.new()
+    post.push(s("-lm"))
+    cross_link(inout argv, inout post, x)
+    argv.push(s("-o"))
+    argv.push(exe)
+    argv.push(src)
+    for p in post { argv.push(p) }
+    match proc.run_with(argv, proc.captured()) {
+        Ok(o) => {
+            if o.code == 0 { return List.new() }
+            if o.err.len() == 0 { return s("the compiler failed without a message") }
+            o.err
+        }
+        Err(_) => {
+            let mut why = s("cannot run `")
+            bytes.append(inout why, argv[0])
+            bytes.append(inout why, s("`"))
+            why
+        }
+    }
+}
+
+/// The first lines of a compiler's output `why`, indented, for a message.
+fn shown_lines(inout m: List[u8], why: List[u8]) {
     let mut shown = 0
     for line in bytes.lines(why) {
         if line.len() == 0 { continue }
@@ -188,17 +385,79 @@ pub fn cross_check(tgt: List[u8]) uses io, fs, net, clock {
         m.push(10)
         shown += 1
     }
+}
+
+/// How this machine builds a static program for `tgt`, or stop now with what is missing (#263, #226):
+/// a small C program is compiled and linked with the command a build uses for the C core (`$CC` or
+/// clang, the target, `-static`, lld, `--sysroot=$EIDER_SYSROOT`). When clang does not find the C
+/// library that way (or finds this machine's glibc, which the test program refuses unless
+/// `EI_CROSS_PROBE_ANY_LIBC` is defined, as tests/cross's stand-in compiler does), the driver looks
+/// for a musl itself (`find_musl`) and tries again naming its parts.
+/// Without the check the first sign was a C header error from the core, after the whole front end had run.
+pub fn cross_check(tgt: List[u8]) -> Cross uses io, fs, net, clock {
+    let dir = work_dir()
+    let src = fs.join(dir, s("probe.c"))
+    let _w = fs.write(src, s("#include <stdio.h>\n#include <pthread.h>\n#include <linux/netlink.h>\n#if defined(__GLIBC__) && !defined(EI_CROSS_PROBE_ANY_LIBC)\n#error \"these are glibc's headers, not musl's\"\n#endif\nint main(void) {{ long double x = 1.5L; printf(\"%Lf\\n\", x * 2); return 0; }}\n"))
+    let exe = fs.join(dir, s("probe"))
+    let why = cross_probe(src, exe, tgt, no_cross())
+    if why.len() == 0 {
+        fs.remove_all(dir)
+        return no_cross()
+    }
+    let cc = cc_argv(fs.join(root(), s("core")), false, tgt, no_cross())[0]
+    let found = find_musl(cc, tgt)
+    let mut why2: List[u8] = List.new()
+    if found.lib.len() > 0 {
+        why2 = cross_probe(src, exe, tgt, found)
+        if why2.len() == 0 {
+            fs.remove_all(dir)
+            return found
+        }
+    }
+    fs.remove_all(dir)
+    let mut m = s("eiderc: this machine can't build a program for ")
+    bytes.append(inout m, tgt)
+    bytes.append(inout m, s(": a C test program does not compile and link for it\n"))
+    shown_lines(inout m, why)
     // what the error most likely means
-    if has(why, "file not found") && !has(why, "unable to find library") {
+    let no_lld = has(why, "invalid linker name") || has(why, "ld.lld")
+    if has(why, "not musl's") {
+        bytes.append(inout m, s("clang took this machine's own C library for the target's: a cross build needs the musl C library for the target\n"))
+    } else if has(why, "'linux/") && has(why, "file not found") {
+        bytes.append(inout m, s("the Linux kernel's headers for the target were not found (linux/, asm/): the C core includes them\n"))
+    } else if has(why, "file not found") && !has(why, "unable to find library") {
         bytes.append(inout m, s("the target's C headers were not found: a cross build needs the musl C library for the target\n"))
-    } else if has(why, "invalid linker name") || has(why, "ld.lld") {
+    } else if no_lld {
         bytes.append(inout m, s("lld was not found: a cross build links with lld\n"))
     } else if has(why, "-lgcc") || has(why, "clang_rt.builtins") {
         bytes.append(inout m, s("the target's compiler runtime was not found (libgcc or compiler-rt's builtins for the target)\n"))
     } else if has(why, "unable to find library") || has(why, "crt1.o") {
         bytes.append(inout m, s("the target's C library was not found: a cross build needs musl's static libraries for the target\n"))
     }
-    bytes.append(inout m, s("a cross build needs clang, lld and the target's musl headers, libraries and compiler runtime; EIDER_SYSROOT names where they are ("))
+    if found.lib.len() > 0 && !no_lld {
+        bytes.append(inout m, s("a musl for the target was found (headers `"))
+        bytes.append(inout m, found.inc)
+        bytes.append(inout m, s("`, libraries `"))
+        bytes.append(inout m, found.lib)
+        bytes.append(inout m, s("`, compiler runtime "))
+        if found.rt.len() > 0 {
+            bytes.append(inout m, s("`"))
+            bytes.append(inout m, found.rt)
+            bytes.append(inout m, s("`"))
+        } else {
+            bytes.append(inout m, s("not found"))
+        }
+        bytes.append(inout m, s("), and the test program does not link with it either:\n"))
+        shown_lines(inout m, why2)
+        if has(why2, "'linux/") && has(why2, "file not found") {
+            bytes.append(inout m, s("the Linux kernel's headers for the target were not found (linux/, asm/): the C core includes them\n"))
+        } else if found.rt.len() == 0 {
+            bytes.append(inout m, s("the compiler runtime for "))
+            bytes.append(inout m, target_cpu(tgt))
+            bytes.append(inout m, s(" is missing: compiler-rt's builtins (libclang_rt.builtins) or libgcc.a for the target, in the sysroot or beside this clang's own\n"))
+        }
+    }
+    bytes.append(inout m, s("a cross build needs clang, lld and the target's musl headers and libraries, the kernel's headers and the compiler runtime; EIDER_SYSROOT names where they are ("))
     match env.get(s("EIDER_SYSROOT")) {
         Some(r) => {
             if r.len() > 0 {
@@ -217,6 +476,7 @@ pub fn cross_check(tgt: List[u8]) uses io, fs, net, clock {
     bytes.append(inout m, s("` (cross.md, \"An object to link on the target\")"))
     io.errln(m)
     env.exit(1)
+    no_cross()
 }
 
 fn has(text: List[u8], what: str) -> bool { bytes.find(text, s(what), 0).is_some() }
@@ -263,8 +523,9 @@ pub fn build_object(ll: List[u8], file: List[u8], out: List[u8], debug: bool, re
 
 /// The flags a cross build (`tgt` not empty) gives every clang that compiles or links:
 /// the target, a static executable, and `--sysroot=$EIDER_SYSROOT` when set (the musl
-/// headers and libraries of the target: docs/site/tooling/cross.md).
-fn target_flags(inout argv: List[List[u8]], tgt: List[u8]) uses io {
+/// headers and libraries of the target: docs/site/tooling/cross.md); with a musl the driver
+/// found itself (`x`), its headers in place of the sysroot.
+fn target_flags(inout argv: List[List[u8]], tgt: List[u8], x: Cross) uses io {
     if tgt.len() == 0 { return }
     let mut t = s("--target=")
     bytes.append(inout t, tgt)
@@ -273,6 +534,17 @@ fn target_flags(inout argv: List[List[u8]], tgt: List[u8]) uses io {
     // lld links for any target (the host's ld may not know the arch)
     argv.push(s("-fuse-ld=lld"))
     argv.push(s("-Wno-unused-command-line-argument"))
+    if x.lib.len() > 0 {
+        // clang's own headers (stddef.h, stdarg.h) stay; the C library's are musl's
+        argv.push(s("-nostdlibinc"))
+        argv.push(s("-isystem"))
+        argv.push(x.inc)
+        for k in x.kinc {
+            argv.push(s("-idirafter"))
+            argv.push(k)
+        }
+        return
+    }
     match env.get(s("EIDER_SYSROOT")) {
         Some(r) => {
             if r.len() > 0 {
@@ -285,7 +557,7 @@ fn target_flags(inout argv: List[List[u8]], tgt: List[u8]) uses io {
     }
 }
 
-pub fn cc_argv(core: List[u8], release: bool, tgt: List[u8]) -> List[List[u8]] uses io {
+pub fn cc_argv(core: List[u8], release: bool, tgt: List[u8], x: Cross) -> List[List[u8]] uses io {
     // a cross build needs a clang (--target): $CC, else clang rather than the host's cc
     let mut cc = if tgt.len() > 0 { s("clang") } else { s("cc") }
     match env.get(s("CC")) {
@@ -304,7 +576,7 @@ pub fn cc_argv(core: List[u8], release: bool, tgt: List[u8]) -> List[List[u8]] u
     argv.push(s("-Wno-unused-parameter"))
     if release { argv.push(s("-O2")) } else { argv.push(s("-O0")) }
     argv.push(s("-pthread"))
-    target_flags(inout argv, tgt)
+    target_flags(inout argv, tgt, x)
     extra_flags(inout argv)
     argv.push(s("-I"))
     argv.push(core)
@@ -348,7 +620,14 @@ pub fn uses_crypto(paths: List[List[u8]]) -> bool {
 }
 
 /// The `provider` of the [crypto] table of the eider.toml nearest above `file` ("" if none).
-fn manifest_provider(file: List[u8]) -> List[u8] uses fs {
+fn manifest_provider(file: List[u8]) -> List[u8] uses fs { manifest_text(file, "crypto.provider") }
+
+/// The `target` of the [build] table of the eider.toml nearest above `file` ("" if none): the target
+/// `build` and `emit-llvm` use for a program when `--target` is not given (#226).
+pub fn manifest_target(file: List[u8]) -> List[u8] uses fs { manifest_text(file, "build.target") }
+
+/// The string at `key` (`table.name`) of the eider.toml nearest above `file` ("" if none).
+fn manifest_text(file: List[u8], key: str) -> List[u8] uses fs {
     let abs: List[u8] = match fs.absolute(file) {
         Ok(x) => x
         Err(_) => file
@@ -362,7 +641,7 @@ fn manifest_provider(file: List[u8]) -> List[u8] uses fs {
                 Err(_) => List.new()
             }
             match lock.parse(src) {
-                Ok(doc) => { return lock.text_at(doc, s("crypto.provider")) }
+                Ok(doc) => { return lock.text_at(doc, s(key)) }
                 Err(_) => { return List.new() }
             }
         }
@@ -714,7 +993,7 @@ fn build_lib_with(h: List[u8], file: List[u8], out: List[u8], libs: List[List[u8
     bytes.append(inout afile, s(".a"))
     bytes.append(inout sofile, s(".so"))
     let core = fs.join(root(), s("core"))
-    let mut cc = cc_argv(core, true, List.new())
+    let mut cc = cc_argv(core, true, List.new(), no_cross())
     cc.push(s("-fPIC"))
     let tl = tool_of(cc)
     let units = core_units(cc, core, tl)
@@ -985,9 +1264,9 @@ fn thin_lto(cc: List[u8], dir: List[u8]) -> bool uses io, fs, net {
 /// clang links everything with lld, `--thinlto-jobs` the job count and lld's own cache in
 /// <cache>/lto (pruned by lld: a quarter of EIDER_CACHE_MAX, a week). Otherwise, and at -O0
 /// (also when EIDER_CFLAGS ends with -O0), native objects linked by $CC.
-fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, quiet: bool, tgt: List[u8]) -> List[u8] uses io, fs, net, clock {
+fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, quiet: bool, tgt: List[u8], x: Cross) -> List[u8] uses io, fs, net, clock {
     let core = fs.join(root(), s("core"))
-    let mut cc = cc_argv(core, release, tgt)
+    let mut cc = cc_argv(core, release, tgt, x)
     if debug { cc.push(s("-g")) }
     if prof { cc.push(s("-DEI_RT_PROFILE")) }
     let cache = cache_dir()
@@ -1028,8 +1307,8 @@ fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe:
         if l.len() > 0 && l[0] == 64 { extra_keys.push(l) }
     }
     // a cross link through `--sysroot`: the C library's contents are in the key, not only the sysroot's
-    // name (#34)
-    if tgt.len() > 0 {
+    // name (#34); a musl the driver names itself is hashed with the link's other libraries (build.link)
+    if tgt.len() > 0 && x.lib.len() == 0 {
         let k = sysroot_libc_key()
         if k.len() > 0 { extra_keys.push(k) }
     }
@@ -1067,7 +1346,10 @@ fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe:
         }
         return build_units(units, lls.len(), extra_keys, ld, nokey, post, ltool, dir, exe, jobs, quiet)
     }
-    build_units(units, lls.len(), extra_keys, cc, nokey, post, ctool, dir, exe, jobs, quiet)
+    // a musl the driver found: its start files and C library by name (cross_link)
+    let mut ld = cc.copy()
+    cross_link(inout ld, inout post, x)
+    build_units(units, lls.len(), extra_keys, ld, nokey, post, ctool, dir, exe, jobs, quiet)
 }
 
 /// `@sysroot-libc:<SHA-256>` of `$EIDER_SYSROOT/usr/lib/libc.a` (or `lib/libc.a`), for the key of a
@@ -1108,7 +1390,7 @@ pub fn try_executable(ll: List[u8], file: List[u8]) -> Option[Exe] uses io, fs, 
     names.push(s("prog"))
     let mut lls: List[List[u8]] = List.new()
     lls.push(ll)
-    let path = compile_llvm(names, lls, dir, fs.join(dir, stem(file)), false, List.new(), false, false, 0, true, List.new())
+    let path = compile_llvm(names, lls, dir, fs.join(dir, stem(file)), false, List.new(), false, false, 0, true, List.new(), no_cross())
     if path.len() == 0 {
         fs.remove_all(dir)
         return None
@@ -1125,16 +1407,16 @@ fn lcc_argv(lcc: List[u8]) -> List[List[u8]] {
 }
 
 /// `eiderc build`: an -O2 executable at `out` (default: the source file's stem).
-pub fn build_llvm(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], out: List[u8], libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, release: bool, tgt: List[u8]) uses io, fs, net, clock {
+pub fn build_llvm(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], out: List[u8], libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, release: bool, tgt: List[u8], x: Cross) uses io, fs, net, clock {
     let mut dest = out.copy()
     if dest.len() == 0 { dest = stem(file) }
     // `-o target/debug/app` in a fresh checkout: the directory is made, as `cargo` and `go build -o` do
     let _ = fs.mkdir_all(fs.dirname(dest))
     let dir = work_dir()
     if cache_dir().len() == 0 {
-        compile_llvm(lnames, lls, dir, dest, release, libs, debug, prof, jobs, false, tgt)
+        compile_llvm(lnames, lls, dir, dest, release, libs, debug, prof, jobs, false, tgt, x)
     } else {
-        let path = compile_llvm(lnames, lls, dir, fs.join(dir, stem(file)), release, libs, debug, prof, jobs, false, tgt)
+        let path = compile_llvm(lnames, lls, dir, fs.join(dir, stem(file)), release, libs, debug, prof, jobs, false, tgt, x)
         // a new file rather than a rewrite of the old one, which may be running
         fs.remove_all(dest)
         let mut cp: List[List[u8]] = List.new()
@@ -1162,7 +1444,7 @@ pub type Ran = { code: i32, cov: List[u8] }
 /// counters there at exit) and `Ran.cov` is that file's text.
 pub fn run_llvm_ran(lnames: List[List[u8]], lls: List[List[u8]], file: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, args: List[List[u8]], envs: List[List[u8]], jobs: u64, cov: bool) -> Ran uses io, fs, net, clock {
     let dir = work_dir()
-    let exe = compile_llvm(lnames, lls, dir, fs.join(dir, stem(file)), release, libs, debug, prof, jobs, false, List.new())
+    let exe = compile_llvm(lnames, lls, dir, fs.join(dir, stem(file)), release, libs, debug, prof, jobs, false, List.new(), no_cross())
     let mut argv: List[List[u8]] = List.new()
     let covfile = fs.join(dir, s("coverage.txt"))
     let mut envs2 = envs.copy()

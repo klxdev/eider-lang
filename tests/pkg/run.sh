@@ -828,6 +828,18 @@ symbols = ["sqrt", "crc32"]
 '
 check "[ffi] with libs and symbols is accepted" "locked 0 package(s)
 exit 0" "$(pkg bad fetch)"
+manifest "$T/bad" bad 0.1.0 '
+[build]
+target = "x86_64-linux-musl"
+'
+check "[build] target (eiderc build's default target) is accepted" "locked 0 package(s)
+exit 0" "$(pkg bad fetch)"
+manifest "$T/bad" bad 0.1.0 '
+[build]
+static = true
+'
+check "[build] has no other key" "eider-pkg: <T>/bad/eider.toml:6:1: unknown key \`build.static\`
+exit 1" "$(pkg bad fetch)"
 manifest "$T/bad" std 0.1.0
 check "std is the toolchain's" "eider-pkg: <T>/bad/eider.toml:2:1: \`core\` and \`std\` are the toolchain's packages; pick another name
 exit 1" "$(pkg bad fetch)"

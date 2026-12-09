@@ -170,6 +170,9 @@ net = ["json"]
 [lints]                     # optional: lint levels for `eiderc lint` ("allow", "warn" or "deny")
 unused_uses = "deny"
 
+[build]                     # optional: how `eiderc build` builds the package's programs
+target = "x86_64-linux-musl" # the default `--target`: a static executable (see Cross-compiling)
+
 [ffi]                       # optional: the unmanaged code the package contains (E0814)
 symbols = ["deflate"]       # the C symbols its `extern "c"` functions may bind
 libs = ["z"]                # the C libraries it links (-lz)

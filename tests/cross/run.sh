@@ -1,11 +1,24 @@
 #!/bin/sh
-# `eiderc build --target` (docs/site/tooling/cross.md): a program that uses std net, fs, child and
-# threads is built as a static executable for x86_64-linux-musl and runs. Usage: sh tests/cross/run.sh <eiderc>
-# The musl headers and libraries of the target are the build host's to provide: $EIDER_SYSROOT
-# (a sysroot with usr/include and usr/lib) or a clang that finds them itself ($EIDER_CROSS_NOSYSROOT=1).
-# Without them the build leg is skipped with the reason (exit 2 when nothing ran), never a pass.
-# The build cache keys on the target and on the sysroot, its name and its libc.a (#34): tested with a
-# stand-in C compiler that drops the cross flags (no musl needed), and with a changed copy of the sysroot.
+# `eiderc build --target` (docs/site/tooling/cross.md). Usage: sh tests/cross/run.sh <eiderc>
+#
+# Without a C library for another target (any machine with clang):
+#   - an unsupported target and `run --target` are usage errors;
+#   - `[build] target` in eider.toml is the default target of `build` and `emit-llvm`, `--target`
+#     goes before it, `--target host` is this machine, `run` does not read it (#226);
+#   - the build cache keys on the target and on the sysroot: a build for the target makes entries of
+#     its own beside the host's, and each is a hit the second time (#34). The C compiler here is a
+#     stand-in that drops the cross flags, so the whole cross pipeline runs with the host's libc.
+# With a musl for the target (#226, the smoke test):
+#   - x86_64-linux-musl: a hello-world built through eider.toml's default target, and probe.ei (std
+#     net, fs, child and threads), are static ELF executables (no interpreter, no dynamic section)
+#     and run; a host build and a target build from one cache are different programs, and a sysroot
+#     whose libc.a changed in place is not a cache hit (#34);
+#   - aarch64-linux-musl: probe.ei is a static AArch64 executable; it runs on an AArch64 machine or
+#     under qemu-aarch64, and is only built otherwise.
+# The musl is the build host's to provide: the driver looks under $EIDER_SYSROOT, else on this machine
+# (cross.md, "Where the C library is looked for"); $EIDER_SYSROOT_AARCH64 is a sysroot for the AArch64
+# leg alone. A leg without one is skipped with the driver's reason, never a pass; with the variable set
+# (or EIDER_CROSS_NOSYSROOT=1: clang finds the library itself) a build that fails is a failure.
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 eiderc=${1:-$root/target/eiderc}
@@ -15,7 +28,12 @@ trap 'rm -rf "$work"' EXIT
 fail=0
 export EIDER_CACHE=off EIDER_ROOT=$root
 
+same() { [ "$(cat "$1")" = "$(cat "$2")" ]; }
+# static: an ELF executable with no interpreter and no dynamic section
+static() { ! readelf -l "$1" 2>/dev/null | grep -q INTERP && readelf -d "$1" 2>&1 | grep -q "no dynamic section"; }
 entries() { find "$1/obj" "$1/bin" -type f 2>/dev/null | wc -l | tr -d ' '; }
+# why the driver can't build for a target: the line of its message that says what is missing
+reason() { sed -n '2,12p' "$1" | grep -v '^    ' | head -1; }
 
 # an unsupported target is a usage error (exit 2), before anything is built; no toolchain needed
 "$eiderc" build "$here/probe.ei" --target riscv64-linux-musl -o "$work/x" > "$work/err" 2>&1; rc=$?
@@ -25,19 +43,44 @@ else echo "FAIL cross: --target riscv64-linux-musl: exit $rc"; head -3 "$work/er
 if [ $rc = 2 ] && grep -q "goes with" "$work/err"; then echo "ok   cross: --target is for build and emit-llvm only"
 else echo "FAIL cross: run --target: exit $rc"; head -3 "$work/err"; fail=1; fi
 
-case $(uname -m) in aarch64|arm64) host=aarch64 ;; *) host=x86_64 ;; esac
+# ---- eider.toml's default target
+case $(uname -m) in aarch64|arm64) host=aarch64; other=x86_64 ;; *) host=x86_64; other=aarch64 ;; esac
 app=$work/app
 mkdir -p "$app/src"
-same() { [ "$(cat "$1")" = "$(cat "$2")" ]; }
+printf 'import core.sys\n\nfn main() uses io {\n    comptime if sys.ARCH == "aarch64" {\n        print("for aarch64")\n    } else {\n        print("for x86_64")\n    }\n}\n' > "$app/src/arch.ei"
+manifest() { printf '[package]\nname = "app"\nversion = "0.1.0"\n\n[build]\ntarget = "%s"\n' "$1" > "$app/eider.toml"; }
+arch_of() { "$eiderc" emit-llvm "$app/src/arch.ei" "$@" 2>"$work/err" | grep -o 'for aarch64\|for x86_64' | head -1; }
+mok=1
+manifest $other-linux-musl
+[ "$(arch_of)" = "for $other" ] || { echo "FAIL cross: emit-llvm does not take eider.toml's [build] target ($other-linux-musl)"; head -3 "$work/err"; mok=0; }
+[ "$(arch_of --target $host-linux-musl)" = "for $host" ] || { echo "FAIL cross: --target does not go before eider.toml's [build] target"; mok=0; }
+[ "$(arch_of --target host)" = "for $host" ] || { echo "FAIL cross: --target host is not this machine"; head -3 "$work/err"; mok=0; }
+# `--object` needs only clang: the object is the manifest's target's
+if "$eiderc" build "$app/src/arch.ei" --object -o "$work/arch.o" > "$work/err" 2>&1; then
+  case "$other:$(od -A n -t x1 -j 18 -N 2 "$work/arch.o" | tr -d ' ')" in aarch64:b700|x86_64:3e00) ;; *) echo "FAIL cross: build --object did not build for eider.toml's [build] target"; mok=0 ;; esac
+else echo "FAIL cross: build --object with a [build] target:"; head -3 "$work/err"; mok=0; fi
+# `run` builds for this machine whatever the manifest says
+out=$("$eiderc" run "$app/src/arch.ei" 2>"$work/err"); rc=$?
+[ $rc = 0 ] && [ "$out" = "for $host" ] || { echo "FAIL cross: run with a [build] target in eider.toml: exit $rc, '$out'"; head -3 "$work/err"; mok=0; }
+manifest riscv64-linux-musl
+"$eiderc" build "$app/src/arch.ei" -o "$work/x" > "$work/err" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q 'eider.toml: unsupported `\[build\] target`' "$work/err" || { echo "FAIL cross: an unsupported [build] target should be a usage error naming eider.toml: exit $rc"; head -3 "$work/err"; mok=0; }
+"$eiderc" check "$app/src/arch.ei" > "$work/err" 2>&1 || { echo "FAIL cross: check reads [build] target"; head -3 "$work/err"; mok=0; }
+manifest host
+[ "$(arch_of)" = "for $host" ] || { echo "FAIL cross: [build] target = \"host\" is not this machine"; mok=0; }
+if [ $mok = 1 ]; then echo "ok   cross: [build] target in eider.toml is the default of build and emit-llvm; --target and --target host go before it; run and check do not read it"; else fail=1; fi
+
 # ---- the cache keys on the target and the sysroot. `fakecc` is the host's compiler without the cross
-# flags, so the cross pipeline (the check, the units, the link) runs here with no musl.
+# flags, so the cross pipeline (the check, the units, the link) runs here with no musl; it defines
+# EI_CROSS_PROBE_ANY_LIBC, with which the driver's test program accepts the host's C library.
 # (`fakeclang` the same for the clang that compiles the IR.)
 for f in "fakecc ${CC:-cc}" "fakeclang ${EIDER_LLVM_CC:-clang}"; do
-  printf '#!/bin/sh\nn=$#\nwhile [ $n -gt 0 ]; do a=$1; shift; n=$((n - 1))\n  case $a in --target=*|--sysroot=*|-static|-fuse-ld=lld) ;; *) set -- "$@" "$a" ;; esac\ndone\nexec %s "$@"\n' "${f#* }" > "$work/${f%% *}"
+  printf '#!/bin/sh\nn=$#\nwhile [ $n -gt 0 ]; do a=$1; shift; n=$((n - 1))\n  case $a in --target=*|--sysroot=*|-static|-fuse-ld=lld) ;; *) set -- "$@" "$a" ;; esac\ndone\nexec %s -DEI_CROSS_PROBE_ANY_LIBC "$@"\n' "${f#* }" > "$work/${f%% *}"
   chmod +x "$work/${f%% *}"
 done
 printf 'import core.sys\nimport std.io\n\nfn main() uses io {\n    io.outln(sys.lit("hello, static world"))\n}\n' > "$app/src/hello.ei"
 echo "hello, static world" > "$work/hello.out"
+rm -f "$app/eider.toml"
 cache=$work/cache
 kb() { EIDER_CACHE=$cache "$eiderc" build "$app/src/hello.ei" "$@" > "$work/err" 2>&1; }
 kok=1
@@ -58,39 +101,97 @@ if [ $kok = 1 ]; then
 fi
 if [ $kok = 1 ]; then echo "ok   cross: the cache keys on the target and the sysroot (host $n1 entries, with the target $n2, rebuilt $n3, another sysroot $n4)"; else fail=1; fi
 
-if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
-  echo "skip cross: the x86_64 run needs an x86_64 Linux host"; [ $fail = 0 ] && exit 0; exit 1
+# ---- with a musl for the target
+# try <triple> <out> <source> [options]: 0 built, 1 failed, 2 this machine has no C library for it
+try() {
+  tgt=$1; out=$2; shift 2
+  "$eiderc" build "$@" -o "$out" > "$work/build" 2>&1; rc=$?
+  [ $rc = 0 ] && return 0
+  if [ $rc = 1 ] && grep -q "can't build a program for $tgt" "$work/build" && [ $must = 0 ]; then return 2; fi
+  return 1
+}
+
+if [ "$(uname -s)" != Linux ]; then
+  echo "skip cross (x86_64-linux-musl, aarch64-linux-musl): the static Linux builds are tested on Linux"; [ $fail = 0 ] && exit 0; exit 1
 fi
-if [ -z "${EIDER_SYSROOT:-}" ] && [ "${EIDER_CROSS_NOSYSROOT:-}" != 1 ]; then
-  echo "skip cross: set EIDER_SYSROOT to an x86_64 musl sysroot (usr/include, usr/lib) to build and run"; [ $fail = 0 ] && exit 0; exit 1
-fi
-if ! "$eiderc" build "$here/probe.ei" --target x86_64-linux-musl -o "$work/probe" > "$work/build" 2>&1; then
-  echo "FAIL cross: build --target x86_64-linux-musl"; tail -8 "$work/build"; exit 1
-fi
-if readelf -l "$work/probe" 2>/dev/null | grep -q INTERP || readelf -d "$work/probe" 2>&1 | grep -q NEEDED; then
-  echo "FAIL cross: the executable is dynamically linked"; fail=1
-elif ! "$work/probe" > "$work/out" 2>&1 || ! cmp -s "$work/out" "$here/probe.out"; then
-  echo "FAIL cross: the static executable's output differs from tests/cross/probe.out"; diff "$work/out" "$here/probe.out" | head -5; fail=1
+
+must=0
+if [ -n "${EIDER_SYSROOT:-}" ] || [ "${EIDER_CROSS_NOSYSROOT:-}" = 1 ]; then must=1; fi
+if [ "$(uname -m)" != x86_64 ]; then
+  echo "skip cross (x86_64-linux-musl): the run needs an x86_64 machine"
 else
-  echo "ok   cross: x86_64-linux-musl is a static executable (no interpreter, no NEEDED) that uses net, fs, child and threads"
-fi
-# the C library's contents are in the key (#34): a sysroot changed in place is not a cache hit.
-# (A copy of the sysroot, with one more member in its libc.a.)
-if [ -n "${EIDER_SYSROOT:-}" ]; then
-  c3=$work/cache3
-  cp -R "$EIDER_SYSROOT" "$work/sysroot"
-  sb() { EIDER_SYSROOT=$work/sysroot EIDER_CACHE=$c3 "$eiderc" build "$app/src/hello.ei" --target x86_64-linux-musl -o "$work/s-musl" > "$work/build" 2>&1; }
-  # (a real file of the copy: never the original's through a symbolic link)
-  libc=$(find "$work/sysroot" -name libc.a -type f | head -1)
-  printf 'int eider_cross_test_member;\n' > "$work/member.c"
-  if [ -z "$libc" ]; then
-    echo "skip cross (the cache and a changed sysroot): the sysroot's libc.a is behind a symbolic link"
-  elif sb && s1=$(entries "$c3") && sb && [ "$(entries "$c3")" = "$s1" ] &&
-     ${EIDER_LLVM_CC:-clang} --target=x86_64-linux-musl -c -o "$work/member.o" "$work/member.c" && ar r "$libc" "$work/member.o" 2>/dev/null &&
-     sb && [ "$(entries "$c3")" -gt "$s1" ] && "$work/s-musl" > /dev/null; then
-    echo "ok   cross: a sysroot whose libc.a changed in place is not a cache hit"
+  manifest x86_64-linux-musl
+  try x86_64-linux-musl "$work/hello" "$app/src/hello.ei"; rc=$?
+  if [ $rc = 2 ]; then
+    echo "skip cross (x86_64-linux-musl): $(reason "$work/build") (EIDER_SYSROOT names a musl sysroot)"
+  elif [ $rc != 0 ]; then
+    echo "FAIL cross: build for x86_64-linux-musl (eider.toml's [build] target)"; tail -8 "$work/build"; fail=1
   else
-    echo "FAIL cross: the cache and a sysroot whose libc.a changed in place ($s1 entries, then $(entries "$c3"))"; tail -5 "$work/build"; fail=1
+    if ! static "$work/hello"; then echo "FAIL cross: hello for x86_64-linux-musl is not a static executable"; fail=1
+    elif ! "$work/hello" > "$work/out" 2>&1 || ! same "$work/out" "$work/hello.out"; then echo "FAIL cross: the static hello does not run"; head -3 "$work/out"; fail=1
+    else echo "ok   cross: hello-world for x86_64-linux-musl (eider.toml's default target) is a static executable (no interpreter, no dynamic section) and runs"; fi
+    if ! try x86_64-linux-musl "$work/probe" "$here/probe.ei" --target x86_64-linux-musl; then
+      echo "FAIL cross: build --target x86_64-linux-musl"; tail -8 "$work/build"; fail=1
+    elif ! static "$work/probe"; then
+      echo "FAIL cross: the executable is dynamically linked"; fail=1
+    elif ! "$work/probe" > "$work/out" 2>&1 || ! same "$work/out" "$here/probe.out"; then
+      echo "FAIL cross: the static executable's output differs from tests/cross/probe.out"; head -5 "$work/out"; fail=1
+    else
+      echo "ok   cross: x86_64-linux-musl is a static executable (no interpreter, no dynamic section) that uses net, fs, child and threads"
+    fi
+    # the C library's contents are in the key (#34): a sysroot changed in place is not a cache hit.
+    # (A copy of the sysroot, with one more member in its libc.a.)
+    if [ -n "${EIDER_SYSROOT:-}" ]; then
+      c3=$work/cache3
+      cp -R "$EIDER_SYSROOT" "$work/sysroot"
+      sb() { EIDER_SYSROOT=$work/sysroot EIDER_CACHE=$c3 "$eiderc" build "$app/src/hello.ei" --target x86_64-linux-musl -o "$work/s-musl" > "$work/build" 2>&1; }
+      # (a real file of the copy: never the original's through a symbolic link)
+      libc=$(find "$work/sysroot" -name libc.a -type f | head -1)
+      printf 'int eider_cross_test_member;\n' > "$work/member.c"
+      if [ -z "$libc" ]; then
+        echo "skip cross (the cache and a changed sysroot): the sysroot's libc.a is behind a symbolic link"
+      elif sb && s1=$(entries "$c3") && sb && [ "$(entries "$c3")" = "$s1" ] &&
+         ${EIDER_LLVM_CC:-clang} --target=x86_64-linux-musl -c -o "$work/member.o" "$work/member.c" && ar r "$libc" "$work/member.o" 2>/dev/null &&
+         sb && [ "$(entries "$c3")" -gt "$s1" ] && "$work/s-musl" > /dev/null; then
+        echo "ok   cross: a sysroot whose libc.a changed in place is not a cache hit"
+      else
+        echo "FAIL cross: the cache and a sysroot whose libc.a changed in place ($s1 entries, then $(entries "$c3"))"; tail -5 "$work/build"; fail=1
+      fi
+    fi
+    # one cache, two programs: the host's (dynamic) and the target's (static)
+    c2=$work/cache2
+    rm -f "$app/eider.toml"
+    if EIDER_CACHE=$c2 "$eiderc" build "$app/src/hello.ei" -o "$work/c-host" > "$work/build" 2>&1 &&
+       EIDER_CACHE=$c2 "$eiderc" build "$app/src/hello.ei" --target x86_64-linux-musl -o "$work/c-musl" > "$work/build" 2>&1 &&
+       EIDER_CACHE=$c2 "$eiderc" build "$app/src/hello.ei" -o "$work/c-host2" > "$work/build" 2>&1 &&
+       static "$work/c-musl" && [ "$(cksum < "$work/c-host")" = "$(cksum < "$work/c-host2")" ] && [ "$(cksum < "$work/c-host")" != "$(cksum < "$work/c-musl")" ] && "$work/c-musl" > /dev/null; then
+      echo "ok   cross: a host build and a musl build from one cache are different programs"
+    else
+      echo "FAIL cross: a host build and a musl build from one cache"; tail -5 "$work/build"; fail=1
+    fi
+  fi
+fi
+
+# AArch64: built wherever there is a musl for it, run where an AArch64 program runs
+must=0
+if [ -n "${EIDER_SYSROOT_AARCH64:-}" ]; then must=1; EIDER_SYSROOT=$EIDER_SYSROOT_AARCH64; export EIDER_SYSROOT; fi
+rm -f "$app/eider.toml"
+try aarch64-linux-musl "$work/probe-a64" "$here/probe.ei" --target aarch64-linux-musl; rc=$?
+if [ $rc = 2 ]; then
+  echo "skip cross (aarch64-linux-musl): $(reason "$work/build") (EIDER_SYSROOT_AARCH64 names a musl sysroot)"
+elif [ $rc != 0 ]; then
+  echo "FAIL cross: build --target aarch64-linux-musl"; tail -8 "$work/build"; fail=1
+elif ! static "$work/probe-a64" || ! readelf -h "$work/probe-a64" | grep -q 'Machine:.*AArch64'; then
+  echo "FAIL cross: the aarch64-linux-musl executable is not a static AArch64 executable"; fail=1
+else
+  runner=
+  case $(uname -m) in aarch64|arm64) runner=env ;; *) command -v qemu-aarch64 >/dev/null 2>&1 && runner=qemu-aarch64 ;; esac
+  if [ -z "$runner" ]; then
+    echo "ok   cross: aarch64-linux-musl is a static AArch64 executable (built, not run: this is not an AArch64 machine and there is no qemu-aarch64)"
+  elif $runner "$work/probe-a64" > "$work/out" 2>&1 && same "$work/out" "$here/probe.out"; then
+    echo "ok   cross: aarch64-linux-musl is a static AArch64 executable that uses net, fs, child and threads (run with $runner)"
+  else
+    echo "FAIL cross: the aarch64-linux-musl executable's output differs from tests/cross/probe.out"; head -5 "$work/out"; fail=1
   fi
 fi
 [ $fail = 0 ]
