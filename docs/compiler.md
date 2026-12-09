@@ -4796,7 +4796,19 @@ document (`lines[2].qty: must be at least 1`). `serialization.Error` is `{path, 
 violation and the others in `more` (`serialization.errors(e)` and `messages(e)` list them, `error_text`
 prints one line each). A list or map reads all its elements and reports the failures of all of
 them. A violation inside a nested record is that record's error: the parent's remaining fields
-are not judged (the parent is not built), so fix those first and read again. A key that does not fit
+are not judged (the parent is not built), so fix those first and read again. That is what a read
+gives unless the code that reads asks for everything (#170, 0.10.3): through
+`serialization.all_errors(d)`, a reader that wraps any format's reader `d` (`from_value_all(v)` for a
+`Value`), a field that can't be read (a nested record with violations, a value of the wrong kind,
+a missing member) does not hide its siblings. The record is not built; `record_errors` reads each
+plain field again by itself, judges the ones that read and reports everything together, in field
+order, at every level of nesting (tests/run/serial_siblings.ei). A record that reads is not read
+twice; fields with a `with` adapter or `flatten` are not read again. It is the reader that says
+so, not the type or the format: `AllErrors[D]` carries a private attribute that
+`deserialize_record` asks with `comptime if attr[reading](D).all_errors`, so the code of a read
+through any other reader is what it was, and the errors a program gets from one (and its recorded
+test output) do not change in a patch release. The `Deserializer` trait is unchanged, so a format
+library needs no new version to be read this way. A key that does not fit
 the field (`min` on a `String`, `format` on a number) and an unknown `format` are violations too, so
 the first read of the type shows the mistake. Writing is not checked.
 

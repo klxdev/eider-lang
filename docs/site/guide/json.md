@@ -190,6 +190,31 @@ contact: must be an email address
 tags[2]: ...
 ```
 
+A record stops at the first field it can't read: when a nested record has violations, a value
+is of the wrong kind or a required member is missing, that is the error, and what is wrong with
+the fields beside it shows on the next try. Code that reports to a person who fixes everything in
+one go (a form, a configuration file) asks for all of it by reading through
+`serialization.all_errors`, a reader around the format's own:
+
+```eider,ignore
+let doc = json.parse(body)?
+let r: Result[Customer, serialization.Error] = Customer.deserialize(serialization.all_errors(json.deserializer(doc, doc.root)))
+```
+
+```text
+name: must have at least 2 characters
+address.city: must have at least 2 characters
+address.zip: must be at least 1000
+age: must be at least 18
+missing field `email`
+```
+
+Read through `json.deserializer(doc, doc.root)` itself (which is what `json.from_string` does),
+the same document gives the two `address` lines and nothing else. The choice is made where the
+read is, for that read, at every level of nesting; the types and the format are the same, and a
+value that reads costs the same either way. `serialization.from_value_all(v)` is `from_value`
+with it. Fields with a `with` adapter or `flatten` are not read a second time.
+
 eider-openapi's `Schematic` puts the same rules in the schema (`minimum`, `minLength`, `format`,
 `enum`), so the documentation and the decoder cannot disagree, and a typed handler answers 400 with
 one field error per violation. Float bounds and a rule that depends on two fields are code, not

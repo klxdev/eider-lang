@@ -1,0 +1,127 @@
+// Every error of a record in one read is a choice of the code that reads (#170): through
+// `serialization.all_errors(reader)` (or `from_value_all`) a field that can't be read does not
+// hide what is wrong with its siblings; through the reader itself the record reports the first
+// field that failed, as it always has. Each case is shown both ways.
+import std.bytes
+import std.serialization
+
+@[derive(Serialize, Deserialize)]
+type Address = {
+    @[check(min_len = 2)] city: String,
+    @[check(min = 1000, max = 9999)] zip: i64,
+}
+
+@[derive(Serialize, Deserialize)]
+type Customer = {
+    @[check(min_len = 2, max_len = 5)] name: String,
+    address: Address,
+    @[check(min = 18)] age: i64,
+    @[check(format = "email")] email: String,
+    @[serialization(default)] note: String,
+}
+
+// no `@[check]` rules anywhere: the same choice applies
+@[derive(Serialize, Deserialize)]
+type Point = { x: i64, y: i64, label: String }
+
+@[derive(Serialize, Deserialize)]
+type Shape = { name: String, at: Point, corners: List[Point] }
+
+fn text(b: List[u8]) -> String { String.from_bytes(b).unwrap_or(String.from("?")) }
+fn s(x: str) -> serialization.Value { serialization.VStr(x.bytes()) }
+fn i(n: i64) -> serialization.Value { serialization.VInt(n) }
+fn e(k: str, v: serialization.Value) -> serialization.Entry { serialization.Entry(k.bytes(), v) }
+
+fn address(city: str, zip: serialization.Value) -> serialization.Value {
+    let mut es: List[serialization.Entry] = List.new()
+    es.push(e("city", s(city)))
+    es.push(e("zip", zip))
+    serialization.VMap(es)
+}
+
+fn customer(name: str, addr: serialization.Value, age: serialization.Value, email: Option[str]) -> serialization.Value {
+    let mut es: List[serialization.Entry] = List.new()
+    es.push(e("name", s(name)))
+    es.push(e("address", addr))
+    es.push(e("age", age))
+    match email {
+        Some(m) => es.push(e("email", s(m)))
+        None => {}
+    }
+    serialization.VMap(es)
+}
+
+fn point(x: serialization.Value, y: serialization.Value, label: Option[str]) -> serialization.Value {
+    let mut es: List[serialization.Entry] = List.new()
+    es.push(e("x", x))
+    es.push(e("y", y))
+    match label {
+        Some(l) => es.push(e("label", s(l)))
+        None => {}
+    }
+    serialization.VMap(es)
+}
+
+fn shape(name: serialization.Value, at: serialization.Value, corners: List[serialization.Value]) -> serialization.Value {
+    let mut es: List[serialization.Entry] = List.new()
+    es.push(e("name", name))
+    es.push(e("at", at))
+    es.push(e("corners", serialization.VList(corners)))
+    serialization.VMap(es)
+}
+
+fn show(label: str, v: serialization.Value) uses io {
+    print("-- {label}")
+    let first: Result[Customer, serialization.Error] = serialization.from_value(v)
+    match first {
+        Ok(c) => print("ok {c.name} {c.address.city}")
+        Err(err) => print(text(serialization.error_text(err)))
+    }
+    print("all:")
+    let all: Result[Customer, serialization.Error] = serialization.from_value_all(v)
+    match all {
+        Ok(c) => print("ok {c.name} {c.address.city}")
+        Err(err) => print(text(serialization.error_text(err)))
+    }
+}
+
+fn show_shape(label: str, v: serialization.Value) uses io {
+    print("-- {label}")
+    let first: Result[Shape, serialization.Error] = serialization.from_value(v)
+    match first {
+        Ok(x) => print("ok {x.name} {x.corners.len()}")
+        Err(err) => print(text(serialization.error_text(err)))
+    }
+    print("all:")
+    // the wrapper itself, around any format's reader
+    let all: Result[Shape, serialization.Error] = Shape.deserialize(serialization.all_errors(serialization.reader(v)))
+    match all {
+        Ok(x) => print("ok {x.name} {x.corners.len()}")
+        Err(err) => {
+            // `messages` lists them one by one, each with its path
+            for m in serialization.messages(err) { print("  {text(m)}") }
+        }
+    }
+}
+
+fn main() uses io {
+    show("valid", customer("Ann", address("Oslo", i(1234)), i(30), Some("ann@example.com")))
+    // the nested record's violations and the parent's, in field order
+    show("nested and siblings", customer("A", address("O", i(7)), i(12), Some("nope")))
+    // a nested structural error, a sibling of the wrong kind and a missing sibling
+    show("kinds", customer("Ann", address("Oslo", s("12")), s("old"), None))
+    // only the nested record is wrong: the same either way
+    show("nested only", customer("Ann", address("O", i(1234)), i(30), Some("ann@example.com")))
+    // only the parent is wrong: the same either way
+    show("parent only", customer("Annabel", address("Oslo", i(1234)), i(30), Some("ann@example.com")))
+
+    let mut good: List[serialization.Value] = List.new()
+    good.push(point(i(0), i(0), Some("a")))
+    show_shape("shape, valid", shape(s("box"), point(i(1), i(2), Some("origin")), good))
+    // records without rules, two levels down, and the elements of a list
+    let mut cs: List[serialization.Value] = List.new()
+    cs.push(point(i(0), s("zero"), Some("a")))
+    cs.push(point(i(1), i(1), Some("b")))
+    cs.push(point(s("two"), s("two"), None))
+    show_shape("shape, kinds", shape(i(7), point(s("one"), i(2), None), cs))
+}

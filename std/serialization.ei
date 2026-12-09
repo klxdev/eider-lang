@@ -588,13 +588,22 @@ pub fn from_value[T: Deserialize](v: Value) -> Result[T, Error] {
 /// (0 allows only a scalar; a record of records of scalars is 2). A value that is deeper is an
 /// error that says so, before anything is read.
 pub fn from_value_with[T: Deserialize](v: Value, max_depth: u32) -> Result[T, Error] {
-    if too_deep(v, max_depth) {
-        let mut m = "nesting is deeper than ".bytes()
-        bytes.append(inout m, bytes.from_u64(max_depth as u64))
-        bytes.append(inout m, " levels (`serialization.from_value_with` sets the limit)".bytes())
-        return Err(error_at(List.new(), m))
-    }
+    if too_deep(v, max_depth) { return Err(depth_error(max_depth)) }
     T.deserialize(ValueDeserializer(v, List.new()))
+}
+
+fn depth_error(max_depth: u32) -> Error {
+    let mut m = "nesting is deeper than ".bytes()
+    bytes.append(inout m, bytes.from_u64(max_depth as u64))
+    bytes.append(inout m, " levels (`serialization.from_value_with` sets the limit)".bytes())
+    error_at(List.new(), m)
+}
+
+/// `from_value` that reports every field's errors (`all_errors`): a field that can't be read does
+/// not hide what is wrong with its siblings.
+pub fn from_value_all[T: Deserialize](v: Value) -> Result[T, Error] {
+    if too_deep(v, MAX_DEPTH) { return Err(depth_error(MAX_DEPTH)) }
+    T.deserialize(all_errors(ValueDeserializer(v, List.new())))
 }
 
 /// What a `ValueSerializer` has open: a list, or a map, record or variant filled with entries
@@ -824,6 +833,58 @@ impl Deserializer for ValueDeserializer {
             _ => ValueDeserializer(VNull, self.path.copy())
         }
     }
+}
+
+// ---- every error of a record: `all_errors` (#170)
+
+/// On a `Deserializer` type: `all_errors` makes a derived record read through it report the
+/// errors of all its fields.
+attr reading { all_errors: bool = false }
+
+/// A reader that makes derived records report everything that is wrong with them (#170). Read
+/// through any other reader, a record stops at the first field that can't be read (a nested
+/// record with violations, a value of the wrong kind, a missing member), so the errors of the
+/// fields after it, and the `@[check(...)]` violations of all its fields, wait for the next try.
+/// Read through this one, the record goes on: it reads each of its other fields by itself, judges
+/// the ones that read by their `@[check(...)]` rules and reports everything together, in field
+/// order: `address.zip: must be at least 1000`, `age: must be at least 18` and a missing
+/// `email` come in one `Error`. Nested records, list elements and map values
+/// are read the same way. A value that reads gives what it gives through `d`, at the same cost;
+/// only a failed read looks at the fields a second time. Fields with a `with` adapter or
+/// `flatten` are not read again: the first error stands for them.
+///
+/// It is a choice of the code that reads, for one read, and works with every format: wrap the
+/// format's reader (`serialization.all_errors(json.deserializer(doc, doc.root))`).
+@[reading(all_errors)]
+pub type AllErrors[D] = { inner: D }
+
+/// `d` as a reader that reports every field's errors: `T.deserialize(serialization.all_errors(d))`.
+pub fn all_errors[D: Deserializer](d: D) -> AllErrors[D] { AllErrors(d) }
+
+impl[D: Deserializer] Deserializer for AllErrors[D] {
+    fn format(self) -> str { self.inner.format() }
+    fn path(self) -> List[u8] { self.inner.path() }
+    fn kind(self) -> Kind { self.inner.kind() }
+    fn read_bool(self) -> Result[bool, Error] { self.inner.read_bool() }
+    fn read_i64(self) -> Result[i64, Error] { self.inner.read_i64() }
+    fn read_u64(self) -> Result[u64, Error] { self.inner.read_u64() }
+    fn read_f64(self) -> Result[f64, Error] { self.inner.read_f64() }
+    fn read_string(self) -> Result[List[u8], Error] { self.inner.read_string() }
+    fn read_bytes(self) -> Result[List[u8], Error] { self.inner.read_bytes() }
+    fn read_time(self) -> Result[time.DateTime, Error] { self.inner.read_time() }
+    fn len(self) -> usize { self.inner.len() }
+    fn at(self, i: usize) -> Result[AllErrors[D], Error] {
+        let c = self.inner.at(i)?
+        Ok(AllErrors(c))
+    }
+    fn get(self, key: List[u8]) -> Option[AllErrors[D]] {
+        match self.inner.get(key) {
+            Some(c) => Some(AllErrors(c))
+            None => None
+        }
+    }
+    fn key_at(self, i: usize) -> List[u8] { self.inner.key_at(i) }
+    fn value_at(self, i: usize) -> AllErrors[D] { AllErrors(self.inner.value_at(i)) }
 }
 
 // ---- validation: `@[check(...)]` (docs/compiler.md, "C8.63")
@@ -1393,6 +1454,101 @@ fn reject_unknown[D: Deserializer](d: D, known: List[List[u8]]) -> Result[(), Er
     Ok(())
 }
 
+/// The record itself: each field read from its member; the first field that can't be read ends it.
+fn record_read[T, D: Deserializer](d: D, fmt: str, rule: str, inout known: List[List[u8]]) -> Result[T, Error] {
+    Ok(T(comptime for f in fields(T) {
+                comptime if attr[serialization](f).skip || attr[json](f).skip || attr[toml](f).skip {
+                    default_value()
+                } else {
+                    comptime if attr[serialization](f).with != "" || attr[json](f).with != "" || attr[toml](f).with != "" {
+                        match d.get(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule)) {
+                            Some(c) => {
+                                let w = which(fmt, attr[json](f).with != "", attr[toml](f).with != "", attr[serialization](f).with != "")
+                                if w == 1 {
+                                    comptime if attr[json](f).with != "" { attr[json](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
+                                } else if w == 2 {
+                                    comptime if attr[toml](f).with != "" { attr[toml](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
+                                } else if w == 3 {
+                                    comptime if attr[serialization](f).with != "" { attr[serialization](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
+                                } else {
+                                    comptime if attr[serialization](f).with == "" { read_one(c)? } else { panic("serialization: no adapter") }
+                                }
+                            }
+                            None => {
+                                comptime if attr[serialization](f).default || attr[json](f).default || attr[toml](f).default {
+                                    default_value()
+                                } else {
+                                    return Err(missing_field(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule)))
+                                }
+                            }
+                        }
+                    } else {
+                        comptime if attr[json](f).flatten {
+                            if is_format(fmt, "json") {
+                                flat_value(d, inout known)?
+                            } else {
+                                member_value(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                            }
+                        } else {
+                            comptime if attr[serialization](f).default || attr[json](f).default || attr[toml](f).default {
+                                member_or_default(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                            } else {
+                                member_value(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
+                            }
+                        }
+                    }
+                }
+            }))
+}
+
+/// After a field of the record could not be read (`first`), for a reader that reports everything
+/// (`all_errors`, #170): every error of the record's fields together. Each plain field is read
+/// again by itself; one that reads is judged by its `@[check(...)]` rules, one that does not adds
+/// its errors (a nested record's are all of its own). Fields with an adapter or `flatten` are not
+/// read again: `first` stands for them. Always an Err; the type is the record's so that it can be
+/// returned as it is.
+fn record_errors[T, D: Deserializer](d: D, fmt: str, rule: str, first: Error) -> Result[T, Error] {
+    let mut bad: List[Error] = List.new()
+    comptime for f in fields(T) {
+        comptime if !(attr[serialization](f).skip || attr[json](f).skip || attr[toml](f).skip) && attr[serialization](f).with == "" && attr[json](f).with == "" && attr[toml](f).with == "" && !attr[json](f).flatten {
+            let cpath = path_field(d.path(), member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
+            let r: Result[f.Type, Error] = comptime if attr[serialization](f).default || attr[json](f).default || attr[toml](f).default {
+                member_or_default(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
+            } else {
+                member_value(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
+            }
+            match r {
+                Ok(v) => {
+                    comptime if has_attr[check](f) {
+                        comptime if attr[check](f).min != NO_MIN || attr[check](f).max != NO_MAX || attr[check](f).fmin != NO_FMIN || attr[check](f).fmax != NO_FMAX || attr[check](f).above != NO_FMIN || attr[check](f).below != NO_FMAX || attr[check](f).format != "" || attr[check](f).one_of != "" {
+                            v.check_value(attr[check](f), cpath.copy(), inout bad)
+                        }
+                        comptime if attr[check](f).min_len != 0 || attr[check](f).max_len != -1 {
+                            check_size(v, attr[check](f), cpath.copy(), inout bad)
+                        }
+                        comptime if attr[check](f).by != "" {
+                            match attr[check](f).by.validate(v) {
+                                Ok(_) => {}
+                                Err(msg) => bad.push(error_at(cpath.copy(), msg.bytes()))
+                            }
+                        }
+                    }
+                }
+                Err(e) => { bad.push(e) }
+            }
+        }
+    }
+    // `first` is among them unless it came from a field that was not read again
+    let mut seen = false
+    for x in bad {
+        for y in errors(x) {
+            if bytes.eq(y.path, first.path) && bytes.eq(y.msg, first.msg) { seen = true }
+        }
+    }
+    if !seen { bad.insert(0, first) }
+    Err(combine(bad))
+}
+
 /// A record from a map: each field from its member. `part`: the map is shared with other
 /// fields (a flattened record), so members the record does not know are not its to judge: it
 /// adds the names it takes to `outer` and the record that holds it rejects the rest.
@@ -1407,49 +1563,20 @@ pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: Lis
             known.push(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))
         }
     }
-    let out = T(comptime for f in fields(T) {
-            comptime if attr[serialization](f).skip || attr[json](f).skip || attr[toml](f).skip {
-                default_value()
+    let rd: Result[T, Error] = record_read(d, fmt, rule, inout known)
+    let out = match rd {
+        Ok(v) => v
+        Err(first) => {
+            // a field could not be read: that field's error alone, unless the reader asks for
+            // everything that is wrong with the others too (`all_errors`, #170)
+            comptime if attr[reading](D).all_errors {
+                let all: Result[T, Error] = record_errors(d, fmt, rule, first)
+                return all
             } else {
-                comptime if attr[serialization](f).with != "" || attr[json](f).with != "" || attr[toml](f).with != "" {
-                    match d.get(member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule)) {
-                        Some(c) => {
-                            let w = which(fmt, attr[json](f).with != "", attr[toml](f).with != "", attr[serialization](f).with != "")
-                            if w == 1 {
-                                comptime if attr[json](f).with != "" { attr[json](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
-                            } else if w == 2 {
-                                comptime if attr[toml](f).with != "" { attr[toml](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
-                            } else if w == 3 {
-                                comptime if attr[serialization](f).with != "" { attr[serialization](f).with.deserialize(c)? } else { panic("serialization: no adapter") }
-                            } else {
-                                comptime if attr[serialization](f).with == "" { read_one(c)? } else { panic("serialization: no adapter") }
-                            }
-                        }
-                        None => {
-                            comptime if attr[serialization](f).default || attr[json](f).default || attr[toml](f).default {
-                                default_value()
-                            } else {
-                                return Err(missing_field(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule)))
-                            }
-                        }
-                    }
-                } else {
-                    comptime if attr[json](f).flatten {
-                        if is_format(fmt, "json") {
-                            flat_value(d, inout known)?
-                        } else {
-                            member_value(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
-                        }
-                    } else {
-                        comptime if attr[serialization](f).default || attr[json](f).default || attr[toml](f).default {
-                            member_or_default(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
-                        } else {
-                            member_value(d, member_name(f.name, pick(fmt, attr[serialization](f).name, attr[json](f).name, attr[toml](f).name), rule))?
-                        }
-                    }
-                }
+                return Err(first)
             }
-        })
+        }
+    }
     // `@[check(...)]`: every violation of this record's fields at once
     let mut bad: List[Error] = List.new()
     comptime for f in fields(T) {
