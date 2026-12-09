@@ -1,0 +1,3 @@
+NormalizationTest: 19965 lines ok
+NormalizationTest: 1094978 code points not in Part 1 unchanged
+exit 0

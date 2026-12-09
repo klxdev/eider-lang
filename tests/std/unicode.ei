@@ -1,0 +1,125 @@
+// std/unicode: normalization forms and the quick checks, grapheme clusters and words on
+// ordinary text, simple case mapping and folding, the general category and the property
+// predicates. The conformance files are unicode_norm.ei and unicode_break.ei.
+
+import std.unicode
+import std.unicode_data
+
+fn hex(cps: List[u32]) -> String {
+    let mut out = String.from("")
+    for cp in cps {
+        if out.len() > 0 { out.push_str(" ") }
+        out.append("{cp:04X}")
+    }
+    out
+}
+
+fn cps(s: String) -> String { hex(unicode.code_points(s)) }
+
+fn forms(name: str, s: str) uses io {
+    print("{name}: nfc {cps(unicode.nfc(s))} | nfd {cps(unicode.nfd(s))} | nfkc {cps(unicode.nfkc(s))} | nfkd {cps(unicode.nfkd(s))}")
+    print("  is: nfc {unicode.is_nfc(s)} nfd {unicode.is_nfd(s)} nfkc {unicode.is_nfkc(s)} nfkd {unicode.is_nfkd(s)}")
+}
+
+fn main() uses io {
+    print(unicode.VERSION)
+    print(unicode.VERSION == unicode_data.VERSION)
+
+    // ---- normalization
+    forms("ascii", "plain text")
+    forms("e acute", "\u{e9}")
+    forms("e + acute", "e\u{301}")
+    forms("angstrom sign", "\u{212b}")
+    forms("fi ligature", "\u{fb01}")
+    forms("hangul syllable", "\u{d55c}")
+    forms("hangul jamo", "\u{1112}\u{1161}\u{11ab}")
+    forms("marks out of order", "a\u{301}\u{323}")
+    forms("blocked", "a\u{5ae}\u{300}")
+    forms("excluded", "\u{958}")
+    forms("full width", "\u{ff21}\u{ff11}")
+    forms("long mapping", "\u{fdfa}")
+    forms("empty", "")
+    // a String argument, and text that is returned as it is
+    let s = String.from("d\u{e9}j\u{e0} vu")
+    print(unicode.nfc(s) == s)
+    print(unicode.nfd(s).len())
+    print(unicode.normalize(s, unicode.NFKD) == unicode.nfkd(s))
+    print(unicode.equivalent("\u{e9}", "e\u{301}"))
+    print(unicode.equivalent("\u{fb01}", "fi"))
+    print(unicode.combining_class(0x301))
+    print(unicode.combining_class(0x41))
+    // a long run of marks takes the counting sort: 600 marks of three classes, in order after
+    let mut marks: List[u32] = List.new()
+    marks.push(0x61)
+    for k in 0..200 {
+        marks.push(0x301)
+        marks.push(0x323)
+        marks.push(0x5ae)
+    }
+    let ordered = unicode.normalize_code_points(marks, unicode.NFD)
+    print("{ordered.len()} {ordered[1]:04X} {ordered[200]:04X} {ordered[201]:04X} {ordered[400]:04X} {ordered[401]:04X} {ordered[600]:04X}")
+    print(unicode.normalize_code_points(ordered, unicode.NFD) == ordered)
+    // the first mark composes with the base; the others stay in order
+    let composed = unicode.normalize_code_points(marks, unicode.NFC)
+    print("{composed.len()} {composed[0]:04X} {composed[1]:04X}")
+    // code points a String can't hold
+    print(cps(unicode.from_code_points(List[0x41, 0, 0xD800, 0x110000, 0x42])))
+
+    // ---- grapheme clusters
+    let text = "e\u{301}\u{1F1E9}\u{1F1EA}\u{1F1EB}\r\n\u{1F469}\u{200D}\u{1F4BB}\u{d55c}\u{915}\u{94d}\u{937}!"
+    print(unicode.grapheme_boundaries(text))
+    print(unicode.grapheme_count(text))
+    for g in unicode.grapheme_iter(text) { print("  [{cps(g)}]") }
+    print(unicode.graphemes("abc"))
+    print(unicode.graphemes(""))
+    print(unicode.grapheme_boundaries(""))
+    print(unicode.next_grapheme_boundary(text, 0))
+    print(unicode.next_grapheme_boundary(text, 1000))
+
+    // ---- words
+    print(unicode.words("Hello, world: can't stop 3.14 na\u{ef}ve caf\u{e9}s."))
+    print(unicode.word_segments("a b,c"))
+    print(unicode.word_boundaries("a b,c"))
+    print(unicode.words("\u{4f60}\u{597d} \u{30ab}\u{30bf}\u{30ab}\u{30ca} \u{5e9}\u{5dc}\u{5d5}\u{5dd} snake_case e\u{301}t\u{e9}"))
+    print(unicode.words(" ,. "))
+    print(unicode.word_boundaries(""))
+
+    // ---- case
+    print(unicode.to_upper("stra\u{df}e \u{3b1}\u{3b2}\u{3b3} \u{436}\u{437} \u{1c6} i"))
+    print(unicode.to_lower("STRASSE \u{391}\u{392}\u{393}\u{3a3} \u{416}\u{417} \u{1c4} \u{130}"))
+    print(unicode.fold_case("Stra\u{df}e \u{3a3}\u{3c2}\u{3c3} \u{212a}"))
+    print(unicode.eq_ignore_case("\u{3a3}\u{3af}\u{3c3}\u{3c5}\u{3c6}\u{3bf}\u{3c2}", "\u{3c3}\u{3af}\u{3c3}\u{3c5}\u{3c6}\u{3bf}\u{3c3}"))
+    print(unicode.eq_ignore_case("\u{212a}elvin", "kelvin"))
+    print(unicode.eq_ignore_case("abc", "abd"))
+    print(unicode.eq_ignore_case("abc", "abcd"))
+    print(hex(List[unicode.to_upper_cp(0x1c6), unicode.to_title_cp(0x1c6), unicode.to_lower_cp(0x1c4), unicode.to_title_cp(0x10d0), unicode.to_upper_cp(0x10d0), unicode.fold_cp(0x1e9e), unicode.to_upper_cp(0x61), unicode.to_lower_cp(0x10400), unicode.to_upper_cp(0xff)]))
+    // every simple mapping is one code point to one code point
+    print(unicode.code_points(unicode.to_upper("\u{df}\u{fb01}\u{149}")).len())
+
+    // ---- categories and properties
+    print(List[unicode.category(0x41), unicode.category(0x61), unicode.category(0x1c5), unicode.category(0x301), unicode.category(0x35), unicode.category(0x20), unicode.category(0x2028), unicode.category(0x20ac), unicode.category(0x9), unicode.category(0xd800), unicode.category(0xe000), unicode.category(0x378), unicode.category(0x10ffff), unicode.category(0x110000), unicode.category(0x4e00), unicode.category(0x1f600)])
+    print("letter: {unicode.is_letter(0x3b1)} {unicode.is_letter(0x31)} {unicode.is_letter(0x4e2d)}")
+    print("alphabetic: {unicode.is_alphabetic(0x61)} {unicode.is_alphabetic(0x2160)} {unicode.is_alphabetic(0x345)} {unicode.is_alphabetic(0x21)}")
+    print("numeric: {unicode.is_numeric(0x35)} {unicode.is_numeric(0x664)} {unicode.is_numeric(0xbd)} {unicode.is_numeric(0x2167)} {unicode.is_numeric(0x61)}")
+    print("digit: {unicode.is_digit(0x35)} {unicode.is_digit(0x664)} {unicode.is_digit(0xbd)}")
+    print("alphanumeric: {unicode.is_alphanumeric(0x5d0)} {unicode.is_alphanumeric(0x966)} {unicode.is_alphanumeric(0x5f)}")
+    print("upper: {unicode.is_uppercase(0x41)} {unicode.is_uppercase(0x394)} {unicode.is_uppercase(0x2160)} {unicode.is_uppercase(0x61)}")
+    print("lower: {unicode.is_lowercase(0x61)} {unicode.is_lowercase(0xaa)} {unicode.is_lowercase(0x41)}")
+    print("mark: {unicode.is_mark(0x301)} {unicode.is_mark(0x93e)} {unicode.is_mark(0x61)}")
+    print("punctuation: {unicode.is_punctuation(0x21)} {unicode.is_punctuation(0xbf)} {unicode.is_punctuation(0x3002)} {unicode.is_punctuation(0x2b)}")
+    print("symbol: {unicode.is_symbol(0x2b)} {unicode.is_symbol(0x20ac)} {unicode.is_symbol(0x1f600)} {unicode.is_symbol(0x21)}")
+    print("control: {unicode.is_control(0x9)} {unicode.is_control(0x85)} {unicode.is_control(0x20)} {unicode.is_control(0x200b)}")
+    print("assigned: {unicode.is_assigned(0x41)} {unicode.is_assigned(0x378)} {unicode.is_assigned(0xe000)} {unicode.is_assigned(0x110000)}")
+    let mut spaces: List[u32] = List.new()
+    let mut cp: u32 = 0
+    while cp < 0x110000 {
+        if unicode.is_whitespace(cp) { spaces.push(cp) }
+        cp += 1
+    }
+    print("white space: {spaces.len()}: {hex(spaces)}")
+    let t1 = unicode.trim("\u{a0}\u{3000} a b\u{2028}\n")
+    let t2 = unicode.trim("\u{2003}")
+    let t3 = unicode.trim("")
+    let t4 = unicode.trim("x")
+    print("[{t1}] [{t2}] [{t3}] [{t4}]")
+}

@@ -1,0 +1,3 @@
+GraphemeBreakTest: 1093 lines ok
+WordBreakTest: 1826 lines ok
+exit 0

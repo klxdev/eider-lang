@@ -1,0 +1,175 @@
+// std/unicode segmentation against the Unicode conformance files GraphemeBreakTest.txt and
+// WordBreakTest.txt (Unicode 16.0.0, tests/std/unicode/, unmodified; embedded at compile
+// time, so the test reads no file). A line is `÷ 0020 × 0308 ÷ 0020 ÷`: code points with
+// ÷ where a boundary is and × where none is. Each line is checked on code points
+// (`grapheme_breaks_code_points`, `word_breaks_code_points`) and on text: the byte offsets of
+// `grapheme_boundaries` and `word_boundaries`, the pieces of `graphemes` and
+// `word_segments`, `grapheme_count`, and the iterator.
+
+import std.env
+import std.unicode
+
+const GRAPHEMES: List[u8] = comptime embed("unicode/GraphemeBreakTest.txt")
+const WORDS: List[u8] = comptime embed("unicode/WordBreakTest.txt")
+
+type Case = { cps: List[u32], breaks: List[bool] }
+
+fn hex_digit(b: u8) -> u32 {
+    if b >= 48 && b <= 57 { return (b - 48) as u32 }
+    if b >= 65 && b <= 70 { return (b - 55) as u32 }
+    99
+}
+
+// data[a..b): `÷` is C3 B7, `×` is C3 97. breaks[i] is the mark before code point i; the
+// last mark (the end of the text) must be ÷ and is not kept.
+fn parse(data: List[u8], a: usize, b: usize) -> Option[Case] {
+    let mut cps: List[u32] = List.new()
+    let mut breaks: List[bool] = List.new()
+    let mut marks: usize = 0
+    let mut last = false
+    let mut i = a.copy()
+    while i < b {
+        let c = data[i]
+        if c == 195 && i + 1 < b {
+            if marks != cps.len() { return None }
+            last = data[i + 1] == 183
+            marks += 1
+            i += 2
+        } else if hex_digit(c) < 16 {
+            let mut cp: u32 = 0
+            while i < b && hex_digit(data[i]) < 16 {
+                cp = cp * 16 + hex_digit(data[i])
+                i += 1
+            }
+            if marks != cps.len() + 1 { return None }
+            cps.push(cp)
+            breaks.push(last)
+        } else if c == 32 || c == 9 || c == 13 {
+            i += 1
+        } else {
+            return None
+        }
+    }
+    if marks != cps.len() + 1 || !last || cps.len() == 0 { return None }
+    Some(Case(cps, breaks))
+}
+
+fn show(c: Case, breaks: List[bool]) -> String {
+    let mut out = String.from("")
+    for k in 0..c.cps.len() {
+        out.push_str(if breaks[k] { "÷ " } else { "× " })
+        out.append("{c.cps[k]:04X} ")
+    }
+    out.push_str("÷")
+    out
+}
+
+// The byte offsets the marks stand for in the text of the code points, with the end.
+fn offsets(c: Case) -> List[usize] {
+    let mut out: List[usize] = List.new()
+    let mut at: usize = 0
+    for k in 0..c.cps.len() {
+        if c.breaks[k] { out.push(at) }
+        let cp = c.cps[k]
+        let w: usize = if cp < 128 { 1 } else if cp < 2048 { 2 } else if cp < 65536 { 3 } else { 4 }
+        at += w
+    }
+    out.push(at)
+    out
+}
+
+fn joined(parts: List[String]) -> String {
+    let mut out = String.from("")
+    for p in parts { out.append(p) }
+    out
+}
+
+fn check(c: Case, words: bool, inout why: String) -> bool {
+    let got = if words { unicode.word_breaks_code_points(c.cps) } else { unicode.grapheme_breaks_code_points(c.cps) }
+    if got != c.breaks {
+        why = "got {show(c, got)}, expected {show(c, c.breaks)}"
+        return false
+    }
+    let text = unicode.from_code_points(c.cps)
+    let want = offsets(c)
+    let cuts = if words { unicode.word_boundaries(text) } else { unicode.grapheme_boundaries(text) }
+    if cuts != want {
+        why = "byte offsets {cuts}, expected {want}, for {show(c, c.breaks)}"
+        return false
+    }
+    let parts = if words { unicode.word_segments(text) } else { unicode.graphemes(text) }
+    if parts.len() + 1 != want.len() || joined(parts) != text {
+        why = "the pieces are not the text cut at {want}, for {show(c, c.breaks)}"
+        return false
+    }
+    for k in 0..parts.len() {
+        if parts[k] != text.slice(want[k], want[k + 1]) {
+            why = "piece {k} is wrong for {show(c, c.breaks)}"
+            return false
+        }
+    }
+    if !words {
+        if unicode.grapheme_count(text) != parts.len() {
+            why = "grapheme_count is {unicode.grapheme_count(text)} for {show(c, c.breaks)}"
+            return false
+        }
+        let mut each: List[String] = List.new()
+        for g in unicode.grapheme_iter(text) { each.push(g) }
+        if each != parts {
+            why = "the iterator gives {each.len()} clusters for {show(c, c.breaks)}"
+            return false
+        }
+        for k in 0..parts.len() {
+            if unicode.next_grapheme_boundary(text, want[k]) != want[k + 1] {
+                why = "next_grapheme_boundary({want[k]}) is wrong for {show(c, c.breaks)}"
+                return false
+            }
+        }
+    }
+    true
+}
+
+// Runs one file; false if a line fails.
+fn run(name: str, data: List[u8], words: bool) -> bool uses io {
+    let n = data.len()
+    let mut lines: usize = 0
+    let mut failed: usize = 0
+    let mut number: usize = 0
+    let mut a: usize = 0
+    while a < n {
+        let mut b = a.copy()
+        while b < n && data[b] != 10 { b += 1 }
+        number += 1
+        let mut e = a.copy()
+        while e < b && data[e] != 35 { e += 1 }
+        if e > a {
+            lines += 1
+            match parse(data, a, e) {
+                Some(c) => {
+                    let mut why = String.from("")
+                    if !check(c, words, inout why) {
+                        failed += 1
+                        if failed <= 5 { print("{name}.txt:{number}: {why}") }
+                    }
+                }
+                None => {
+                    failed += 1
+                    if failed <= 5 { print("{name}.txt:{number}: not a test line") }
+                }
+            }
+        }
+        a = b + 1
+    }
+    if failed > 0 {
+        print("{name}: FAILED: {failed} of {lines} lines")
+        return false
+    }
+    print("{name}: {lines} lines ok")
+    true
+}
+
+fn main() uses io {
+    let g = run("GraphemeBreakTest", GRAPHEMES, false)
+    let w = run("WordBreakTest", WORDS, true)
+    if !g || !w { env.exit(1) }
+}

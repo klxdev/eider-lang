@@ -1,0 +1,85 @@
+16.0.0
+true
+ascii: nfc 0070 006C 0061 0069 006E 0020 0074 0065 0078 0074 | nfd 0070 006C 0061 0069 006E 0020 0074 0065 0078 0074 | nfkc 0070 006C 0061 0069 006E 0020 0074 0065 0078 0074 | nfkd 0070 006C 0061 0069 006E 0020 0074 0065 0078 0074
+  is: nfc true nfd true nfkc true nfkd true
+e acute: nfc 00E9 | nfd 0065 0301 | nfkc 00E9 | nfkd 0065 0301
+  is: nfc true nfd false nfkc true nfkd false
+e + acute: nfc 00E9 | nfd 0065 0301 | nfkc 00E9 | nfkd 0065 0301
+  is: nfc false nfd true nfkc false nfkd true
+angstrom sign: nfc 00C5 | nfd 0041 030A | nfkc 00C5 | nfkd 0041 030A
+  is: nfc false nfd false nfkc false nfkd false
+fi ligature: nfc FB01 | nfd FB01 | nfkc 0066 0069 | nfkd 0066 0069
+  is: nfc true nfd true nfkc false nfkd false
+hangul syllable: nfc D55C | nfd 1112 1161 11AB | nfkc D55C | nfkd 1112 1161 11AB
+  is: nfc true nfd false nfkc true nfkd false
+hangul jamo: nfc D55C | nfd 1112 1161 11AB | nfkc D55C | nfkd 1112 1161 11AB
+  is: nfc false nfd true nfkc false nfkd true
+marks out of order: nfc 1EA1 0301 | nfd 0061 0323 0301 | nfkc 1EA1 0301 | nfkd 0061 0323 0301
+  is: nfc false nfd false nfkc false nfkd false
+blocked: nfc 00E0 05AE | nfd 0061 05AE 0300 | nfkc 00E0 05AE | nfkd 0061 05AE 0300
+  is: nfc false nfd true nfkc false nfkd true
+excluded: nfc 0915 093C | nfd 0915 093C | nfkc 0915 093C | nfkd 0915 093C
+  is: nfc false nfd false nfkc false nfkd false
+full width: nfc FF21 FF11 | nfd FF21 FF11 | nfkc 0041 0031 | nfkd 0041 0031
+  is: nfc true nfd true nfkc false nfkd false
+long mapping: nfc FDFA | nfd FDFA | nfkc 0635 0644 0649 0020 0627 0644 0644 0647 0020 0639 0644 064A 0647 0020 0648 0633 0644 0645 | nfkd 0635 0644 0649 0020 0627 0644 0644 0647 0020 0639 0644 064A 0647 0020 0648 0633 0644 0645
+  is: nfc true nfd true nfkc false nfkd false
+empty: nfc  | nfd  | nfkc  | nfkd 
+  is: nfc true nfd true nfkc true nfkd true
+true
+11
+true
+true
+false
+230
+0
+601 0323 0323 05AE 05AE 0301 0301
+true
+600 1EA1 0323
+0041 FFFD FFFD FFFD 0042
+[0, 3, 11, 15, 17, 28, 31, 40, 41]
+8
+  [0065 0301]
+  [1F1E9 1F1EA]
+  [1F1EB]
+  [000D 000A]
+  [1F469 200D 1F4BB]
+  [D55C]
+  [0915 094D 0937]
+  [0021]
+["a", "b", "c"]
+[]
+[0]
+3
+41
+["Hello", "world", "can't", "stop", "3.14", "naïve", "cafés"]
+["a", " ", "b", ",", "c"]
+[0, 1, 2, 3, 4, 5]
+["你", "好", "カタカナ", "שלום", "snake_case", "été"]
+[]
+[0]
+STRAßE ΑΒΓ ЖЗ Ǆ I
+strasse αβγσ жз ǆ i
+straße σσσ k
+true
+true
+false
+false
+01C4 01C5 01C6 10D0 1C90 00DF 0041 10428 0178
+3
+[Lu, Ll, Lt, Mn, Nd, Zs, Zl, Sc, Cc, Cs, Co, Cn, Cn, Cn, Lo, So]
+letter: true false true
+alphabetic: true true true false
+numeric: true true true true false
+digit: true true false
+alphanumeric: true true false
+upper: true true true false
+lower: true true false
+mark: true true false
+punctuation: true true true false
+symbol: true true true false
+control: true true false false
+assigned: true false true false
+white space: 25: 0009 000A 000B 000C 000D 0020 0085 00A0 1680 2000 2001 2002 2003 2004 2005 2006 2007 2008 2009 200A 2028 2029 202F 205F 3000
+[a b] [] [] [x]
+exit 0

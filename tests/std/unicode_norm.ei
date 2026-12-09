@@ -1,0 +1,171 @@
+// std/unicode normalization against the Unicode conformance file, NormalizationTest.txt
+// (Unicode 16.0.0, tests/std/unicode/, unmodified; embedded at compile time, so the test
+// reads no file). For every line c1;c2;c3;c4;c5 the invariants of the file's header:
+//   NFC:  c2 == toNFC(c1) == toNFC(c2) == toNFC(c3),   c4 == toNFC(c4) == toNFC(c5)
+//   NFD:  c3 == toNFD(c1) == toNFD(c2) == toNFD(c3),   c5 == toNFD(c4) == toNFD(c5)
+//   NFKC: c4 == toNFKC(c1) == ... == toNFKC(c5)
+//   NFKD: c5 == toNFKD(c1) == ... == toNFKD(c5)
+// each through the text functions (`normalize`, which has the quick-check path, and
+// `is_normalized`) and through `normalize_code_points`. Then the rule for Part 1: every code
+// point that Part 1 does not list is unchanged by all four forms.
+
+import std.env
+import std.unicode
+
+const DATA: List[u8] = comptime embed("unicode/NormalizationTest.txt")
+
+type Run = { lines: usize, failed: usize }
+
+fn hex_digit(b: u8) -> u32 {
+    if b >= 48 && b <= 57 { return (b - 48) as u32 }
+    if b >= 65 && b <= 70 { return (b - 55) as u32 }
+    if b >= 97 && b <= 102 { return (b - 87) as u32 }
+    99
+}
+
+// The columns of data[a..b): code points in hex separated by spaces, columns by `;`.
+fn columns(data: List[u8], a: usize, b: usize) -> List[List[u32]] {
+    let mut cols: List[List[u32]] = List.new()
+    let mut cur: List[u32] = List.new()
+    let mut cp: u32 = 0
+    let mut digits = false
+    let mut i = a.copy()
+    while i < b {
+        let c = data[i]
+        let h = hex_digit(c)
+        if h < 16 {
+            cp = cp * 16 + h
+            digits = true
+        } else {
+            if digits { cur.push(cp) }
+            cp = 0
+            digits = false
+            if c == 59 {
+                cols.push(cur)
+                cur = List.new()
+            }
+        }
+        i += 1
+    }
+    cols
+}
+
+fn show(cps: List[u32]) -> String {
+    let mut out = String.from("")
+    for cp in cps {
+        if out.len() > 0 { out.push_str(" ") }
+        out.append("{cp:04X}")
+    }
+    out
+}
+
+fn form_name(f: unicode.Form) -> str {
+    match f {
+        unicode.NFC => "NFC"
+        unicode.NFD => "NFD"
+        unicode.NFKC => "NFKC"
+        unicode.NFKD => "NFKD"
+    }
+}
+
+// Whether `src` normalizes to `want` in `form`, by every route; the first difference is
+// described in `why`.
+fn check(src: List[u32], want: List[u32], form: unicode.Form, inout why: String) -> bool {
+    let got = unicode.normalize_code_points(src, form)
+    if got != want {
+        why = "{form_name(form)}({show(src)}) = {show(got)}, expected {show(want)}"
+        return false
+    }
+    let text = unicode.from_code_points(src)
+    let want_text = unicode.from_code_points(want)
+    if unicode.normalize(text, form) != want_text {
+        why = "{form_name(form)} of the text of {show(src)} is not the text of {show(want)}"
+        return false
+    }
+    if unicode.is_normalized(text, form) != (src == want) {
+        why = "is_normalized({show(src)}, {form_name(form)}) is wrong"
+        return false
+    }
+    true
+}
+
+fn check_line(c: List[List[u32]], inout why: String) -> bool {
+    for k in 0..5 {
+        let i = k as usize
+        if i < 3 {
+            if !check(c[i], c[1], unicode.NFC, inout why) { return false }
+            if !check(c[i], c[2], unicode.NFD, inout why) { return false }
+        } else {
+            if !check(c[i], c[3], unicode.NFC, inout why) { return false }
+            if !check(c[i], c[4], unicode.NFD, inout why) { return false }
+        }
+        if !check(c[i], c[3], unicode.NFKC, inout why) { return false }
+        if !check(c[i], c[4], unicode.NFKD, inout why) { return false }
+    }
+    true
+}
+
+fn main() uses io {
+    let data = DATA
+    let n = data.len()
+    let mut lines: usize = 0
+    let mut failed: usize = 0
+    let mut part1 = false
+    let mut listed: List[bool] = List.new()
+    let mut k: usize = 0
+    while k < 0x110000 {
+        listed.push(false)
+        k += 1
+    }
+    let mut number: usize = 0
+    let mut a: usize = 0
+    while a < n {
+        let mut b = a.copy()
+        while b < n && data[b] != 10 { b += 1 }
+        number += 1
+        // without the comment
+        let mut e = a.copy()
+        while e < b && data[e] != 35 { e += 1 }
+        if e > a && data[a] == 64 {
+            part1 = e >= a + 6 && data[a + 5] == 49
+        } else if e > a {
+            let c = columns(data, a, e)
+            if c.len() != 5 {
+                print("NormalizationTest.txt:{number}: expected 5 columns, found {c.len()}")
+                failed += 1
+            } else {
+                lines += 1
+                if part1 && c[0].len() == 1 { listed[c[0][0] as usize] = true }
+                let mut why = String.from("")
+                if !check_line(c, inout why) {
+                    failed += 1
+                    if failed <= 5 { print("NormalizationTest.txt:{number}: {why}") }
+                }
+            }
+        }
+        a = b + 1
+    }
+    // Part 1's rule: a code point it does not list is its own NFC, NFD, NFKC and NFKD
+    let mut others: usize = 0
+    let mut changed: usize = 0
+    let mut cp: u32 = 1
+    while cp < 0x110000 {
+        if !listed[cp as usize] && (cp < 0xD800 || cp > 0xDFFF) {
+            others += 1
+            let mut one: List[u32] = List.new()
+            one.push(cp)
+            let ok = unicode.normalize_code_points(one, unicode.NFC) == one && unicode.normalize_code_points(one, unicode.NFD) == one && unicode.normalize_code_points(one, unicode.NFKC) == one && unicode.normalize_code_points(one, unicode.NFKD) == one
+            if !ok {
+                changed += 1
+                if changed <= 5 { print("U+{cp:04X} is not listed in Part 1 but a normalization form changes it") }
+            }
+        }
+        cp += 1
+    }
+    if failed > 0 || changed > 0 {
+        print("NormalizationTest: FAILED: {failed} of {lines} lines, {changed} of {others} unlisted code points")
+        env.exit(1)
+    }
+    print("NormalizationTest: {lines} lines ok")
+    print("NormalizationTest: {others} code points not in Part 1 unchanged")
+}
