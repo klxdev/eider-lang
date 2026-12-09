@@ -1,4 +1,5 @@
-//! std/fs: files and directories. Paths are bytes; errors are human-readable Strings.
+//! std/fs: files and directories. Paths are bytes, given as any `bytes.Bytes` (a `List[u8]`, a
+//! `str` or a `String`) and returned as `List[u8]`; errors are human-readable Strings.
 
 import core.sys
 import core.os
@@ -24,7 +25,8 @@ fn one(path: List[u8]) {
     sys.send_all(p)
 }
 
-pub fn read(path: List[u8]) -> Result[List[u8], String] uses fs {
+pub fn read[P: bytes.Bytes](path: P) -> Result[List[u8], String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     one(path)
     let n = sys.read_file()
     if n < 0 { return Err(fail("cannot read", path, n)) }
@@ -41,8 +43,30 @@ fn put(path: List[u8], data: List[u8], append: bool) -> Result[bool, String] use
     Ok(true)
 }
 
-pub fn write(path: List[u8], data: List[u8]) -> Result[bool, String] uses fs { put(path, data, false) }
-pub fn append(path: List[u8], data: List[u8]) -> Result[bool, String] uses fs { put(path, data, true) }
+pub fn write[P: bytes.Bytes](path: P, data: List[u8]) -> Result[bool, String] uses fs { put(bytes.Bytes.as_bytes(path), data, false) }
+pub fn append[P: bytes.Bytes](path: P, data: List[u8]) -> Result[bool, String] uses fs { put(bytes.Bytes.as_bytes(path), data, true) }
+
+/// The file at `path` as text: an error when it isn't UTF-8 (or holds a NUL byte), with the
+/// offset of the first byte that is wrong.
+pub fn read_text[P: bytes.Bytes](path: P) -> Result[String, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
+    let data = read(path)?
+    match String.from_bytes(data) {
+        Ok(s) => Ok(s)
+        Err(at) => {
+            let mut m = String.from("cannot read ")
+            m.append(sys.to_string(path))
+            m.push_str(": not UTF-8 text at byte ")
+            m.append(at.to_string())
+            Err(m)
+        }
+    }
+}
+
+/// `write` for text: `fs.write_text("notes.txt", "one line\n")`, or a `String`.
+pub fn write_text[P: bytes.Bytes, T: bytes.Bytes](path: P, text: T) -> Result[bool, String] uses fs {
+    put(bytes.Bytes.as_bytes(path), bytes.Bytes.as_bytes(text), false)
+}
 
 // ---- what a file is: stat, ranged reads, the file system's space
 
@@ -50,16 +74,17 @@ pub fn append(path: List[u8], data: List[u8]) -> Result[bool, String] uses fs { 
 /// modification time (nanoseconds since the epoch) and the bytes allocated on disk (below `size`
 /// for a sparse file). A final symbolic link is followed; `lstat` describes the link. A missing path
 /// is an error (`kind` is the cheap "is there anything").
-pub fn stat(path: List[u8]) -> Result[fd.Stat, String] uses fs { fd.stat_path(path, true) }
+pub fn stat[P: bytes.Bytes](path: P) -> Result[fd.Stat, String] uses fs { fd.stat_path(path, true) }
 
 /// `stat` of a final symbolic link itself (its kind is `fd.SYMLINK`, its size the length of its target).
-pub fn lstat(path: List[u8]) -> Result[fd.Stat, String] uses fs { fd.stat_path(path, false) }
+pub fn lstat[P: bytes.Bytes](path: P) -> Result[fd.Stat, String] uses fs { fd.stat_path(path, false) }
 
 /// Up to `max` bytes of the file at `path` from byte `offset`: fewer at the end of the file, empty
 /// at or past it. For serving a `Range` or reading a part of a big file without loading it. It opens
 /// the file, reads (a loop over the 1 MiB a single read gives) and closes it. A negative `offset`
 /// or `max` is an error.
-pub fn read_range(path: List[u8], offset: i64, max: i64) -> Result[List[u8], String] uses io, fs {
+pub fn read_range[P: bytes.Bytes](path: P, offset: i64, max: i64) -> Result[List[u8], String] uses io, fs {
+    let path = bytes.Bytes.as_bytes(path)
     if offset < 0 || max < 0 { return Err(fail("cannot read", path, -22)) }
     let f = fd.open_owned(path, fd.READ, 0)?
     let mut out: List[u8] = List.new()
@@ -80,7 +105,8 @@ pub fn read_range(path: List[u8], offset: i64, max: i64) -> Result[List[u8], Str
 pub type FsStats = { block_size: i64, total_bytes: i64, free_bytes: i64, available_bytes: i64, total_inodes: i64, free_inodes: i64, available_inodes: i64 }
 
 /// The space of the file system that holds `path` (a file or directory on it).
-pub fn statvfs(path: List[u8]) -> Result[FsStats, String] uses fs {
+pub fn statvfs[P: bytes.Bytes](path: P) -> Result[FsStats, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     one(path)
     let n = os.statvfs()
     if n < 0 { return Err(fail("cannot statvfs", path, n)) }
@@ -119,7 +145,8 @@ fn bad_mode(what: str, path: List[u8]) -> String {
 /// Set the permission bits of the file at `path` (`chmod(2)`, following a symbolic link) to
 /// `mode`, for instance `0o755` (written as 493). A mode above `0o7777` is an error, not masked.
 /// By path, so it also works on a file that can't be opened for reading.
-pub fn chmod(path: List[u8], mode: u32) -> Result[bool, String] uses fs {
+pub fn chmod[P: bytes.Bytes](path: P, mode: u32) -> Result[bool, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     if mode > MODE_MAX { return Err(bad_mode("cannot chmod", path)) }
     one(path)
     let n = os.chmod(mode as i32)
@@ -142,10 +169,10 @@ fn put_mode(path: List[u8], data: List[u8], append: bool, mode: u32) -> Result[b
 /// the `open` that creates it, so it is never more permissive than asked, not even briefly:
 /// `fs.write_mode(path, script, 0o755)`, `fs.write_mode(path, key, 0o600)`. A file that exists keeps
 /// its mode (`chmod` changes it). A mode above `0o7777` is an error.
-pub fn write_mode(path: List[u8], data: List[u8], mode: u32) -> Result[bool, String] uses fs { put_mode(path, data, false, mode) }
+pub fn write_mode[P: bytes.Bytes](path: P, data: List[u8], mode: u32) -> Result[bool, String] uses fs { put_mode(bytes.Bytes.as_bytes(path), data, false, mode) }
 
 /// `append`, creating the file with `mode` as `write_mode` does.
-pub fn append_mode(path: List[u8], data: List[u8], mode: u32) -> Result[bool, String] uses fs { put_mode(path, data, true, mode) }
+pub fn append_mode[P: bytes.Bytes](path: P, data: List[u8], mode: u32) -> Result[bool, String] uses fs { put_mode(bytes.Bytes.as_bytes(path), data, true, mode) }
 
 // ---- advisory locks
 
@@ -190,7 +217,8 @@ fn lock_fd(path: List[u8]) -> Result[i32, String] uses fs {
 ///
 ///     let held = fs.lock(path, true)?     // read, change and write the state files
 ///     ...                                  // dropped (released) on every way out of the scope
-pub fn lock(path: List[u8], exclusive: bool) -> Result[Lock, String] uses fs {
+pub fn lock[P: bytes.Bytes](path: P, exclusive: bool) -> Result[Lock, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     let f = lock_fd(path)?
     match fd.lock(f, exclusive, true) {
         Ok(_) => Ok(Lock(f))
@@ -202,7 +230,8 @@ pub fn lock(path: List[u8], exclusive: bool) -> Result[Lock, String] uses fs {
 }
 
 /// `lock` without waiting: None when another holder has `path` in a conflicting mode.
-pub fn try_lock(path: List[u8], exclusive: bool) -> Result[Option[Lock], String] uses fs {
+pub fn try_lock[P: bytes.Bytes](path: P, exclusive: bool) -> Result[Option[Lock], String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     let f = lock_fd(path)?
     match fd.lock(f, exclusive, false) {
         Ok(got) => {
@@ -220,7 +249,8 @@ pub fn try_lock(path: List[u8], exclusive: bool) -> Result[Option[Lock], String]
 /// `lock`, giving up at `dl`: None when `path` was still held then. `flock` has no timeout, so this
 /// tries without waiting and sleeps between tries (1 ms, doubling to 20 ms); it checks the deadline
 /// after each try, so it may return a little after it. A deadline that has passed tries once.
-pub fn lock_until(path: List[u8], exclusive: bool, dl: time.Deadline) -> Result[Option[Lock], String] uses fs, clock {
+pub fn lock_until[P: bytes.Bytes](path: P, exclusive: bool, dl: time.Deadline) -> Result[Option[Lock], String] uses fs, clock {
+    let path = bytes.Bytes.as_bytes(path)
     let f = lock_fd(path)?
     let mut pause: i64 = 1
     while true {
@@ -243,7 +273,8 @@ pub fn lock_until(path: List[u8], exclusive: bool, dl: time.Deadline) -> Result[
     Ok(None)
 }
 
-pub fn kind(path: List[u8]) -> Kind uses fs {
+pub fn kind[P: bytes.Bytes](path: P) -> Kind uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     one(path)
     match sys.kind(false) {
         0 => Missing
@@ -254,7 +285,7 @@ pub fn kind(path: List[u8]) -> Kind uses fs {
     }
 }
 
-pub fn exists(path: List[u8]) -> bool uses fs {
+pub fn exists[P: bytes.Bytes](path: P) -> bool uses fs {
     match kind(path) {
         Missing => false
         _ => true
@@ -262,13 +293,15 @@ pub fn exists(path: List[u8]) -> bool uses fs {
 }
 
 /// True for a directory or a symlink to one.
-pub fn is_dir(path: List[u8]) -> bool uses fs {
+pub fn is_dir[P: bytes.Bytes](path: P) -> bool uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     one(path)
     sys.kind(true) == 2
 }
 
 /// Entry names (not full paths), sorted.
-pub fn list(path: List[u8]) -> Result[List[List[u8]], String] uses fs {
+pub fn list[P: bytes.Bytes](path: P) -> Result[List[List[u8]], String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     one(path)
     let n = sys.list_dir()
     if n < 0 { return Err(fail("cannot list", path, n)) }
@@ -292,7 +325,8 @@ pub fn sort(xs: List[List[u8]]) -> List[List[u8]] {
 }
 
 /// Create `path` and any missing parents. Fine if it already exists as a directory.
-pub fn mkdir_all(path: List[u8]) -> Result[bool, String] uses fs {
+pub fn mkdir_all[P: bytes.Bytes](path: P) -> Result[bool, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     if is_dir(path) { return Ok(true) }
     match bytes.rfind_byte(path, 47) {
         Some(i) => {
@@ -308,7 +342,8 @@ pub fn mkdir_all(path: List[u8]) -> Result[bool, String] uses fs {
 
 /// Remove a file, or a directory and everything in it. Fine if it doesn't exist.
 /// Symlinks are removed, never followed.
-pub fn remove_all(path: List[u8]) -> Result[bool, String] uses fs {
+pub fn remove_all[P: bytes.Bytes](path: P) -> Result[bool, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     match kind(path) {
         Missing => { return Ok(true) }
         Dir => {
@@ -326,7 +361,9 @@ pub fn remove_all(path: List[u8]) -> Result[bool, String] uses fs {
 }
 
 /// Create a symlink at `link` pointing to `target`.
-pub fn symlink(target: List[u8], link: List[u8]) -> Result[bool, String] uses fs {
+pub fn symlink[A: bytes.Bytes, B: bytes.Bytes](target: A, link: B) -> Result[bool, String] uses fs {
+    let target = bytes.Bytes.as_bytes(target)
+    let link = bytes.Bytes.as_bytes(link)
     let mut p: List[List[u8]] = List.new()
     p.push(target)
     p.push(link)
@@ -343,13 +380,15 @@ pub fn cwd() -> Result[List[u8], String] uses fs {
 }
 
 /// Make `p` absolute (against the current directory) and fold `.` and `..` segments.
-pub fn absolute(p: List[u8]) -> Result[List[u8], String] uses fs {
+pub fn absolute[P: bytes.Bytes](p: P) -> Result[List[u8], String] uses fs {
+    let p = bytes.Bytes.as_bytes(p)
     let full = if p.len() > 0 && p[0] == 47 { p } else { join(cwd()?, p) }
     Ok(normalize(full))
 }
 
 /// The canonical absolute form of an existing path, with every symlink resolved.
-pub fn canonical(p: List[u8]) -> Result[List[u8], String] uses fs {
+pub fn canonical[P: bytes.Bytes](p: P) -> Result[List[u8], String] uses fs {
+    let p = bytes.Bytes.as_bytes(p)
     one(p)
     let n = sys.realpath()
     if n < 0 { return Err(fail("cannot resolve", p, n)) }
@@ -357,7 +396,8 @@ pub fn canonical(p: List[u8]) -> Result[List[u8], String] uses fs {
 }
 
 /// Fold `.`, `..` and repeated slashes (purely textual; `..` above the root stays at the root).
-pub fn normalize(p: List[u8]) -> List[u8] {
+pub fn normalize[P: bytes.Bytes](p: P) -> List[u8] {
+    let p = bytes.Bytes.as_bytes(p)
     let abs = p.len() > 0 && p[0] == 47
     let mut keep: List[List[u8]] = List.new()
     for seg in bytes.split(p, 47) {
@@ -382,7 +422,9 @@ pub fn normalize(p: List[u8]) -> List[u8] {
     out
 }
 
-pub fn rename(from: List[u8], to: List[u8]) -> Result[bool, String] uses fs {
+pub fn rename[A: bytes.Bytes, B: bytes.Bytes](from: A, to: B) -> Result[bool, String] uses fs {
+    let from = bytes.Bytes.as_bytes(from)
+    let to = bytes.Bytes.as_bytes(to)
     let mut p: List[List[u8]] = List.new()
     p.push(from)
     p.push(to)
@@ -393,7 +435,9 @@ pub fn rename(from: List[u8], to: List[u8]) -> Result[bool, String] uses fs {
 }
 
 /// Copy a file or directory tree. `skip` names (e.g. `.git`) are left out at every level.
-pub fn copy_all(from: List[u8], to: List[u8], skip: List[List[u8]]) -> Result[bool, String] uses fs {
+pub fn copy_all[A: bytes.Bytes, B: bytes.Bytes](from: A, to: B, skip: List[List[u8]]) -> Result[bool, String] uses fs {
+    let from = bytes.Bytes.as_bytes(from)
+    let to = bytes.Bytes.as_bytes(to)
     if is_dir(from) {
         mkdir_all(to)?
         let names = list(from)?
@@ -411,7 +455,8 @@ pub fn copy_all(from: List[u8], to: List[u8], skip: List[List[u8]]) -> Result[bo
 }
 
 /// Every file under `root` as a path relative to it, sorted, skipping `skip` names.
-pub fn walk(root: List[u8], skip: List[List[u8]]) -> Result[List[List[u8]], String] uses fs {
+pub fn walk[P: bytes.Bytes](root: P, skip: List[List[u8]]) -> Result[List[List[u8]], String] uses fs {
+    let root = bytes.Bytes.as_bytes(root)
     let mut out: List[List[u8]] = List.new()
     let top: List[u8] = List.new()
     walk_into(root, top, skip, inout out)?
@@ -439,7 +484,9 @@ fn walk_into(root: List[u8], rel: List[u8], skip: List[List[u8]], inout out: Lis
 }
 
 /// `a/b`, without doubling a slash.
-pub fn join(a: List[u8], b: List[u8]) -> List[u8] {
+pub fn join[A: bytes.Bytes, B: bytes.Bytes](a: A, b: B) -> List[u8] {
+    let a = bytes.Bytes.as_bytes(a)
+    let b = bytes.Bytes.as_bytes(b)
     if a.len() == 0 { return b }
     let mut out = a.copy()
     if out[out.len() - 1] != 47 { out.push(47) }
@@ -448,7 +495,8 @@ pub fn join(a: List[u8], b: List[u8]) -> List[u8] {
 }
 
 /// Everything before the last `/` ("." when there is none).
-pub fn dirname(p: List[u8]) -> List[u8] {
+pub fn dirname[P: bytes.Bytes](p: P) -> List[u8] {
+    let p = bytes.Bytes.as_bytes(p)
     match bytes.rfind_byte(p, 47) {
         Some(0) => {
             let mut r: List[u8] = List.new()

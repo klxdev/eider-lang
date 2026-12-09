@@ -5,6 +5,7 @@
 //! value has exactly one encoding, which matters for signatures and cache keys.
 //! (Integers are 8, 32 or 64 bits wide in Eider; 16-bit values travel in a u32.)
 
+import std.bytes
 import std.error
 
 // ---- errors
@@ -50,10 +51,10 @@ fn hex_digit(n: u8, up: bool) -> u8 {
 }
 
 /// Two lower-case hex digits per byte.
-pub fn hex(b: List[u8]) -> String { text(hex_bytes(b, false)) }
+pub fn hex[P: bytes.Bytes](b: P) -> String { text(hex_bytes(bytes.Bytes.as_bytes(b), false)) }
 
 /// Two upper-case hex digits per byte.
-pub fn hex_upper(b: List[u8]) -> String { text(hex_bytes(b, true)) }
+pub fn hex_upper[P: bytes.Bytes](b: P) -> String { text(hex_bytes(bytes.Bytes.as_bytes(b), true)) }
 
 fn hex_bytes(b: List[u8], up: bool) -> List[u8] {
     let mut out: List[u8] = List.new()
@@ -72,7 +73,9 @@ fn hex_val(c: u8) -> Option[u8] {
 }
 
 /// The bytes of hex digits (either case, nothing else; an even number of them).
-pub fn unhex(s: List[u8]) -> Result[List[u8], DecodeError] {
+pub fn unhex[P: bytes.Bytes](s: P) -> Result[List[u8], DecodeError] { unhex_bytes(bytes.Bytes.as_bytes(s)) }
+
+fn unhex_bytes(s: List[u8]) -> Result[List[u8], DecodeError] {
     if s.len() % 2 != 0 { return Err(DecodeError(BadLength, s.len())) }
     let mut out: List[u8] = List.new()
     let mut i: usize = 0
@@ -132,7 +135,9 @@ fn b64_val(c: u8, a: Alphabet) -> Option[u8] {
 }
 
 /// Base64 of `b` in alphabet `a`, padded with `=` to a multiple of 4 when `pad`.
-pub fn base64_encode(b: List[u8], a: Alphabet, pad: bool) -> String {
+pub fn base64_encode[P: bytes.Bytes](b: P, a: Alphabet, pad: bool) -> String { b64_encode(bytes.Bytes.as_bytes(b), a, pad) }
+
+fn b64_encode(b: List[u8], a: Alphabet, pad: bool) -> String {
     let mut out: List[u8] = List.new()
     let mut i: usize = 0
     while i + 3 <= b.len() {
@@ -163,13 +168,15 @@ pub fn base64_encode(b: List[u8], a: Alphabet, pad: bool) -> String {
 }
 
 /// Standard alphabet, padded (MIME without line breaks, PEM bodies, HTTP Basic auth).
-pub fn base64(b: List[u8]) -> String { base64_encode(b, Standard, true) }
+pub fn base64[P: bytes.Bytes](b: P) -> String { b64_encode(bytes.Bytes.as_bytes(b), Standard, true) }
 
 /// URL-safe alphabet, no padding (JWT, URLs, file names).
-pub fn base64_url(b: List[u8]) -> String { base64_encode(b, UrlSafe, false) }
+pub fn base64_url[P: bytes.Bytes](b: P) -> String { b64_encode(bytes.Bytes.as_bytes(b), UrlSafe, false) }
 
 /// The bytes of base64 text in alphabet `a`, with padding as `p` says.
-pub fn base64_decode(s: List[u8], a: Alphabet, p: Padding) -> Result[List[u8], DecodeError] {
+pub fn base64_decode[P: bytes.Bytes](s: P, a: Alphabet, p: Padding) -> Result[List[u8], DecodeError] { b64_decode(bytes.Bytes.as_bytes(s), a, p) }
+
+fn b64_decode(s: List[u8], a: Alphabet, p: Padding) -> Result[List[u8], DecodeError] {
     // the data characters, and how many `=` follow them
     let mut n = s.len()
     let mut pads: usize = 0
@@ -221,10 +228,10 @@ pub fn base64_decode(s: List[u8], a: Alphabet, p: Padding) -> Result[List[u8], D
 }
 
 /// Standard alphabet, padding required.
-pub fn unbase64(s: List[u8]) -> Result[List[u8], DecodeError] { base64_decode(s, Standard, Required) }
+pub fn unbase64[P: bytes.Bytes](s: P) -> Result[List[u8], DecodeError] { b64_decode(bytes.Bytes.as_bytes(s), Standard, Required) }
 
 /// URL-safe alphabet, padding optional.
-pub fn unbase64_url(s: List[u8]) -> Result[List[u8], DecodeError] { base64_decode(s, UrlSafe, Optional) }
+pub fn unbase64_url[P: bytes.Bytes](s: P) -> Result[List[u8], DecodeError] { b64_decode(bytes.Bytes.as_bytes(s), UrlSafe, Optional) }
 
 // ---- integers in byte order
 

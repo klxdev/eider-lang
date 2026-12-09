@@ -1,0 +1,251 @@
+// #5: a path, a host name, the name of an environment variable and text to encode or decode are any
+// `bytes.Bytes`: a `str` literal, a `String` or a `List[u8]`, each for std/fs, std/path, std/net,
+// std/env, std/encoding, std/stream and std/fd; `fs.read_text` and `fs.write_text`; the two error
+// types that were not an `error.Error` (serialization.Error, child.StartError) take `.context`.
+
+import std.bytes
+import std.child
+import std.encoding
+import std.env
+import std.error
+import std.fd
+import std.fs
+import std.io
+import std.net
+import std.path
+import std.serialization
+import std.stream
+
+fn show(b: List[u8]) uses io { io.outln(b) }
+
+fn opt(o: Option[List[u8]]) uses io {
+    match o {
+        Some(b) => show(b)
+        None => print("none")
+    }
+}
+
+// a function of a library that takes any Bytes itself
+fn size[P: bytes.Bytes](path: P) -> Result[usize, String] uses fs {
+    let data = fs.read(path)?
+    Ok(data.len())
+}
+
+fn files() -> Result[bool, String] uses io, fs {
+    let dir = "target/tmp/std_bytes_args"            // a str
+    let leaf = "std_bytes_args"
+    let dir_s = "target/tmp/{leaf}"                  // a String (an interpolated literal)
+    let dir_b = dir.bytes()                          // a List[u8]
+    fs.remove_all(dir)?
+    fs.mkdir_all(dir_s)?
+    print(fs.is_dir(dir) && fs.is_dir(dir_s) && fs.is_dir(dir_b))
+    print(fs.exists("target/tmp/std_bytes_args") && fs.exists(dir_b.copy()))
+
+    // write and read: the path in each form, the data still bytes
+    let f = fs.join(dir, "a.txt")
+    show(f)
+    show(fs.join(dir_s, "a.txt".bytes()))
+    show(fs.join(dir_b, String.from("a.txt")))
+    fs.write("target/tmp/std_bytes_args/a.txt", "one\n".bytes())?
+    fs.append(f, "two\n".bytes())?
+    io.out(fs.read("target/tmp/std_bytes_args/a.txt")?)
+    io.out(fs.read(String.from("target/tmp/std_bytes_args/a.txt"))?)
+    io.out(fs.read(f)?)
+    print(size("target/tmp/std_bytes_args/a.txt")?)
+    print(size(f)?)
+
+    // text in and out
+    let name = "b.txt"
+    let g = "{dir}/{name}"
+    fs.write_text(g, "héllo\n")?
+    print(fs.read_text(g)?.len())
+    fs.write_text("target/tmp/std_bytes_args/c.txt", "n = {1 + 2}\n")?
+    io.out(fs.read("target/tmp/std_bytes_args/c.txt")?)
+    fs.write_text(fs.join(dir, "d.txt"), "from bytes\n".bytes())?
+    print(fs.read_text(fs.join(dir, "d.txt"))?)
+    fs.write(fs.join(dir, "bad.bin"), List[104 as u8, 105 as u8, 255 as u8])?
+    match fs.read_text("target/tmp/std_bytes_args/bad.bin") {
+        Ok(t) => print("text?")
+        Err(m) => print(m)
+    }
+    match fs.read_text("target/tmp/std_bytes_args/missing") {
+        Ok(t) => print("found?")
+        Err(m) => print(m)
+    }
+
+    // the rest of std/fs, one form or another each
+    print(fs.stat("target/tmp/std_bytes_args/a.txt")?.size)
+    print(fs.lstat(f)?.size)
+    io.outln(fs.read_range("target/tmp/std_bytes_args/a.txt", 4, 3)?)
+    print(fs.statvfs(dir)?.block_size > 0)
+    fs.chmod("target/tmp/std_bytes_args/a.txt", 384)?
+    print(fs.stat(g.copy())?.kind == fd.FILE)
+    fs.write_mode("target/tmp/std_bytes_args/e.txt", "e".bytes(), 416)?
+    fs.append_mode(String.from("target/tmp/std_bytes_args/e.txt"), "f".bytes(), 416)?
+    io.outln(fs.read("target/tmp/std_bytes_args/e.txt")?)
+    fs.symlink("a.txt", "target/tmp/std_bytes_args/link")?
+    match fs.kind("target/tmp/std_bytes_args/link") {
+        fs.Link => print("a link")
+        _ => print("not a link")
+    }
+    fs.rename("target/tmp/std_bytes_args/e.txt", fs.join(dir, "f.txt"))?
+    fs.copy_all(dir, "target/tmp/std_bytes_args_copy", List.new())?
+    for n in fs.list("target/tmp/std_bytes_args_copy")? { show(n) }
+    print(fs.walk(dir_s, List.new())?.len())
+    {
+        let held = fs.lock("target/tmp/std_bytes_args/lock", true)?
+        print(fs.try_lock(fs.join(dir, "lock"), true)?.is_none())
+    }
+    print(fs.try_lock(String.from("target/tmp/std_bytes_args/lock"), true)?.is_some())
+    show(fs.normalize("a/./b/../c"))
+    show(fs.dirname("a/b/c.txt"))
+    show(fs.dirname(f))
+    print(bytes.ends_with(fs.absolute("x/../y")?, "/y".bytes()))
+    print(fs.canonical(dir)?.len() > dir_b.len())
+    fs.remove_all("target/tmp/std_bytes_args_copy")?
+
+    match streams(dir) {
+        Ok(_) => {}
+        Err(e) => print(e)
+    }
+    fs.remove_all(dir_b)?
+    print(fs.exists(dir))
+    Ok(true)
+}
+
+fn streams(dir: str) -> Result[bool, stream.Error] uses io, fs {
+    // std/stream and std/fd open by any path too
+    let mut w = stream.create("target/tmp/std_bytes_args/s.txt")?
+    stream.write_str(inout w, "streamed\n")?
+    w.close()?
+    let mut r = stream.open_read(path.join(dir, "s.txt"))?
+    print(stream.read_text(inout r)?)
+    r.close()?
+    let mut a = stream.open_append(String.from("target/tmp/std_bytes_args/s.txt"))?
+    stream.write_str(inout a, "more\n")?
+    a.close()?
+    let o = fd.open_owned("target/tmp/std_bytes_args/s.txt", fd.READ, 0)?
+    io.out(fd.read(o.raw(), 100)?)
+    fd.touch("target/tmp/std_bytes_args/s.txt")?
+    print(fd.stat_path(String.from("target/tmp/std_bytes_args/s.txt"), true)?.size)
+    let n = fd.open("target/tmp/std_bytes_args/s.txt".bytes(), fd.READ, 0)?
+    fd.close(n)?
+    Ok(true)
+}
+
+fn paths() uses io {
+    let p = "/usr/lib/libz.so.1"
+    let s = String.from("docs/guide.md")
+    let b = "a/b/../c.txt".bytes()
+    print(path.is_absolute(p) && path.is_relative(s) && path.is_relative(b))
+    print(path.components(p).len())
+    show(path.join("a", "b"))
+    show(path.join(s, "x".bytes()))
+    show(path.join(b, String.from("/abs")))
+    opt(path.parent(p))
+    opt(path.parent(s))
+    opt(path.file_name(p))
+    opt(path.file_name(b))
+    opt(path.extension("archive.tar.gz"))
+    opt(path.extension(s))
+    opt(path.stem("archive.tar.gz"))
+    opt(path.stem(b))
+    show(path.with_extension("notes.txt", "md".bytes()))
+    show(path.with_extension(s, List.new()))
+    show(path.with_file_name(p, "libm.so"))
+    show(path.with_file_name(s, String.from("index.md")))
+    show(path.normalize("a/./b/../c//"))
+    show(path.normalize(b))
+    print(path.starts_with(p, "/usr"))
+    print(path.starts_with(p, String.from("/usr/li")))
+    opt(path.relative_to(p, "/usr"))
+    opt(path.relative_to(s, "docs".bytes()))
+}
+
+fn text() uses io {
+    // text to encode, text to decode
+    print(encoding.hex("hi"))
+    print(encoding.hex_upper(String.from("jk")))
+    print(encoding.hex("hi".bytes()))
+    print(encoding.base64("user:secret"))
+    print(encoding.base64(String.from("user:secret")))
+    print(encoding.base64("user:secret".bytes()))
+    print(encoding.base64_url("??>>"))
+    print(encoding.base64_encode("a", encoding.UrlSafe, true))
+    match encoding.unhex("6869") {
+        Ok(b) => show(b)
+        Err(e) => print(e)
+    }
+    match encoding.unhex(String.from("686")) {
+        Ok(b) => show(b)
+        Err(e) => print(e)
+    }
+    match encoding.unbase64("dXNlcjpzZWNyZXQ=") {
+        Ok(b) => show(b)
+        Err(e) => print(e)
+    }
+    match encoding.unbase64_url(String.from("Pz8-Pg")) {
+        Ok(b) => show(b)
+        Err(e) => print(e)
+    }
+    match encoding.base64_decode("YQ==".bytes(), encoding.Standard, encoding.Required) {
+        Ok(b) => show(b)
+        Err(e) => print(e)
+    }
+    match encoding.unbase64("not base64!") {
+        Ok(b) => show(b)
+        Err(e) => print(e)
+    }
+}
+
+fn names() -> Result[bool, String] uses io, net {
+    // the name of an environment variable
+    print(env.get("EIDER_STD_TEST").is_some())
+    print(env.get(String.from("EIDER_STD_TEST")).is_some())
+    print(env.get("EIDER_STD_TEST".bytes()).is_some())
+    print(env.get("EIDER_NO_SUCH_VARIABLE").is_none())
+    // a host: numeric, so no name server is asked
+    show(net.text(net.parse("10.1.2.3", 8080)?))
+    show(net.text(net.parse(String.from("::1"), 443)?))
+    show(net.text(net.parse("127.0.0.1".bytes(), 1)?))
+    print(net.lookup("127.0.0.1", "8080", net.IPV4, net.STREAM)?.len())
+    print(net.lookup(String.from("127.0.0.1"), "8080".bytes(), net.IPV4, net.STREAM)?.len())
+    show(net.text(net.unix("/run/app.sock")))
+    show(net.text(net.unix(String.from("/run/app.sock"))))
+    show(net.text(net.unix("/run/app.sock".bytes())))
+    Ok(true)
+}
+
+// serialization.Error and child.StartError are an error.Error: `.context` and `?` into a Failure
+fn point() -> Result[i32, error.Failure] {
+    let r: Result[i32, serialization.Error] = Err(serialization.error("expected a number"))
+    let x = r.context("reading the point")?
+    Ok(x)
+}
+
+fn started() -> Result[bool, error.Failure] {
+    let e: Result[bool, child.StartError] = Err(child.StartError(String.from("cannot start"), -1, 24))
+    e.context("the sandbox")?
+    Ok(true)
+}
+
+fn main() uses io, fs, net {
+    match files() {
+        Ok(_) => {}
+        Err(m) => print(m)
+    }
+    paths()
+    text()
+    match names() {
+        Ok(_) => {}
+        Err(m) => print(m)
+    }
+    match point() {
+        Ok(x) => print(x)
+        Err(f) => print(f)
+    }
+    match started() {
+        Ok(_) => print("started?")
+        Err(f) => print(f)
+    }
+}

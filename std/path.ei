@@ -1,8 +1,11 @@
-//! std/path: POSIX paths as bytes (List[u8], like std/fs), purely textual: nothing here
-//! looks at the file system (std/fs.canonical does). The separator is `/`; a path is
+//! std/path: POSIX paths as bytes (like std/fs: given as any `bytes.Bytes`, a `List[u8]`, a `str`
+//! or a `String`, and returned as `List[u8]`), purely textual: nothing here looks at the file
+//! system (std/fs.canonical does). The separator is `/`; a path is
 //! absolute when it starts with one. Components are the parts between separators; empty
 //! ones (`a//b`) and `.` are not components, except that a path made only of `.` is ".".
 //! Trailing separators don't change what a path names ("a/b/" is "a/b").
+
+import std.bytes
 
 /// The separator, `/`.
 pub const SEP: u8 = 47
@@ -32,13 +35,17 @@ fn sub(p: List[u8], a: usize, b: usize) -> List[u8] {
 fn is_dotdot(c: List[u8]) -> bool { c.len() == 2 && c[0] == 46 && c[1] == 46 }
 fn is_dot(c: List[u8]) -> bool { c.len() == 1 && c[0] == 46 }
 
-pub fn is_absolute(p: List[u8]) -> bool { p.len() > 0 && p[0] == SEP }
-pub fn is_relative(p: List[u8]) -> bool { !is_absolute(p) }
+pub fn is_absolute[P: bytes.Bytes](p: P) -> bool {
+    let p = bytes.Bytes.as_bytes(p)
+    p.len() > 0 && p[0] == SEP
+}
+pub fn is_relative[P: bytes.Bytes](p: P) -> bool { !is_absolute(p) }
 
 /// The components, without separators or `.`: "/usr//lib/./x" is ["/", "usr", "lib", "x"]
 /// (an absolute path's first component is "/"). `..` is kept (folding it is `normalize`'s
 /// job, since it isn't textual when symlinks are involved).
-pub fn components(p: List[u8]) -> List[List[u8]] {
+pub fn components[P: bytes.Bytes](p: P) -> List[List[u8]] {
+    let p = bytes.Bytes.as_bytes(p)
     let mut out: List[List[u8]] = List.new()
     if is_absolute(p) { out.push(root()) }
     let mut cur: List[u8] = List.new()
@@ -75,7 +82,9 @@ pub fn from_components(cs: List[List[u8]]) -> List[u8] {
 
 /// `b` under `a` ("a" + "b" is "a/b"); an absolute `b` replaces `a`, as a shell resolves it.
 /// Exactly one separator goes between them. An empty side gives the other.
-pub fn join(a: List[u8], b: List[u8]) -> List[u8] {
+pub fn join[A: bytes.Bytes, B: bytes.Bytes](a: A, b: B) -> List[u8] {
+    let a = bytes.Bytes.as_bytes(a)
+    let b = bytes.Bytes.as_bytes(b)
     if is_absolute(b) || a.len() == 0 { return b }
     if b.len() == 0 { return a }
     let mut out = a.copy()
@@ -100,7 +109,8 @@ fn trimmed_end(p: List[u8]) -> usize {
 
 /// The path without its last component: "/a/b" is "/a", "/a" is "/", "a" is "" (the current
 /// directory, as a prefix to `join` to); None for "/" and "", which have no parent.
-pub fn parent(p: List[u8]) -> Option[List[u8]] {
+pub fn parent[P: bytes.Bytes](p: P) -> Option[List[u8]] {
+    let p = bytes.Bytes.as_bytes(p)
     let cs = components(p)
     if cs.len() == 0 { return None }
     if cs.len() == 1 {
@@ -115,7 +125,8 @@ pub fn parent(p: List[u8]) -> Option[List[u8]] {
 
 /// The last component: "/a/b.txt" is "b.txt", "a/b/" is "b"; None for "/", "" and a path
 /// ending in "..".
-pub fn file_name(p: List[u8]) -> Option[List[u8]] {
+pub fn file_name[P: bytes.Bytes](p: P) -> Option[List[u8]] {
+    let p = bytes.Bytes.as_bytes(p)
     let cs = components(p)
     if cs.len() == 0 { return None }
     let last = cs[cs.len() - 1]
@@ -135,14 +146,16 @@ fn ext_dot(name: List[u8]) -> Option[usize] {
 
 /// The file name's extension, without the dot: "a/b.tar.gz" is "gz"; None for "b",
 /// ".bashrc" (a leading dot starts a hidden name, not an extension) and no file name.
-pub fn extension(p: List[u8]) -> Option[List[u8]] {
+pub fn extension[P: bytes.Bytes](p: P) -> Option[List[u8]] {
+    let p = bytes.Bytes.as_bytes(p)
     let name = file_name(p)?
     let d = ext_dot(name)?
     Some(sub(name, d + 1, name.len()))
 }
 
 /// The file name without its extension: "b.tar.gz" is "b.tar", ".bashrc" is ".bashrc".
-pub fn stem(p: List[u8]) -> Option[List[u8]] {
+pub fn stem[P: bytes.Bytes](p: P) -> Option[List[u8]] {
+    let p = bytes.Bytes.as_bytes(p)
     let name = file_name(p)?
     match ext_dot(name) {
         Some(d) => Some(sub(name, 0, d))
@@ -151,8 +164,10 @@ pub fn stem(p: List[u8]) -> Option[List[u8]] {
 }
 
 /// The path with its extension replaced by `ext` (added if it has none; removed if `ext` is
-/// empty). A path without a file name is returned unchanged.
-pub fn with_extension(p: List[u8], ext: List[u8]) -> List[u8] {
+/// empty). A path without a file name is returned unchanged. `ext` is a `List[u8]`, not any
+/// `Bytes` like `p`: the empty one is written `List.new()`, which needs a parameter of that type.
+pub fn with_extension[P: bytes.Bytes](p: P, ext: List[u8]) -> List[u8] {
+    let p = bytes.Bytes.as_bytes(p)
     let z = trimmed_end(p)
     let base = sub(p, 0, z)
     match file_name(base) {
@@ -173,7 +188,9 @@ pub fn with_extension(p: List[u8], ext: List[u8]) -> List[u8] {
 }
 
 /// The path with its file name replaced by `name`.
-pub fn with_file_name(p: List[u8], name: List[u8]) -> List[u8] {
+pub fn with_file_name[A: bytes.Bytes, B: bytes.Bytes](p: A, name: B) -> List[u8] {
+    let p = bytes.Bytes.as_bytes(p)
+    let name = bytes.Bytes.as_bytes(name)
     match parent(p) {
         Some(d) => join(d, name)
         None => join(p, name)
@@ -184,7 +201,8 @@ pub fn with_file_name(p: List[u8], name: List[u8]) -> List[u8] {
 /// "/../x" is "/x" (nothing is above the root), "../a/.." is ".."; "" and "a/.." are ".".
 /// Textual folding can differ from what the file system does when a component before `..`
 /// is a symlink (std/fs.canonical resolves them).
-pub fn normalize(p: List[u8]) -> List[u8] {
+pub fn normalize[P: bytes.Bytes](p: P) -> List[u8] {
+    let p = bytes.Bytes.as_bytes(p)
     let abs = is_absolute(p)
     let mut keep: List[List[u8]] = List.new()
     for c in components(p) {
@@ -205,7 +223,9 @@ pub fn normalize(p: List[u8]) -> List[u8] {
 }
 
 /// Whether `p` is `base` or under it, component by component ("/a/bc" is not under "/a/b").
-pub fn starts_with(p: List[u8], base: List[u8]) -> bool {
+pub fn starts_with[A: bytes.Bytes, B: bytes.Bytes](p: A, base: B) -> bool {
+    let p = bytes.Bytes.as_bytes(p)
+    let base = bytes.Bytes.as_bytes(base)
     match relative_to(p, base) {
         Some(_) => true
         None => false
@@ -214,7 +234,9 @@ pub fn starts_with(p: List[u8], base: List[u8]) -> bool {
 
 /// `p` relative to `base` when `p` is under it (component by component, no `..` added):
 /// "/a/b/c" relative to "/a" is "b/c", and to itself ".". None otherwise.
-pub fn relative_to(p: List[u8], base: List[u8]) -> Option[List[u8]] {
+pub fn relative_to[A: bytes.Bytes, B: bytes.Bytes](p: A, base: B) -> Option[List[u8]] {
+    let p = bytes.Bytes.as_bytes(p)
+    let base = bytes.Bytes.as_bytes(base)
     let pc = components(p)
     let bc = components(base)
     if bc.len() > pc.len() { return None }

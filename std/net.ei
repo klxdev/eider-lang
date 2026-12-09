@@ -81,7 +81,7 @@ pub fn ipv6_loopback(port: i32) -> Addr {
     ipv6(ip, port)
 }
 
-pub fn unix(path: List[u8]) -> Addr { Addr(UNIX, 0, List.new(), 0, path) }
+pub fn unix[P: bytes.Bytes](path: P) -> Addr { Addr(UNIX, 0, List.new(), 0, bytes.Bytes.as_bytes(path)) }
 
 /// The vsock address of port `port` in context `cid` (`VSOCK_CID_HOST` from a guest, a guest's
 /// id from the host, `VSOCK_CID_ANY` to listen).
@@ -442,12 +442,15 @@ pub fn get_option(s: i32, opt: i32) -> Result[i64, String] uses net {
 /// Resolve `host` and `service` (a port number or a service name) to addresses of `kind`
 /// (STREAM, DATAGRAM, or 0 for both) and `family` (IPV4, IPV6, or 0 for both), in the
 /// resolver's order. Blocks while the resolver works.
-pub fn lookup(host: List[u8], service: List[u8], family: i32, kind: i32) -> Result[List[Addr], String] uses net {
+pub fn lookup[A: bytes.Bytes, B: bytes.Bytes](host: A, service: B, family: i32, kind: i32) -> Result[List[Addr], String] uses net {
+    let host = bytes.Bytes.as_bytes(host)
+    let service = bytes.Bytes.as_bytes(service)
     resolve(host, service, family, kind, 0)
 }
 
 /// `lookup` for a numeric host ("127.0.0.1", "::1"): never asks a name server.
-pub fn parse(host: List[u8], port: i32) -> Result[Addr, String] uses net {
+pub fn parse[P: bytes.Bytes](host: P, port: i32) -> Result[Addr, String] uses net {
+    let host = bytes.Bytes.as_bytes(host)
     let r = resolve(host, bytes.from_u64(port as u64), 0, STREAM, 2)?
     if r.len() == 0 { return Err(String.from("no address")) }
     Ok(r[0])
@@ -487,7 +490,9 @@ fn resolved(host: List[u8], n: i64) -> Result[List[Addr], String] uses net {
 /// deadline the lookup is abandoned (the thread ends when the resolver returns and its answer is
 /// dropped) and the result is an error saying so. A deadline that has passed still returns an
 /// answer that is already there. Cancel-safe: it only waits.
-pub fn lookup_by(host: List[u8], service: List[u8], family: i32, kind: i32, dl: time.Deadline) -> Result[List[Addr], String] uses net, io, clock {
+pub fn lookup_by[A: bytes.Bytes, B: bytes.Bytes](host: A, service: B, family: i32, kind: i32, dl: time.Deadline) -> Result[List[Addr], String] uses net, io, clock {
+    let host = bytes.Bytes.as_bytes(host)
+    let service = bytes.Bytes.as_bytes(service)
     let mut p: List[List[u8]] = List.new()
     p.push(host)
     p.push(service)

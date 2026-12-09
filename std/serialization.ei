@@ -29,14 +29,24 @@
 //! distinction writes it its own way.
 
 import std.bytes
+import std.error
 import std.strings
 import std.time
+import std.utf8
 import std.validate
 
 /// Why serializing or deserializing failed, and where: `path` names the value (`items[3].qty`,
 /// empty for the document itself). `more` holds the other failures found in the same pass
 /// (check violations of other fields or list elements, `@[check]`), each with its own path.
 pub type Error = { path: List[u8], msg: List[u8], more: List[Error] }
+
+/// A serialization Error is an `error.Error`: its message is `error_text` (every failure, one per
+/// line; bytes that aren't UTF-8 show as U+FFFD), with no source, so `.context` and `?` into a
+/// Failure work on it. The paths stay with the Error; a Failure keeps the text only.
+impl error.Error for Error {
+    fn message(self) -> String { utf8.lossy(error_text(self)) }
+    fn source(self) -> Option[error.Failure] { None }
+}
 
 /// "<path>: <msg>", or the message alone at the top; one more line for each of `more`.
 pub fn error_text(e: Error) -> List[u8] {

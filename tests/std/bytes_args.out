@@ -1,0 +1,99 @@
+true
+true
+target/tmp/std_bytes_args/a.txt
+target/tmp/std_bytes_args/a.txt
+target/tmp/std_bytes_args/a.txt
+one
+two
+one
+two
+one
+two
+8
+8
+7
+n = 3
+from bytes
+
+cannot read target/tmp/std_bytes_args/bad.bin: not UTF-8 text at byte 2
+cannot read target/tmp/std_bytes_args/missing: No such file or directory
+8
+8
+two
+true
+true
+ef
+a link
+a.txt
+b.txt
+bad.bin
+c.txt
+d.txt
+f.txt
+link
+7
+true
+true
+a/c
+a/b
+target/tmp/std_bytes_args
+true
+true
+streamed
+
+streamed
+more
+14
+false
+true
+4
+a/b
+docs/guide.md/x
+/abs
+/usr/lib
+docs
+libz.so.1
+c.txt
+gz
+md
+archive.tar
+c
+notes.md
+docs/guide
+/usr/lib/libm.so
+docs/index.md
+a/c
+a/c.txt
+true
+false
+lib/libz.so.1
+guide.md
+6869
+6A6B
+6869
+dXNlcjpzZWNyZXQ=
+dXNlcjpzZWNyZXQ=
+dXNlcjpzZWNyZXQ=
+Pz8-Pg
+YQ==
+hi
+bad length at offset 3
+user:secret
+??>>
+a
+invalid byte at offset 3
+true
+true
+true
+true
+10.1.2.3:8080
+[0:0:0:0:0:0:0:1]:443
+127.0.0.1:1
+1
+1
+unix:/run/app.sock
+unix:/run/app.sock
+unix:/run/app.sock
+reading the point: expected a number
+the sandbox: cannot start
+exit 0

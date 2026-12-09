@@ -7,6 +7,7 @@
 
 import core.sys
 import core.os
+import std.error
 
 /// What a started child's stdin/stdout/stderr is: ours, /dev/null, or a pipe to us.
 pub const INHERIT: i32 = 0
@@ -263,6 +264,13 @@ pub fn start_with(argv: List[List[u8]], o: Spawn) -> Result[Child, String] uses 
 /// the request itself was wrong and nothing was tried) and the step that failed (core/ABI.md
 /// "Processes"; 24 creating the namespaces, 25 writing the id maps).
 pub type StartError = { message: String, status: i64, stage: u32 }
+
+/// A StartError is an `error.Error` (its message, no source): `.context` and `?` into a Failure.
+/// The status and the stage stay with the StartError; a Failure keeps the text only.
+impl error.Error for StartError {
+    fn message(self) -> String { self.message.copy() }
+    fn source(self) -> Option[error.Failure] { None }
+}
 
 /// What `ns_prepare` hands to the core's spawn: the three stdio specs, the flags and the number
 /// of environment strings. The strings themselves are already in the core's input.

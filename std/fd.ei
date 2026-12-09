@@ -5,6 +5,7 @@
 import core.sys
 import core.os
 import std.time
+import std.bytes
 import std.sync
 
 /// Open flags: one access mode, plus any of the others.
@@ -61,7 +62,8 @@ fn path_arg(path: List[u8]) {
 
 /// Open `path` with `flags` (READ | CREATE | ...); `mode` is the permission bits of a created
 /// file (before the umask). Always close-on-exec.
-pub fn open(path: List[u8], flags: i32, mode: i32) -> Result[i32, String] uses fs {
+pub fn open[P: bytes.Bytes](path: P, flags: i32, mode: i32) -> Result[i32, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     path_arg(path)
     let n = os.fd_open(flags, mode)
     if n < 0 {
@@ -99,7 +101,7 @@ impl Drop for Owned {
 pub fn own(n: i32) -> Owned { Owned(n) }
 
 /// `open`, as a descriptor that closes itself.
-pub fn open_owned(path: List[u8], flags: i32, mode: i32) -> Result[Owned, String] uses fs {
+pub fn open_owned[P: bytes.Bytes](path: P, flags: i32, mode: i32) -> Result[Owned, String] uses fs {
     let n = open(path, flags, mode)?
     Ok(Owned(n))
 }
@@ -272,7 +274,8 @@ pub fn stat(fd: i32) -> Result[Stat, String] uses fs {
 }
 
 /// Set the access and modification times of the file at `path` to now (it must exist).
-pub fn touch(path: List[u8]) -> Result[bool, String] uses fs {
+pub fn touch[P: bytes.Bytes](path: P) -> Result[bool, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     path_arg(path)
     let n = os.touch()
     if n < 0 {
@@ -286,7 +289,8 @@ pub fn touch(path: List[u8]) -> Result[bool, String] uses fs {
 }
 
 /// What is at `path`; `follow`: describe a final symlink's target rather than the link.
-pub fn stat_path(path: List[u8], follow: bool) -> Result[Stat, String] uses fs {
+pub fn stat_path[P: bytes.Bytes](path: P, follow: bool) -> Result[Stat, String] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     path_arg(path)
     let n = os.stat(follow)
     if n < 0 {

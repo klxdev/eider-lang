@@ -160,10 +160,17 @@ Tooling:
 Known limits of this arrangement (all need compiler work):
 
 - None open in the language: `str` has byte access and literals convert with `.bytes()` (C8.2),
-  and the bitwise operators exist, so std needs `sys.lit` only for core's own functions. What is
-  left of #5 is API shape, not a language limit: fs, path, net, bytes and encoding still take and
-  return `List[u8]` text where a `str`/`String` would do; the error types of std implement
-  `error.Error`.
+  and the bitwise operators exist, so std needs `sys.lit` only for core's own functions.
+- One for std's API (#5). A path, a host name, the name of an environment variable and text to
+  encode or decode are any `bytes.Bytes` (`List[u8]`, `str` or `String`) in fs, path, net, env,
+  encoding, stream and fd, so `fs.read("notes.txt")` needs no conversion, and every error type
+  of std implements `error.Error`. Data parameters (the content of `fs.write`, `io.out`, the
+  operands of std/bytes, program arguments) are still `List[u8]`: a parameter typed by a trait
+  gives `List.new()` and `List[1, 2]` no type, and those are real arguments there, so making them
+  `Bytes` would stop programs from compiling. The compiler would have to type such a literal
+  from the one `List` type that implements the parameter's trait. Results are `List[u8]` as
+  before (`fs.read_text` and `fs.write_text` are new); turning them into `String` changes types
+  that programs name, which is for a minor version (docs/std.md "Bytes arguments" and "Next").
 
 Known gaps in core/std (fix in core, not by working around them in packages):
 

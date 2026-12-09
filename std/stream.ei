@@ -31,6 +31,7 @@
 
 import core.sys
 import core.os
+import std.bytes
 import std.error
 import std.strings
 import std.time
@@ -345,7 +346,8 @@ pub fn stderr() -> Fd { Fd(2) }
 
 /// Open `path` with std/fd's flags (`fd.READ`, `fd.WRITE | fd.CREATE | fd.TRUNCATE`, ...) and
 /// permission bits `mode` for a created file.
-pub fn open(path: List[u8], flags: i32, mode: i32) -> Result[Fd, Error] uses fs {
+pub fn open[P: bytes.Bytes](path: P, flags: i32, mode: i32) -> Result[Fd, Error] uses fs {
+    let path = bytes.Bytes.as_bytes(path)
     let mut p: List[List[u8]] = List.new()
     p.push(path)
     sys.send_all(p)
@@ -361,13 +363,13 @@ pub fn open(path: List[u8], flags: i32, mode: i32) -> Result[Fd, Error] uses fs 
 }
 
 /// Open an existing file for reading.
-pub fn open_read(path: List[u8]) -> Result[Fd, Error] uses fs { open(path, 0, 0) }
+pub fn open_read[P: bytes.Bytes](path: P) -> Result[Fd, Error] uses fs { open(path, 0, 0) }
 
 /// Create a file for writing, or empty an existing one (mode 0644 before the umask).
-pub fn create(path: List[u8]) -> Result[Fd, Error] uses fs { open(path, 1 | 4 | 16, 420) }
+pub fn create[P: bytes.Bytes](path: P) -> Result[Fd, Error] uses fs { open(path, 1 | 4 | 16, 420) }
 
 /// Open a file for appending, creating it if needed (mode 0644 before the umask).
-pub fn open_append(path: List[u8]) -> Result[Fd, Error] uses fs { open(path, 1 | 4 | 32, 420) }
+pub fn open_append[P: bytes.Bytes](path: P) -> Result[Fd, Error] uses fs { open(path, 1 | 4 | 32, 420) }
 
 /// Both ends of a pipe: bytes written to `w` are read from `r`.
 pub type Pipe = { r: Fd, w: Fd }

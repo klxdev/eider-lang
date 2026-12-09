@@ -1,5 +1,25 @@
 //! std/bytes: text as List[u8]. Pure Eider, no capabilities.
 
+/// A bytes argument: a `List[u8]`, a `str` or a `String`. The functions of std that take a path,
+/// a host name, the name of an environment variable or text to encode or decode take any
+/// `Bytes`, so `fs.read("notes.txt")` needs no conversion. A library calls it by the trait's
+/// name, `bytes.Bytes.as_bytes(x)`, which stays unambiguous whatever traits a program declares.
+pub trait Bytes {
+    fn as_bytes(self) -> List[u8]
+}
+
+impl Bytes for List[u8] {
+    fn as_bytes(self) -> List[u8] { self }
+}
+
+impl Bytes for str {
+    fn as_bytes(self) -> List[u8] { self.bytes() }
+}
+
+impl Bytes for String {
+    fn as_bytes(self) -> List[u8] { self.bytes() }
+}
+
 pub fn eq(a: List[u8], b: List[u8]) -> bool {
     if a.len() != b.len() { return false }
     for i in 0..a.len() {
