@@ -111,8 +111,9 @@ fn start_job(argv: List[List[u8]], tmp: List[u8]) -> Job uses io, fs, net {
 
 /// Runs every test of the package in directory `dir` ("." for the current one); the exit code (0: all passed).
 /// `jobs` files run at once (`--jobs`; 1: one after the other, as ever). Each file's output is
-/// printed whole, in the order of the files, whatever order they finish in.
-pub fn run(me: List[u8], flags: List[List[u8]], coverage: bool, lcov: List[u8], dir: List[u8], jobs: u64) -> i32 uses io, fs, net, clock {
+/// printed whole, in the order of the files, whatever order they finish in. `cov_fns` and `cov_min`:
+/// `--coverage-functions` and `--coverage-min` (cover.output), for the one report over all the files.
+pub fn run(me: List[u8], flags: List[List[u8]], coverage: bool, lcov: List[u8], dir: List[u8], jobs: u64, cov_fns: bool, cov_min: u64) -> i32 uses io, fs, net, clock {
     if !fs.exists(fs.join(dir.copy(), s("eider.toml"))) {
         io.errln(s("eiderc: `test` with no file runs a package's tests: there is no eider.toml in the directory"))
         return 2
@@ -262,7 +263,7 @@ pub fn run(me: List[u8], flags: List[List[u8]], coverage: bool, lcov: List[u8], 
             }
         }
         fs.remove_all(covdir)
-        cover.output(texts, lcov)
+        if !cover.output(texts, lcov, cov_fns, cov_min) { return 1 }
     }
     if failed > 0 || broken > 0 { return 1 }
     0

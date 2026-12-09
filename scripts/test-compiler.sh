@@ -81,6 +81,11 @@
 #             compiler/tests/suite (the runner's own failure cases); for tests/checks it
 #             reports 0 failed and every line but the `skip`s (features eiderc doesn't have)
 #             and the coverage summary is the recorded one.
+#   coverage: `test --coverage --lcov` of compiler/tests/cover (a file whose tests run threads, a
+#             package, a file for `--coverage-functions`) gives the recorded report and tracefile;
+#             `--coverage-min` passes and fails as recorded.
+#   test options: `test --filter`, `--bench` and `--fuzz N` of compiler/tests/driver/testopts.ei
+#             give the recorded runs.
 #   profile-off: without --profile, `emit-llvm` of every run test (also --test) and of the
 #             compiler is byte-identical to that of the compiler of $PROFILE_OFF_REF (default:
 #             the merge base with main) and has no profiler in it (zero cost).
@@ -559,8 +564,45 @@ cmp -s $tmp/covp compiler/tests/cover/pkg.out || { echo "FAIL coverage pkg"; dif
 # the program without --coverage has no probes
 $new emit-llvm compiler/tests/cover/threads.ei --test >$tmp/o 2>&1
 grep -q ei_cov_hit $tmp/o && { echo "FAIL coverage: emit-llvm without --coverage mentions ei_cov_hit"; cv_ok=0; fail=1; }
+# per function (#30): `--coverage-functions` prints the lines run of each function (generic instances as one
+# function, a closure's lines in the function it is written in) and the tracefile has FN/FNDA records;
+# `--coverage-min` fails the run (exit 1, a line on stderr) when the total is below it, for a file and for
+# a package's one report (also with --jobs), and passes at the total itself; `--filter` reaches every file of a
+# package run; a bad percentage is a usage error
+outcome $new test compiler/tests/cover/fns.ei --coverage-functions --coverage-min 90 --lcov $(pwd)/target/cov/fns.info
+{ cat $tmp/out; norm <target/cov/fns.info; } >$tmp/covf
+if [ -n "$BLESS" ]; then cp $tmp/covf compiler/tests/cover/fns.out; fi
+cmp -s $tmp/covf compiler/tests/cover/fns.out || { echo "FAIL coverage fns.ei"; diff compiler/tests/cover/fns.out $tmp/covf | head -10; cv_ok=0; fail=1; }
+: >$tmp/covq
+for opts in "--coverage-functions --coverage-min 60" "--coverage-min 60.1 --jobs 2" "--coverage-functions --filter twice"; do
+  (cd compiler/tests/cover/pkg && "$anew" test $opts) >$tmp/o 2>$tmp/e
+  cv_code=$?
+  { echo "\$ eiderc test $opts"; cat $tmp/o; echo "--- stderr"; cat $tmp/e; echo "--- exit $cv_code"; } | norm >>$tmp/covq
+done
+if [ -n "$BLESS" ]; then cp $tmp/covq compiler/tests/cover/pkg-fns.out; fi
+cmp -s $tmp/covq compiler/tests/cover/pkg-fns.out || { echo "FAIL coverage pkg (functions, minimum)"; diff compiler/tests/cover/pkg-fns.out $tmp/covq | head -10; cv_ok=0; fail=1; }
+for bad in "" x 100.1 7.25 -1; do
+  $new test compiler/tests/cover/fns.ei --coverage-min $bad >/dev/null 2>$tmp/e
+  [ $? = 2 ] && grep -q -e '--coverage-min' $tmp/e || { echo "FAIL coverage: --coverage-min '$bad' is not a usage error"; cv_ok=0; fail=1; }
+done
+$new build compiler/tests/cover/fns.ei --coverage-functions >/dev/null 2>&1
+[ $? = 2 ] || { echo "FAIL coverage: build --coverage-functions is not a usage error"; cv_ok=0; fail=1; }
 if [ $cv_ok = 1 ]; then v="ok  "; else v="FAIL"; fi
-echo "$v coverage: test --coverage and --lcov (a file with threads, a package) give the recorded report and tracefile"
+echo "$v coverage: test --coverage and --lcov (a file with threads, a package) give the recorded report and tracefile; --coverage-functions and --coverage-min theirs"
+# test options (#30; docs/compiler.md "C8.58"): `--filter NAME` runs the tests whose name has NAME and counts
+# the others, `--bench` makes `testing.bench` run as often as it says (the time is written N), `--fuzz N`
+# sets the generated inputs of `testing.fuzz`, whose failure names the input; compiler/tests/driver/testopts.out
+# has the four runs
+to_ok=1
+: >$tmp/topts
+for opts in "" "--filter alpha" "--filter alpha --bench" "--filter beta --fuzz 2"; do
+  outcome $new test compiler/tests/driver/testopts.ei $opts
+  { echo "\$ eiderc test testopts.ei $opts"; sed 's/[0-9][0-9]* ns\/run/N ns\/run/; s|std/testing\.ei:[0-9]*|std/testing.ei:N|' $tmp/out; } >>$tmp/topts
+done
+if [ -n "$BLESS" ]; then cp $tmp/topts compiler/tests/driver/testopts.out; fi
+cmp -s $tmp/topts compiler/tests/driver/testopts.out || { echo "FAIL test options"; diff compiler/tests/driver/testopts.out $tmp/topts | head -10; to_ok=0; fail=1; }
+if [ $to_ok = 1 ]; then v="ok  "; else v="FAIL"; fi
+echo "$v test options: test --filter, --bench and --fuzz N give the recorded runs (compiler/tests/driver/testopts.ei)"
 # migration: the staged rewrites to package imports (scripts/migrate-imports.sh) and away
 # from `uses ffi` outside core (scripts/migrate-caps.sh), on a copy of core, std, packages
 # and compiler, give a toolchain this compiler checks, whose package tests pass (what the

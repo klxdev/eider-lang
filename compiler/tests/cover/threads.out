@@ -8,6 +8,12 @@ coverage (lines of the package's modules that the tests ran):
 --- exit 0
 TN:
 SF:<root>/compiler/tests/cover/threads.ei
+FN:3,bump
+FN:7,skipped
+FNDA:1000,bump
+FNDA:0,skipped
+FNF:2
+FNH:1
 DA:4,2000
 DA:8,0
 DA:17,1012

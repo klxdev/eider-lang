@@ -412,6 +412,10 @@ pub type Fn = {
     file: u32,
     /// `@[track_caller]`: its `panic` and `assert` report the line of the call (docs/compiler.md, "Caller locations")
     track: bool,
+    /// the line of the declaration (0: none recorded, a closure or a function the compiler made), and for a
+    /// closure the function it was written in (NONE otherwise): what `test --coverage` names (cover.ei)
+    line: u32,
+    parent: u32,
 }
 pub type Const = { name: List[u8], ty: u32, op: u32 }
 /// `foreign`: declared outside core and std, so the compiler guards its `inout List[u8]` buffers (docs/design/memory-safety.md S12).
@@ -467,7 +471,7 @@ pub fn new() -> Ir {
 
 /// Declare function `i` (functions are declared in index order before any body is built).
 pub fn declare_fn(inout ir: Ir, name: List[u8], is_test: bool) -> u32 {
-    ir.fns.push(Fn(name, types.UNIT, 0, 0, 0, 0, List.new(), is_test, 0, false))
+    ir.fns.push(Fn(name, types.UNIT, 0, 0, 0, 0, List.new(), is_test, 0, false, 0, NONE))
     (ir.fns.len() - 1) as u32
 }
 
@@ -497,6 +501,7 @@ pub fn end_fn(inout ir: Ir, nparams: u32, body: u32) {
 /// Start building function f (a closure body) inside the function being built.
 pub fn begin_nested(inout ir: Ir, f: u32, ret: u32, caps: List[u8]) {
     ir.outer.push(Outer(ir.cur, ir.building))
+    ir.fns[f as usize].parent = ir.cur
     begin_fn(inout ir, f, ret, caps)
 }
 

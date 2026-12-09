@@ -33,7 +33,7 @@ and exit code 2. With no arguments at all, eiderc prints its usage to stderr and
 | `run <file> [--release] [-l lib] [--] [args...]` | Build (`-O0`, or `-O2` with `--release`) and run the program with `args`; exits with the program's exit code (128 + n if it was killed by signal n). Words after the file that aren't options go to the program, and so does everything after `--` (`eiderc run server.ei -- --port 80`). `run --lib` and `run --wasm` only build, like `build`. |
 | `test <file> [--release] [-l lib]` | Build the file with a test driver and run its `test` blocks: one `test <name> ... ok` or `FAILED` line each, then `N tests, M failed`; exits 1 if any failed. `--lib` and `--wasm` are ignored. |
 | `test <file> --filter NAME [--bench] [--fuzz N]` | Run only the test blocks whose name contains `NAME` (the others are counted as filtered out), and pass `--bench` and `--fuzz N` to `std/testing`'s `bench` and `fuzz` (see [Testing](../guide/testing.md#filters-tables-benchmarks-and-fuzz-targets)). With no file, the options go to every file of the package. The settings reach the program as `EIDER_TEST_FILTER`, `EIDER_TEST_BENCH` and `EIDER_TEST_FUZZ`. |
-| `test [<file>] --coverage [--lcov FILE]` | Run the tests as above, then print which lines of the package's modules (the test file's package, not std or dependencies; `test` blocks excluded) they ran: one row per file with `ran/lines`, the percentage and the lines no test ran, and a total. `--lcov FILE` also writes an lcov tracefile (and implies `--coverage`). With no file, one report covers the whole package. See [Testing](../guide/testing.md#coverage). |
+| `test [<file>] --coverage [--lcov FILE]` | Run the tests as above, then print which lines of the package's modules (the test file's package, not std or dependencies; `test` blocks excluded) they ran: one row per file with `ran/lines`, the percentage and the lines no test ran, and a total. `--lcov FILE` also writes an lcov tracefile (and implies `--coverage`). With no file, one report covers the whole package. `--coverage-functions` adds a row per function (the lines run of each; `FN`/`FNDA` records are in the lcov file either way), and `--coverage-min PERCENT` makes the run exit 1 when the total is below `PERCENT`; both imply `--coverage`. See [Testing](../guide/testing.md#coverage). |
 | `test --compile-fail [<dir>]` | Run a compile-fail suite: every `<dir>/fail/*.ei` must fail with the code and position in its `// expect: CODE LINE:COL` header (and its fix, if any, must not lead back to the same error), every `<dir>/pass/*.ei` must compile. Default `<dir>`: `tests/checks`. Exits 1 if any case failed. See [Testing](../guide/testing.md#compile-fail-tests). |
 
 ### Inspecting
@@ -106,6 +106,7 @@ fn main() uses io {
 | `--test` | `build`, `emit-llvm` | include the test driver: `build --test` writes the program `eiderc test` would run (it takes `EIDER_TEST_FILTER`), for a debugger |
 | `--compile-fail` | `test` | run a compile-fail suite (`<dir>` instead of a file) |
 | `--coverage`, `--lcov FILE` | `test` | report line coverage; write an lcov tracefile (see [Testing](../guide/testing.md#coverage)). `--coverage-data FILE` is what a package run gives each file's run: it writes the file's lines there instead of printing |
+| `--coverage-functions`, `--coverage-min PERCENT` | `test` | the coverage report with a row per function; exit 1 when the total line coverage is below `PERCENT` (0 to 100, at most one decimal). Both imply `--coverage` |
 | `--watch` | `run`, `test` | rebuild and run again when a file changes (see [Watching](#watching)) |
 | `--no-opt` | `build` | compile at `-O0`, as `run` and `test` do (the watch uses it) |
 | `--object` | `build` | stop at the program's object file (`<file>.o`, or `-o`): nothing is linked; see [cross-compiling](cross.md#an-object-to-link-on-the-target) |
@@ -205,7 +206,7 @@ arguments after the file or `--`), and prints what it does on stderr with a `[wa
 `eiderc test --watch [file]` runs the tests, and again whenever a file changes: after a run it waits (a run in
 progress is never interrupted, and a change made during it starts the next run at once). With no file it runs the
 package's tests as `eiderc test` does and watches every `.ei` file under the current directory, and `--filter`,
-`--bench`, `--fuzz`, `--coverage` and `--lcov` are passed on.
+`--bench`, `--fuzz`, `--coverage`, `--coverage-functions`, `--coverage-min` and `--lcov` are passed on.
 
 What is watched is what the compiler loaded: the entry file's modules (imports, dependencies and the standard library
 included), the directory of each (so a new file is noticed), and `eider.toml` and `eider.lock`. Files are polled by

@@ -1,0 +1,63 @@
+$ eiderc test --coverage-functions --coverage-min 60
+== shapes.ei
+test area ... ok
+
+1 tests, 0 failed
+== sub/extra.ei
+test area ... ok
+test describe and twice ... ok
+
+2 tests, 0 failed
+
+2 files, 3 tests, 0 failed
+coverage by function (lines of each function that the tests ran):
+  shapes.ei:3     area          3/3      100.0%
+  shapes.ei:10    describe      2/4      50.0%
+  shapes.ei:18    never_called  0/2      0.0%  never called
+  sub/extra.ei:3  twice         1/1      100.0%
+coverage (lines of the package's modules that the tests ran):
+  shapes.ei     5/9      55.5%  not run: 12, 14, 19-20
+  sub/extra.ei  1/1      100.0%
+  total         6/10     60.0%
+--- stderr
+--- exit 0
+$ eiderc test --coverage-min 60.1 --jobs 2
+== shapes.ei
+test area ... ok
+
+1 tests, 0 failed
+== sub/extra.ei
+test area ... ok
+test describe and twice ... ok
+
+2 tests, 0 failed
+
+2 files, 3 tests, 0 failed
+coverage (lines of the package's modules that the tests ran):
+  shapes.ei     5/9      55.5%  not run: 12, 14, 19-20
+  sub/extra.ei  1/1      100.0%
+  total         6/10     60.0%
+--- stderr
+eiderc: coverage 60.0% is below the minimum 60.1% (--coverage-min)
+--- exit 1
+$ eiderc test --coverage-functions --filter twice
+== shapes.ei
+
+0 tests, 0 failed, 1 filtered out
+== sub/extra.ei
+test describe and twice ... ok
+
+1 tests, 0 failed, 1 filtered out
+
+2 files, 1 tests, 0 failed
+coverage by function (lines of each function that the tests ran):
+  shapes.ei:3     area          0/3      0.0%  never called
+  shapes.ei:10    describe      2/4      50.0%
+  shapes.ei:18    never_called  0/2      0.0%  never called
+  sub/extra.ei:3  twice         1/1      100.0%
+coverage (lines of the package's modules that the tests ran):
+  shapes.ei     2/9      22.2%  not run: 4-5, 7, 12, 14, 19-20
+  sub/extra.ei  1/1      100.0%
+  total         3/10     30.0%
+--- stderr
+--- exit 0

@@ -12,6 +12,11 @@
 //   - `data` maps that back to `path<TAB>line<TAB>count` for every executable line (zero for the
 //     ones no test ran), `report` and `lcov` print one or more such texts (a package's files are
 //     merged by summing).
+//
+// Functions (#30): every probe also knows the function it is in (a closure's probes belong to the
+// function the closure was written in), so `data` adds a record per function, `report_fns` prints
+// the lines run per function (`--coverage-functions`) and `lcov` writes `FN`/`FNDA` records.
+// `--coverage-min PERCENT` is a gate on the total (`below`).
 
 import core.sys
 import std.bytes
@@ -19,17 +24,40 @@ import std.fs
 import std.io
 import eiderc.types
 import eiderc.ir
+import eiderc.diag
 
 /// The runtime has room for this many probes; a program with more leaves the rest unmeasured.
 pub const MAX_PROBES: usize = 262144
 
-/// One probe: the module it is in and the lines a hit covers.
-pub type Probe = { file: u32, lines: List[u32] }
+/// One probe: the module it is in, the lines a hit covers, and the function it is in (an index into
+/// the plan's `fns`; `ir.NONE` for a closure written in a `test` block).
+pub type Probe = { file: u32, lines: List[u32], func: u32 }
+
+/// One function with probes: its module, its name as the IR has it (one per instance of a generic
+/// function), the line of its declaration (0: not known) and the probe at the start of its body
+/// (`ir.NONE`: the body's first segment has no line).
+pub type Func = { file: u32, name: List[u8], line: u32, entry: u32 }
 
 /// The probes of an instrumented program.
-pub type Plan = { probes: List[Probe], paths: List[List[u8]] }
+pub type Plan = { probes: List[Probe], paths: List[List[u8]], fns: List[Func] }
 
-type Cv = { probes: List[Probe], seen: List[bool], hit: u32, file: u32 }
+/// A plan with no probes (a program that is not instrumented).
+pub fn no_plan() -> Plan { Plan(List.new(), List.new(), List.new()) }
+
+/// `func`: the plan function of the IR function being walked; `top`: its body block when the
+/// function is not a closure (the block whose first probe is the function's entry).
+type Cv = { probes: List[Probe], seen: List[bool], hit: u32, file: u32, fns: List[Func], func: u32, top: u32 }
+
+/// The function a closure belongs to: the first enclosing function that is not a closure.
+fn owner(g: ir.Ir, f: u32) -> u32 {
+    let mut o = f
+    let mut steps: usize = 0
+    while g.fns[o as usize].parent != ir.NONE && steps < g.fns.len() {
+        o = g.fns[o as usize].parent
+        steps += 1
+    }
+    o
+}
 
 /// Instrument `g`: the functions from the modules `covered` (by module index; `paths` their file
 /// names) call the runtime's counter. Returns the probes.
@@ -39,16 +67,32 @@ pub fn instrument(inout g: ir.Ir, covered: List[bool], paths: List[List[u8]]) ->
     let mut ps: List[u32] = List.new()
     ps.push(types.U32)
     ir.add_extern(inout g, hit, sys.lit("ei_cov_hit"), ps, types.UNIT, false)
-    let mut st = Cv(List.new(), List.new(), hit, 0)
+    let mut st = Cv(List.new(), List.new(), hit, 0, List.new(), ir.NONE, ir.NONE)
     for i in 0..g.blocks.len() { st.seen.push(false) }
+    // the plan function of an IR function, made when its first body (its own or a closure's) is walked
+    let mut rec: Map[u64, u64] = Map.new()
     for f in 0..n {
         let fd = g.fns[f].copy()
         if fd.body == 0 || fd.is_test { continue }
         if fd.file as usize >= covered.len() || !covered[fd.file as usize] { continue }
         st.file = fd.file.copy()
+        let own = owner(g, f as u32)
+        let od = g.fns[own as usize].copy()
+        st.func = ir.NONE
+        if !od.is_test {
+            match rec.get(own as u64) {
+                Some(x) => { st.func = x as u32 }
+                None => {
+                    st.func = st.fns.len() as u32
+                    rec.insert(own as u64, st.fns.len() as u64)
+                    st.fns.push(Func(od.file, od.name, od.line, ir.NONE))
+                }
+            }
+        }
+        st.top = if own == f as u32 { fd.body - 1 } else { ir.NONE }
         walk(inout g, inout st, fd.body - 1)
     }
-    Plan(st.probes, paths)
+    Plan(st.probes, paths, st.fns)
 }
 
 /// The probe call for `id` as a statement of `g`.
@@ -99,7 +143,8 @@ fn walk(inout g: ir.Ir, inout st: Cv, b: u32) {
     for k in 0..segs.len() {
         if seglines[k].len() > 0 && st.probes.len() < MAX_PROBES {
             let pid = st.probes.len() as u64
-            st.probes.push(Probe(st.file, seglines[k].copy()))
+            st.probes.push(Probe(st.file, seglines[k].copy(), st.func))
+            if k == 0 && b == st.top && st.func != ir.NONE { st.fns[st.func as usize].entry = pid as u32 }
             probes.push(probe_stmt(inout g, st.hit, pid, seglines[k][0]))
         } else {
             probes.push(ir.NONE)
@@ -181,24 +226,126 @@ pub fn data(plan: Plan, counts: List[u8]) -> List[u8] {
         bytes.append(inout out, bytes.from_u64(total.get(k.copy()).unwrap_or(0)))
         out.push(10)
     }
+    // the functions: `path<TAB>fn<TAB>line<TAB>calls<TAB>name<TAB>line,line,...` (its lines with a probe)
+    let mut flines: List[List[u32]] = List.new()
+    let mut fmax: List[u64] = List.new()
+    for fi in 0..plan.fns.len() {
+        flines.push(List.new())
+        fmax.push(0)
+    }
+    for id in 0..plan.probes.len() {
+        let pr = plan.probes[id].copy()
+        if pr.func == ir.NONE { continue }
+        let c = by_id.get(id as u64).unwrap_or(0)
+        let fi = pr.func as usize
+        if c > fmax[fi] { fmax[fi] = c }
+        for ln in pr.lines {
+            if !flines[fi].contains(ln) { flines[fi].push(ln) }
+        }
+    }
+    for fi in 0..plan.fns.len() {
+        let fd = plan.fns[fi].copy()
+        if flines[fi].len() == 0 { continue }
+        // no declaration line: the function's first line with a probe
+        let mut line = fd.line.copy()
+        if line == 0 {
+            line = flines[fi][0]
+            for ln in flines[fi] {
+                if ln < line { line = ln }
+            }
+        }
+        // calls: the hits of the probe at the start of the body, else of the segment run most
+        let calls = if fd.entry == ir.NONE { fmax[fi] } else { by_id.get(fd.entry as u64).unwrap_or(0) }
+        bytes.append(inout out, fs.normalize(plan.paths[fd.file as usize].copy()))
+        bytes.append(inout out, sys.lit("\tfn\t"))
+        bytes.append(inout out, bytes.from_u64(line as u64))
+        out.push(9)
+        bytes.append(inout out, bytes.from_u64(calls))
+        out.push(9)
+        bytes.append(inout out, shown_name(fd.name))
+        out.push(9)
+        for li in 0..flines[fi].len() {
+            if li > 0 { out.push(44) }
+            bytes.append(inout out, bytes.from_u64(flines[fi][li] as u64))
+        }
+        out.push(10)
+    }
     out
+}
+
+/// A function's name in a report: the IR's name without the type arguments of an instance
+/// (`Lock[T].modify[i64]` is `Lock.modify`: the instances of a generic function are one function
+/// of the source) and without its module (`extra__0pkg__twice` is `twice`: the file is named
+/// beside it).
+fn shown_name(name: List[u8]) -> List[u8] {
+    let mut flat: List[u8] = List.new()
+    let mut depth: usize = 0
+    for b in name {
+        if b == 91 {
+            depth += 1
+        } else if b == 93 {
+            if depth > 0 { depth -= 1 }
+        } else if depth == 0 {
+            flat.push(b)
+        }
+    }
+    match bytes.find(flat, sys.lit("__0"), 0) {
+        Some(i) => {
+            match bytes.find(flat, sys.lit("__"), i + 3) {
+                Some(j) => { flat = bytes.slice(flat, j + 2, flat.len()) }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    diag.demangle(flat)
 }
 
 fn parse_line(k: List[u8], from: usize) -> u64 {
     bytes.parse_u64(bytes.slice(k, from, k.len())).unwrap_or(0)
 }
 
-/// One file of a merged report: its lines in order with their counts.
-pub type Cov = { path: List[u8], lines: List[u32], counts: List[u64] }
+/// One function of a merged report: its name, the line of its declaration, how often it was
+/// called, and how many of its lines (with those of the closures written in it) there are and ran.
+pub type FnCov = { name: List[u8], line: u32, calls: u64, total: u64, ran: u64 }
+
+/// One file of a merged report: its lines in order with their counts, and its functions in line order.
+pub type Cov = { path: List[u8], lines: List[u32], counts: List[u64], fns: List[FnCov] }
 
 /// The files of one or more `data` texts, summing the counts of a line that is in several, in
 /// path order.
 pub fn merge(texts: List[List[u8]]) -> List[Cov] {
     let mut total: Map[List[u8], u64] = Map.new()
     let mut keys: List[List[u8]] = List.new()
+    // a function is its path, line and name: its calls are summed and its lines joined
+    let mut fcalls: Map[List[u8], u64] = Map.new()
+    let mut flines: Map[List[u8], List[u8]] = Map.new()
+    let mut fkeys: List[List[u8]] = List.new()
     for t in texts {
         for l in bytes.lines(t) {
             let parts = bytes.split(l, 9)
+            if parts.len() == 6 && bytes.eq(parts[1], sys.lit("fn")) {
+                let mut fk = key_of(parts[0].copy(), bytes.parse_u64(parts[2]).unwrap_or(0))
+                fk.push(0)
+                bytes.append(inout fk, parts[4].copy())
+                let calls = bytes.parse_u64(parts[3]).unwrap_or(0)
+                match fcalls.get(fk.copy()) {
+                    Some(old) => {
+                        fcalls.insert(fk.copy(), old + calls)
+                        let none: List[u8] = List.new()
+                        let mut ls = flines.get(fk.copy()).unwrap_or(none)
+                        ls.push(44)
+                        bytes.append(inout ls, parts[5].copy())
+                        flines.insert(fk, ls)
+                    }
+                    None => {
+                        fkeys.push(fk.copy())
+                        fcalls.insert(fk.copy(), calls)
+                        flines.insert(fk, parts[5].copy())
+                    }
+                }
+                continue
+            }
             if parts.len() != 3 { continue }
             let ln = bytes.parse_u64(parts[1]).unwrap_or(0)
             let c = bytes.parse_u64(parts[2]).unwrap_or(0)
@@ -219,11 +366,34 @@ pub fn merge(texts: List[List[u8]]) -> List[Cov] {
         let ln = parse_line(k, at + 1) as u32
         let c = total.get(k.copy()).unwrap_or(0)
         if out.len() == 0 || !bytes.eq(out[out.len() - 1].path, path) {
-            out.push(Cov(path, List.new(), List.new()))
+            out.push(Cov(path, List.new(), List.new(), List.new()))
         }
         let last = out.len() - 1
         out[last].lines.push(ln)
         out[last].counts.push(c)
+    }
+    // the functions, in path, line and name order (the files are in path order too)
+    let mut at_file: usize = 0
+    for fk in fs.sort(fkeys) {
+        let mut z: usize = 0
+        while z < fk.len() && fk[z] != 0 { z += 1 }
+        let path = bytes.slice(fk, 0, z)
+        let line = parse_line(bytes.slice(fk, 0, z + 11), z + 1) as u32
+        let name = bytes.slice(fk, z + 12, fk.len())
+        while at_file < out.len() && !bytes.eq(out[at_file].path, path) { at_file += 1 }
+        if at_file >= out.len() { break }
+        let mut seen: List[u64] = List.new()
+        let mut ran: u64 = 0
+        let none: List[u8] = List.new()
+        for part in bytes.split(flines.get(fk.copy()).unwrap_or(none), 44) {
+            let pv = bytes.parse_u64(part)
+            if pv.is_none() { continue }
+            let ln = pv.unwrap()
+            if seen.contains(ln) { continue }
+            seen.push(ln)
+            if total.get(key_of(path.copy(), ln)).unwrap_or(0) > 0 { ran += 1 }
+        }
+        out[at_file].fns.push(FnCov(name, line, fcalls.get(fk.copy()).unwrap_or(0), seen.len() as u64, ran))
     }
     out
 }
@@ -313,9 +483,89 @@ pub fn report(files: List[Cov]) -> List[u8] {
     o
 }
 
-/// Print the report of the merged `data` texts, and write `lcov` (a file name; empty: none).
-pub fn output(texts: List[List[u8]], lcov_file: List[u8]) uses io, fs {
+/// The per-function table (`--coverage-functions`): `path:line`, the name, the lines run of the
+/// function's lines, and `never called` for a function no test reached.
+pub fn report_fns(files: List[Cov]) -> List[u8] {
+    let mut wpos: usize = 0
+    let mut wname: usize = 0
+    for c in files {
+        for f in c.fns {
+            let w = c.path.len() + 1 + bytes.from_u64(f.line as u64).len()
+            if w > wpos { wpos = w }
+            if f.name.len() > wname { wname = f.name.len() }
+        }
+    }
+    let mut o = sys.lit("coverage by function (lines of each function that the tests ran):\n")
+    for c in files {
+        for f in c.fns {
+            let mut row = sys.lit("  ")
+            bytes.append(inout row, c.path.copy())
+            row.push(58)
+            bytes.append(inout row, bytes.from_u64(f.line as u64))
+            pad_to(inout row, wpos + 4)
+            bytes.append(inout row, f.name.copy())
+            pad_to(inout row, wpos + wname + 6)
+            bytes.append(inout row, bytes.concat(bytes.from_u64(f.ran), bytes.concat(sys.lit("/"), bytes.from_u64(f.total))))
+            pad_to(inout row, wpos + wname + 15)
+            bytes.append(inout row, tenths(f.ran, f.total))
+            if f.calls == 0 { bytes.append(inout row, sys.lit("  never called")) }
+            bytes.append(inout o, row)
+            o.push(10)
+        }
+    }
+    o
+}
+
+/// `--coverage-min`'s argument, a percentage with at most one decimal (`80`, `92.5`), in tenths.
+pub fn parse_min(a: List[u8]) -> Option[u64] {
+    let parts = bytes.split(a, 46)
+    if parts.len() == 0 || parts.len() > 2 || parts[0].len() == 0 || parts[0].len() > 3 { return None }
+    for b in parts[0] {
+        if !bytes.is_digit(b) { return None }
+    }
+    let mut t = bytes.parse_u64(parts[0]).unwrap_or(0) * 10
+    if parts.len() == 2 {
+        if parts[1].len() != 1 || !bytes.is_digit(parts[1][0]) { return None }
+        t += (parts[1][0] - 48) as u64
+    }
+    if t > 1000 { return None }
+    Some(t)
+}
+
+/// The total of a report in tenths of a percent, rounded down as `report` prints it (0 with no lines).
+pub fn total_tenths(files: List[Cov]) -> u64 {
+    let mut hit: u64 = 0
+    let mut all: u64 = 0
+    for c in files {
+        for n in c.counts {
+            if n > 0 { hit += 1 }
+        }
+        all += c.lines.len() as u64
+    }
+    if all == 0 { return 0 }
+    hit * 1000 / all
+}
+
+/// Tenths of a percent as `--coverage-min` takes them: `92.5`.
+pub fn min_text(t: u64) -> List[u8] {
+    let mut o = bytes.from_u64(t / 10)
+    o.push(46)
+    bytes.append(inout o, bytes.from_u64(t % 10))
+    o
+}
+
+fn tenths_text(t: u64) -> List[u8] {
+    let mut o = min_text(t)
+    o.push(37)
+    o
+}
+
+/// Print the report of the merged `data` texts (with `by_fn`, the per-function table before it), and
+/// write `lcov` (a file name; empty: none). False when the total is below `min` (tenths of a
+/// percent; 0: no minimum), which is said on stderr.
+pub fn output(texts: List[List[u8]], lcov_file: List[u8], by_fn: bool, min: u64) -> bool uses io, fs {
     let files = merge(texts)
+    if by_fn { io.out(report_fns(files)) }
     io.out(report(files))
     if lcov_file.len() > 0 {
         let cwd = match fs.cwd() {
@@ -327,10 +577,23 @@ pub fn output(texts: List[List[u8]], lcov_file: List[u8]) uses io, fs {
             Err(e) => io.errln(bytes.concat(sys.lit("eiderc: coverage: "), e.bytes()))
         }
     }
+    let got = total_tenths(files)
+    if got < min {
+        let mut m = sys.lit("eiderc: coverage ")
+        bytes.append(inout m, tenths_text(got))
+        bytes.append(inout m, sys.lit(" is below the minimum "))
+        bytes.append(inout m, tenths_text(min))
+        bytes.append(inout m, sys.lit(" (--coverage-min)"))
+        io.errln(m)
+        return false
+    }
+    true
 }
 
-/// lcov's tracefile format (`genhtml`, editors): `SF`, `DA:<line>,<count>`, `LF`, `LH`. A relative
-/// path is made absolute against `cwd`.
+/// lcov's tracefile format (`genhtml`, editors): `SF`, the functions (`FN:<line>,<name>`,
+/// `FNDA:<calls>,<name>`, `FNF`, `FNH`), `DA:<line>,<count>`, `LF`, `LH`. A relative path is made
+/// absolute against `cwd`. A name that two functions of a file share (the same method for two
+/// types of one generic type) gets `@<line>`, since lcov tells a file's functions apart by name.
 pub fn lcov(files: List[Cov], cwd: List[u8]) -> List[u8] {
     let mut o: List[u8] = List.new()
     for c in files {
@@ -340,6 +603,40 @@ pub fn lcov(files: List[Cov], cwd: List[u8]) -> List[u8] {
         } else {
             bytes.append(inout o, fs.join(cwd, c.path.copy()))
         }
+        o.push(10)
+        let mut names: List[List[u8]] = List.new()
+        for f in c.fns {
+            let mut twice: usize = 0
+            for f2 in c.fns {
+                if bytes.eq(f2.name, f.name) { twice += 1 }
+            }
+            let mut nm = f.name.copy()
+            if twice > 1 {
+                nm.push(64)
+                bytes.append(inout nm, bytes.from_u64(f.line as u64))
+            }
+            names.push(nm)
+        }
+        let mut fhit: u64 = 0
+        for i in 0..c.fns.len() {
+            bytes.append(inout o, sys.lit("FN:"))
+            bytes.append(inout o, bytes.from_u64(c.fns[i].line as u64))
+            o.push(44)
+            bytes.append(inout o, names[i].copy())
+            o.push(10)
+        }
+        for i in 0..c.fns.len() {
+            bytes.append(inout o, sys.lit("FNDA:"))
+            bytes.append(inout o, bytes.from_u64(c.fns[i].calls))
+            o.push(44)
+            bytes.append(inout o, names[i].copy())
+            o.push(10)
+            if c.fns[i].calls > 0 { fhit += 1 }
+        }
+        bytes.append(inout o, sys.lit("FNF:"))
+        bytes.append(inout o, bytes.from_u64(c.fns.len() as u64))
+        bytes.append(inout o, sys.lit("\nFNH:"))
+        bytes.append(inout o, bytes.from_u64(fhit))
         o.push(10)
         let mut hit: u64 = 0
         for i in 0..c.lines.len() {

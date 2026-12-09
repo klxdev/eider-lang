@@ -6151,6 +6151,7 @@ fn check_fn_body(inout c: C, ii: u32) -> Result[bool, diag.Diag] {
     let ctext = caps_text(c, caps)
     c.ir.cur_file = trap_file(inout c, m)
     ir.begin_fn(inout c.ir, inst.ir, inst.ret, ctext)
+    c.ir.fns[inst.ir as usize].line = n.line
     reset_frames(inout c)
     c.trace_keep = 0
     for i in 0..n.f {

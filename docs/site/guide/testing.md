@@ -426,6 +426,34 @@ which `genhtml` and editors read; it implies `--coverage`. With no file, `eiderc
 runs the package's files and prints one report over all of them, summing the hits of a line
 that several runs reach.
 
+`--coverage-functions` prints that report and, before it, one row per function: where it is
+declared, its name, and how many of its lines ran.
+
+```text
+coverage by function (lines of each function that the tests ran):
+  shapes.ei:3     area          3/3      100.0%
+  shapes.ei:10    describe      2/4      50.0%
+  shapes.ei:18    never_called  0/2      0.0%  never called
+  sub/extra.ei:3  twice         1/1      100.0%
+```
+
+A method is `Type.method`. The instances of a generic function are one function, run if any
+instance ran. The lines of a closure belong to the function it is written in. A closure written in
+a `test` block is in no function: its lines are only in the file's row. The lcov file has the same
+functions as `FN:<line>,<name>` and `FNDA:<calls>,<name>` records with `FNF` and `FNH`; where two
+functions of a file have one name (a method implemented for `Slot[i32]` and for `Slot[bool]`) the
+name gets `@<line>`, because lcov tells a file's functions apart by name.
+
+`--coverage-min PERCENT` is a gate for CI: when the total is below `PERCENT` (a number from 0 to
+100 with at most one decimal, compared with the total as printed), the run prints
+`eiderc: coverage 60.0% is below the minimum 80.0% (--coverage-min)` to stderr and exits 1, even
+if every test passed. With no file the gate is on the package's one report. A run that measured no
+line (no test file, or nothing built) is at 0.0%. Both options imply `--coverage`:
+
+```sh
+eiderc test --coverage-min 80 --lcov target/coverage.info
+```
+
 The compiler adds a counter at the start of each run of statements (a function body, a branch
 of an `if` or `match`, a loop body, the statements after either), so a line counts as run when
 the segment it is in started; a line a trap or a `return` cut short in the middle of a segment

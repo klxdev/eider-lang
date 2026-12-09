@@ -4450,7 +4450,9 @@ Source text and the requesting call came after: "C8.76".
 Decision C810. Code: core/eider_rt.c (`ei_test`, `ei_tests_done`), main.ei (`--filter`, `--bench`,
 `--fuzz`, `test_env`, `test_flags`), driver.ei (`run_llvm`'s `envs`), pkgtest.ei (forwards the options),
 std/testing.ei (`table`, `bench`, `fuzz`, `fuzz_cases`, `benching`, `temp_dir`, `remove_dir`);
-tests: tests/run/testing_tools.ei; eider-http's `http/testing` and tests/testing_test.ei.
+tests: tests/run/testing_tools.ei (the library functions), compiler/tests/driver/testopts.ei with
+scripts/test-compiler.sh "test options" (the options: a filter's summary, `--bench`'s runs, `--fuzz N`'s inputs,
+a fuzz failure's report); eider-http's `http/testing` and tests/testing_test.ei.
 
 The filter is decided at run time, by the program, from the environment: the test driver is the same
 for every filter, so the cache and the compile are shared, and `eiderc test` with no file passes the
@@ -4927,6 +4929,32 @@ Precision: a line counts when its segment started. A trap, `return` or `?` in th
 rest of it counted; the `?` and `match` arms are `if`s, so they split segments, and calls that panic are the case
 left. Generic functions are counted per instance (a line is run if any instance ran it); code nothing instantiates has
 no IR and is not listed. `--coverage` with `--profile` is a usage error.
+
+Functions and the gate (#30). Code: cover.ei (`Func`, `owner`, `shown_name`, `report_fns`, `parse_min`,
+`total_tenths`; `output` returns whether the total reached the minimum), ir.ei (`Fn.line`, `Fn.parent`), check.ei
+(`check_fn_body` sets the line), main.ei (`--coverage-functions`, `--coverage-min`), pkgtest.ei. Tests:
+compiler/tests/cover/fns.ei, pkg-fns.out, scripts/test-compiler.sh "coverage".
+
+An IR function now carries the line of its declaration (`Fn.line`, set when its body is checked; 0 for a closure
+and for a function the compiler made) and, for a closure, the function it was written in (`Fn.parent`, set by
+`ir.begin_nested`). Neither is printed by `eiderc ir` or read by the backend. `instrument` gives every probe the plan
+function (`Plan.fns`) of its IR function's owner, the first enclosing function that is not a closure, so a closure's
+lines are its owner's; the owner being a `test` block, the probe has no function (the lines still count in the file,
+as before). The probe of the first segment of the owner's own body is its entry: its count is the number of calls
+(a body whose first segment has no line takes the highest count of its probes). `data` adds one record per plan
+function after the lines, `path<TAB>fn<TAB>line<TAB>calls<TAB>name<TAB>line,line,...`: six fields where a line
+record has three, so the two are told apart by shape and the format of `--coverage-data` only grew. The name is
+`shown_name`: the IR name without type arguments and without its module, so the instances of a generic function
+have one name, and `merge` joins records with the same path, line and name (calls summed, lines joined; the lines
+run are looked up in the merged line counts, so a package's files agree). `report_fns` is the table of
+`--coverage-functions`, printed before the per-file table, whose text is unchanged. `lcov` writes `FN`, `FNDA`,
+`FNF` and `FNH` before the `DA` records of a file, with `@<line>` on a name that is not unique in the file.
+
+`--coverage-min PERCENT` is parsed to tenths of a percent (`parse_min`: 0 to 100, at most one decimal) and compared
+with `total_tenths`, the total as the table prints it (rounded down), so a minimum equal to the printed total
+passes. Below it `output` says so on stderr and returns false: `eiderc test <file>` then exits 1 if the tests had
+passed (their own exit code otherwise), and a package run returns 1. A file's run under a package run
+(`--coverage-data`) is not gated; the gate is on the merged report. A report with no lines is 0.0%.
 
 ## C8.78: `run --watch` and `test --watch` (#147)
 

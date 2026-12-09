@@ -85,6 +85,10 @@ type Args = {
     coverage: bool,
     lcov: List[u8],
     cov_data: List[u8],
+    /// `test --coverage-functions`: the per-function table too; `--coverage-min PERCENT`: the run fails
+    /// when the total is below it (tenths of a percent; 0: no minimum)
+    cov_fns: bool,
+    cov_min: u64,
     /// `run --watch`, `test --watch` (watch.ei); `build --no-opt`: compile at -O0 as `run` does
     watch: bool,
     no_opt: bool,
@@ -140,6 +144,8 @@ fn usage_text() -> List[u8] {
         "  eiderc build|run|test <file.ei> --profile[=cpu,mem,conc]  with the profiler (docs/runtime.md \"Profiler\")",
         "  eiderc test <file.ei> [-l lib]             run the `test` blocks (a module with no `main` too)",
         "  eiderc test [<file.ei>] --coverage [--lcov FILE]  also report which lines of the package's modules the tests ran",
+        "  eiderc test [<file.ei>] --coverage-functions  that report, and the lines run of each function",
+        "  eiderc test [<file.ei>] --coverage-min PERCENT  that report, and exit 1 when the total is below PERCENT",
         "  eiderc test [<dir>]                        run the tests of every module of the package in this directory (or <dir>)",
         "  eiderc test ... --strict                   a skipped test (`skip(reason)`) is a failure: for CI",
         "  eiderc test [<dir>] --jobs N               run up to N test files of the package at once, each with a TMPDIR of its own",
@@ -358,6 +364,8 @@ fn parse_args() -> Args uses io, fs {
     let mut test_jobs: u64 = 1
     let mut lcov: List[u8] = List.new()
     let mut cov_data: List[u8] = List.new()
+    let mut cov_fns = false
+    let mut cov_min: u64 = 0
     let mut bench = false
     let mut strict = false
     let mut fuzz: u64 = 0
@@ -472,6 +480,17 @@ fn parse_args() -> Args uses io, fs {
             cov_data = argv[i]
             coverage = true
             i += 1
+        } else if is(a, "--coverage-functions") {
+            cov_fns = true
+            coverage = true
+        } else if is(a, "--coverage-min") {
+            if i >= argv.len() { usage_error(sys.lit("`--coverage-min` needs a percentage")) }
+            match cover.parse_min(argv[i]) {
+                Some(t) => { cov_min = t }
+                None => usage_error(quoted("`--coverage-min` needs a percentage from 0 to 100 (at most one decimal), not ", argv[i]))
+            }
+            coverage = true
+            i += 1
         } else if is(a, "--bench") {
             bench = true
         } else if is(a, "--strict") {
@@ -566,10 +585,10 @@ fn parse_args() -> Args uses io, fs {
     if object && (lib || wasm || wasm_core || profile > 0) { usage_error(sys.lit("`--object` builds a program's object file: not with --lib, --wasm, --wasm-core or --profile")) }
     if driver.target_gnu(target) && is(cmd, "build") && !object { usage_error(sys.lit("a `-linux-gnu` target is built as an object file and linked on the target machine: add `--object` (docs/site/tooling/cross.md, \"An object to link on the target\")")) }
     if no_opt && !is(cmd, "build") { usage_error(sys.lit("`--no-opt` goes with `build`")) }
-    if coverage && !is(cmd, "test") { usage_error(sys.lit("`--coverage`, `--lcov` and `--coverage-data` go with `test`")) }
+    if coverage && !is(cmd, "test") { usage_error(sys.lit("`--coverage`, `--coverage-functions`, `--coverage-min`, `--lcov` and `--coverage-data` go with `test`")) }
     if coverage && compile_fail { usage_error(sys.lit("`--coverage` measures `test` blocks, not a compile-fail suite")) }
     if coverage && (profile > 0) { usage_error(sys.lit("`--coverage` and `--profile` don't go together")) }
-    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, watch, no_opt, target, test_jobs, lint_deps, generated, object)
+    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, cov_fns, cov_min, watch, no_opt, target, test_jobs, lint_deps, generated, object)
 }
 
 /// Print `d` as tests/oracle records: JSON on stdout, or the rendered form (against the source of
@@ -747,18 +766,19 @@ fn test_flags(a: Args) -> List[List[u8]] {
 
 /// After a `test --coverage` run: its lines go to `--coverage-data` (a package run merges
 /// them), else the report is printed and `--lcov` written (cover.ei, docs/compiler.md "C8.77").
-fn finish_coverage(a: Args, plan: cover.Plan, counts: List[u8]) uses io, fs {
+/// False when the total is below `--coverage-min`.
+fn finish_coverage(a: Args, plan: cover.Plan, counts: List[u8]) -> bool uses io, fs {
     let d = cover.data(plan, counts)
     if a.cov_data.len() > 0 {
         match fs.write(a.cov_data, d) {
             Ok(_) => {}
             Err(e) => io.errln(bytes.concat(sys.lit("eiderc: coverage: "), e.bytes()))
         }
-        return
+        return true
     }
     let mut texts: List[List[u8]] = List.new()
     texts.push(d)
-    cover.output(texts, a.lcov)
+    cover.output(texts, a.lcov, a.cov_fns, a.cov_min)
 }
 
 /// `eiderc expand <file> [<name>]` (docs/compiler.md, "C8.57"): the specialized IR of the
@@ -937,6 +957,11 @@ fn run_watch(a: Args) -> i32 uses io, fs, net, clock {
         args.push(sys.lit("--lcov"))
         args.push(a.lcov.copy())
     }
+    if a.cov_fns { args.push(sys.lit("--coverage-functions")) }
+    if a.cov_min > 0 {
+        args.push(sys.lit("--coverage-min"))
+        args.push(cover.min_text(a.cov_min))
+    }
     if a.file.len() > 0 { args.push(a.file.copy()) }
     watch.run_tests(me, a.file, args)
 }
@@ -949,7 +974,7 @@ fn main() uses io, fs, net, clock {
     // `test` with no file, or with a directory: every test of the package there (pkgtest.ei)
     if is(a.cmd, "test") && (a.file.len() == 0 || fs.is_dir(a.file)) {
         let pdir = if a.file.len() == 0 { sys.lit(".") } else { a.file.copy() }
-        env.exit(pkgtest.run(env.args()[0], test_flags(a), a.coverage, a.lcov, pdir, a.test_jobs))
+        env.exit(pkgtest.run(env.args()[0], test_flags(a), a.coverage, a.lcov, pdir, a.test_jobs, a.cov_fns, a.cov_min))
         return
     }
     if is(a.cmd, "cache") {
@@ -1090,7 +1115,7 @@ fn main() uses io, fs, net, clock {
         let tests = a.tests || is(a.cmd, "test")
         let mut lp = lower.P(c.ir, c.t, c.p.names)
         // `test --coverage`: probes in the modules of the test file's package (cover.ei)
-        let mut plan = cover.Plan(List.new(), List.new())
+        let mut plan = cover.no_plan()
         if a.coverage {
             let mut covered: List[bool] = List.new()
             let mut cpaths: List[List[u8]] = List.new()
@@ -1161,8 +1186,9 @@ fn main() uses io, fs, net, clock {
                 driver.build_llvm(lnames, lls, a.file, a.out, libs, a.debug, a.profile > 0, a.jobs, !a.no_opt, a.target)
             } else if a.coverage {
                 let r = driver.run_llvm_ran(lnames, lls, a.file, a.release, libs, a.debug, a.profile > 0, a.pargs, test_env(a), a.jobs, true)
-                finish_coverage(a, plan, r.cov)
-                env.exit(r.code)
+                let enough = finish_coverage(a, plan, r.cov)
+                // below `--coverage-min`: a failure of its own when the tests passed
+                env.exit(if r.code == 0 && !enough { 1 } else { r.code })
             } else {
                 driver.run_llvm(lnames, lls, a.file, a.release, libs, a.debug, a.profile > 0, a.pargs, test_env(a), a.jobs)
             }

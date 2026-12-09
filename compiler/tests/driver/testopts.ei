@@ -1,0 +1,42 @@
+// `eiderc test --filter NAME`, `--bench` and `--fuzz N` (docs/compiler.md, "C8.58"): what each option
+// changes shows in what the tests print (scripts/test-compiler.sh, "test options")
+import std.testing
+
+fn sum(xs: List[u8]) -> u64 {
+    let mut t: u64 = 0
+    for x in xs { t += x as u64 }
+    t
+}
+
+test "alpha: plain" {
+    assert(sum("ab".bytes()) == 195)
+}
+
+test "alpha: bench runs once, or as often as it says with --bench" {
+    let n: Ref[u64] = Ref.new(0)
+    let ns = testing.bench("sum", 300, || {
+        n.update(|inout v: u64| { v += 1 })
+        sum("abc".bytes())
+    })
+    print("benching: {testing.benching()}, runs: {n.get()}")
+    assert(ns >= 0)
+}
+
+test "beta: fuzz runs the corpus and the generated inputs" {
+    let n: Ref[u64] = Ref.new(0)
+    let mut corpus: List[List[u8]] = List.new()
+    corpus.push("seed one".bytes())
+    corpus.push("seed two".bytes())
+    testing.fuzz("sum", 11, corpus, |b: List[u8]| {
+        n.update(|inout v: u64| { v += 1 })
+        sum(b)
+    })
+    print("inputs: {n.get()}")
+}
+
+test "beta: fuzz reports the input that traps" {
+    let corpus: List[List[u8]] = List.new()
+    testing.fuzz("first byte", 11, corpus, |b: List[u8]| {
+        assert(b.len() < 3)
+    })
+}

@@ -1,0 +1,58 @@
+test scaled ... ok
+test methods and instances ... ok
+
+2 tests, 0 failed
+coverage by function (lines of each function that the tests ran):
+  compiler/tests/cover/fns.ei:12  Slot.size    1/1      100.0%
+  compiler/tests/cover/fns.ei:16  Slot.size    0/1      0.0%  never called
+  compiler/tests/cover/fns.ei:22  Meter.start  1/1      100.0%
+  compiler/tests/cover/fns.ei:24  Meter.add    2/3      66.6%
+  compiler/tests/cover/fns.ei:32  first        3/3      100.0%
+  compiler/tests/cover/fns.ei:39  apply        1/1      100.0%
+  compiler/tests/cover/fns.ei:41  scaled       2/4      50.0%
+  compiler/tests/cover/fns.ei:50  unused       0/1      0.0%  never called
+coverage (lines of the package's modules that the tests ran):
+  compiler/tests/cover/fns.ei  11/16    68.7%  not run: 16, 26, 45-46, 51
+  total                        11/16    68.7%
+--- stderr
+eiderc: coverage 68.7% is below the minimum 90.0% (--coverage-min)
+--- exit 1
+TN:
+SF:<root>/compiler/tests/cover/fns.ei
+FN:12,Slot.size@12
+FN:16,Slot.size@16
+FN:22,Meter.start
+FN:24,Meter.add
+FN:32,first
+FN:39,apply
+FN:41,scaled
+FN:50,unused
+FNDA:1,Slot.size@12
+FNDA:0,Slot.size@16
+FNDA:1,Meter.start
+FNDA:1,Meter.add
+FNDA:2,first
+FNDA:1,apply
+FNDA:1,scaled
+FNDA:0,unused
+FNF:8
+FNH:6
+DA:12,1
+DA:16,0
+DA:22,1
+DA:25,1
+DA:26,0
+DA:28,1
+DA:33,2
+DA:34,1
+DA:36,1
+DA:39,1
+DA:42,1
+DA:43,1
+DA:45,0
+DA:46,0
+DA:51,0
+DA:56,1
+LF:16
+LH:11
+end_of_record

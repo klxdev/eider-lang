@@ -1,0 +1,44 @@
+$ eiderc test testopts.ei 
+test alpha: plain ... ok
+test alpha: bench runs once, or as often as it says with --bench ... benching: false, runs: 1
+ok
+test beta: fuzz runs the corpus and the generated inputs ... inputs: 202
+ok
+test beta: fuzz reports the input that traps ... FAILED
+    fuzz target failed (std/testing.ei:N)
+
+4 tests, 1 failed
+--- stderr
+FAIL first byte case 1 (seed 11), input 235e5e1bdf055ffd526dc618f56b07cfa8b3305fc3c5f1a3bccf2af51017854d455a70dafcb5e7a2a996256cb916aff6f07193b87db6: assertion failed (compiler/tests/driver/testopts.ei:40)
+FAIL first byte case 4 (seed 11), input 703ee4aadc047bf332218904c93ce6a03b0d96f60b22a461: assertion failed (compiler/tests/driver/testopts.ei:40)
+FAIL first byte case 5 (seed 11), input 0d3e7466c227eea8a0b5c0c176216598f9c526b3a42d2bb0becdccf2a943f3b905a9edf987c5e00fd4c3fae27e3b15fb7fc1aa9f5f16cf4391f276c75456d2: assertion failed (compiler/tests/driver/testopts.ei:40)
+first byte: 189 of 200 inputs made it trap
+--- exit 1
+$ eiderc test testopts.ei --filter alpha
+test alpha: plain ... ok
+test alpha: bench runs once, or as often as it says with --bench ... benching: false, runs: 1
+ok
+
+2 tests, 0 failed, 2 filtered out
+--- stderr
+--- exit 0
+$ eiderc test testopts.ei --filter alpha --bench
+test alpha: plain ... ok
+test alpha: bench runs once, or as often as it says with --bench ... benching: true, runs: 301
+ok
+
+2 tests, 0 failed, 2 filtered out
+--- stderr
+bench sum: 300 runs, N ns/run
+--- exit 0
+$ eiderc test testopts.ei --filter beta --fuzz 2
+test beta: fuzz runs the corpus and the generated inputs ... inputs: 4
+ok
+test beta: fuzz reports the input that traps ... FAILED
+    fuzz target failed (std/testing.ei:N)
+
+2 tests, 1 failed, 2 filtered out
+--- stderr
+FAIL first byte case 1 (seed 11), input 235e5e1bdf055ffd526dc618f56b07cfa8b3305fc3c5f1a3bccf2af51017854d455a70dafcb5e7a2a996256cb916aff6f07193b87db6: assertion failed (compiler/tests/driver/testopts.ei:40)
+first byte: 1 of 2 inputs made it trap
+--- exit 1
