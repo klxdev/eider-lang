@@ -45,7 +45,8 @@ a tuple, an array, an enum value (`Option` included), a `String`, a `List` or a 
 (see [Structured values](#structured-values)). A float, a `Map`, a function, a `Ref`, a
 `Mutex` or a `Chan` is E0807, reported at the constant's name. The expression itself may use
 any part of the language that needs no capability: owned data, records, enums, generics,
-closures, `match`, `Map`, `Ref`, functions of imported modules. Negative results are fine.
+closures, `match`, `Map`, `Ref`, functions of imported modules ([What runs](#what-runs) lists
+the built-in operations and the few that are not run). Negative results are fine.
 
 ```eider
 const GREETING: str = comptime pick(3)
@@ -343,6 +344,54 @@ const B: i32 = comptime A * 2
 fn main() {}
 ```
 
+## What runs
+
+The interpreter runs every statement of the language on integers, `bool`, text and the values
+made of them, and gives what the built program would give: the same values, the same traps
+with the same messages. The built-in operations are listed here; the ones that are not run
+stop the evaluation with E0807, "comptime evaluation can't ...", and the message of a
+built-in names it and the file and line of the call (``comptime evaluation can't run `Task.catch` (app.ei:12)``).
+
+| Built-in | At compile time |
+|---|---|
+| integer arithmetic (checked and wrapping), bitwise operators, shifts, comparisons, `as`, a range type's `try_from` | yes, with the run-time traps |
+| text: `String.from`, `String.from_int`, `String.from_bytes`, `len`, `is_empty`, `push_str`, `append`, `push_byte`, `byte`, `slice`, `bytes`, interpolation with the format specs of integers and text, `str` patterns | yes |
+| `List`: `List.new`, `push`, `pop`, `clear`, `contains`, `sum`, `len`, `is_empty`, indexing | yes |
+| `List`: `insert`, `remove`, `truncate`, `extend`, `swap`, `remove_range`, `slice`, `List.filled` | yes, since 0.10.3 (`index out of bounds` and `slice out of bounds` as at run time; `List.filled` counts one statement per element toward the limit below) |
+| `Map`: `Map.new`, `insert`, `get`, `contains`, `remove`, `keys`, `values`, `entries`, `len`, `is_empty` | yes; the order of a `Map.new()` is unspecified, at compile time as at run time |
+| `Map.deterministic()` | yes, since 0.10.3: the keys are hashed as the runtime hashes them, so the order is the built program's |
+| `Box.new`, `Ref` (`new`, `get`, `set`, `read`, `update`), `Mutex` (`new`, `get`, `set`, `update`, `modify`), `Chan` (`new`, `send`, `recv`, `try_recv`, `recv_timeout`, `close`) | yes, on the one thread there is: a `recv` that would wait stops the evaluation |
+| `==`, `<`, `compare`, `hash`, `to_string`, `show`, `copy`, `Default`, derived or your own | yes |
+| `panic`, `assert`, `unwrap` | yes: the trap is the constant's E0807 |
+| `skip(reason)` | yes, since 0.10.3: outside a test it is the runtime's trap, `skip() outside a test` |
+| core/sys's buffer helpers (`sys.lit`, `sys.to_string`, `sys.send`, `sys.send_all`, `sys.take`) | yes (the ones that pass a whole `List[u8]` again since 0.10.3) |
+| floats: an `f32` or `f64` value, float arithmetic, float formatting (`"{x}"`, `"{x:.2}"`, `to_string`) | no: the interpreter computes with integers and has no float values, so a function that has one is not run, and neither is a float literal. Formatting alone could be matched digit for digit (the runtime's is exact integer code), but there is no float to format |
+| `Task.catch` | no: what it contains is not the same on every platform (a WebAssembly module can't contain a trap), and a contained trap abandons its frames without unwinding, which the interpreter does not model |
+| `spawn`, `Task.join` | no: there are no threads at compile time, and what threads compute can depend on their schedule |
+| `now_ms()`, `print`, files, the network, the environment | no: they need a capability (E0201 before the evaluation starts) |
+| a `dyn` value | no: the interpreter has no dynamic dispatch (it is not a built-in; unchanged in 0.10.3) |
+| a record with its own `Drop` | no: `Drop` doesn't run at compile time |
+| `assert` and `skip` in a test block's own body | never reached: the evaluator has no test blocks |
+| other `extern "c"` functions (std/math's, the core's files and processes) | no: the interpreter runs no C |
+
+```eider
+fn window(xs: List[i32]) -> List[i32] {
+    let mut w = xs.slice(1, xs.len())
+    w.insert(0, 0)
+    w.swap(0, w.len() - 1)
+    w.extend(List.filled(7, 2))
+    w
+}
+
+const W: List[i32] = comptime window(List[1, 2, 3, 4])
+
+fn main() uses io { print(W) }
+```
+
+```output
+[4, 2, 3, 0, 7, 7]
+```
+
 ## Traps and failures
 
 If the evaluation traps (overflow, a bounds check, division by zero, `panic`, a failed
@@ -373,7 +422,10 @@ runs more than a billion IR statements stops with E0807 too. A value of a type w
 threads.
 
 When a constant fails, the program's other comptime constants are still evaluated and
-every error is reported; uses of the failed constant report nothing more.
+every error is reported; uses of the failed constant report nothing more. A comptime constant
+whose evaluation runs a function that uses the failed one (or reads it itself) is not
+evaluated: it fails with it, without a diagnostic of its own, whatever the failed constant's
+type is.
 
 ## Cost
 

@@ -1,0 +1,5 @@
+// expect: E0807 4:7
+// Float formatting is not run at compile time (floats are not evaluated there); the message says so and where:
+// "comptime evaluation can't run float formatting (<file>:4)".
+const X: str = comptime "{1.5:.2}"
+fn main() uses io { print(X) }
