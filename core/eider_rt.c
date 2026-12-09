@@ -920,8 +920,11 @@ enum { Y_PARK, Y_YIELD, Y_EXIT };
 
 struct ei_task {
   ei_ctx ctx;
-  unsigned char *map; /* [guard | stack] */
+  unsigned char *map; /* [guard | stack], one stack of a slab */
   size_t map_len, guard;
+  struct ei_slab *slab;
+  unsigned slab_i;
+  ei_worker *eager_by; /* the worker that spawned it with a wake-up at once (spawn_enqueue), until it first runs or is stolen */
   void *(*run)(void *);
   void *arg;
   atomic_int state;
@@ -961,6 +964,10 @@ struct ei_worker {
   pthread_mutex_t qmu;
   ei_task **q;
   size_t qcap, qhead, qlen;
+  ei_task *slot;     /* under qmu: the task to run next, before the queue (spawn_enqueue) */
+  int slot_runs;     /* under qmu: tasks taken from the slot in a row */
+  bool kicked;       /* the worker's own: the task running now has woken a worker for its spawns */
+  atomic_bool eager; /* spawns here wake a worker at once: a spawner kept running with its child waiting (monitor_spread) */
   ei_thread th;
   atomic_uint_least64_t ticks;
   int home; /* the reactor shard this worker waits on and polls itself (RX[home]) */
@@ -985,12 +992,14 @@ static struct {
   pthread_mutex_t mu; /* the idle workers */
   pthread_cond_t cv;
   atomic_int nidle, nsearch;
+  atomic_int nwaking;  /* workers woken to search that have not started yet */
+  atomic_int poke_wake; /* 1: the poller was poked to search (counted in nwaking) */
   atomic_int polling;  /* 1 while an idle worker is the poller: it waits for descriptors and timers */
   atomic_int nsleep;   /* workers asleep on cv */
   atomic_int_least64_t poll_until; /* ns: the earliest timer the poller waits for */
   atomic_int nwaits;   /* registered descriptor and timer waits */
   int mep, evfd;       /* the poller's epoll set (over the reactors' sets), its wake-up */
-  int wakeups;
+  int wakeups, spare;  /* under mu: sleepers signalled that have not woken yet; 1: the next worker to sleep searches instead */
   atomic_bool watch;
   pthread_mutex_t mon_mu; /* the monitor thread's sleep */
   pthread_cond_t mon_cv;
@@ -1072,13 +1081,81 @@ static void ctx_make(ei_ctx *c, unsigned char *stack_lo, size_t len, ei_task *t)
 #endif
 }
 
-// ---- stacks
+// ---- stacks. A task's stack is one of EI_SLAB_STACKS in a slab: one mapping, made with no access at
+// all, of [guard | stack] pieces. A piece's stack is made readable and writable the first time it is
+// handed out (one mprotect; its guard never is), so a slab costs one mmap for 32 stacks and no memory
+// or commit charge for the ones not used yet. A stack that is free again stays mapped, with all but
+// its top returned to the system; a slab whose stacks are all free is unmapped whole (one munmap for
+// 32 stacks) once more than EI_STACK_CACHE stacks are free elsewhere. The stacks of the last
+// EI_STACK_HOT tasks that ended are kept as they are (stk_hot), for the next spawns, which then cost
+// no system call at all; a worker that runs out of work returns their memory (stack_trim).
 
 static pthread_mutex_t stk_mu = PTHREAD_MUTEX_INITIALIZER;
 #define EI_STACK_CACHE 4096
-#define EI_STACK_KEEP ((size_t)16 << 10) /* the top of a cached stack stays resident */
-static unsigned char *stk_cache[EI_STACK_CACHE];
-static size_t stk_cached;
+#define EI_STACK_KEEP ((size_t)16 << 10) /* the top of a free stack stays resident */
+#define EI_SLAB_STACKS 32
+typedef struct ei_slab {
+  unsigned char *base;
+  size_t len;
+  unsigned n;        /* stacks: EI_SLAB_STACKS, or 1 when the address space for a whole slab was refused */
+  uint32_t free, rw; /* bit i: stack i is free; stack i has been made writable */
+  struct ei_slab *prev, *next; /* the slabs with a free stack */
+} ei_slab;
+static ei_slab *stk_avail; /* slabs with a free stack, the one freed into last first */
+static size_t stk_free;    /* free stacks in all slabs */
+static size_t stk_slabs;   /* slabs mapped */
+#define EI_STACK_HOT 64
+static struct {
+  ei_slab *s;
+  unsigned i;
+} stk_hot[EI_STACK_HOT]; /* stacks of ended tasks, not free in their slab yet: nothing of them was returned */
+static atomic_size_t stk_nhot;
+
+static uint32_t slab_all(const ei_slab *s) { return s->n >= 32 ? UINT32_MAX : ((uint32_t)1 << s->n) - 1; }
+
+static void slab_link(ei_slab *s) {
+  s->prev = NULL;
+  s->next = stk_avail;
+  if (stk_avail) stk_avail->prev = s;
+  stk_avail = s;
+}
+
+static void slab_unlink(ei_slab *s) {
+  if (s->prev) s->prev->next = s->next;
+  else stk_avail = s->next;
+  if (s->next) s->next->prev = s->prev;
+  s->prev = s->next = NULL;
+}
+
+/* One mmap: a slab of n pieces of `stride` bytes, no access yet. */
+static ei_slab *slab_new(unsigned n, size_t stride) {
+  if (stride > SIZE_MAX / n) return NULL;
+  ei_slab *s = calloc(1, sizeof *s);
+  if (!s) return NULL;
+  void *m = mmap(NULL, stride * n, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (m == MAP_FAILED) {
+    free(s);
+    return NULL;
+  }
+  s->base = m;
+  s->len = stride * n;
+  s->n = n;
+  s->free = slab_all(s);
+  return s;
+}
+
+/* Puts stack i of s back (stk_mu held). Returns s if it is to be unmapped by the caller: all its
+   stacks are free and enough are free without it. */
+static ei_slab *slab_give(ei_slab *s, unsigned i) {
+  if (s->free == 0) slab_link(s);
+  s->free |= (uint32_t)1 << i;
+  stk_free++;
+  if (s->free != slab_all(s) || stk_free - s->n < EI_STACK_CACHE) return NULL;
+  slab_unlink(s);
+  stk_free -= s->n;
+  stk_slabs--;
+  return s;
+}
 
 static bool stack_get(ei_task *t) {
   size_t p = page_size();
@@ -1086,16 +1163,53 @@ static bool stack_get(ei_task *t) {
   t->map_len = t->guard + page_round(S.stack_size, p);
   EI_INV(t->guard >= p && t->guard % p == 0 && t->map_len > t->guard); /* I6: a guard of whole pages below a non-empty stack */
   pthread_mutex_lock(&stk_mu);
-  t->map = stk_cached > 0 ? stk_cache[--stk_cached] : NULL;
+  size_t nh = atomic_load_explicit(&stk_nhot, memory_order_relaxed);
+  if (nh > 0) {
+    ei_slab *h = stk_hot[nh - 1].s;
+    unsigned hi = stk_hot[nh - 1].i;
+    atomic_store_explicit(&stk_nhot, nh - 1, memory_order_relaxed);
+    pthread_mutex_unlock(&stk_mu);
+    t->map = h->base + (size_t)hi * t->map_len;
+    t->slab = h;
+    t->slab_i = hi;
+    return true;
+  }
+  ei_slab *s = stk_avail;
+  if (!s) {
+    pthread_mutex_unlock(&stk_mu);
+    s = slab_new(EI_SLAB_STACKS, t->map_len);
+    if (!s) s = slab_new(1, t->map_len); /* no room for 32: one */
+    if (!s) return false;
+    pthread_mutex_lock(&stk_mu);
+    slab_link(s);
+    stk_free += s->n;
+    stk_slabs++;
+  }
+  unsigned i = (unsigned)__builtin_ctz(s->free);
+  uint32_t bit = (uint32_t)1 << i;
+  s->free &= ~bit;
+  stk_free--;
+  if (s->free == 0) slab_unlink(s);
+  bool fresh = (s->rw & bit) == 0;
+  s->rw |= bit;
   pthread_mutex_unlock(&stk_mu);
-  if (t->map) return true;
-  void *m = mmap(NULL, t->map_len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-  if (m == MAP_FAILED) return false;
-  if (mprotect(m, t->guard, PROT_NONE) != 0) {
-    munmap(m, t->map_len);
+  unsigned char *m = s->base + (size_t)i * t->map_len;
+  EI_INV(m + t->map_len <= s->base + s->len); /* I6: the piece is inside its slab */
+  if (fresh && mprotect(m + t->guard, t->map_len - t->guard, PROT_READ | PROT_WRITE) != 0) {
+    /* out of mappings (vm.max_map_count) or of memory to commit: the piece stays without access */
+    pthread_mutex_lock(&stk_mu);
+    s->rw &= ~bit;
+    ei_slab *gone = slab_give(s, i);
+    pthread_mutex_unlock(&stk_mu);
+    if (gone) {
+      munmap(gone->base, gone->len);
+      free(gone);
+    }
     return false;
   }
   t->map = m;
+  t->slab = s;
+  t->slab_i = i;
   return true;
 }
 
@@ -1104,17 +1218,24 @@ static bool stack_get(ei_task *t) {
    the discard. With the discard before the publication this changes nothing; if someone puts the discard after it, the wait
    widens the window to milliseconds and the test fails every time. */
 _Atomic int64_t ei_test_discard_delay_ns;
+/* (test_slabs) the slabs mapped now and the free stacks in them */
+void ei_test_stacks(size_t *slabs, size_t *free_stacks);
+void ei_test_stacks(size_t *slabs, size_t *free_stacks) {
+  pthread_mutex_lock(&stk_mu);
+  *slabs = stk_slabs;
+  *free_stacks = stk_free;
+  pthread_mutex_unlock(&stk_mu);
+}
 #endif
 
-static void stack_put(ei_task *t) {
-  unsigned char *m = t->map;
-  t->map = NULL;
-  if (!m) return;
-  /* give back what the task touched below the top, so cached stacks stay small: BEFORE the stack is
-     published in the cache. Once it is there another thread can take it for a new task at any
-     moment, and a discard that came after would zero that task's live frames (a parked task's wait
-     record, its return addresses): the crash was a stack that was cached, reused and then wiped.
-     (Found twice: by the R2 audit of #246, docs/design/c-core-audit.md, and by a crash hunt on 0.7.8.) */
+/* Returns the memory of stack i of s below its top and puts it back as free. The discard comes BEFORE
+   the stack is published as free: once it is, another thread can take it for a new task at any
+   moment, and a discard that came after would zero that task's live frames (a parked task's wait
+   record, its return addresses): the crash was a stack that was cached, reused and then wiped.
+   (Found twice: by the R2 audit of #246, docs/design/c-core-audit.md, and by a crash hunt on 0.7.8.)
+   The caller owns the stack: it is neither free nor in stk_hot. */
+static void stack_free(ei_slab *s, unsigned i, size_t map_len, size_t guard) {
+  unsigned char *m = s->base + (size_t)i * map_len;
 #ifdef EI_RT_TEST_HOOKS
   {
     int64_t d = atomic_load(&ei_test_discard_delay_ns);
@@ -1124,18 +1245,65 @@ static void stack_put(ei_task *t) {
     }
   }
 #endif
-  if (t->map_len > t->guard + EI_STACK_KEEP) madvise(m + t->guard, t->map_len - t->guard - EI_STACK_KEEP, MADV_DONTNEED);
+  if (map_len > guard + EI_STACK_KEEP) madvise(m + guard, map_len - guard - EI_STACK_KEEP, MADV_DONTNEED);
   pthread_mutex_lock(&stk_mu);
-  bool room = stk_cached < EI_STACK_CACHE;
-  if (room) stk_cache[stk_cached++] = m;
+  ei_slab *gone = slab_give(s, i);
   pthread_mutex_unlock(&stk_mu);
-  if (!room) munmap(m, t->map_len);
+  if (gone) {
+    munmap(gone->base, gone->len);
+    free(gone);
+  }
+}
+
+/* The stack of a task that ended: kept as it is for the next spawn if there is room, else freed. */
+static void stack_put(ei_task *t) {
+  unsigned char *m = t->map;
+  ei_slab *s = t->slab;
+  t->map = NULL;
+  t->slab = NULL;
+  if (!m) return;
+  bool hot = false;
+#ifdef EI_RT_TEST_HOOKS
+  if (atomic_load(&ei_test_discard_delay_ns) == 0) /* the test of the discard has every stack discarded */
+#endif
+  {
+    pthread_mutex_lock(&stk_mu);
+    size_t nh = atomic_load_explicit(&stk_nhot, memory_order_relaxed);
+    if (nh < EI_STACK_HOT) {
+      stk_hot[nh].s = s;
+      stk_hot[nh].i = t->slab_i;
+      atomic_store_explicit(&stk_nhot, nh + 1, memory_order_relaxed);
+      hot = true;
+    }
+    pthread_mutex_unlock(&stk_mu);
+  }
+  if (!hot) stack_free(s, t->slab_i, t->map_len, t->guard);
+}
+
+/* Frees the stacks kept for the next spawns (a worker with nothing to do: no spawn is waiting
+   for them). They are taken out of stk_hot first, so none is discarded while a task can get it. */
+static void stack_trim(void) {
+  if (atomic_load_explicit(&stk_nhot, memory_order_relaxed) == 0) return;
+  ei_slab *hs[EI_STACK_HOT];
+  unsigned hi[EI_STACK_HOT];
+  pthread_mutex_lock(&stk_mu);
+  size_t n = atomic_load_explicit(&stk_nhot, memory_order_relaxed);
+  for (size_t k = 0; k < n; k++) {
+    hs[k] = stk_hot[k].s;
+    hi[k] = stk_hot[k].i;
+  }
+  atomic_store_explicit(&stk_nhot, 0, memory_order_relaxed);
+  pthread_mutex_unlock(&stk_mu);
+  size_t p = page_size();
+  size_t guard = page_round(EI_THREAD_GUARD, p);
+  size_t map_len = guard + page_round(S.stack_size, p);
+  for (size_t k = 0; k < n; k++) stack_free(hs[k], hi[k], map_len, guard);
 }
 
 // ---- run queues
 
-static void lq_push(ei_worker *w, ei_task *t) {
-  pthread_mutex_lock(&w->qmu);
+/* (w->qmu held) */
+static void lq_push_locked(ei_worker *w, ei_task *t) {
   if (w->qlen == w->qcap) {
     size_t nc = w->qcap ? w->qcap * 2 : 256;
     ei_task **nq = malloc(nc * sizeof *nq);
@@ -1151,17 +1319,45 @@ static void lq_push(ei_worker *w, ei_task *t) {
   }
   w->q[(w->qhead + w->qlen) % w->qcap] = t;
   w->qlen++;
+}
+
+static void lq_push(ei_worker *w, ei_task *t) {
+  pthread_mutex_lock(&w->qmu);
+  lq_push_locked(w, t);
   pthread_mutex_unlock(&w->qmu);
 }
 
-static ei_task *lq_pop(ei_worker *w) {
+/* Puts t in w's slot, to run next on w; the task that was there goes on the queue. True if
+   there was one. Only w itself calls this. */
+static bool slot_put(ei_worker *w, ei_task *t) {
+  pthread_mutex_lock(&w->qmu);
+  ei_task *prev = w->slot;
+  w->slot = t;
+  if (prev) lq_push_locked(w, prev);
+  pthread_mutex_unlock(&w->qmu);
+  return prev != NULL;
+}
+
+/* The worker's next task: the one in its slot, else the oldest on its queue. After EI_SLOT_RUNS
+   tasks from the slot in a row the queue goes first once, so two tasks that keep readying each
+   other through the slot cannot starve it. *more: work is left behind for another worker. */
+#define EI_SLOT_RUNS 16
+static ei_task *lq_pop(ei_worker *w, bool *more) {
   ei_task *t = NULL;
   pthread_mutex_lock(&w->qmu);
-  if (w->qlen > 0) {
-    t = w->q[w->qhead];
-    w->qhead = (w->qhead + 1) % w->qcap;
-    w->qlen--;
+  if (w->slot && (w->qlen == 0 || w->slot_runs < EI_SLOT_RUNS)) {
+    t = w->slot;
+    w->slot = NULL;
+    w->slot_runs++;
+  } else {
+    w->slot_runs = 0;
+    if (w->qlen > 0) {
+      t = w->q[w->qhead];
+      w->qhead = (w->qhead + 1) % w->qcap;
+      w->qlen--;
+    }
   }
+  if (more) *more = w->qlen > 0 || w->slot != NULL;
   pthread_mutex_unlock(&w->qmu);
   return t;
 }
@@ -1185,6 +1381,7 @@ static ei_task *steal(ei_worker *w) {
       ei_task *t = v->q[v->qhead];
       v->qhead = (v->qhead + 1) % v->qcap;
       v->qlen--;
+      t->eager_by = NULL;
       if (!first) first = t;
       else rest[nrest++] = t;
     }
@@ -1204,17 +1401,44 @@ static void poll_poke(void) {
   (void)nw;
 }
 
-/* Wakes an idle worker to look for work, unless one is looking already (it wakes the next one
-   when it finds some). A sleeper first; else the poller, which is idle too. */
+#ifdef EI_RT_TEST_HOOKS
+/* Test hook (test_spawn_join_local): how many times a worker was woken (a sleeper signalled, the poller poked to search). */
+_Atomic uint64_t ei_test_wakes;
+#endif
+
+/* Wakes a sleeping worker (S.mu held); it counts as waking until it has started to search. If
+   no worker sleeps that is not woken already, the one that is about to (idle, past its last look
+   at the queues) must not: it finds S.spare set and searches instead. Only a wake-up that a
+   sleeper is there to take is counted in nwaking, so the count always comes down again. */
+static void sleeper_wake(void) {
+  if (atomic_load(&S.nsleep) <= S.wakeups + S.spare) {
+    S.spare = 1;
+    return;
+  }
+#ifdef EI_RT_TEST_HOOKS
+  atomic_fetch_add(&ei_test_wakes, 1);
+#endif
+  atomic_fetch_add(&S.nwaking, 1);
+  S.wakeups++;
+  pthread_cond_signal(&S.cv);
+}
+
+/* Wakes an idle worker to look for work, unless one is looking already or has been woken and is
+   about to (it wakes the next one when it finds some): however many tasks are made runnable
+   while a worker wakes up, they cost one wake-up, and the workers wake each other from there. A
+   sleeper first; else the poller, which is idle too. */
 static void notify_one(void) {
-  if (atomic_load(&S.nidle) > 0 && atomic_load(&S.nsearch) == 0) {
+  if (atomic_load(&S.nidle) > 0 && atomic_load(&S.nsearch) == 0 && atomic_load(&S.nwaking) == 0) {
     if (atomic_load(&S.nsleep) == 0 && atomic_load(&S.polling)) {
+      if (atomic_exchange(&S.poke_wake, 1) == 0) atomic_fetch_add(&S.nwaking, 1);
+#ifdef EI_RT_TEST_HOOKS
+      atomic_fetch_add(&ei_test_wakes, 1);
+#endif
       poll_poke();
       return;
     }
     pthread_mutex_lock(&S.mu);
-    S.wakeups++;
-    pthread_cond_signal(&S.cv);
+    sleeper_wake();
     pthread_mutex_unlock(&S.mu);
   } else if (atomic_load(&S.nidle) == 0) {
     /* work is queued and every worker is busy: have the monitor watch for stuck workers */
@@ -1232,17 +1456,61 @@ static _Thread_local ei_batch *cur_batch;
 __attribute__((noinline)) static ei_batch *batch_get(void) { return cur_batch; }
 __attribute__((noinline)) static void batch_set(ei_batch *b) { cur_batch = b; }
 
-/* Makes t runnable: on the queue of the worker calling, else the global queue. */
+/* A worker of the round robin, for a task made runnable by a thread that is not a worker (main, the monitor). */
+static ei_worker *worker_any(void) {
+  static atomic_uint rr;
+  int n = atomic_load(&S.nw);
+  return S.ws[atomic_fetch_add(&rr, 1) % (unsigned)n];
+}
+
+/* Makes t runnable. A task that readies it has it queued on its worker and wakes an idle one.
+   A worker between two tasks (the end of a task readies its joiners) puts it in its slot and wakes
+   nobody: the worker picks its next task right after, and wakes one then if work is left
+   (worker_main). Any other thread queues it on a worker of the round robin. */
 static void task_enqueue(ei_task *t) {
   ei_worker *w = worker_self();
-  if (!w) {
-    /* from a thread that is not a worker (main, the reactor): spread over the workers */
-    static atomic_uint rr;
-    int n = atomic_load(&S.nw);
-    w = S.ws[atomic_fetch_add(&rr, 1) % (unsigned)n];
+  if (w && !task_self()) {
+    slot_put(w, t);
+    return;
   }
-  lq_push(w, t);
+  lq_push(w ? w : worker_any(), t);
   notify_one();
+}
+
+/* Has the monitor run while a worker has a task whose wake-up was put off. */
+static void watch_set(void) {
+  if (!atomic_load(&S.watch) && !atomic_exchange(&S.watch, true)) mon_wake();
+}
+
+/* Makes a new task runnable. Spawned by a task, it goes in the worker's slot and no worker is
+   woken for it: a spawner that joins its child at once (the usual case) parks, the worker runs the
+   child from the slot and then the spawner again, all on one core and with no wake-up of a sleeping
+   worker, which is a system call the spawner would pay for and a second core that finds nothing
+   left. What is put off is delivered when the spawner next parks, yields or ends with work left
+   behind (worker_main); at once, once per run of the spawner, when it spawns a second task (the
+   first goes on the queue: a batch of spawns costs one wake-up and the woken workers wake the
+   rest); and by the monitor within about 2 ms when the spawner keeps running instead
+   (monitor_spread). The monitor then marks the worker eager: its spawns go on the queue and wake a
+   worker at once, as every spawn did before the slot, until one of those children is run by the
+   spawner's own worker after all (worker_main), which is the sign of a spawner that waits. */
+static void spawn_enqueue(ei_task *t) {
+  ei_worker *w = worker_self();
+  if (!w) {
+    lq_push(worker_any(), t);
+    notify_one();
+    return;
+  }
+  if (atomic_load_explicit(&w->eager, memory_order_relaxed)) {
+    t->eager_by = w;
+    lq_push(w, t);
+    notify_one();
+    return;
+  }
+  if (slot_put(w, t) && !w->kicked) {
+    w->kicked = true;
+    notify_one();
+  }
+  watch_set();
 }
 
 /* Makes a parked task runnable, or leaves it a permit if it is about to park. */
@@ -1324,6 +1592,12 @@ static void *worker_main(void *p) {
 #endif
   for (;;) {
     ei_task *t = find_task(w);
+    w->kicked = false;
+    if (t->eager_by) {
+      /* a child spawned with a wake-up at once that no other worker took: the spawner waited for it */
+      if (t->eager_by == w) atomic_store_explicit(&w->eager, false, memory_order_relaxed);
+      t->eager_by = NULL;
+    }
     switch_in(w, t);
     switch (w->yield) {
     case Y_PARK: {
@@ -1367,42 +1641,56 @@ static void idle_leave(void) {
 }
 
 static ei_task *find_task(ei_worker *w) {
+  bool searching = false; /* counted in S.nsearch */
   for (;;) {
-    ei_task *t = NULL;
-    t = lq_pop(w);
-    if (t) return t;
+    bool more = false;
+    ei_task *t = lq_pop(w, &more);
     /* tasks that waited on this worker's own shard become ready here, with no handoff: they are
        what a loaded server's connections are, and waking another worker for each costs a futex */
-    t = local_poll(w);
-    if (t) return t;
-    atomic_fetch_add(&S.nsearch, 1);
-    t = steal(w);
-    /* spin a little before sleeping: the next wake-up usually comes within microseconds */
-    for (int spin = 0; !t && spin < EI_SPIN; spin++) {
+    if (!t) t = local_poll(w);
+    if (!t) {
+      if (!searching) {
+        atomic_fetch_add(&S.nsearch, 1);
+        searching = true;
+      }
+      t = steal(w);
+      /* spin a little before sleeping: the next wake-up usually comes within microseconds */
+      for (int spin = 0; !t && spin < EI_SPIN; spin++) {
 #if defined(__x86_64__)
-      __builtin_ia32_pause();
+        __builtin_ia32_pause();
 #endif
-      t = lq_pop(w);
-      if (!t && (spin & 7) == 7) t = steal(w);
+        t = lq_pop(w, NULL);
+        if (!t && (spin & 7) == 7) t = steal(w);
+      }
     }
     if (t) {
-      /* the last searcher to find work wakes another, so work spreads */
-      if (atomic_fetch_sub(&S.nsearch, 1) == 1) notify_one();
+      if (searching) {
+        /* the last searcher to find work wakes another, so work spreads */
+        if (atomic_fetch_sub(&S.nsearch, 1) == 1) notify_one();
+      } else if (more) {
+        /* what was readied with no wake-up (task_enqueue, spawn_enqueue) and is left behind */
+        notify_one();
+      }
       return t;
     }
-    atomic_fetch_add(&S.nidle, 1);
+    /* nothing to do: no longer a searcher (work queued from here on is found by the look after
+       nidle is raised), and before waiting, give back the memory of the stacks kept for spawns */
     atomic_fetch_sub(&S.nsearch, 1);
-    t = lq_pop(w);
+    searching = false;
+    stack_trim();
+    atomic_fetch_add(&S.nidle, 1);
+    t = lq_pop(w, &more);
     if (!t) t = steal(w);
     if (t) {
       idle_leave();
+      if (more) notify_one();
       return t;
     }
     /* one idle worker at a time waits for descriptors and timers (decision C842): an event then
        runs its task on the worker that saw it */
     if (atomic_exchange(&S.polling, 1) == 0) {
       /* work queued before the flag was visible is found now; later work pokes us */
-      t = lq_pop(w);
+      t = lq_pop(w, NULL);
       if (!t) t = steal(w);
       if (t) {
         atomic_store(&S.polling, 0);
@@ -1410,15 +1698,21 @@ static ei_task *find_task(ei_worker *w) {
         return t;
       }
       t = poller_wait(w);
+      if (atomic_exchange(&S.poke_wake, 0)) {
+        /* poked to search (notify_one): a searcher from here on */
+        atomic_fetch_add(&S.nsearch, 1);
+        searching = true;
+        atomic_fetch_sub(&S.nwaking, 1);
+      }
       if (t) {
         idle_leave();
         /* someone else polls from now on */
         if (atomic_load(&S.nsleep) > 0) {
           pthread_mutex_lock(&S.mu);
-          S.wakeups++;
-          pthread_cond_signal(&S.cv);
+          sleeper_wake();
           pthread_mutex_unlock(&S.mu);
         }
+        if (searching && atomic_fetch_sub(&S.nsearch, 1) == 1) notify_one();
         return t;
       }
       idle_leave();
@@ -1434,9 +1728,18 @@ static ei_task *find_task(ei_worker *w) {
       idle_leave();
       continue;
     }
-    while (S.wakeups == 0) pthread_cond_wait(&S.cv, &S.mu);
-    S.wakeups--;
+    while (S.wakeups == 0 && S.spare == 0) pthread_cond_wait(&S.cv, &S.mu);
     atomic_fetch_sub(&S.nsleep, 1);
+    /* woken to search: a searcher before it stops counting as waking, so a task made runnable
+       in between sees one or the other and wakes nobody else */
+    atomic_fetch_add(&S.nsearch, 1);
+    searching = true;
+    if (S.wakeups > 0) {
+      S.wakeups--;
+      atomic_fetch_sub(&S.nwaking, 1);
+    } else {
+      S.spare = 0;
+    }
     pthread_mutex_unlock(&S.mu);
     idle_leave();
     atomic_fetch_add_explicit(&w->ticks, 1, memory_order_relaxed);
@@ -1681,7 +1984,7 @@ static ei_task *task_create(void *(*run)(void *), void *arg) {
   t->pborn = prof_now();
 #endif
   reg_add(t);
-  task_enqueue(t);
+  spawn_enqueue(t);
   return t;
 }
 
@@ -1961,7 +2264,7 @@ static void monitor_tick(void) {
   for (int i = 0; i < n; i++) {
     ei_worker *w = S.ws[i];
     pthread_mutex_lock(&w->qmu);
-    if (w->qlen > 0) queued = true;
+    if (w->qlen > 0 || w->slot) queued = true;
     pthread_mutex_unlock(&w->qmu);
     uint64_t tk = atomic_load_explicit(&w->ticks, memory_order_relaxed);
     if (tk != last[i]) stuck = false;
@@ -1973,7 +2276,7 @@ static void monitor_tick(void) {
     for (int i = 0; i < n; i++) {
       ei_worker *w = S.ws[i];
       pthread_mutex_lock(&w->qmu);
-      bool q = w->qlen > 0;
+      bool q = w->qlen > 0 || w->slot;
       pthread_mutex_unlock(&w->qmu);
       if (q) {
         atomic_store(&S.watch, true);
@@ -1983,6 +2286,37 @@ static void monitor_tick(void) {
     return;
   }
   if (stuck && atomic_load(&S.nidle) == 0) worker_add();
+}
+
+/* The wake-ups that were put off (spawn_enqueue), for a worker that has not come back to its loop
+   since the monitor last looked (2 ms) and has tasks waiting while another worker is idle: its
+   running task computes, or blocks in a system call, instead of waiting for its child. The task in
+   its slot goes on the queue, where an idle worker can take it, one is woken, and the worker's
+   spawns wake one at once from now on. */
+static void monitor_spread(void) {
+  static uint64_t seen[EI_MAX_WORKERS];
+  int n = atomic_load(&S.nw);
+  bool wake = false;
+  for (int i = 0; i < n; i++) {
+    ei_worker *w = S.ws[i];
+    uint64_t tk = atomic_load_explicit(&w->ticks, memory_order_relaxed);
+    bool same = tk == seen[i];
+    seen[i] = tk;
+    if (!same) continue;
+    pthread_mutex_lock(&w->qmu);
+    bool left = w->qlen > 0 || w->slot;
+    if (w->slot) {
+      ei_task *t = w->slot;
+      w->slot = NULL;
+      lq_push_locked(w, t);
+    }
+    pthread_mutex_unlock(&w->qmu);
+    if (left && atomic_load(&S.nidle) > 0) {
+      atomic_store_explicit(&w->eager, true, memory_order_relaxed);
+      wake = true;
+    }
+  }
+  if (wake) notify_one();
 }
 
 static int64_t timers_next(void) {
@@ -2134,6 +2468,7 @@ static void *monitor_main(void *arg) {
     struct timespec ts = {0, 2 * 1000 * 1000};
     nanosleep(&ts, NULL);
     if (atomic_exchange(&dump_req, 0)) task_dump_all();
+    monitor_spread();
     int64_t now = mono_ns();
     if (now - last_tick >= 10 * 1000 * 1000) {
       last_tick = now;
@@ -2142,6 +2477,9 @@ static void *monitor_main(void *arg) {
     if (atomic_load(&S.nidle) == 0 && !atomic_load(&S.polling) && atomic_load(&S.nwaits) > 0) {
       ei_batch b;
       netpoll(0, &b);
+      /* a worker that became the poller meanwhile may have been poked to search (notify_one) and this
+         poll may have read the poke away: poke again, so the wake-up is not lost */
+      if (atomic_load(&S.poke_wake)) poll_poke();
       for (int i = 0; i < b.n; i++) task_enqueue(b.t[i]);
     }
   }
@@ -2436,11 +2774,15 @@ static void sched_atfork_child(void) {
   atomic_store(&S.nw, 0);
   atomic_store(&S.nidle, 0);
   atomic_store(&S.nsearch, 0);
+  atomic_store(&S.nwaking, 0);
+  atomic_store(&S.poke_wake, 0);
   atomic_store(&S.watch, false);
   atomic_store(&S.live, 0);
-  S.wakeups = 0;
+  S.wakeups = S.spare = 0;
   S.on = false;
-  stk_cached = 0; /* the cached mappings are the parent's; the child maps its own */
+  stk_avail = NULL; /* the slabs are the parent's (its tasks' stacks are in them); the child maps its own */
+  stk_free = stk_slabs = 0;
+  atomic_store(&stk_nhot, 0);
   tls_task_set(NULL, NULL);
   if (&ec_block_hook) atomic_store(&ec_block_hook, NULL);
   pthread_once_t once = PTHREAD_ONCE_INIT;

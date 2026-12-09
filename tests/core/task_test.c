@@ -968,6 +968,127 @@ static void test_stack_reuse(void) {
 }
 #endif
 
+// ---- spawn (#181): the slot keeps a spawner and the child it joins on one worker, with no wake-up
+// of another; a spawner that keeps running has its children started by other workers all the same
+
+static void *nothing(void *arg) { return arg; }
+
+static void *pair_spawner(void *arg) {
+  for (int i = 0; i < 2000; i++) {
+    ei_thread c;
+    ei_thread_start(&c, nothing, NULL);
+    ei_thread_join(&c);
+    ei_thread_destroy(&c);
+  }
+  return arg;
+}
+
+#ifdef EI_RT_TEST_HOOKS
+extern _Atomic uint64_t ei_test_wakes;
+void ei_test_stacks(size_t *slabs, size_t *free_stacks);
+#endif
+
+static void test_spawn_join_local(void) {
+  struct timespec ts = {0, 30 * 1000 * 1000};
+  nanosleep(&ts, NULL); /* the workers settle (asleep) */
+#ifdef EI_RT_TEST_HOOKS
+  uint64_t w0 = atomic_load(&ei_test_wakes);
+#endif
+  ei_thread t;
+  ei_thread_start(&t, pair_spawner, NULL);
+  ei_thread_join(&t);
+  ei_thread_destroy(&t);
+#ifdef EI_RT_TEST_HOOKS
+  /* 2000 spawns and 2000 readied joiners: a wake-up each was 4000 (a few come from the monitor
+     when the machine is busy and the spawner's worker stalls) */
+  uint64_t wakes = atomic_load(&ei_test_wakes) - w0;
+  if (getenv("TASK_TEST_V")) fprintf(stderr, "  wakes for 2000 spawn+join: %llu\n", (unsigned long long)wakes);
+  CHECK(wakes < 400);
+#endif
+}
+
+static atomic_int spread_ran;
+
+static void *spread_child(void *arg) {
+  atomic_fetch_add(&spread_ran, 1);
+  return arg;
+}
+
+/* Spawns n children and then computes, never waiting: how long until all of them have run (ms). */
+static int64_t spin_until_ran(int n) {
+  static ei_thread th[8];
+  atomic_store(&spread_ran, 0);
+  for (int i = 0; i < n; i++) ei_thread_start(&th[i], spread_child, NULL);
+  int64_t t0 = now_ms(), took = -1;
+  while (now_ms() - t0 < 2000) {
+    if (atomic_load(&spread_ran) == n) {
+      took = now_ms() - t0;
+      break;
+    }
+  }
+  for (int i = 0; i < n; i++) {
+    ei_thread_join(&th[i]);
+    ei_thread_destroy(&th[i]);
+  }
+  return took;
+}
+
+static void *spread_spawner(void *arg) {
+  int64_t *took = arg;
+  took[0] = spin_until_ran(1); /* in the slot, no wake-up: the monitor hands it to an idle worker */
+  took[1] = spin_until_ran(1); /* the worker is eager now: woken for at once */
+  took[2] = spin_until_ran(5);
+  return NULL;
+}
+
+static void test_spawn_spread(void) {
+  int64_t took[3] = {-1, -1, -1};
+  ei_thread t;
+  ei_thread_start(&t, spread_spawner, took);
+  ei_thread_join(&t);
+  ei_thread_destroy(&t);
+  if (getenv("TASK_TEST_V")) fprintf(stderr, "  children ran after %lld, %lld, %lld ms\n", (long long)took[0], (long long)took[1], (long long)took[2]);
+  for (int i = 0; i < 3; i++) CHECK(took[i] >= 0 && took[i] < 1000); /* -1: only the spawner's own worker would run them */
+}
+
+#ifdef EI_RT_TEST_HOOKS
+// ---- stacks in slabs (#181): 32 to a mapping, and the slabs of ended tasks are unmapped
+
+static void test_slabs(void) {
+  enum { N = 6000 };
+  struct timespec ts = {0, 100 * 1000 * 1000};
+  size_t slabs0, free0, slabs1, free1, slabs2, free2;
+  nanosleep(&ts, NULL);
+  ei_test_stacks(&slabs0, &free0);
+  ei_chan c;
+  ei_chan_init(&c, sizeof(int64_t));
+  shared_chan = &c;
+  static ei_thread th[N];
+  static int64_t out[N];
+  for (int i = 0; i < N; i++) ei_thread_start(&th[i], recv_one, &out[i]);
+  ei_test_stacks(&slabs1, &free1);
+  /* every live task has a stack in a slab of 32, and no slab was mapped while stacks were free */
+  CHECK(slabs1 * 32 >= N);
+  CHECK(slabs1 <= slabs0 + N / 32 + 1);
+  for (int64_t i = 1; i <= N; i++) ei_chan_send(&c, &i);
+  int64_t sum = 0;
+  for (int i = 0; i < N; i++) {
+    ei_thread_join(&th[i]);
+    sum += out[i];
+    ei_thread_destroy(&th[i]);
+  }
+  EQI(sum, (int64_t)N * (N + 1) / 2);
+  nanosleep(&ts, NULL); /* the workers go idle and free the stacks they kept for spawns */
+  ei_test_stacks(&slabs2, &free2);
+  if (getenv("TASK_TEST_V")) fprintf(stderr, "  slabs %zu, %zu, %zu; free stacks %zu, %zu, %zu\n", slabs0, slabs1, slabs2, free0, free1, free2);
+  /* slabs were unmapped whole, down to about 4096 free stacks (tasks of earlier tests still live hold some) */
+  CHECK(slabs2 < slabs1);
+  CHECK(free2 <= 4096 + 32 * 8);
+  CHECK(free2 + 32 * 16 >= slabs2 * 32 - 300);
+  ei_chan_destroy(&c);
+}
+#endif
+
 int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "overflow") == 0) child_overflow();
   if (argc > 1 && strcmp(argv[1], "threads") == 0) {
@@ -990,6 +1111,8 @@ int main(int argc, char **argv) {
   ei_set_file("task_test");
   RUN(test_many_blocked);
   RUN(test_tree);
+  RUN(test_spawn_join_local);
+  RUN(test_spawn_spread);
   RUN(test_sleep_overlaps);
   RUN(test_fd_wait);
   RUN(test_fd_wait2);
@@ -1009,6 +1132,7 @@ int main(int argc, char **argv) {
   RUN(test_overflow);
 #ifdef EI_RT_TEST_HOOKS
   RUN(test_stack_reuse);
+  RUN(test_slabs);
 #endif
   printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;

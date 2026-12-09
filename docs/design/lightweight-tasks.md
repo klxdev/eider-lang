@@ -84,8 +84,8 @@ work-stealing scheduler over an event loop, structured groups, deadlines, `selec
 
 ## How tasks are represented (C831)
 
-A task is `ei_task` (core/eider_rt.c, "Tasks"): a saved stack pointer, a mapping (guard page
-plus stack, from a cache of freed stacks), the function and argument, a state word, a link
+A task is `ei_task` (core/eider_rt.c, "Tasks"): a saved stack pointer, a stack with its guard
+(one of 32 in a slab, #181, below), the function and argument, a state word, a link
 for run queues, a link for wait queues, the worker that last ran it, and the results of the
 last wait. The record is heap memory the `Task[T]` handle owns; the stack is returned when
 the function returns. The Task handle (`ei_h_head`, unchanged in the compiler) points to it.
@@ -95,6 +95,20 @@ pointer), `ucontext` on other glibc Linux targets, threads elsewhere and in WebA
 change there). A task always switches to and from its worker's own scheduler context, never
 directly to another task (two switches per park, simple ownership rules).
 
+*Stacks in slabs (#181).* A stack used to be a mapping of its own: an `mmap`, an `mprotect` for
+the guard and a first page fault per new task, and a `munmap` per ended task past a cache of
+4,096. Now a slab is one `mmap` of 32 pieces (guard + stack) with no access; a piece's stack is
+made writable when it is first handed out (one `mprotect`), so the guards cost nothing and a
+piece that is never used costs no memory, no commit charge and no mapping. An ended task's stack
+stays mapped: the last 64 are kept untouched for the next spawns (a spawn that takes one makes no
+system call; a worker that runs out of work frees them), the rest are free in their slab with
+all but the top 16 KiB returned (`madvise`, before the stack can be handed out again: decision
+C917 stands). A slab with every stack free is unmapped whole once more than 4,096 stacks are free
+elsewhere: one `munmap` for 32 stacks. What stays per new stack is the `mprotect` and the first
+fault, 2.4 and 2.7 us of the 9 to 10 us a cold spawn costs on the machine of the measurements
+(docs/runtime.md). Linux 6.13 has guard regions inside a mapping (`MADV_GUARD_INSTALL`), which
+would remove the `mprotect` and the two mappings per stack; not used (it could not be run here).
+
 ## Scheduling (C832)
 
 M workers (OS threads, started with the first `spawn`), one local run queue each, one global
@@ -103,7 +117,8 @@ Spawning from a task pushes to the local queue (the child usually runs on the sa
 later; an idle worker steals it). Readying from a non-worker thread (the reactor, `main`)
 pushes to the global queue. A woken task goes to the queue of the worker that woke it, so a
 channel hand-off between two tasks tends to stay on a core. Idle workers sleep on a condvar;
-making a task runnable wakes one if none is searching. Every 61st pick takes from the global
+making a task runnable wakes one if none is searching and none has been woken and not started
+yet, so a burst of new tasks costs one wake-up and the woken workers wake each other (#181). Every 61st pick takes from the global
 queue first (fairness). FIFO order: a task that readies itself (a `yield`) runs after the
 others.
 
@@ -113,6 +128,27 @@ runs an optional release action (unlock the structure the task registered in), t
 `RUNNING` to `PARKED`; `unpark` changes `PARKED` to `READY` and enqueues, or `RUNNING` to
 `NOTIFIED` (the next park returns at once). So a wake that races with a park is never lost
 and a task is never resumed while its stack is still in use.
+
+*The slot (#181).* Each worker has a slot: the task it runs next, before its queue. A task
+spawned by a task goes there and no worker is woken for it; a joiner readied by the end of a
+task goes there too (the worker is between two tasks and picks at once). A spawner that joins
+its child therefore parks, the child runs, the spawner runs again, all on one core with no
+system call: before, every spawn woke a sleeping worker (a futex call the spawner paid for),
+which then raced the spawner's own worker for the child and usually found nothing. The cost of
+not waking is a spawner that does not wait: `let t = spawn(a); b(); t.join()` wants `a` on
+another core now. Three things deliver the wake-up that was put off: the spawner's second spawn
+(the first child moves to the queue and one worker is woken; the woken workers wake the rest),
+its worker's loop when the spawner parks, yields or ends with work left, and the monitor, which
+every 2 ms looks for a worker that has not come back to its loop and has tasks waiting while
+another worker is idle: it moves the slot's task to the queue, wakes a worker and marks the
+worker eager. An eager worker's spawns go on the queue and wake a worker at once, as all spawns
+did, until one of those children is run by the spawner's own worker after all (a spawner that
+waits again). So a task that spawns and computes pays up to about 2 ms once per worker, not
+per spawn. Other threads cannot take a task from a slot; after 16 tasks from the slot in a row
+the queue goes first once, so two tasks that keep readying each other through it starve nobody.
+Rejected: waking at once and letting the thief wait before it takes a fresh child (Go's
+`runnext`): the futex call per spawn is the cost to remove; spinning before sleeping instead
+(C915 measured it: more CPU, no gain).
 
 ## Suspension points (C833)
 
@@ -297,7 +333,8 @@ table). The claims the design makes, and what the numbers say:
 
 What did not meet the design's hope: the echo server is 12% slower than threads at 1,000
 connections, because each wake-up crosses a reactor thread and a worker (C835); the warm spawn
-cost grows with the worker count (the spawner pays for waking sleepers).
+cost grew with the worker count (the spawner paid for waking sleepers), which #181 removed
+(the slot and one wake-up in flight at a time: docs/runtime.md "Spawn after #181").
 
 ## Milestones
 

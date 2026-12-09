@@ -484,7 +484,8 @@ run on tasks as they were written. core/RUNTIME.md "Tasks" has the contract.
 
 Behaviour that differs from threads: a task is not preempted (a loop that never waits holds
 its worker; a blocking system call too, which the starvation guard answers by starting another
-worker after 10 ms); a task cannot wait inside `Mutex.update`; `EIDER_TASKS=threads` restores
+worker after 10 ms); a child spawned by a task runs on the spawner's worker when the spawner
+waits for it, and is handed to an idle worker within about 2 ms when it does not; a task cannot wait inside `Mutex.update`; `EIDER_TASKS=threads` restores
 one OS thread per `spawn`.
 
 File I/O in a task (#41): on Linux `fs.read`, `fs.write`, `fs.append` (and the `_mode` forms),
@@ -524,6 +525,29 @@ other limits and names it when a stall fills it. A server that must hold more co
 that raises `nf_conntrack_max` or exempts its traffic from tracking (`notrack`). The per task cost is flat from 20,000 to 300,000, and the
 kernel's socket memory is about two thirds of the system's cost per connection, so a stackless
 transform (M4) would save at most a third of the memory of a million idle connections.
+
+**Spawn after #181** (stacks in slabs, a slot per worker, one wake-up in flight at a time; core/RUNTIME.md
+"Tasks"). Another machine than the table above: Linux 6.1, 4 CPUs, gcc 16 -O2, shared with other work,
+so the figures move by 10% between runs; ranges over five runs each, before and after on the same
+machine. `tasks_scale.ei` spawns from the main thread; the last two rows spawn from a task (a C
+program on the runtime: 100,000 tasks, batches of 1,000, then single spawn and join pairs).
+
+| | before | after |
+|---|---|---|
+| spawn, cold, 100,000 tasks (`tasks_scale.ei`), 4 workers | 10.4 to 10.9 us | 9.8 to 9.9 us |
+| the same, `EIDER_WORKERS=16` | 10.9 to 16.6 us | 9.9 to 12.1 us |
+| release and join of 100,000, 4 workers | 12.2 to 13.0 us each | 5.6 to 5.7 us |
+| the same, 16 workers | 13.2 to 13.5 us | 5.9 to 7.2 us |
+| spawn + join, warm, batches of 1,000 from the main thread, 4 workers | 3.0 to 3.2 us | 1.1 to 1.7 us |
+| the same, 16 workers | 3.4 to 4.3 us | 0.9 to 2.0 us |
+| spawn + join, warm, batches of 1,000 from a task, 4 / 16 workers | 2.9 to 3.4 / 3.0 to 5.2 us | 1.9 to 2.2 / 1.5 to 2.7 us |
+| one spawn and its join, from a task, 4 / 16 workers | 3.3 to 4.5 / 4.9 to 8.0 us | 0.37 to 0.55 / 0.44 to 0.66 us |
+| `tests/bench/tasks.ei` | 294 to 405 ms | 258 to 284 ms |
+| memory per blocked task | 4,747 bytes | 4,766 bytes |
+
+A cold spawn is still an `mprotect` (2.4 us on this machine) and the first fault of the stack
+(2.7 us); the slab removed the `mmap` (about 1 us). A spawner that does not wait for its child
+has it started on another worker up to about 2 ms later than before, once (core/RUNTIME.md).
 
 The echo server is slower than threads at 1,000 connections because every wake-up passes
 through a reactor thread and a worker (two hand-offs where a blocked thread has one); a worker

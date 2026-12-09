@@ -149,7 +149,8 @@ proftask O2 -O2
 proftask ucontext -O2 -DEI_TASK_UCONTEXT
 uring O2 -O2
 uring ucontext -O2 -DEI_TASK_UCONTEXT
-# the stack cache discards a finished task's pages before publishing its stack (decision C917): the hook widens the window
+# the stack of an ended task is discarded before it is published as free (decision C917): the hook widens the window;
+# the hooks build also counts slabs and wake-ups (#181: test_slabs, test_spawn_join_local)
 task hooks -O2 -DEI_RT_TEST_HOOKS
 task O2 -O2
 task ucontext -O2 -DEI_TASK_UCONTEXT

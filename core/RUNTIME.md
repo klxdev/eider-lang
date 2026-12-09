@@ -345,8 +345,11 @@ generated glue and the compiler don't know the difference.
 
 | Piece | Contract |
 |---|---|
-| `ei_task` (heap, freed by `ei_thread_destroy`) | saved context, a stack mapping (guard page + 8 MiB, `EIDER_TASK_STACK`; fresh mappings are `MAP_NORESERVE`; ended tasks' stacks are cached, 4096 of them, with all but the top 16 KiB returned to the system), a state word, links, the try-frame list of `ei_try` |
-| workers | `EIDER_WORKERS` threads (default the CPUs the process may run on, so a `taskset` or a container's cpuset counts, 4 to 64), started with the first spawn, each with a queue; an idle worker takes half of another's; a task made runnable by a worker goes on its queue, by another thread on a worker's chosen round robin. Each worker also has a *home reactor shard* (below) |
+| `ei_task` (heap, freed by `ei_thread_destroy`) | saved context, a stack (guard + 8 MiB, `EIDER_TASK_STACK`), a state word, links, the try-frame list of `ei_try` |
+| stacks (`stack_get`, `stack_put`) | carved from *slabs*: one `mmap` (`MAP_NORESERVE`, no access) of 32 pieces of guard + stack (one piece if the address space for 32 is refused). A piece's stack is made readable and writable when it is first handed out (one `mprotect`; the guard never is), so a new stack costs one system call and its first page fault, and an unused piece costs no memory, no commit charge and no mapping. The stack of an ended task stays mapped: the last 64 are kept as they are for the next spawns (no system call at all; a worker that runs out of work frees them), the others are free in their slab with all but the top 16 KiB returned to the system (`madvise`, always before the stack can be handed out again). A slab whose stacks are all free is unmapped whole, one `munmap` for 32 stacks, once more than 4096 stacks are free elsewhere |
+| workers | `EIDER_WORKERS` threads (default the CPUs the process may run on, so a `taskset` or a container's cpuset counts, 4 to 64), started with the first spawn, each with a queue and a *slot* (the task it runs next, before its queue); an idle worker takes half of another's queue; a task made runnable by a task goes on its worker's queue, by a worker between two tasks (a task that ended readies its joiners) in that worker's slot, by another thread on the queue of a worker chosen round robin. Each worker also has a *home reactor shard* (below) |
+| spawn from a task (`spawn_enqueue`) | the child goes in the worker's slot and no worker is woken for it: a spawner that joins its child parks, the worker runs the child and then the spawner, on one core. If the spawner spawns again the first child moves to the queue and one worker is woken (once per run of the spawner); when the spawner parks, yields or ends with work left behind, its worker wakes one; if the spawner keeps running instead (it computes, or blocks in a system call), the monitor finds within about 2 ms that the worker has not come back to its loop, moves the slot's task to the queue, wakes a worker and marks the spawner's worker *eager*: its spawns go on the queue and wake a worker at once until one of those children is run by the spawner's own worker after all. After 16 tasks from the slot in a row the queue goes first once |
+| wake-ups (`notify_one`) | an idle worker is woken only if none is searching for work and none has been woken and not started yet (`nwaking`); a woken worker that finds work wakes the next. So however many tasks become runnable while a worker wakes up, they cost one wake-up (a futex call or an eventfd write) |
 | `task_park` | switch to the worker's loop; state `RUNNING` -> `PARKED` there; `task_unpark` makes it `READY` and queues it, or, if it has not parked yet, leaves a permit (`NOTIFIED`) so the park returns at once. Every wait registers where it waits, releases that lock, parks, and re-checks (a permit can be left over) |
 | `ei_chan_recv` in a task | the task joins the channel's wait list (a send wakes one, close wakes all) and parks; threads still wait on the condition variable |
 | `ei_thread_join` in a task | the task joins the target's joiner list and parks; the worker publishes the end after leaving the dead task's stack |
@@ -364,8 +367,10 @@ thread-local variables the runtime uses across a park are read through out-of-li
 so no cached thread pointer is used after the task resumed on another thread. Under
 AddressSanitizer and ThreadSanitizer the switches are annotated (fiber API).
 
-Limits: a blocked task costs its touched stack pages (about 5 KiB) and a 100-byte record; one
-mapping pair per live task (`vm.max_map_count`); no preemption; descriptor waits need the
+Limits: a blocked task costs its touched stack pages (about 5 KiB) and a 100-byte record; two
+kernel mappings per stack that has been used (`vm.max_map_count`), which stay while any task of
+its slab lives; a child spawned by a task that then runs on without waiting starts up to about
+2 ms later than it could (above); no preemption; descriptor waits need the
 descriptor to stay open; the reactor is Linux's epoll (kqueue is follow-up work).
 
 ## Atomics
