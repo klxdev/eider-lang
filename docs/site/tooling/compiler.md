@@ -110,6 +110,7 @@ fn main() uses io {
 | `--coverage-functions`, `--coverage-min PERCENT` | `test` | the coverage report with a row per function; exit 1 when the total line coverage is below `PERCENT` (0 to 100, at most one decimal). Both imply `--coverage` |
 | `--watch` | `run`, `test` | rebuild and run again when a file changes (see [Watching](#watching)) |
 | `--no-opt` | `build` | compile at `-O0`, as `run` and `test` do (the watch uses it) |
+| `--target <triple>` | `build`, `emit-llvm` | build a static executable for `x86_64-linux-musl` or `aarch64-linux-musl` (with `--object` also the `-linux-gnu` triples); see [cross-compiling](cross.md) |
 | `--object` | `build` | stop at the program's object file (`<file>.o`, or `-o`): nothing is linked; see [cross-compiling](cross.md#an-object-to-link-on-the-target) |
 | `--ir` | `expand` | print the typed IR of the specializations instead of Eider source |
 | `--write`, `--check` | `fmt` | rewrite the files in place; list the files whose layout would change (see [Formatting](#formatting)) |
@@ -304,6 +305,7 @@ exits 101.
 | `EIDER_JOBS` | parallel compile jobs when there is no `-j` |
 | `EIDER_LLVM_UNITS` | `0`: build the LLVM module as one unit instead of one per module |
 | `EIDER_ROOT` | the toolchain, the directory holding `core/` and `std/` (default: the nearest directory above the eiderc binary, symlinks resolved, that holds `core/eider_rt.h`, else the same search from the working directory) |
+| `EIDER_SYSROOT` | where `build --target` finds the target's C library: clang's `--sysroot` ([cross-compiling](cross.md#what-the-build-host-provides)) |
 | `WASM_CC` | the clang used by `build --wasm` and `--wasm-core` (default `clang`) |
 | `EIDER_LLVM_CC` | the clang that compiles the LLVM IR of `build`, `run` and `test` (default `clang`; LLVM 17 or newer) |
 | `EIDER_LLVM_FLOAT` | `f0x` or `hex` forces the spelling of float constants in the IR; by default `f0x` when that clang is LLVM 23 or newer, else `hex` ([the LLVM backend](llvm.md#clang-versions)) |

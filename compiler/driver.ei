@@ -1027,6 +1027,12 @@ fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe:
     for l in libs {
         if l.len() > 0 && l[0] == 64 { extra_keys.push(l) }
     }
+    // a cross link through `--sysroot`: the C library's contents are in the key, not only the sysroot's
+    // name (#34)
+    if tgt.len() > 0 {
+        let k = sysroot_libc_key()
+        if k.len() > 0 { extra_keys.push(k) }
+    }
     let mut nokey: List[List[u8]] = List.new()
     if lto {
         let mut ld: List[List[u8]] = List.new()
@@ -1062,6 +1068,31 @@ fn compile_llvm(lnames: List[List[u8]], lls: List[List[u8]], dir: List[u8], exe:
         return build_units(units, lls.len(), extra_keys, ld, nokey, post, ltool, dir, exe, jobs, quiet)
     }
     build_units(units, lls.len(), extra_keys, cc, nokey, post, ctool, dir, exe, jobs, quiet)
+}
+
+/// `@sysroot-libc:<SHA-256>` of `$EIDER_SYSROOT/usr/lib/libc.a` (or `lib/libc.a`), for the key of a
+/// program linked against that sysroot; "" without a sysroot, with the cache off, or when clang finds
+/// its C library elsewhere.
+fn sysroot_libc_key() -> List[u8] uses io, fs {
+    if cache_dir().len() == 0 { return List.new() }
+    let root: List[u8] = match env.get(s("EIDER_SYSROOT")) {
+        Some(r) => r
+        None => List.new()
+    }
+    if root.len() == 0 { return List.new() }
+    for rel in ["usr/lib/libc.a", "lib/libc.a"] {
+        match fs.read(fs.join(root, s(rel))) {
+            Ok(data) => {
+                let mut parts: List[List[u8]] = List.new()
+                parts.push(data)
+                let mut k = s("@sysroot-libc:")
+                bytes.append(inout k, build.key(parts))
+                return k
+            }
+            Err(_) => {}
+        }
+    }
+    List.new()
 }
 
 /// A compiled program: `path` is the executable (in the cache, or in `dir`); `dir` is the
