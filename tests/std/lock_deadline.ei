@@ -1,0 +1,90 @@
+// std/sync: `Lock.modify_by` (#53): the lock with a deadline for getting it. A free lock is
+// taken at once; while another task holds the value a call gives up at its deadline (`None`,
+// the closure has not run, nothing changed) and `time.now()` only tries; a deadline long
+// enough gets the lock when the holder is done; a poisoned lock traps as for `modify`; and a
+// call copies nothing of the value.
+
+import std.sync
+import std.time
+import std.chan
+import std.task
+import std.strings
+
+fn main() uses io, clock, threads {
+    let l = sync.lock(10 as i64)
+    print(l.modify_by(time.now(), |inout n: i64| -> i64 {
+        n += 1
+        n
+    }).unwrap())
+    print(l.modify_by(time.never(), |inout n: i64| -> i64 n).unwrap())
+
+    // a holder that waits inside its closure
+    let inside: chan.Channel[bool] = chan.bounded(1)
+    let go: chan.Channel[bool] = chan.bounded(1)
+    let l2 = l
+    let i2 = inside
+    let g2 = go
+    let holder = spawn(|| -> i32 {
+        l2.modify(|inout n: i64| -> () {
+            let z = i2.send(true, time.never())
+            let y = g2.recv(time.never())
+            n += 100
+        })
+        0
+    })
+    let z0 = inside.recv(time.never())
+    // (a closure that ran would show in the value at the end)
+    print(l.modify_by(time.now(), |inout n: i64| -> i64 {
+        n += 1000000
+        n
+    }).is_none())
+    let t0 = time.mono_ns()
+    print(l.modify_by(time.after_ms(30), |inout n: i64| -> i64 {
+        n += 1000000
+        n
+    }).is_none())
+    let dt = time.mono_ns() - t0
+    print(dt >= 30000000)
+    print(dt < 2000000000)
+    // from a task too, while main lets the holder go
+    let l3 = l
+    let waiter = spawn(|| -> i64 {
+        match l3.modify_by(time.after_ms(20000), |inout n: i64| -> i64 {
+            n += 1000
+            n
+        }) {
+            Some(v) => v
+            None => -1
+        }
+    })
+    time.sleep_ms(20)
+    let z1 = go.send(true, time.never())
+    print(waiter.join())
+    let z2 = holder.join()
+    print(l.get())
+
+    // a poisoned lock traps here as everywhere
+    let p = sync.lock(1 as i64)
+    let r = task.catch(|| -> i64 { p.modify(|inout n: i64| -> i64 { n / (n - 1) }) })
+    print(r.is_err())
+    let r2 = task.catch(|| -> bool { p.modify_by(time.after_ms(10), |inout n: i64| -> i64 n).is_some() })
+    match r2 {
+        Ok(b) => print("no trap?")
+        Err(e) => print(strings.contains(e, "sync.Lock is poisoned"))
+    }
+    p.reset(5 as i64)
+    print(p.modify_by(time.after_ms(10), |inout n: i64| -> i64 n).unwrap())
+
+    // nothing of the value is copied: 20000 calls on a 32 MB list
+    let big = sync.lock(List.filled(7 as i64, 4000000))
+    let t1 = time.mono_ns()
+    let mut sum: i64 = 0
+    for i in 0..20000 {
+        sum += big.modify_by(time.after_ms(1000), |inout xs: List[i64]| -> i64 {
+            xs[i as usize] = xs[i as usize] + 1
+            xs[i as usize]
+        }).unwrap()
+    }
+    print(sum)
+    print(time.mono_ns() - t1 < 20000000000)
+}

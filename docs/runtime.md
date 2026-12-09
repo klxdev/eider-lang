@@ -38,8 +38,11 @@ function that writes them, so a job given to a pool can do what its author's fun
 Every operation that can block takes a `time.Deadline`: a point on the monotonic clock, or
 `time.never()`. A deadline, unlike a timeout, can be passed down a chain of calls unchanged,
 so the whole chain shares one budget. `time.after(d)`, `time.after_ms(n)`, `time.now()` (don't
-wait at all), `dl.expired()`, `dl.remaining()`, `dl.earlier(other)`, `dl.timeout_ms()` (for a
-poll: rounded up, so a wait never ends early). `Duration` is nanoseconds: `time.millis(n)`,
+wait at all), `dl.expired()`, `dl.remaining()`, `dl.earlier(other)`, `dl.timeout_ns()` (what
+is left, for a wait: what std gives the core) and `dl.timeout_ms()` (the same in whole
+milliseconds, rounded up so a wait never ends early, for an interface that counts in them).
+A wait ends at its deadline or after it, never before, as close as the kernel's timers come
+("Event loop and timers"). `Duration` is nanoseconds: `time.millis(n)`,
 `seconds`, `plus`/`minus` (saturating), `as_ms_ceil`. A token's deadline bounds a call with
 `tok.bound(dl)`.
 
@@ -76,7 +79,12 @@ returns nothing; `get` then `set` isn't atomic). `sync.Lock[T]` can: it is a cha
 always holds exactly one value (`Chan[Option[T]]`). Taking the lock receives the value;
 `modify(f)` runs `f(inout value) -> result`, which changes the value in place, and sends it
 back. `with(f)` (`f(value) -> (new value, result)`), `update(f)` (`f(value) -> new value`)
-and `get()` (a copy) are kept for code that builds a new value.
+and `get()` (a copy) are kept for code that builds a new value. `modify_by(dl, f)` is
+`modify` with a deadline for getting the lock: `Some(result)`, or `None` when another holder
+still had the value at `dl` (the closure has not run). A Lock's closure may wait (that is
+what sets it apart from the built-in Mutex), so a caller with a budget needs a way not to
+wait behind it without bound; only the wait for the lock is bounded, a closure that runs
+runs to its end.
 
 ```
 let old = store.modify(|inout s: Kv| -> Option[List[u8]] {
@@ -229,7 +237,14 @@ joins its threads (a Task's last drop joins it).
 `dl`, or after shutdown: then the job never runs), `run(f, dl) -> Future[T]` with `fut.get(dl)`
 (cancel-safe: giving up leaves the result for a later `get`) and `fut.result(dl)` (the same, but
 `Ok(value)` or `Err(text of the trap)`), `size`, `queued`, `traps()`, `shutdown` (no new jobs;
-the queued ones finish; waits for the workers). Back-pressure is the bounded queue.
+the queued ones finish; waits for the workers). Back-pressure is the bounded queue. A pool
+whose last copy goes without `shutdown` is shut down by that drop, the same way (the queue is
+closed, the queued jobs run, the drop waits for the workers), as a group that is dropped
+joins its children: nothing a program started is left waiting for work that cannot come, and
+the program ends. The copies share an owner object whose `Drop` closes the queue; the worker
+handles are dropped after it, and a Task's last drop joins. The one thing to avoid is letting
+the last copy go inside one of the pool's own jobs (a job that captured the pool and outlives
+every other copy): that worker would wait for itself, as with `shutdown` called from a job.
 
 **Containing a trap** (decision C803; core/RUNTIME.md "Containing a trap"). A trap (overflow,
 index out of bounds, division by zero, `panic`, `assert`, out of memory) ends the process
@@ -291,8 +306,18 @@ A Loop belongs to one thread. Each `poll(dl)` round waits until a descriptor is 
 earliest timer is due, the loop is woken, or `dl` passes, and returns descriptor events, then
 the due timers earliest first, then `Woken`. Timers are a binary min-heap keyed by (deadline,
 id): add and fire O(log n), cancel O(1) (a cancelled timer is dropped when it reaches the
-top). Resolution is the poller's millisecond: a timer fires at its deadline or up to 1 ms
-later, never early. Cancel-safe: a round consumes only what it returns (descriptors are
+top). A timer fires at its deadline or after it, never early, as close as the kernel's
+timers come: every wait of std (a Loop's round, a Parker, a descriptor wait, a channel
+operation, a sleep) gives the core its timeout in nanoseconds, and the core waits in `ppoll`,
+`epoll_pwait2` or `kevent`, or, in a task, on a reactor timer served by a worker in
+`epoll_pwait2` (core/ABI.md "Readiness", core/RUNTIME.md "Tasks"). On Linux that is some tens
+of microseconds late (the thread's timer slack, 50 us by default, and the time to get the
+processor); tests/std/timer_fine.ei checks that waits of 100 to 400 us end within 500 us of
+their deadline. Where it is coarser: a kernel before 5.11 or a seccomp filter without
+`epoll_pwait2` (a Loop's round and a task's waits round up to the millisecond, as all waits
+did before); a program all of whose workers are busy (the monitor serves the timers at its
+2 ms tick); and the built-in channel's `recv_timeout(ms)`, which counts in milliseconds
+(`Lock.modify_by` waits with it). Cancel-safe: a round consumes only what it returns (descriptors are
 level-triggered unless watched with `poll.EDGE`; a due timer stays due).
 
 ## Profiler
@@ -524,10 +549,13 @@ Pool numbers above come from threads; the Pool is the same code on tasks now.
 
 - A contained trap leaks what its frames owned and does not run their drops (above).
 
-- A `Pool` must be shut down: its workers hold the queue open, and the last drop of a worker
-  Task joins it, so a program that drops a running pool waits forever at the end.
-- Blocking on a Lock (`modify`, `with`) has no deadline: critical sections are short and
-  never wait for anything else.
+- The last copy of a `Pool` must not be dropped inside one of the pool's own jobs: the drop
+  shuts the pool down and waits for its workers ("Tasks", Pool), and that worker would wait
+  for itself: its task stays parked until the program ends (which it still does); with
+  `EIDER_TASKS=threads` a thread's join of itself is refused, the trap `cannot join a thread`. Dropping a running pool anywhere else is a shutdown.
+- `Lock.modify_by(dl, f)` bounds the wait for the lock, not the closure, and can give up as
+  much as a millisecond after `dl` (it waits with the built-in channel's `recv_timeout`,
+  which counts in milliseconds). `with`, `update` and `get` have no deadline.
 - A Lock call visits every buffer of the value once (to make it unique before it is sent
   back; it copies none): O(size of the value) pointer checks, no copying ("Next" 4).
 - A value given to `Channel.send` (or `Pool.submit`) is a borrow, so the parts the caller
@@ -535,4 +563,6 @@ Pool numbers above come from threads; the Pool is the same code on tasks now.
   caller's temporary needs the compiler.
 - Each wait makes one Parker (a table entry, no descriptor) for its duration, and a woken waiter
   that finds nothing (another thread was first) waits again.
-- Timers have millisecond resolution.
+- Timers and deadlines are as fine as the kernel's timers (tens of microseconds on Linux),
+  except where "Event loop and timers" says: a kernel without `epoll_pwait2`, a program with
+  no idle worker (2 ms), and `Chan.recv_timeout(ms)`.

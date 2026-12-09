@@ -872,6 +872,7 @@ static bool thread_start_guarded(ei_thread *t) { return thread_start_sized(t, EI
 
 #if defined(EI_TASKS)
 #include <errno.h>
+#include <limits.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/syscall.h>
@@ -2028,12 +2029,33 @@ static ei_task *local_poll(ei_worker *w) {
   return b.t[0];
 }
 
-/* Waits up to timeout_ms (-1: forever) for a descriptor of any reactor or a poke, then completes
+/* epoll_wait with the timeout in nanoseconds (< 0: forever): epoll_pwait2 where the kernel has
+   it (Linux 5.11; called by number), else, and where a seccomp filter refuses it, epoll_wait
+   with the milliseconds rounded up. So a task's timer fires to the clock's resolution, not the
+   millisecond's (#53). */
+static int ep_wait_ns(int ep, struct epoll_event *evs, int max, int64_t ns) {
+  if (ns <= 0) return epoll_wait(ep, evs, max, ns < 0 ? -1 : 0);
+#if defined(SYS_epoll_pwait2)
+  static atomic_int no_pwait2;
+  if (!atomic_load_explicit(&no_pwait2, memory_order_relaxed)) {
+    struct {
+      int64_t sec, nsec; /* the kernel's timespec: two 64-bit fields on every architecture */
+    } ts = {ns / 1000000000, ns % 1000000000};
+    long n = syscall(SYS_epoll_pwait2, ep, evs, max, &ts, NULL, (size_t)8);
+    if (n >= 0 || (errno != ENOSYS && errno != EPERM)) return (int)n;
+    atomic_store_explicit(&no_pwait2, 1, memory_order_relaxed);
+  }
+#endif
+  int64_t ms = ns / 1000000 + (ns % 1000000 != 0);
+  return epoll_wait(ep, evs, max, ms > INT_MAX ? INT_MAX : (int)ms);
+}
+
+/* Waits up to timeout_ns (-1: forever) for a descriptor of any reactor or a poke, then completes
    what is ready and what is due; the tasks that become runnable are in b. Any thread may call
    it, also several at a time (registrations are one-shot, a wait completes once). */
-static void netpoll(int timeout_ms, ei_batch *b) {
+static void netpoll(int64_t timeout_ns, ei_batch *b) {
   struct epoll_event evs[16];
-  int n = epoll_wait(S.mep, evs, 16, timeout_ms);
+  int n = ep_wait_ns(S.mep, evs, 16, timeout_ns);
   if (n < 0) n = 0;
   b->n = 0;
   batch_set(b);
@@ -2064,11 +2086,10 @@ static ei_task *poller_wait(ei_worker *w) {
     next = again;
     atomic_store(&S.poll_until, next);
   }
-  int tmo = -1;
+  int64_t tmo = -1;
   if (next != INT64_MAX) {
     int64_t d = next - mono_ns();
-    int64_t ms = d <= 0 ? 0 : (d + 999999) / 1000000;
-    tmo = ms > 3600000 ? 3600000 : (int)ms;
+    tmo = d <= 0 ? 0 : d > 3600000000000 ? 3600000000000 : d;
   }
   ei_batch b;
   netpoll(tmo, &b);
@@ -2312,36 +2333,37 @@ static bool chan_wait_until(ei_chan *c, int64_t dl) {
 
 #define EC_NOT_A_TASK INT64_MIN
 typedef struct {
-  int64_t (*fd_wait)(int32_t fd, int32_t interest, int64_t timeout_ms);
+  int64_t (*fd_wait)(int32_t fd, int32_t interest, int64_t timeout_ns);
   int64_t (*sleep_ns)(int64_t ns);
-  int64_t (*fd_wait2)(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ms);
-  int64_t (*wait_ev)(int32_t fd, int32_t interest, int64_t parker, int64_t timeout_ms);
+  int64_t (*fd_wait2)(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ns);
+  int64_t (*wait_ev)(int32_t fd, int32_t interest, int64_t parker, int64_t timeout_ns);
   void (*dump)(void);
 } ec_block_ops;
 extern _Atomic(const ec_block_ops *) ec_block_hook __attribute__((weak));
 
-static int64_t deadline_of(int64_t timeout_ms) {
-  if (timeout_ms < 0) return INT64_MAX;
+/* The hooks take their timeout in nanoseconds (< 0: forever), as the core has it. */
+static int64_t deadline_of(int64_t timeout_ns) {
+  if (timeout_ns < 0) return INT64_MAX;
   int64_t now = mono_ns();
-  return timeout_ms > (INT64_MAX - now) / 1000000 ? INT64_MAX : now + timeout_ms * 1000000;
+  return timeout_ns > INT64_MAX - now ? INT64_MAX : now + timeout_ns;
 }
 
-static int64_t hook_fd_wait(int32_t fd, int32_t interest, int64_t timeout_ms) {
+static int64_t hook_fd_wait(int32_t fd, int32_t interest, int64_t timeout_ns) {
   ei_task *t = task_self();
-  if (!t || timeout_ms == 0) return EC_NOT_A_TASK;
-  return task_wait(t, fd, interest, -1, 0, deadline_of(timeout_ms), 0);
+  if (!t || timeout_ns == 0) return EC_NOT_A_TASK;
+  return task_wait(t, fd, interest, -1, 0, deadline_of(timeout_ns), 0);
 }
 
-static int64_t hook_fd_wait2(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ms) {
+static int64_t hook_fd_wait2(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ns) {
   ei_task *t = task_self();
-  if (!t || timeout_ms == 0 || fd < 0 || fd2 < 0 || fd == fd2) return EC_NOT_A_TASK;
-  return task_wait(t, fd, interest, fd2, interest2, deadline_of(timeout_ms), 0);
+  if (!t || timeout_ns == 0 || fd < 0 || fd2 < 0 || fd == fd2) return EC_NOT_A_TASK;
+  return task_wait(t, fd, interest, fd2, interest2, deadline_of(timeout_ns), 0);
 }
 
-static int64_t hook_wait_ev(int32_t fd, int32_t interest, int64_t pk, int64_t timeout_ms) {
+static int64_t hook_wait_ev(int32_t fd, int32_t interest, int64_t pk, int64_t timeout_ns) {
   ei_task *t = task_self();
   if (!t) return EC_NOT_A_TASK;
-  return task_wait(t, fd, interest, -1, 0, deadline_of(timeout_ms), pk);
+  return task_wait(t, fd, interest, -1, 0, deadline_of(timeout_ns), pk);
 }
 
 static int64_t hook_sleep_ns(int64_t ns) {

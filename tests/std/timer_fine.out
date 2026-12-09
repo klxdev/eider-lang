@@ -1,0 +1,25 @@
+true
+true
+-1
+0
+thread
+park: never early, fine
+fd: never early, fine
+two fds: never early, fine
+fd or unpark: never early, fine
+token: never early, fine
+channel: never early, fine
+loop timer: never early, fine
+loop round: never early, fine
+sleep: never early, fine
+task
+park: never early, fine
+fd: never early, fine
+two fds: never early, fine
+fd or unpark: never early, fine
+token: never early, fine
+channel: never early, fine
+loop timer: never early, fine
+loop round: never early, fine
+sleep: never early, fine
+exit 0

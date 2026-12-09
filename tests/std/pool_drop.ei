@@ -1,0 +1,58 @@
+// std/task: a Pool that is dropped without `shutdown` shuts itself down (#53): the queue is
+// closed, the jobs already queued run, the workers are joined, and the program ends. A copy
+// that goes while another is alive changes nothing; `shutdown` followed by the drop is fine.
+
+import std.task
+import std.time
+import std.atomic
+
+fn fill(n: i64, done: atomic.Atomic) uses io, clock, threads {
+    let p = task.pool(3, 64)
+    for i in 0..n {
+        let d = done
+        p.submit(|| {
+            time.sleep_ms(2)
+            d.add(1, atomic.SeqCst)
+        }, time.never()).unwrap()
+    }
+    // p goes here with jobs still queued
+}
+
+fn copies(done: atomic.Atomic) uses io, clock, threads {
+    let p = task.pool(2, 8)
+    {
+        let q = p
+        let d = done
+        q.submit(|| { d.add(1, atomic.SeqCst) }, time.never()).unwrap()
+    }
+    // q is gone, the pool still takes jobs
+    let d2 = done
+    let f = p.run(|| -> i64 {
+        d2.add(1, atomic.SeqCst)
+        7
+    }, time.never()).unwrap()
+    print(f.get(time.after_ms(5000)).unwrap())
+}
+
+fn shut(done: atomic.Atomic) uses io, clock, threads {
+    let p = task.pool(2, 8)
+    let d = done
+    p.submit(|| { d.add(1, atomic.SeqCst) }, time.never()).unwrap()
+    p.shutdown()
+    print(p.submit(|| {}, time.now()).is_err())
+}
+
+fn main() uses io, clock, threads {
+    let done = atomic.new(0)
+    fill(40, done)
+    // every queued job ran before the drop returned
+    print(done.load(atomic.SeqCst))
+    copies(done)
+    print(done.load(atomic.SeqCst))
+    shut(done)
+    print(done.load(atomic.SeqCst))
+    // a pool that never got a job, and one still alive when main returns
+    let idle = task.pool(4, 4)
+    print(idle.size())
+    print("end")
+}

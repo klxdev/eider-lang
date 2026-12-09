@@ -9,12 +9,14 @@
 //! doesn't return (descriptors are level-triggered unless watched with poll.EDGE; a due timer
 //! stays due until a round returns it).
 //!
-//! Timers have millisecond resolution (the poller's timeout): one fires at its deadline or up
-//! to 1 ms after it, never before. Cancelling is O(1) (a timer is skipped when it reaches the
+//! A timer fires at its deadline or after it, never before, as close as the kernel's timers
+//! come (the wait's timeout is in nanoseconds: on Linux tens of microseconds late, the thread's
+//! timer slack; a kernel before 5.11 has no `epoll_pwait2` and rounds up to the millisecond).
+//! Cancelling is O(1) (a timer is skipped when it reaches the
 //! top of the heap); adding and firing are O(log n).
 //!
-//! This is the reactor the stackless task scheduler of decision C4 will park tasks on; it is
-//! usable on its own today for single-threaded servers.
+//! Usable on its own for a single-threaded server; in a task a round parks the task
+//! (core/RUNTIME.md "Tasks").
 
 import std.poll
 import std.time
@@ -152,7 +154,7 @@ impl Loop {
         let mut out: List[Event] = List.new()
         let mut woken = false
         let until = dl.earlier(self.next_timer())
-        let evs = poll.wait(self.p, 256, until.timeout_ms())?
+        let evs = poll.wait_ns(self.p, 256, until.timeout_ns())?
         for e in evs {
             if e.token == WAKE {
                 woken = true

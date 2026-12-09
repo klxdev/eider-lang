@@ -377,6 +377,78 @@ static void test_parker_basic(void) {
   EQI(bad, 0);
 }
 
+/* Waits with a timeout in nanoseconds (#53): none ends early, and the best of 30 tries ends
+   within 700 us of a deadline 150 to 250 us away, which a timeout in whole milliseconds cannot
+   do (it waits a millisecond at least). On this thread (ppoll, epoll_pwait2) and in a task (the
+   reactor's timers, served by a poller in epoll_pwait2). The millisecond functions still wait
+   their milliseconds. */
+int64_t ec_fd_wait_ns(int32_t fd, int32_t interest, int64_t timeout_ns);
+int64_t ec_fd_wait2_ns(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ns);
+int64_t ec_fd_wait_ev_ns(int32_t fd, int32_t interest, int64_t h, int64_t timeout_ns);
+int64_t ec_parker_park_ns(int64_t h, int64_t timeout_ns);
+int64_t ec_poll_wait_ns(int32_t pfd, int32_t max, int64_t timeout_ns);
+
+static int64_t now_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + (int64_t)t.tv_nsec;
+}
+
+static int fine_fds[4];
+
+static int64_t fine_one(int which, int64_t ns) {
+  int64_t h = which == 2 || which == 3 ? ec_parker_new() : 0;
+  int64_t t0 = now_ns(), r = -1;
+  switch (which) {
+    case 0: r = ec_fd_wait_ns(fine_fds[0], 1, ns); break;
+    case 1: r = ec_fd_wait2_ns(fine_fds[0], 1, fine_fds[2], 1, ns); break;
+    case 2: r = ec_parker_park_ns(h, ns); break;
+    case 3: r = ec_fd_wait_ev_ns(fine_fds[0], 1, h, ns); break;
+    default: {
+      int64_t p = ec_poll_new();
+      r = ec_poll_wait_ns((int32_t)p, 4, ns);
+      close((int)p);
+    }
+  }
+  int64_t dt = now_ns() - t0;
+  if (h) ec_parker_close(h);
+  return r == 0 ? dt : -1; /* nothing is ever ready: every wait ends at its timeout with 0 */
+}
+
+static void *fine_body(void *arg) {
+  int64_t bad = 0;
+  for (int which = 0; which < 5; which++) {
+    int64_t ns = 150000 + 25000 * which, best = INT64_MAX;
+    for (int i = 0; i < 30; i++) {
+      int64_t dt = fine_one(which, ns);
+      if (dt < ns) bad++; /* early, or not a timeout */
+      if (dt < best) best = dt;
+    }
+    if (best > ns + 700000) bad += 1000;
+  }
+  /* 0 does not wait, a wait in milliseconds is that long, and a huge timeout is "forever" */
+  if (ec_fd_wait_ns(fine_fds[0], 1, 0) != 0 || ec_fd_wait_ns(fine_fds[1], 2, INT64_MAX) != 2) bad += 100000;
+  if (ec_fd_wait_ns(fine_fds[1], 2, -1) != 2 || ec_fd_wait_ns(fine_fds[0], 4, 1) != -EINVAL) bad += 100000;
+  int64_t t0 = now_ns();
+  if (ec_fd_wait(fine_fds[0], 1, 3) != 0 || now_ns() - t0 < 3000000) bad += 1000000;
+  *(int64_t *)arg = bad;
+  return NULL;
+}
+
+static void test_fine_waits(void) {
+  CHECK(pipe(fine_fds) == 0 && pipe(fine_fds + 2) == 0);
+  int64_t bad = -1;
+  fine_body(&bad); /* on this thread */
+  EQI(bad, 0);
+  bad = -1;
+  ei_thread t; /* in a task (or thread: EIDER_TASKS=threads) */
+  ei_thread_start(&t, fine_body, &bad);
+  ei_thread_join(&t);
+  ei_thread_destroy(&t);
+  EQI(bad, 0);
+  for (int i = 0; i < 4; i++) close(fine_fds[i]);
+}
+
 static void test_parker_stale_and_many(void) {
   int64_t p = ec_parker_new();
   ec_parker_close(p);
@@ -932,6 +1004,7 @@ int main(int argc, char **argv) {
   RUN(test_fd_wait_ev_race);
   RUN(test_parker_ping_pong);
   RUN(test_poll_wait_parks);
+  RUN(test_fine_waits);
   RUN(test_parker_fork);
   RUN(test_overflow);
 #ifdef EI_RT_TEST_HOOKS

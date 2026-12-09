@@ -197,6 +197,11 @@ pub fn poll_ctl(pfd: i32, op: i32, fd: i32, interest: i32, token: i64) -> i64 us
     unsafe { ec_poll_ctl(pfd, op, fd, interest, token) }
 }
 pub fn poll_wait(pfd: i32, max: i32, timeout_ms: i64) -> i64 uses io, ffi { unsafe { ec_poll_wait(pfd, max, timeout_ms) } }
+// The waits with their timeout in nanoseconds (< 0: forever, 0: not at all), which std uses: a
+// deadline is then honoured to the clock's resolution, not the millisecond's (core/ABI.md
+// "Readiness", "Parkers").
+extern "c" fn ec_poll_wait_ns(pfd: i32, max: i32, timeout_ns: i64) -> i64
+pub fn poll_wait_ns(pfd: i32, max: i32, timeout_ns: i64) -> i64 uses io, ffi { unsafe { ec_poll_wait_ns(pfd, max, timeout_ns) } }
 pub fn waker_new() -> i64 uses io, ffi { unsafe { ec_waker_new() } }
 pub fn waker_wake(wfd: i32) -> i64 uses io, ffi { unsafe { ec_waker_wake(wfd) } }
 
@@ -240,10 +245,14 @@ pub fn getpid() -> i64 uses io, ffi { unsafe { ec_getpid() } }
 // one descriptor's readiness (core/ABI.md "Readiness")
 extern "c" fn ec_fd_wait(fd: i32, interest: i32, timeout_ms: i64) -> i64
 pub fn fd_wait(fd: i32, interest: i32, timeout_ms: i64) -> i64 uses io, ffi { unsafe { ec_fd_wait(fd, interest, timeout_ms) } }
+extern "c" fn ec_fd_wait_ns(fd: i32, interest: i32, timeout_ns: i64) -> i64
+pub fn fd_wait_ns(fd: i32, interest: i32, timeout_ns: i64) -> i64 uses io, ffi { unsafe { ec_fd_wait_ns(fd, interest, timeout_ns) } }
 
 // two descriptors' readiness at once: the first's flags in bits 0-3, the second's in bits 4-7
 extern "c" fn ec_fd_wait2(fd: i32, interest: i32, fd2: i32, interest2: i32, timeout_ms: i64) -> i64
 pub fn fd_wait2(fd: i32, interest: i32, fd2: i32, interest2: i32, timeout_ms: i64) -> i64 uses io, ffi { unsafe { ec_fd_wait2(fd, interest, fd2, interest2, timeout_ms) } }
+extern "c" fn ec_fd_wait2_ns(fd: i32, interest: i32, fd2: i32, interest2: i32, timeout_ns: i64) -> i64
+pub fn fd_wait2_ns(fd: i32, interest: i32, fd2: i32, interest2: i32, timeout_ns: i64) -> i64 uses io, ffi { unsafe { ec_fd_wait2_ns(fd, interest, fd2, interest2, timeout_ns) } }
 
 // parkers (core/ABI.md "Parkers"): a handle (> 0), unpark leaves a permit, park takes it
 extern "c" fn ec_parker_new() -> i64
@@ -254,9 +263,16 @@ extern "c" fn ec_parker_close(h: i64) -> i64
 extern "c" fn ec_fd_wait_ev(fd: i32, interest: i32, h: i64, timeout_ms: i64) -> i64
 pub fn parker_new() -> i64 uses io, ffi { unsafe { ec_parker_new() } }
 pub fn parker_park(h: i64, timeout_ms: i64) -> i64 uses io, ffi { unsafe { ec_parker_park(h, timeout_ms) } }
+extern "c" fn ec_parker_park_ns(h: i64, timeout_ns: i64) -> i64
+pub fn parker_park_ns(h: i64, timeout_ns: i64) -> i64 uses io, ffi { unsafe { ec_parker_park_ns(h, timeout_ns) } }
+extern "c" fn ec_fd_wait_ev_ns(fd: i32, interest: i32, h: i64, timeout_ns: i64) -> i64
+pub fn fd_wait_ev_ns(fd: i32, interest: i32, h: i64, timeout_ns: i64) -> i64 uses io, ffi { unsafe { ec_fd_wait_ev_ns(fd, interest, h, timeout_ns) } }
 pub fn parker_unpark(h: i64) -> i64 uses io, ffi { unsafe { ec_parker_unpark(h) } }
 pub fn parker_clear(h: i64) -> i64 uses io, ffi { unsafe { ec_parker_clear(h) } }
 pub fn parker_close(h: i64) -> i64 uses io, ffi { unsafe { ec_parker_close(h) } }
+/// Unpark with no capability of its own: for a `Drop` (which can't declare any) that wakes the
+/// waiters of something it shuts down (std/chan's `close_in_drop`, for std/task's `Pool`).
+pub fn parker_release(h: i64) uses ffi { unsafe { ec_parker_unpark(h) } }
 // lock channels (core/RUNTIME.md "Lock-like channels"): the two runtime (ei_*, not ec_*) calls std/sync's
 // Lock makes around the closure it runs with its value taken out; only `ffi`, so no caller needs a capability
 extern "c" fn ei_guard_enter()

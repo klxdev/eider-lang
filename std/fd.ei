@@ -136,7 +136,7 @@ pub const READY_WRITE: i32 = 2
 /// The descriptor's own mode doesn't matter. Cancel-safe: it only waits.
 pub fn wait_ready(fd: i32, interest: i32, dl: time.Deadline) -> Result[bool, String] uses io, clock {
     while true {
-        let n = os.fd_wait(fd, interest, dl.timeout_ms())
+        let n = os.fd_wait_ns(fd, interest, dl.timeout_ns())
         if n < 0 { return Err(error("wait", n)) }
         if n > 0 { return Ok(true) }
         if dl.expired() { return Ok(false) }
@@ -154,7 +154,7 @@ pub type Woke = | FdReady | Unparked | DeadlinePassed
 /// thread it is a poll plus the parker's wait. Cancel-safe: it only waits.
 pub fn wait_ready_or_unpark(fd: i32, interest: i32, p: sync.Parker, dl: time.Deadline) -> Result[Woke, String] uses io, clock {
     while true {
-        let n = os.fd_wait_ev(fd, interest, p.h, dl.timeout_ms())
+        let n = os.fd_wait_ev_ns(fd, interest, p.h, dl.timeout_ns())
         if n < 0 { return Err(error("wait", n)) }
         if (n & 255) != 0 { return Ok(FdReady) }
         if n != 0 { return Ok(Unparked) }
@@ -173,7 +173,7 @@ pub type Ready2 = { first: i32, second: i32 }
 /// descriptors must differ. Cancel-safe: it only waits.
 pub fn wait_ready2(fd: i32, interest: i32, fd2: i32, interest2: i32, dl: time.Deadline) -> Result[Ready2, String] uses io, clock {
     while true {
-        let n = os.fd_wait2(fd, interest, fd2, interest2, dl.timeout_ms())
+        let n = os.fd_wait2_ns(fd, interest, fd2, interest2, dl.timeout_ns())
         if n < 0 { return Err(error("wait", n)) }
         if n > 0 { return Ok(Ready2((n & 15) as i32, ((n >> 4) & 15) as i32)) }
         if dl.expired() { return Ok(Ready2(0, 0)) }

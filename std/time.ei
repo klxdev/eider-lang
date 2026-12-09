@@ -105,11 +105,19 @@ impl Deadline {
         if now >= self.at_ns { return Duration(0) }
         Duration(self.at_ns - now)
     }
-    /// The time left as a poll timeout: -1 for never, else whole milliseconds rounded up (a
-    /// wait never ends before the deadline; 0 once it has passed).
+    /// The time left as a timeout in milliseconds: -1 for never, else whole milliseconds
+    /// rounded up (a wait never ends before the deadline; 0 once it has passed). For an
+    /// interface that counts in milliseconds; `timeout_ns` is exact.
     fn timeout_ms(self) -> i64 uses clock {
         if self.at_ns == MAX { return -1 }
         self.remaining().as_ms_ceil()
+    }
+    /// The time left as a wait's timeout in nanoseconds: -1 for never, else what is left (0
+    /// once it has passed). What std's blocking calls give the core, so a wait ends at its
+    /// deadline to the clock's resolution.
+    fn timeout_ns(self) -> i64 uses clock {
+        if self.at_ns == MAX { return -1 }
+        self.remaining().ns
     }
     /// The earlier of two deadlines.
     fn earlier(self, o: Deadline) -> Deadline {

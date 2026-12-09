@@ -17,6 +17,7 @@
 //!
 //! Capabilities: `io` (wakers are descriptors) and `clock` (deadlines), as declared on each.
 
+import core.os
 import std.sync
 import std.time
 
@@ -203,6 +204,18 @@ impl[T] Channel[T] {
             t.closed = true
             sync.wake_all(t.rx)
             sync.wake_all(t.tx)
+            t.rx = List.new()
+            t.tx = List.new()
+        })
+    }
+
+    /// `close` for a `Drop` impl, which can't declare capabilities (std/task's `Pool` closes its
+    /// queue when its last copy goes).
+    fn close_in_drop(self) {
+        self.st.modify(|inout t: St| -> () {
+            t.closed = true
+            for p in t.rx { os.parker_release(p.h) }
+            for p in t.tx { os.parker_release(p.h) }
             t.rx = List.new()
             t.tx = List.new()
         })

@@ -70,6 +70,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/random.h>
+#include <sys/syscall.h>
 #define EC_EPOLL 1
 #elif defined(__APPLE__) || defined(EC_BSD)
 #include <sys/event.h>
@@ -1518,13 +1519,53 @@ EC_FN(int64_t, ec_dns_reverse, (int32_t flags)) {
    core knows nothing about the scheduler and a program without one never sets the hook. */
 #define EC_NOT_A_TASK INT64_MIN
 typedef struct {
-  int64_t (*fd_wait)(int32_t fd, int32_t interest, int64_t timeout_ms);
+  int64_t (*fd_wait)(int32_t fd, int32_t interest, int64_t timeout_ns);
   int64_t (*sleep_ns)(int64_t ns);
-  int64_t (*fd_wait2)(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ms);
-  int64_t (*wait_ev)(int32_t fd, int32_t interest, int64_t parker, int64_t timeout_ms);
+  int64_t (*fd_wait2)(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ns);
+  int64_t (*wait_ev)(int32_t fd, int32_t interest, int64_t parker, int64_t timeout_ns);
   void (*dump)(void);
 } ec_block_ops;
 _Atomic(const ec_block_ops *) ec_block_hook;
+
+/* Waits are in nanoseconds inside the core (< 0 forever, 0 not at all); the functions of the
+   ABI that take milliseconds convert (#53: a deadline is honoured to the clock's resolution,
+   not the millisecond's). */
+static int64_t ms_to_ns(int64_t ms) { return ms < 0 ? -1 : ms > INT64_MAX / 1000000 ? INT64_MAX : ms * 1000000; }
+
+/* Nanoseconds on the monotonic clock (for the deadline of a wait that is resumed). */
+static int64_t mono_ns(void) {
+  struct timespec t;
+  if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
+  return (int64_t)t.tv_sec * 1000000000 + (int64_t)t.tv_nsec;
+}
+
+/* When a wait of timeout_ns that starts now ends (INT64_MAX: too far to count), and what is
+   left of it for one system call: -1 forever, else at most an hour (the caller waits again
+   until `end`), so the seconds fit a 32-bit time_t. */
+#define EC_WAIT_CHUNK_NS 3600000000000
+static int64_t wait_end(int64_t timeout_ns) {
+  if (timeout_ns <= 0) return 0;
+  int64_t now = mono_ns();
+  return timeout_ns > INT64_MAX - now ? INT64_MAX : now + timeout_ns;
+}
+static int64_t wait_left(int64_t timeout_ns, int64_t end) {
+  if (timeout_ns < 0) return -1;
+  if (timeout_ns == 0) return 0;
+  int64_t d = end - mono_ns();
+  return d < 0 ? 0 : d > EC_WAIT_CHUNK_NS ? EC_WAIT_CHUNK_NS : d;
+}
+
+/* poll(2) with the timeout in nanoseconds (< 0 forever): ppoll where the system has it, else
+   poll with the milliseconds rounded up, so that a wait never ends early. One system call. */
+static int poll_ns(struct pollfd *p, nfds_t n, int64_t ns) {
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__)
+  struct timespec ts = {(time_t)(ns < 0 ? 0 : ns / 1000000000), (long)(ns < 0 ? 0 : ns % 1000000000)};
+  return ppoll(p, n, ns < 0 ? NULL : &ts, NULL);
+#else
+  int64_t ms = ns < 0 ? -1 : ns / 1000000 + (ns % 1000000 != 0);
+  return poll(p, n, ms > INT_MAX ? INT_MAX : (int)ms);
+#endif
+}
 
 // ---- readiness (ABI.md "Readiness")
 
@@ -1623,11 +1664,34 @@ EC_FN(int64_t, ec_poll_ctl, (int32_t pfd, int32_t op, int32_t fd, int32_t intere
 __attribute__((noinline)) static void out_reset(void) { out_len = 0; }
 __attribute__((noinline)) static int64_t poll_collect(int32_t pfd, int m, int64_t t);
 
-EC_FN(int64_t, ec_poll_wait, (int32_t pfd, int32_t max, int64_t timeout_ms)) {
+#if defined(EC_EPOLL)
+/* epoll_wait with the timeout in nanoseconds (< 0 forever): epoll_pwait2 where the kernel has it
+   (Linux 5.11; called by number, so the C library need not know it), else, and where a seccomp
+   filter refuses it, epoll_wait with the milliseconds rounded up. */
+static int ep_wait_ns(int ep, struct epoll_event *ev, int m, int64_t ns) {
+  if (ns <= 0) return epoll_wait(ep, ev, m, ns < 0 ? -1 : 0);
+#if defined(SYS_epoll_pwait2)
+  static atomic_int no_pwait2;
+  if (!atomic_load_explicit(&no_pwait2, memory_order_relaxed)) {
+    struct {
+      int64_t sec, nsec; /* the kernel's timespec: two 64-bit fields on every architecture */
+    } ts = {ns / 1000000000, ns % 1000000000};
+    long n = syscall(SYS_epoll_pwait2, ep, ev, m, &ts, NULL, (size_t)8);
+    if (n >= 0 || (errno != ENOSYS && errno != EPERM)) return (int)n;
+    atomic_store_explicit(&no_pwait2, 1, memory_order_relaxed);
+  }
+#endif
+  int64_t ms = ns / 1000000 + (ns % 1000000 != 0);
+  return epoll_wait(ep, ev, m, ms > INT_MAX ? INT_MAX : (int)ms);
+}
+#endif
+
+/* ec_poll_wait with the timeout in nanoseconds. */
+EC_FN(int64_t, ec_poll_wait_ns, (int32_t pfd, int32_t max, int64_t timeout_ns)) {
   out_reset();
   if (max <= 0) return -EINVAL;
   int m = max < EC_POLL_MAX ? max : EC_POLL_MAX;
-  int64_t t = timeout_ms < 0 ? -1 : timeout_ms > INT_MAX ? INT_MAX : timeout_ms;
+  int64_t t = timeout_ns < 0 ? -1 : timeout_ns;
   if (t != 0) {
     /* a task waits on the poller's own descriptor (it is readable while events are pending), so
        the worker is free meanwhile; what is ready is then collected without waiting */
@@ -1643,12 +1707,16 @@ EC_FN(int64_t, ec_poll_wait, (int32_t pfd, int32_t max, int64_t timeout_ms)) {
   return poll_collect(pfd, m, t);
 }
 
+EC_FN(int64_t, ec_poll_wait, (int32_t pfd, int32_t max, int64_t timeout_ms)) {
+  return ec_poll_wait_ns(pfd, max, ms_to_ns(timeout_ms));
+}
+
 __attribute__((noinline)) static int64_t poll_collect(int32_t pfd, int m, int64_t t) {
   out_len = 0; /* a task that parked is on another thread now: this is that thread's buffer */
 #if defined(EC_EPOLL)
   struct epoll_event *ev = malloc((size_t)m * sizeof *ev);
   if (!ev) return -ENOMEM;
-  int n = epoll_wait(pfd, ev, m, (int)t);
+  int n = ep_wait_ns(pfd, ev, m, t);
   if (n < 0 && errno == EINTR) n = epoll_wait(pfd, ev, m, 0); /* collect, don't wait again */
   if (n < 0) {
     int64_t r = errno == EINTR ? 0 : fail();
@@ -1669,7 +1737,8 @@ __attribute__((noinline)) static int64_t poll_collect(int32_t pfd, int m, int64_
 #elif defined(EC_KQUEUE)
   struct kevent *ev = malloc((size_t)m * sizeof *ev);
   if (!ev) return -ENOMEM;
-  struct timespec ts = {(time_t)(t / 1000), (long)((t % 1000) * 1000000)};
+  if (t > EC_WAIT_CHUNK_NS) t = EC_WAIT_CHUNK_NS; /* a wait may end with no events */
+  struct timespec ts = {(time_t)(t < 0 ? 0 : t / 1000000000), (long)(t < 0 ? 0 : t % 1000000000)};
   int n = kevent(pfd, NULL, 0, ev, m, t < 0 ? NULL : &ts);
   if (n < 0 && errno == EINTR) {
     struct timespec zero = {0, 0};
@@ -1950,11 +2019,10 @@ static pk_waker *pk_thread_waker(void) {
 static void pk_wake_fd(void *w) { ec_waker_wake((int32_t)(intptr_t)w); }
 
 static int64_t poll_flags(short revents);
-static int64_t mono_ms(void);
 
 /* Waits for the parker's permit, and for fd if it is >= 0: the fd's flags, plus PK_FLAG if the
-   permit was taken; 0 when timeout_ms ran out; -errno. */
-static int64_t pk_wait(int32_t fd, int32_t interest, int64_t h, int64_t timeout_ms) {
+   permit was taken; 0 when timeout_ns ran out; -errno. */
+static int64_t pk_wait(int32_t fd, int32_t interest, int64_t h, int64_t timeout_ns) {
   pthread_mutex_t *m;
   pk_ent *e = pk_lock(h, &m);
   if (!e) return -EBADF;
@@ -1966,10 +2034,10 @@ static int64_t pk_wait(int32_t fd, int32_t interest, int64_t h, int64_t timeout_
   pthread_mutex_unlock(m);
   const ec_block_ops *blk = atomic_load(&ec_block_hook);
   if (blk && blk->wait_ev) {
-    int64_t r = blk->wait_ev(fd, interest, h, timeout_ms);
+    int64_t r = blk->wait_ev(fd, interest, h, timeout_ns);
     if (r != EC_NOT_A_TASK) return r;
   }
-  if (timeout_ms == 0 && fd < 0) return 0;
+  if (timeout_ns == 0 && fd < 0) return 0;
   pk_waker *k = pk_thread_waker();
   if (!k) return -EMFILE;
   int64_t got = ec_pk_attach(h, (void *)(intptr_t)k->w, pk_wake_fd);
@@ -1985,21 +2053,18 @@ static int64_t pk_wait(int32_t fd, int32_t interest, int64_t h, int64_t timeout_
   p[np].fd = k->r;
   p[np].events = POLLIN;
   np++;
-  int64_t end = timeout_ms > 0 ? mono_ms() + (timeout_ms > 1000000000000 ? 1000000000000 : timeout_ms) : 0; /* ~31 years: no overflow */
+  int64_t end = wait_end(timeout_ns);
   int64_t res = 0;
   for (;;) {
-    int64_t left = timeout_ms < 0 ? -1 : timeout_ms == 0 ? 0 : end - mono_ms();
-    if (timeout_ms > 0 && left < 0) left = 0;
-    int t = left > INT_MAX ? INT_MAX : (int)left;
     p[0].revents = p[np - 1].revents = 0;
-    int n = poll(p, (nfds_t)np, t);
+    int n = poll_ns(p, (nfds_t)np, wait_left(timeout_ns, end));
     if (n < 0 && errno == EINTR) continue;
     if (n < 0) {
       res = fail();
       break;
     }
     if (n == 0) {
-      if (left > INT_MAX) continue;
+      if (timeout_ns > 0 && mono_ns() < end) continue; /* a wait longer than one call's */
       break;
     }
     if (np == 2 && (p[0].revents & POLLNVAL)) {
@@ -2029,53 +2094,49 @@ EC_FN(int64_t, ec_task_dump, (void)) {
   return 1;
 }
 
-/* Waits until unparked or timeout_ms passes (< 0 forever, 0 not at all): 1 when unparked (the
+/* Waits until unparked or timeout_ns passes (< 0 forever, 0 not at all): 1 when unparked (the
    permit is taken), 0 when the time ran out, -errno (-EBADF: not a parker). */
-EC_FN(int64_t, ec_parker_park, (int64_t h, int64_t timeout_ms)) {
-  int64_t r = pk_wait(-1, 0, h, timeout_ms);
+EC_FN(int64_t, ec_parker_park_ns, (int64_t h, int64_t timeout_ns)) {
+  int64_t r = pk_wait(-1, 0, h, timeout_ns);
   if (r < 0) return r;
   return (r & PK_FLAG) ? 1 : 0;
 }
 
+EC_FN(int64_t, ec_parker_park, (int64_t h, int64_t timeout_ms)) { return ec_parker_park_ns(h, ms_to_ns(timeout_ms)); }
+
 /* ec_fd_wait that also ends when the parker is unparked: the flags as ec_fd_wait plus 256 if
    the permit was taken. How a wait on a descriptor is cancelled (std/task Token.wait_fd). */
-EC_FN(int64_t, ec_fd_wait_ev, (int32_t fd, int32_t interest, int64_t h, int64_t timeout_ms)) {
+EC_FN(int64_t, ec_fd_wait_ev_ns, (int32_t fd, int32_t interest, int64_t h, int64_t timeout_ns)) {
   if ((interest & 3) == 0 || (interest & ~3) != 0 || fd < 0) return -EINVAL;
-  return pk_wait(fd, interest, h, timeout_ms);
+  return pk_wait(fd, interest, h, timeout_ns);
 }
 
-/* Milliseconds on the monotonic clock (for ec_fd_wait's deadline). */
-static int64_t mono_ms(void) {
-  struct timespec t;
-  if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
-  return (int64_t)t.tv_sec * 1000 + (int64_t)t.tv_nsec / 1000000;
+EC_FN(int64_t, ec_fd_wait_ev, (int32_t fd, int32_t interest, int64_t h, int64_t timeout_ms)) {
+  return ec_fd_wait_ev_ns(fd, interest, h, ms_to_ns(timeout_ms));
 }
 
 /* One descriptor's readiness: poll(2) on fd for interest (1 readable, 2 writable), waiting at
-   most timeout_ms (< 0 forever, 0 not at all). The flags that are set (1 readable,
+   most timeout_ns (< 0 forever, 0 not at all). The flags that are set (1 readable,
    2 writable, 4 error, 8 hang-up), or 0 when the time ran out. A signal doesn't end the
    wait: it is resumed with the time that is left. */
-EC_FN(int64_t, ec_fd_wait, (int32_t fd, int32_t interest, int64_t timeout_ms)) {
+EC_FN(int64_t, ec_fd_wait_ns, (int32_t fd, int32_t interest, int64_t timeout_ns)) {
   if ((interest & 3) == 0 || (interest & ~3) != 0) return -EINVAL;
   const ec_block_ops *blk = atomic_load(&ec_block_hook);
   if (blk) {
-    int64_t r = blk->fd_wait(fd, interest, timeout_ms);
+    int64_t r = blk->fd_wait(fd, interest, timeout_ns);
     if (r != EC_NOT_A_TASK) return r;
   }
   struct pollfd p;
   p.fd = fd;
   p.events = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
-  int64_t end = timeout_ms > 0 ? mono_ms() + (timeout_ms > 1000000000000 ? 1000000000000 : timeout_ms) : 0; /* ~31 years: no overflow */
+  int64_t end = wait_end(timeout_ns);
   for (;;) {
-    int64_t left = timeout_ms < 0 ? -1 : timeout_ms == 0 ? 0 : end - mono_ms();
-    if (timeout_ms > 0 && left < 0) left = 0;
-    int t = left > INT_MAX ? INT_MAX : (int)left;
     p.revents = 0;
-    int n = poll(&p, 1, t);
+    int n = poll_ns(&p, 1, wait_left(timeout_ns, end));
     if (n < 0 && errno == EINTR) continue;
     if (n < 0) return fail();
     if (n == 0) {
-      if (left > INT_MAX) continue; /* only the first INT_MAX ms of a longer wait */
+      if (timeout_ns > 0 && mono_ns() < end) continue; /* a wait longer than one call's */
       return 0;
     }
     if (p.revents & POLLNVAL) return -EBADF;
@@ -2086,6 +2147,10 @@ EC_FN(int64_t, ec_fd_wait, (int32_t fd, int32_t interest, int64_t timeout_ms)) {
     if (p.revents & POLLHUP) f |= 8;
     return f;
   }
+}
+
+EC_FN(int64_t, ec_fd_wait, (int32_t fd, int32_t interest, int64_t timeout_ms)) {
+  return ec_fd_wait_ns(fd, interest, ms_to_ns(timeout_ms));
 }
 
 /* Two descriptors' readiness at once (poll(2) on both): the flags of `fd` in bits 0-3, those of
@@ -2100,11 +2165,11 @@ static int64_t poll_flags(short revents) {
   return f;
 }
 
-EC_FN(int64_t, ec_fd_wait2, (int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ms)) {
+EC_FN(int64_t, ec_fd_wait2_ns, (int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ns)) {
   if ((interest & 3) == 0 || (interest & ~3) != 0 || (interest2 & 3) == 0 || (interest2 & ~3) != 0) return -EINVAL;
   const ec_block_ops *blk = atomic_load(&ec_block_hook);
   if (blk) {
-    int64_t r = blk->fd_wait2(fd, interest, fd2, interest2, timeout_ms);
+    int64_t r = blk->fd_wait2(fd, interest, fd2, interest2, timeout_ns);
     if (r != EC_NOT_A_TASK) return r;
   }
   struct pollfd p[2];
@@ -2112,22 +2177,23 @@ EC_FN(int64_t, ec_fd_wait2, (int32_t fd, int32_t interest, int32_t fd2, int32_t 
   p[0].events = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
   p[1].fd = fd2;
   p[1].events = (short)(((interest2 & 1) ? POLLIN : 0) | ((interest2 & 2) ? POLLOUT : 0));
-  int64_t end = timeout_ms > 0 ? mono_ms() + (timeout_ms > 1000000000000 ? 1000000000000 : timeout_ms) : 0; /* ~31 years: no overflow */
+  int64_t end = wait_end(timeout_ns);
   for (;;) {
-    int64_t left = timeout_ms < 0 ? -1 : timeout_ms == 0 ? 0 : end - mono_ms();
-    if (timeout_ms > 0 && left < 0) left = 0;
-    int t = left > INT_MAX ? INT_MAX : (int)left;
     p[0].revents = p[1].revents = 0;
-    int n = poll(p, 2, t);
+    int n = poll_ns(p, 2, wait_left(timeout_ns, end));
     if (n < 0 && errno == EINTR) continue;
     if (n < 0) return fail();
     if (n == 0) {
-      if (left > INT_MAX) continue;
+      if (timeout_ns > 0 && mono_ns() < end) continue; /* a wait longer than one call's */
       return 0;
     }
     if ((p[0].revents | p[1].revents) & POLLNVAL) return -EBADF;
     return poll_flags(p[0].revents) | (poll_flags(p[1].revents) << 4);
   }
+}
+
+EC_FN(int64_t, ec_fd_wait2, (int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ms)) {
+  return ec_fd_wait2_ns(fd, interest, fd2, interest2, ms_to_ns(timeout_ms));
 }
 
 // ---- time (ABI.md "Time")

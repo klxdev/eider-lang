@@ -176,11 +176,13 @@ wrap them. They follow the rules above, plus:
   wrapper declares the real capability next to it): `fs` for `fd_open`, `fd_stat`, `stat`,
   `fd_chmod`, `fd_truncate`, `fd_lock`, `fd_sync`; `io` for the other descriptor operations
   (close, write, pread, pwrite, seek, dup, non-blocking, `fd_wait`), `pipe`, `poll_*`, `waker_*`,
-  `signal_*`, `random` and `getpid`; `net` for `sock_*` and `dns_*`; `clock` for
+  `parker_*`, `signal_*`, `random` and `getpid`; `net` for `sock_*` and `dns_*`; `clock` for
   `time_mono_ns`, `time_wall_ns`, `sleep_ns`; `io, fs, net` for `spawn`, `wait` and `kill`
   (a child, or a signal to a process, can do anything; as `sys.run`). `err_kind` and the
   `atomic_*` cells (memory shared between threads, like a Mutex, not the OS) take only
-  `ffi`, the `le_*` readers nothing. The std modules on top declare the same real
+  `ffi`, the `le_*` readers nothing. `fd_release` (a close) and `parker_release` (an unpark)
+  take only `ffi` too: they are for a `Drop`, which cannot declare a capability and only
+  lets go of what a function that had the capability made. The std modules on top declare the same real
   capabilities and no `ffi`.
 
 ## Error kinds
@@ -353,6 +355,19 @@ descriptors; each registration carries a 64-bit token that comes back with its e
 | `int64_t ec_fd_wait2(int32_t fd, int32_t interest, int32_t fd2, int32_t interest2, int64_t timeout_ms)` | | two descriptors' readiness at once (`poll(2)` on both), each with its own `interest` as in `ec_fd_wait`; the flags of `fd` in bits 0-3 and of `fd2` in bits 4-7, `0` when the time ran out, `-EBADF` if either is not open. How a connection waits for its socket and a server's stop signal without a poller of its own (std/fd `wait_ready2`). In a task it parks the task like `ec_fd_wait` (the descriptors must differ for that; equal ones block the thread) |
 | `int64_t ec_fd_wait_ev(int32_t fd, int32_t interest, int64_t parker, int64_t timeout_ms)` | | `ec_fd_wait` that also ends when the parker (below) is unparked: the descriptor's flags, plus `256` if the parker's permit was taken (the permit is then gone); both can be set; `0` at the deadline; `-EBADF` for a handle that is not a parker. How a wait on a descriptor is cancelled (std/task `Token.wait_fd`) |
 
+**Timeouts in nanoseconds.** `ec_poll_wait_ns`, `ec_fd_wait_ns`, `ec_fd_wait2_ns`, `ec_fd_wait_ev_ns`
+and `ec_parker_park_ns` (Parkers) are the five waits above with their last argument a timeout in
+nanoseconds (`< 0` forever, `0` not at all); everything else is the same, and the millisecond
+functions are these with the argument multiplied. std calls the nanosecond ones, so a deadline is
+honoured to the resolution of the kernel's timers (on Linux tens of microseconds: the thread's
+timer slack), not rounded up to a millisecond. How each waits: a thread on one or two descriptors
+or a parker in `ppoll` (Linux, FreeBSD, OpenBSD; elsewhere `poll` with the milliseconds rounded
+up); a poller in `epoll_pwait2` (Linux 5.11, called by number so the C library need not have it;
+a kernel without it, or a seccomp filter that refuses it, answers `ENOSYS` or `EPERM` once and
+the core uses `epoll_wait` with the milliseconds rounded up from then on) or `kevent`, whose
+timeout is a `timespec` anyway; a task in the reactor, whose timers are in nanoseconds
+(core/RUNTIME.md "Tasks"). No wait ends before its timeout, whichever call serves it.
+
 Event record: u64 token; u32 flags: `1` readable, `2` writable, `4` error (read `ec_sock_error`),
 `8` hang-up (no more writing is possible), `16` the peer has finished sending (reads will hit
 end of stream); u32 zero.
@@ -380,7 +395,7 @@ is not async-signal-safe (it takes a lock).
 | Function | Arguments | Result |
 |---|---|---|
 | `int64_t ec_parker_new(void)` | | the handle (> 0), or `-ENOMEM` / `-EMFILE` (4 million parkers) |
-| `int64_t ec_parker_park(int64_t h, int64_t timeout_ms)` | | waits until unparked or `timeout_ms` passes (`< 0` forever, `0` not at all): `1` unparked (the permit is taken), `0` the time ran out, `-EBADF`. In a task it parks the task (core/RUNTIME.md "Tasks"), else the thread waits on a waker of its own |
+| `int64_t ec_parker_park(int64_t h, int64_t timeout_ms)` | | waits until unparked or `timeout_ms` passes (`< 0` forever, `0` not at all): `1` unparked (the permit is taken), `0` the time ran out, `-EBADF`. In a task it parks the task (core/RUNTIME.md "Tasks"), else the thread waits on a waker of its own. `ec_parker_park_ns` takes nanoseconds (Readiness, "Timeouts in nanoseconds") |
 | `int64_t ec_parker_unpark(int64_t h)` | | `0`; wakes the waiter or leaves the permit; `-EBADF` for a closed handle (ignored by callers) |
 | `int64_t ec_parker_clear(int64_t h)` | | `0`; takes the permit away without waiting |
 | `int64_t ec_parker_close(int64_t h)` | | `0`; the handle is dead from now on. Close a parker only when nobody waits on it |

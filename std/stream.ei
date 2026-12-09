@@ -402,7 +402,7 @@ impl Fd {
     /// (TimedOut).
     fn wait(self, interest: i32, dl: time.Deadline, what: str) -> Result[(), Error] uses io, clock {
         while true {
-            let n = os.fd_wait(self.fd, interest, dl.timeout_ms())
+            let n = os.fd_wait_ns(self.fd, interest, dl.timeout_ns())
             if n < 0 { return Err(os_error(what, n)) }
             if n > 0 { return Ok(()) }
             if dl.expired() { return Err(timed_out(what)) }

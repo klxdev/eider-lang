@@ -1,0 +1,94 @@
+// Waits end at their deadline to better than a millisecond (#53): a Parker, a descriptor wait
+// (one descriptor, two, a descriptor or an unpark), a channel receive, an event loop's timer
+// and a sleep, each given a deadline 100 to 400 microseconds away, on the main thread (which
+// waits in ppoll and epoll_pwait2) and in a task (parked in the reactor). No wait may end
+// before its deadline, and the best of 40 tries must end less than 500 microseconds after it:
+// with a timeout in whole milliseconds none could end before a full millisecond had passed.
+// Needs Linux 5.11 for the event loop and the task's waits (epoll_pwait2; an older kernel
+// rounds up to the millisecond, and those lines then print false).
+
+import std.chan
+import std.event
+import std.fd
+import std.sync
+import std.task
+import std.time
+
+// Runs `f(deadline us from now)` 40 times: whether none returned early, and whether the best
+// was within 500 us of the deadline.
+fn best(what: str, us: i64, f: fn(time.Deadline)) uses io, clock {
+    let mut lo: i64 = 9223372036854775807
+    let mut early = false
+    for i in 0..40 {
+        let t0 = time.mono_ns()
+        f(time.at_mono_ns(t0 + us * 1000))
+        let d = time.mono_ns() - t0
+        if d < us * 1000 { early = true }
+        if d < lo { lo = d }
+    }
+    let mut line = String.from(what)
+    line.push_str(if early { ": early" } else { ": never early" })
+    line.push_str(if lo < us * 1000 + 500000 { ", fine" } else { ", coarse" })
+    print(line)
+}
+
+fn all(r: i32, r2: i32) uses io, clock {
+    best("park", 200, |dl: time.Deadline| {
+        let p = sync.parker()
+        let z = p.park(dl)
+        p.close()
+    })
+    best("fd", 300, |dl: time.Deadline| {
+        let z = fd.wait_ready(r, fd.READY_READ, dl).unwrap()
+    })
+    best("two fds", 250, |dl: time.Deadline| {
+        let z = fd.wait_ready2(r, fd.READY_READ, r2, fd.READY_READ, dl).unwrap()
+    })
+    best("fd or unpark", 350, |dl: time.Deadline| {
+        let p = sync.parker()
+        let z = fd.wait_ready_or_unpark(r, fd.READY_READ, p, dl).unwrap()
+        p.close()
+    })
+    best("token", 400, |dl: time.Deadline| {
+        let z = task.root().wait_fd(r, fd.READY_READ, dl)
+    })
+    let c: chan.Channel[i64] = chan.bounded(1)
+    best("channel", 150, |dl: time.Deadline| {
+        let z = c.recv(dl)
+    })
+    best("loop timer", 250, |dl: time.Deadline| {
+        let mut lp = event.new().unwrap()
+        let a = lp.timer_at(dl)
+        let mut n: usize = 0
+        while n == 0 { n = lp.poll(time.never()).unwrap().len() }
+        lp.close()
+    })
+    best("loop round", 100, |dl: time.Deadline| {
+        let mut lp = event.new().unwrap()
+        let z = lp.poll(dl).unwrap()
+        lp.close()
+    })
+    best("sleep", 150, |dl: time.Deadline| { time.sleep_until(dl) })
+}
+
+fn main() uses io, clock, threads {
+    // the exact timeout of a deadline, next to the rounded one
+    let dl = time.after(time.micros(1500))
+    let ns = dl.timeout_ns()
+    print(ns > 0 && ns <= 1500000)
+    print(dl.timeout_ms() == 2 || dl.timeout_ms() == 1)
+    print(time.never().timeout_ns())
+    print(time.now().timeout_ns())
+
+    // two pipes nobody writes to
+    let a = fd.pipe().unwrap()
+    let b = fd.pipe().unwrap()
+    print("thread")
+    all(a.r, b.r)
+    print("task")
+    let t = spawn(|| -> i32 {
+        all(a.r, b.r)
+        0
+    })
+    let z = t.join()
+}

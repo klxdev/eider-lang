@@ -144,7 +144,7 @@ impl Token {
             out = Err(String.from("cancelled"))
         } else {
             while true {
-                let n = os.fd_wait_ev(f, interest, me.h, until.timeout_ms())
+                let n = os.fd_wait_ev_ns(f, interest, me.h, until.timeout_ns())
                 if n < 0 {
                     out = Err(fd.error("wait", n))
                     break
@@ -343,7 +343,22 @@ fn trapped(why: String) -> String {
 /// Worker threads taking jobs from a bounded queue. Copies share the pool. A job that traps
 /// is contained (`catch`): the worker goes on with the next job, and the trap's text is kept
 /// (`traps`).
-pub type Pool = { jobs: chan.Channel[fn()], workers: List[Task[i32]], lost: sync.Lock[List[String]] }
+///
+/// A pool is shut down by `shutdown`, or when its last copy goes: the queue is closed, the jobs already queued run, and the drop waits
+/// for the workers, as `shutdown` does. So the last copy must not go inside one of the pool's
+/// own jobs (a job that captured the pool and outlives every other copy): that worker would
+/// wait for itself.
+pub type Pool = { jobs: chan.Channel[fn()], workers: List[Task[i32]], lost: sync.Lock[List[String]], own: Mutex[Owner] }
+
+/// What the copies of a Pool share so that the last one to go shuts the pool down: part of
+/// `Pool`'s representation, not something to make by hand. Its drop closes the queue; the
+/// worker handles it holds are dropped after that, and the last drop of a Task joins it, so
+/// the workers are joined only once the queue is closed, whichever field of the Pool goes first.
+pub type Owner = { jobs: chan.Channel[fn()], workers: List[Task[i32]] }
+
+impl Drop for Owner {
+    fn drop(inout self) { self.jobs.close_in_drop() }
+}
 
 /// A pool of `n` workers (at least 1) and a queue of `queue` jobs (at least 1).
 pub fn pool(n: usize, queue: usize) -> Pool uses threads, io, clock {
@@ -375,7 +390,7 @@ pub fn pool(n: usize, queue: usize) -> Pool uses threads, io, clock {
             0
         }))
     }
-    Pool(jobs, ws, lost)
+    Pool(jobs, ws, lost, Mutex.new(Owner(jobs, ws)))
 }
 
 /// How many trap texts a pool keeps.

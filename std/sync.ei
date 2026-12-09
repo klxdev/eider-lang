@@ -80,6 +80,36 @@ fn take[T](ch: Chan[Slot[T]]) -> Slot[T] {
     }
 }
 
+/// `take` that gives up at `dl`: `got` says whether the slot came. When it did not, the result
+/// is a stand-in that must not be sent back (the channel still holds the real one).
+fn take_by[T](ch: Chan[Slot[T]], dl: time.Deadline, inout got: bool) -> Slot[T] uses clock {
+    while true {
+        // the built-in channel's timed receive counts in milliseconds (0: only what is there)
+        let ms = dl.timeout_ms()
+        let r = if ms < 0 { ch.recv() } else { ch.recv_timeout(ms) }
+        match r {
+            Some(s) => {
+                os.guard_enter()
+                match s {
+                    Poisoned => {
+                        os.guard_leave()
+                        ch.send(Poisoned)
+                        panic(POISONED)
+                    }
+                    Full(_) => {
+                        got = true
+                        return s
+                    }
+                }
+            }
+            None => {
+                if dl.expired() { return Poisoned }
+            }
+        }
+    }
+    Poisoned
+}
+
 /// The value is back in `o` (or the closure returned): the runtime need not poison.
 fn release() { os.guard_leave() }
 
@@ -124,6 +154,27 @@ impl[T] Lock[T] {
         release()
         self.ch.send(grab(inout o))
         r.unwrap()
+    }
+
+    /// `modify` with a deadline for getting the lock: `Some(f's result)`, or `None` when another
+    /// holder still had the value at `dl` (`f` has not run then, and nothing changed).
+    /// `time.now()` tries once without waiting. For a Lock whose closures wait (a `modify`
+    /// that sends on a full channel, say), where a caller with a budget must not wait behind
+    /// them without bound; `modify` is enough for short critical sections. Only the wait for
+    /// the lock has a deadline: once `f` runs it runs to its end. The wait can end up to a
+    /// millisecond after `dl` (the built-in channel's timed receive counts in milliseconds).
+    /// Cancel-safe: it gives up before it has taken anything. Poisoning is as for `modify`.
+    fn modify_by[R](self, dl: time.Deadline, f: fn(inout T) -> R) -> Option[R] uses clock {
+        let mut got = false
+        let mut o = take_by(self.ch, dl, inout got)
+        if !got { return None }
+        let r: Option[R] = match o {
+            Full(mut v) => Some(f(inout v))
+            Poisoned => None
+        }
+        release()
+        self.ch.send(grab(inout o))
+        r
     }
 
     /// Runs `f` on the value with the lock held; `f` returns the new value and a result.
@@ -194,7 +245,7 @@ impl Parker {
     /// the wait counts (it is not lost); several unparks before a wait are one.
     fn park(self, dl: time.Deadline) -> bool uses io, clock {
         while true {
-            let r = os.parker_park(self.h, dl.timeout_ms())
+            let r = os.parker_park_ns(self.h, dl.timeout_ns())
             if r > 0 { return true }
             if r < 0 { panic("sync.park: wait on a closed parker") }
             if dl.expired() { return false }

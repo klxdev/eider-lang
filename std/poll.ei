@@ -43,7 +43,20 @@ pub fn remove(p: i32, f: i32) -> Result[bool, String] uses io { ctl(p, 2, f, 0, 
 /// a timeout; a signal ends the wait early (with the signal pipe's event if it is watched,
 /// possibly with none: loop).
 pub fn wait(p: i32, max: i32, timeout_ms: i64) -> Result[List[Event], String] uses io {
-    let n = os.poll_wait(p, max, timeout_ms)
+    let mut ns: i64 = -1
+    if timeout_ms > 9223372036854 {
+        ns = 9223372036854775807
+    } else if timeout_ms >= 0 {
+        ns = timeout_ms * 1000000
+    }
+    wait_ns(p, max, ns)
+}
+
+/// `wait` with the timeout in nanoseconds (< 0: forever, 0: not at all): `dl.timeout_ns()` of a
+/// deadline. The kernel waits that long to its timer's resolution (Linux: `epoll_pwait2`, from
+/// 5.11; an older kernel rounds up to the millisecond).
+pub fn wait_ns(p: i32, max: i32, timeout_ns: i64) -> Result[List[Event], String] uses io {
+    let n = os.poll_wait_ns(p, max, timeout_ns)
     if n < 0 { return Err(fd.error("poll wait", n)) }
     let mut out: List[Event] = List.new()
     let r = sys.take()
