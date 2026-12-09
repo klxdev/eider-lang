@@ -126,11 +126,11 @@ fn refs(text: List[u8], types: Names) -> Refs {
         if (b == 64 || b == 37) && i + 1 < n && name_byte(text[i + 1]) {
             let mut j = i + 1
             while j < n && name_byte(text[j]) { j += 1 }
-            let h = hash_at(text, i + 1, j)
             if b == 64 {
-                add_at(inout r.at, text, i + 1, j, h)
-            } else if find_at(types, text, i + 1, j, h) >= 0 {
-                add_at(inout r.pct, text, i + 1, j, h)
+                add_at(inout r.at, text, i + 1, j, hash_at(text, i + 1, j))
+            } else if types.first[text[i + 1] as usize] {
+                let h = hash_at(text, i + 1, j)
+                if find_at(types, text, i + 1, j, h) >= 0 { add_at(inout r.pct, text, i + 1, j, h) }
             }
             i = j
             continue
@@ -163,8 +163,12 @@ fn rename(text: List[u8], at: Names, at_new: List[List[u8]], pct: Names, pct_new
         if (b == 64 || b == 37) && i + 1 < n && name_byte(text[i + 1]) {
             let mut j = i + 1
             while j < n && name_byte(text[j]) { j += 1 }
-            let h = hash_at(text, i + 1, j)
-            let k = if b == 64 { find_at(at, text, i + 1, j, h) } else { find_at(pct, text, i + 1, j, h) }
+            let mut k: i64 = -1
+            if b == 64 {
+                if at.first[text[i + 1] as usize] { k = find_at(at, text, i + 1, j, hash_at(text, i + 1, j)) }
+            } else if pct.first[text[i + 1] as usize] {
+                k = find_at(pct, text, i + 1, j, hash_at(text, i + 1, j))
+            }
             if k >= 0 {
                 let repl = if b == 64 { at_new[k as usize] } else { pct_new[k as usize] }
                 if repl.len() > 0 {

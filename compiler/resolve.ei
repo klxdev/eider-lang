@@ -194,11 +194,13 @@ pub fn expr_key(p: Program, m: u32, sym: u32, qual: u32, line: u32, col: u32, lo
     if qual > 0 { return key(alias_pre(p, m, qual - 1, line, col), sym) }
     let pre = p.mods[m as usize].pre
     if pre == 0 { return key(0, sym) }
+    // (most names are locals or another module's: one lookup settles those)
+    if !owns(p, m, sym) { return key(0, sym) }
     let local = match locals.get(sym) {
         Some(_) => true
         None => false
     }
-    if owns(p, m, sym) && !local { return key(pre, sym) }
+    if !local { return key(pre, sym) }
     key(0, sym)
 }
 
