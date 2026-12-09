@@ -69,7 +69,7 @@ language's handle with an atomic count of holders; it is never locked), so the c
 when the last copy goes and there is no `free` to call or forget (C940, #51). A stale handle
 can't corrupt memory: it ends the program with a runtime error (core/ABI.md "Atomic cells").
 
-## Waiting: `Lock` and `Parker` (`std/sync`)
+## Waiting: `Lock`, `RwLock`, `Once` and `Parker` (`std/sync`)
 
 The built-in `Mutex[T]` can't express "change the state and tell me what happened" (`update`
 returns nothing; `get` then `set` isn't atomic). `sync.Lock[T]` can: it is a channel that
@@ -130,6 +130,21 @@ Parkers waiting on it, with two rules (std/sync's module comment):
 
 A Parker is made only when an operation actually has to wait (the fast path makes no system
 call), and closed when the operation ends.
+
+`sync.RwLock[T]` (`sync.rwlock(v)`, `rwlock_of(v, readers)`) lets many readers or one
+writer hold a value: `read(f)` with `f: fn(T) -> R`, `write(f)` with `f: fn(inout T) -> R`,
+`update`, `get`, `set`. No value can be reached by two threads at once (counts are not
+atomic, C8.1), so it keeps one replica per reader slot in a channel: a read takes a replica
+out and copies nothing; a write collects them all, changes one in place and copies it into
+the others. It is for small, read-mostly state with reads long enough to run side by side;
+`Lock` is cheaper otherwise. Writers come first: a writer holds a turnstile token from the
+moment it waits, so no new reader starts until it is done. A trap in a read closure leaves
+the lock sound; a contained trap in a write closure poisons it (`poisoned()`, `reset(v)`).
+
+`sync.Once` (`sync.once()`, `call_once(f)`) runs one closure once however many tasks ask;
+the others wait, parked, until it has finished. A closure that traps under a `catch` has not
+run: the next call runs its own. `sync.OnceCell[T]` (`get_or_init(f)`, `get`, `set`) is the
+same for a value computed once; callers get copies.
 
 ## Channels and select (`std/chan`)
 

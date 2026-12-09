@@ -322,7 +322,7 @@ or `spawn` is [E0806](errors.md#e0806) there.
 - [`std/task`](api:std/task): cancellation tokens with deadlines, task groups that wait for
   all their children and cancel siblings on failure, a fixed worker pool;
 - [`std/chan`](api:std/chan): bounded channels, deadlines, `select`;
-- [`std/sync`](api:std/sync): `Lock[T]` and `Parker`;
+- [`std/sync`](api:std/sync): `Lock[T]`, `RwLock[T]`, `Once`, `OnceCell[T]` and `Parker`;
 - [`std/atomic`](api:std/atomic): 64-bit atomic integers with explicit memory orderings;
 - [`std/event`](api:std/event): an event loop with timers over the OS poller.
 
