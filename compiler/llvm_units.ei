@@ -47,10 +47,12 @@ fn name_byte(b: u8) -> bool {
     (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 46 || b == 36 || b == 45
 }
 
-/// A table of names: index by hash, with the text kept to rule out collisions.
-type Names = { keys: Map[u64, u32], texts: List[List[u8]] }
+/// A table of names: index by hash, with the text kept to rule out collisions. `first[b]`: some
+/// name begins with byte b, so that a name that can't be in the table (a register looked up among
+/// the types, a function among the constants: most lookups) costs no hash lookup.
+type Names = { keys: Map[u64, u32], texts: List[List[u8]], first: List[bool] }
 
-fn names_new() -> Names { Names(Map.new(), List.new()) }
+fn names_new() -> Names { Names(Map.new(), List.new(), List.filled(false, 256)) }
 
 /// The hash of text[a..b] (h64 of that slice, without making it).
 fn hash_at(text: List[u8], a: usize, b: usize) -> u64 {
@@ -71,6 +73,7 @@ fn eq_at(text: List[u8], a: usize, b: usize, n: List[u8]) -> bool {
 /// The index of text[a..b] (hash `h`) in `t`, or -1. Only a name whose hash another name
 /// already has (a collision, never seen) is looked up by scanning.
 fn find_at(t: Names, text: List[u8], a: usize, b: usize, h: u64) -> i64 {
+    if a < b && !t.first[text[a] as usize] { return -1 }
     match t.keys.get(h) {
         Some(i) => {
             if eq_at(text, a, b, t.texts[i as usize]) { return i as i64 }
@@ -93,6 +96,7 @@ fn add_at(inout t: Names, text: List[u8], a: usize, b: usize, h: u64) -> u32 {
     let k = t.texts.len() as u32
     if !t.keys.contains(h) { t.keys.insert(h, k) }
     t.texts.push(bytes.slice(text, a, b))
+    if a < b { t.first[text[a] as usize] = true }
     k
 }
 

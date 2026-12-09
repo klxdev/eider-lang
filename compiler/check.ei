@@ -8963,7 +8963,7 @@ fn check_param_defaults(inout c: C) {
 /// (after `self`; NONE: the parameter's default), `widx[j]` its index among the arguments as written.
 type Arranged = { ids: List[u32], widx: List[u32] }
 
-fn arrange(inout c: C, n: ast.Node, fm: u32, fnode: ast.Node, skip: u32, np: u32, label: List[u8]) -> Result[Arranged, diag.Diag] {
+fn arrange(inout c: C, n: ast.Node, fm: u32, fnode: ast.Node, skip: u32, np: u32, label: List[u8], lk: u64) -> Result[Arranged, diag.Diag] {
     let mut ids: List[u32] = List.new()
     let mut widx: List[u32] = List.new()
     let mut any_default = false
@@ -8982,7 +8982,7 @@ fn arrange(inout c: C, n: ast.Node, fm: u32, fnode: ast.Node, skip: u32, np: u32
                 return Err(errh("E0121", a.line, a.col, s("a positional argument can't follow a named one"), "write the named arguments last"))
             }
             if pos >= np {
-                return Err(err("E0405", n.line, n.col, q3("`", label, "` takes ", num(np as u64), " argument(s), but ", num(n.d as u64), " were given")))
+                return Err(err("E0405", n.line, n.col, q3("`", lbl(c, label, lk), "` takes ", num(np as u64), " argument(s), but ", num(n.d as u64), " were given")))
             }
             ids[pos as usize] = aid
             widx[pos as usize] = i
@@ -8994,7 +8994,7 @@ fn arrange(inout c: C, n: ast.Node, fm: u32, fnode: ast.Node, skip: u32, np: u32
                 if ndm(c, fm, atm(c, fm, fnode.e, k + skip)).a == a.d - 1 { j = k }
             }
             if j == NONE {
-                return Err(err("E0121", a.line, a.col, q2("`", label, "` has no parameter `", nm(c, a.d - 1), "`")))
+                return Err(err("E0121", a.line, a.col, q2("`", lbl(c, label, lk), "` has no parameter `", nm(c, a.d - 1), "`")))
             }
             if ids[j as usize] != NONE {
                 return Err(err("E0121", a.line, a.col, q("the argument for `", nm(c, a.d - 1), "` is given twice")))
@@ -9011,9 +9011,9 @@ fn arrange(inout c: C, n: ast.Node, fm: u32, fnode: ast.Node, skip: u32, np: u32
         let pn = ndm(c, fm, atm(c, fm, fnode.e, j + skip))
         if ids[j as usize] == NONE && pn.d == 0 {
             if !any_named && !any_default {
-                return Err(err("E0405", n.line, n.col, q3("`", label, "` takes ", num(np as u64), " argument(s), but ", num(n.d as u64), " were given")))
+                return Err(err("E0405", n.line, n.col, q3("`", lbl(c, label, lk), "` takes ", num(np as u64), " argument(s), but ", num(n.d as u64), " were given")))
             }
-            return Err(err("E0405", n.line, n.col, q2("`", label, "` is missing the argument for `", nm(c, pn.a), "`")))
+            return Err(err("E0405", n.line, n.col, q2("`", lbl(c, label, lk), "` is missing the argument for `", nm(c, pn.a), "`")))
         }
     }
     Ok(Arranged(ids, widx))
@@ -9062,8 +9062,8 @@ fn call_in(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         let rd = priv_err(c, errh("E0801", n.line, n.col, q2("function `", kt(c, k), "` is private to module `", mod_shown(c, f.md), "`"),"mark it `pub` in its own file to use it from other modules"), f.md, f.node)
         record(inout c, rd)
     }
-    let label = kt(c, k)
-    call_decl(inout c, n, label, fi, no_subst(), no_recv(), exp, false)
+    // (the label is the key's text, made where a diagnostic needs it: `lbl`)
+    call_decl(inout c, n, List.new(), k, fi, no_subst(), no_recv(), exp, false)
 }
 
 /// The field type nodes (in the template's module) of record di or of variant `vkey` of
@@ -9344,9 +9344,16 @@ type Recv = { has: bool, e: u32, pv: PV }
 
 fn no_recv() -> Recv { Recv(false, 0, PV(0, 0, NONE)) }
 
+/// What a diagnostic calls the function of a call: `label`, or when that is empty the text of
+/// the key `lk` (a call by name, the common one, whose text is then built only for a diagnostic).
+fn lbl(c: C, label: List[u8], lk: u64) -> List[u8] {
+    if label.len() > 0 { return label }
+    kt(c, lk)
+}
+
 /// Call declaration fi with the arguments of call node n (ECall or EMethod), inferring its
 /// type parameters.
-fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv: Recv, exp: u32, is_method: bool) -> Result[V, diag.Diag] {
+fn call_decl(inout c: C, n: ast.Node, label: List[u8], lk: u64, fi: u32, sb0: Subst, recv: Recv, exp: u32, is_method: bool) -> Result[V, diag.Diag] {
     // the snapshots this call takes of its own arguments (`snap_read`), dropped when it returns ("C8.115")
     let mut snaps: List[Owned] = List.new()
     note_fn(inout c, n, fi)
@@ -9376,11 +9383,11 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
     let mut has_self = false
     if fnode.f > 0 { has_self = ndm(c, fm, atm(c, fm, fnode.e, 0)).a == intern.S_SELF }
     if recv.has && !has_self {
-        let fd = err("E0115", n.line, n.col, q2("`", label, "` is an associated function; call it as `Type.", nm(c, fnode.a), "(...)`"))
+        let fd = err("E0115", n.line, n.col, q2("`", lbl(c, label, lk), "` is an associated function; call it as `Type.", nm(c, fnode.a), "(...)`"))
         return fail_call(inout c, fd, n.c, n.d)
     }
     if !recv.has && has_self && is_method {
-        let fd = err("E0115", n.line, n.col, q2("`", label, "` takes `self`; call it as `value.", nm(c, fnode.a), "(...)`"))
+        let fd = err("E0115", n.line, n.col, q2("`", lbl(c, label, lk), "` takes `self`; call it as `value.", nm(c, fnode.a), "(...)`"))
         return fail_call(inout c, fd, n.c, n.d)
     }
     // type arguments written out: `f[T](x)` ("C8.66"); fewer than the function has leaves the
@@ -9401,7 +9408,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
             if gp.e != 1 { own.push(gp.a) }
         }
         if n.f > own.len() as u32 {
-            let fd = err("E0405", n.line, n.col, q3("`", label, "` takes ", num(own.len() as u64), " type argument(s), but ", num(n.f as u64), " were given"))
+            let fd = err("E0405", n.line, n.col, q3("`", lbl(c, label, lk), "` takes ", num(own.len() as u64), " type argument(s), but ", num(n.f as u64), " were given"))
             return fail_call(inout c, fd, n.c, n.d)
         }
         for j in 0..n.f {
@@ -9414,7 +9421,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
     let skip: u32 = if recv.has { 1 } else { 0 }
     let np = fnode.f - skip
     if c.named_pos == (((n.line as u64) << 32) | n.col as u64) { c.named_pos = 0 }
-    let arr = match arrange(inout c, n, fm, fnode, skip, np, label) {
+    let arr = match arrange(inout c, n, fm, fnode, skip, np, label, lk) {
         Ok(x) => x
         Err(fd) => { return fail_call(inout c, fd, n.c, n.d) }
     }
@@ -9643,7 +9650,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
         // nothing to infer from an error value
         if subst_get(sb, gn.a) == NONE && tainted { return Ok(poison_v(inout c)) }
         if subst_get(sb, gn.a) == NONE {
-            let mut ed = err("E0409", n.line, n.col, q2("cannot infer type parameter `", nm(c, gn.a), "` of `", label, "`"))
+            let mut ed = err("E0409", n.line, n.col, q2("cannot infer type parameter `", nm(c, gn.a), "` of `", lbl(c, label, lk), "`"))
             ed.help = s("add a type annotation to the binding that receives the result")
             // (the annotation reaches through a `?`; a call to a function can name the argument)
             if n.kind == ast.ECall { ed.help = q("add a type annotation to the binding that receives the result (it reaches through `?`), or write the type argument: `", nm(c, fnode.a), "[...](...)`") }
@@ -9652,7 +9659,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
     }
     if target != NONE && subst_get(sb, intern.S_SELF_TYPE) == NONE {
         if tainted { return Ok(poison_v(inout c)) }
-        return Err(err("E0409", n.line, n.col, q("cannot infer the type for `", label, "`")))
+        return Err(err("E0409", n.line, n.col, q("cannot infer the type for `", lbl(c, label, lk), "`")))
     }
     for g in gnodes {
         let gn = ndm(c, fm, g)
@@ -9671,9 +9678,9 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
                 if part != NONE && types.kind(c.t, part) == types.T_PARAM {
                     let mut names: List[List[u8]] = List.new()
                     names.push(kt(c, bk))
-                    return Err(bound_err(c, n.line, n.col, q("`", label, "`"), names, part))
+                    return Err(bound_err(c, n.line, n.col, q("`", lbl(c, label, lk), "`"), names, part))
                 }
-                return Err(err("E0601", n.line, n.col, q3("type ", ts(c, ty), " doesn't implement trait `", kt(c, bk), "` (required by `", label, "`)")))
+                return Err(err("E0601", n.line, n.col, q3("type ", ts(c, ty), " doesn't implement trait `", kt(c, bk), "` (required by `", lbl(c, label, lk), "`)")))
             }
         }
     }
@@ -9715,7 +9722,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
         if !needs_cap(c, fm, cap) { continue }
         use_cap(inout c, cap)
         if !has_sym(c.caps, cap) {
-            let rd = cap_error(c, n.line, n.col, label, cap)
+            let rd = cap_error(c, n.line, n.col, lbl(c, label, lk), cap)
             record(inout c, rd)
             break
         }
@@ -9732,7 +9739,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
             if !has_sym(c.caps, x) {
                 let a = nd(c, arr.ids[i as usize])
                 let ax = nd(c, a.a)
-                let mut d = err("E0201", ax.line, ax.col, q2("passing this function to `", label, "` requires capability `", nm(c, x), "`"))
+                let mut d = err("E0201", ax.line, ax.col, q2("passing this function to `", lbl(c, label, lk), "` requires capability `", nm(c, x), "`"))
                 let ins = if c.caps.len() == 0 { q(" uses ", nm(c, x), "") } else { q(", ", nm(c, x), "") }
                 d.fix = Some(diag.Fix(c.sig_line, c.sig_col, 0, ins))
                 record(inout c, d)
@@ -9742,12 +9749,12 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
     }
     let is_extern = ast.has(fnode.b, ast.FN_EXTERN)
     if is_extern && !has_sym(c.caps, c.w.caps[5]) {
-        let rd = cap_error(c, n.line, n.col, label, c.w.caps[5])
+        let rd = cap_error(c, n.line, n.col, lbl(c, label, lk), c.w.caps[5])
         record(inout c, rd)
     }
     if f.unsafe_fn && c.unsafe_depth == 0 {
         let what = if is_extern { "call to C function `" } else { "call to unsafe function `" }
-        record(inout c, errh("E0802", n.line, n.col, q(what, label, "` is only allowed in an `unsafe` block or `unsafe fn`"), r"wrap the call: `unsafe { ... }`"))
+        record(inout c, errh("E0802", n.line, n.col, q(what, lbl(c, label, lk), "` is only allowed in an `unsafe` block or `unsafe fn`"), r"wrap the call: `unsafe { ... }`"))
     }
     // an instance for an error type would only report consequences
     for t in sb.tys {
@@ -10185,14 +10192,14 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
             let mut sb = no_subst()
             subst_set(inout sb, intern.S_SELF_TYPE, pt)
             let pfd = c.meths[pch as usize].fd.copy()
-            return call_decl(inout c, n, label, pfd, sb, no_recv(), exp, true)
+            return call_decl(inout c, n, label, 0, pfd, sb, no_recv(), exp, true)
         }
         let dm = derived_method(inout c, pt, n.b, 0)
         if dm != NONE {
             let label = label_of(c, ts(c, pt), n.b)
             let mut sb = no_subst()
             subst_set(inout sb, intern.S_SELF_TYPE, pt)
-            return call_decl(inout c, n, label, dm, sb, no_recv(), exp, true)
+            return call_decl(inout c, n, label, 0, dm, sb, no_recv(), exp, true)
         }
         let fd = err("E0115", n.line, n.col, q2("type ", ts(c, pt), " has no associated function `", nm(c, n.b), "`"))
         return fail_call(inout c, fd, n.c, n.d)
@@ -10238,7 +10245,7 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
             if sch == NONE { return Err(ambiguous_err(c, n, kt(c, static_head), scands)) }
             let label = label_of(c, kt(c, static_head), n.b)
             let sfd = c.meths[sch as usize].fd.copy()
-            return call_decl(inout c, n, label, sfd, no_subst(), no_recv(), exp, true)
+            return call_decl(inout c, n, label, 0, sfd, no_subst(), no_recv(), exp, true)
         }
         // `Shape.Circle(3)`: a variant with a payload, named through its enum (as `Shape.Dot` is)
         if !heap_head {
@@ -10261,7 +10268,7 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
                     let label = label_of(c, kt(c, static_head), n.b)
                     let mut sb = no_subst()
                     subst_set(inout sb, intern.S_SELF_TYPE, st)
-                    return call_decl(inout c, n, label, dm, sb, no_recv(), exp, true)
+                    return call_decl(inout c, n, label, 0, dm, sb, no_recv(), exp, true)
                 }
             }
         }
@@ -10321,7 +10328,7 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
         if f.dflt { sb = no_subst() }
         subst_set(inout sb, intern.S_SELF_TYPE, pv.ty)
         let label = label_of(c, head_text(c, head), n.b)
-        return call_decl(inout c, n, label, m.fd, sb, Recv(true, n.a, pv), exp, true)
+        return call_decl(inout c, n, label, 0, m.fd, sb, Recv(true, n.a, pv), exp, true)
     }
     // a method of a derived trait (docs/compiler.md, "C8.42")
     if !any {
@@ -10330,7 +10337,7 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
             let mut sb = no_subst()
             subst_set(inout sb, intern.S_SELF_TYPE, pv.ty)
             let label = label_of(c, head_text(c, head), n.b)
-            return call_decl(inout c, n, label, dm, sb, Recv(true, n.a, pv), exp, true)
+            return call_decl(inout c, n, label, 0, dm, sb, Recv(true, n.a, pv), exp, true)
         }
     }
     // a handle's unknown method: thread_method's message
@@ -13180,7 +13187,7 @@ fn ct_module_call(inout c: C, n: ast.Node, exp: u32) -> Result[Option[V], diag.D
         record(inout c, rd)
     }
     let label = kt(c, k)
-    Ok(Some(call_decl(inout c, n, label, fx, no_subst(), no_recv(), exp, false)?))
+    Ok(Some(call_decl(inout c, n, label, 0, fx, no_subst(), no_recv(), exp, false)?))
 }
 
 /// `v.matches(x)`: None unless the receiver is a variant binding and the method `matches`.
