@@ -443,7 +443,7 @@ pub fn crypto_libs(paths: List[List[u8]], file: List[u8], opt: List[u8]) -> List
     if provider.len() == 0 { provider = s("awslc") }
     for b in provider {
         let ok = (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45
-        if !ok { fail(s("the crypto backend is a name: awslc, awslc-noasm, awslc-aead, openssl or libressl"), 2) }
+        if !ok { fail(s("the crypto backend is a name: awslc, awslc-noasm, awslc-aead, awslc-fips, openssl, libressl or boringssl"), 2) }
     }
     let mut dirs: List[List[u8]] = List.new()
     let mut words: List[List[u8]] = List.new()

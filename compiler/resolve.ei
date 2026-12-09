@@ -1012,17 +1012,19 @@ pub fn parse_need(v0: List[u8]) -> Option[Need] {
     }
     let parts = bytes.split(bytes.slice(v, 2, v.len()), 44)
     if parts.len() > 2 { return None }
-    let (a, b) = match series_of(bytes.trim(parts[0])) {
+    let lo = match series_of(bytes.trim(parts[0])) {
         Some(x) => x
         None => return None
     }
+    let (a, b) = lo
     if parts.len() == 1 { return Some(Need(false, false, a, b, 0, 0)) }
     let top = bytes.trim(parts[1])
     if top.len() < 2 || top[0] != 60 { return None }
-    let (c, d) = match series_of(bytes.trim(bytes.slice(top, 1, top.len()))) {
+    let hi = match series_of(bytes.trim(bytes.slice(top, 1, top.len()))) {
         Some(x) => x
         None => return None
     }
+    let (c, d) = hi
     if !series_lt(a, b, c, d) { return None }
     Some(Need(false, true, a, b, c, d))
 }
