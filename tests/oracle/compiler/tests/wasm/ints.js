@@ -17,11 +17,12 @@ export async function load(wasm, imports = {}) {
     i32_neg: (v) => $x.eider_i32_neg(v),
     i64_twice: (v) => $x.eider_i64_twice(v),
     u8_next: (v) => $x.eider_u8_next(v),
-    u32_max: () => $x.eider_u32_max(),
-    u64_big: (v) => $x.eider_u64_big(v),
-    usize_len: (n) => $x.eider_usize_len(n),
+    u32_max: () => $x.eider_u32_max() >>> 0,
+    u64_big: (v) => BigInt.asUintN(64, $x.eider_u64_big(v)),
+    usize_len: (n) => BigInt.asUintN(64, $x.eider_usize_len(n)),
     not: (b) => !!$x.eider_not(b),
     mixed: (a, b, c) => $x.eider_mixed(a, b, c),
     nothing: (v) => $x.eider_nothing(v),
+    u64_top: () => BigInt.asUintN(64, $x.eider_u64_top()),
   };
 }

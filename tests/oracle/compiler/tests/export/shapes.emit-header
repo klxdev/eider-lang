@@ -3,6 +3,10 @@
 #define EIDER_SHAPES_H
 #include <stdint.h>
 #include <stdbool.h>
+#ifdef EIDER_SHAPES_PREFIXED
+#define R_Rect shapes_R_Rect
+#define R_Span shapes_R_Span
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,5 +23,9 @@ void eider_touch(void);
 bool eider_is_square(R_Rect r);
 #ifdef __cplusplus
 }
+#endif
+#ifdef EIDER_SHAPES_PREFIXED
+#undef R_Rect
+#undef R_Span
 #endif
 #endif

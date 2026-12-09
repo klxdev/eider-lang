@@ -3,5 +3,9 @@ export interface EiderExports {
   readonly memory: WebAssembly.Memory;
   scaled_sum(n: number): number;
 }
-export interface EiderImports { [name: string]: (...args: any[]) => any }
-export function load(wasm: BufferSource | WebAssembly.Module, imports?: EiderImports): Promise<EiderExports>;
+export interface EiderImports {
+  host_scale(a0: number): number;
+  eider_write?(address: number, length: number, memory: WebAssembly.Memory): void;
+  eider_now_ms?(): bigint;
+}
+export function load(wasm: BufferSource | WebAssembly.Module, imports: EiderImports): Promise<EiderExports>;

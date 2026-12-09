@@ -13,8 +13,9 @@ usage:
   eiderc build --no-opt <file.ei>            compile at -O0 (what run and test do)
   eiderc build <file.ei> --object [--target <triple>]  only the program's object file (<file>.o), to link with the C core on the
                                              target machine; also for x86_64-linux-gnu and aarch64-linux-gnu (needs only clang)
-  eiderc build <file.ei> --target <triple>   a static executable for x86_64-linux-musl or aarch64-linux-musl: clang ($CC, else clang)
-                                             with --target, -static and --sysroot=$EIDER_SYSROOT (docs/site/tooling/cross.md)
+  eiderc build <file.ei> --target <triple>   a static executable for x86_64-linux-musl or aarch64-linux-musl (default: `[build] target`
+                                             in eider.toml; `host`: this machine): clang ($CC, else clang), lld and the target's musl,
+                                             found on this machine or under $EIDER_SYSROOT (docs/site/tooling/cross.md)
   eiderc run <file.ei> [--release] [-l lib] [--] [args...]  build and run (-O0 unless --release);
                                              the arguments after the file (every one after `--`) go to the program
   eiderc build|run|test <file.ei> --crypto <backend>  the crypto backend a program importing core/crypto links
@@ -25,6 +26,8 @@ usage:
                                              eider.toml, which --no-sandbox overrides; EIDER_SANDBOX=off turns it off at run time
   eiderc test <file.ei> [-l lib]             run the `test` blocks (a module with no `main` too)
   eiderc test [<file.ei>] --coverage [--lcov FILE]  also report which lines of the package's modules the tests ran
+  eiderc test [<file.ei>] --coverage-functions  that report, and the lines run of each function
+  eiderc test [<file.ei>] --coverage-min PERCENT  that report, and exit 1 when the total is below PERCENT
   eiderc test [<dir>]                        run the tests of every module of the package in this directory (or <dir>)
   eiderc test ... --strict                   a skipped test (`skip(reason)`) is a failure: for CI
   eiderc test [<dir>] --jobs N               run up to N test files of the package at once, each with a TMPDIR of its own

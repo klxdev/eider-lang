@@ -51,6 +51,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0203_unknown_capability.ei  E0203 at 2:16
   ok   e0204_ungranted_ffi.ei       E0204 at 2:1
   ok   e0204_ungranted_fs.ei        E0204 at 2:1
+  ok   e0301_dyn_inout_self_and_read.ei E0301 at 16:19
   ok   e0301_field_and_whole.ei     E0301 at 7:27
   ok   e0301_field_arg_receiver.ei  E0301 at 6:18
   ok   e0301_field_read_overlaps.ei E0301 at 7:20
@@ -73,7 +74,10 @@ compile-fail tests (tests/checks/fail)
   ok   e0307_mut_alias_of_param.ei  E0307 at 4:17 (fix compiles)
   ok   e0308_assign_while_referenced.ei E0308 at 6:3 (fix compiles)
   ok   e0308_closure_captures_reference.ei E0308 at 7:12 (fix compiles)
+  ok   e0308_dyn_inout_self_while_referenced.ei E0308 at 15:15 (fix resolves it; next: E0115)
   ok   e0308_extend_list_while_referenced.ei E0308 at 7:12 (fix compiles)
+  ok   e0308_guard_frees_payload.ei E0308 at 9:20 (fix compiles)
+  ok   e0308_guard_writes_scrutinee.ei E0308 at 9:14 (fix compiles)
   ok   e0308_inout_while_referenced.ei E0308 at 7:3 (fix compiles)
   ok   e0308_insert_list_while_referenced.ei E0308 at 7:12 (fix compiles)
   ok   e0308_push_while_referenced.ei E0308 at 7:12 (fix compiles)
@@ -113,6 +117,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0409_cannot_infer.ei        E0409 at 3:13
   ok   e0409_chan.ei                E0409 at 3:18
   ok   e0409_closure_param_untyped.ei E0409 at 3:14
+  ok   e0409_closure_try.ei         E0409 at 6:30
   ok   e0409_empty_list_literal.ei  E0409 at 3:14
   ok   e0409_if_both_none.ei        E0409 at 3:23
   ok   e0409_infer_result_param.ei  E0409 at 5:13
@@ -125,6 +130,8 @@ compile-fail tests (tests/checks/fail)
   ok   e0501_literal_out_of_range.ei E0501 at 3:15
   ok   e0501_u16_literal.ei         E0501 at 3:18
   ok   e0502_constant_div_zero.ei   E0502 at 3:14
+  ok   e0502_div_assign_zero.ei     E0502 at 4:10
+  ok   e0502_rem_assign_zero.ei     E0502 at 4:10
   ok   e0503_constant_index_oob.ei  E0503 at 4:11
   ok   e0504_nonconst_initializer.ei E0504 at 3:16
   ok   e0504_owned_const.ei         E0504 at 2:29
@@ -147,6 +154,7 @@ compile-fail tests (tests/checks/fail)
   ok   e0801_generated_private.ei   E0801 at 5:27
   ok   e0801_private_fn.ei          E0801 at 5:11
   ok   e0801_private_type.ei        E0801 at 5:12
+  ok   e0802_extern_fn_value.ei     E0802 at 4:29
   ok   e0802_unsafe_fn_other_package.ei E0802 at 7:13
   ok   e0802_unsafe_required.ei     E0802 at 4:13
   ok   e0803_ffi_bad_type.ei        E0803 at 2:20
@@ -175,6 +183,9 @@ compile-fail tests (tests/checks/fail)
   ok   e0808_module_name_clash.ei   E0808 at 3:1
   ok   e0809_not_a_dependency.ei    E0809 at 3:1
   ok   e0810_no_lock.ei             E0810 at 2:1
+  ok   e0811_toolchain_ceiling.ei   E0811 at 3:1
+  ok   e0811_toolchain_floor.ei     E0811 at 3:1
+  ok   e0811_toolchain_range_form.ei E0811 at 3:1
   ok   e0811_toolchain_series.ei    E0811 at 3:1
   ok   e0812_ambiguous_package.ei   E0812 at 2:1
   ok   e0813_alias_clash.ei         E0813 at 4:1
@@ -230,5 +241,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-228 passed, 0 failed; error-code coverage 78/78
+239 passed, 0 failed; error-code coverage 78/78
 --- exit 0

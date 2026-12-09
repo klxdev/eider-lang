@@ -153,7 +153,6 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0113_tup_bad_field.ei       E0113 at 3:15
   ok   e0113_tup_bad_field_name.ei  E0113 at 3:15
   ok   e0113_tuple_field_on_record.ei E0113 at 5:15
-  ok   e0114_mod_static_variant.ei  E0114 at 4:26
   ok   e0114_record_name_mismatch.ei E0114 at 6:9
   ok   e0114_static_variant_missing.ei E0114 at 4:15
   ok   e0114_unknown_constructor_pattern.ei E0114 at 5:9
@@ -844,6 +843,6 @@ compile-pass tests (compiler/tests/check/pass)
   ok   v0_modules.ei
   ok   var_is_a_name.ei
 
-842 passed, 0 failed; error-code coverage 64/78
+841 passed, 0 failed; error-code coverage 64/78
 codes without a compile-fail test: E0118 E0120 E0121 E0122 E0302 E0310 E0402 E0607 E0608 E0806 E0808 E0812 E0813 E0814
 --- exit 0

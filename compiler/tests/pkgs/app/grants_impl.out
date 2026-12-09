@@ -1,0 +1,9 @@
+--- stderr
+error[E0204]: package `tagged` uses capability `fs` in `Tag.saved` (ext.ei:8) but is only granted []
+  --> <root>/compiler/tests/pkgs/reader2/reader2.ei:2:1
+  |
+2 | import tagged
+  | ^
+  help: to allow it, run `eider grant tagged fs` in <root>/compiler/tests/pkgs/reader2 (it adds "fs" to `uses` in [deps.tagged] of its eider.toml)
+error: 1 error
+--- exit 1

@@ -1,0 +1,1 @@
+{"error":"E0409","span":{"file":"tests/checks/fail/e0409_closure_try.ei","line":6,"col":30},"message":"cannot infer the return type of a closure that uses `?`","help":"write it: `|x| -> Result[i32, Error] { ... }`, or annotate the binding that receives the closure"}

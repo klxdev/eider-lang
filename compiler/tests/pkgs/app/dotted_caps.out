@@ -6,6 +6,6 @@
 {"package":"core","dir":"<root>/core","cap":"fs","kind":"uses","fn":"read_file","file":"sys.ei","line":116,"col":32}
 {"package":"core","dir":"<root>/core","cap":"io","kind":"uses","fn":"getenv","file":"sys.ei","line":132,"col":30}
 {"package":"core","dir":"<root>/core","cap":"net","kind":"uses","fn":"run","file":"sys.ei","line":142,"col":87}
-{"package":"core","dir":"<root>/core","cap":"clock","kind":"uses","fn":"time_mono_ns","file":"os.ei","line":204,"col":35}
+{"package":"core","dir":"<root>/core","cap":"clock","kind":"uses","fn":"time_mono_ns","file":"os.ei","line":215,"col":35}
 --- stderr
 --- exit 0

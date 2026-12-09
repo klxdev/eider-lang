@@ -1,0 +1,1 @@
+{"error":"E0802","span":{"file":"tests/checks/fail/e0802_extern_fn_value.ei","line":4,"col":29},"message":"`abs` is an `extern` or `unsafe` function, so it can't be used as a value","help":"wrap it in a closure that calls it: `|x| -> T { unsafe { f(x) } }`"}

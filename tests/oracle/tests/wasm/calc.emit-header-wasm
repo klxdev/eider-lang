@@ -27,7 +27,7 @@ export async function load(wasm, imports = {}) {
   return {
     memory: mem,
     add: (a, b) => $x.eider_add(a, b),
-    fib: (n) => $x.eider_fib(n),
+    fib: (n) => BigInt.asUintN(64, $x.eider_fib(n)),
     is_even: (n) => !!$x.eider_is_even(n),
     sum_to: (n) => $x.eider_sum_to(n),
     div: (a, b) => $x.eider_div(a, b),

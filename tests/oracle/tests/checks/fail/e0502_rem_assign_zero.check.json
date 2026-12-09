@@ -1,0 +1,1 @@
+{"error":"E0502","span":{"file":"tests/checks/fail/e0502_rem_assign_zero.ei","line":4,"col":10},"message":"division by zero"}

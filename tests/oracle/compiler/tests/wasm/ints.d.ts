@@ -10,6 +10,7 @@ export interface EiderExports {
   not(b: boolean): boolean;
   mixed(a: number, b: bigint, c: boolean): bigint;
   nothing(v: number): void;
+  u64_top(): bigint;
 }
 export interface EiderImports { [name: string]: (...args: any[]) => any }
 export function load(wasm: BufferSource | WebAssembly.Module, imports?: EiderImports): Promise<EiderExports>;

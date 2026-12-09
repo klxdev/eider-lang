@@ -8,6 +8,7 @@ export async function load(wasm, imports = {}) {
     ...imports,
   };
   if (imports.eider_write) env.eider_write = (p, n) => imports.eider_write(p, n, mem);
+  for (const n of ['host_scale']) if (typeof env[n] !== 'function') throw new TypeError('imports.' + n + ' is missing: the module declares it `extern`, so the host supplies it');
   const src = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
   const inst = await WebAssembly.instantiate(src, { env });
   mem = inst.exports.memory;

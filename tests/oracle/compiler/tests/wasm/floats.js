@@ -35,6 +35,7 @@ export async function load(wasm, imports = {}) {
     ...imports,
   };
   if (imports.eider_write) env.eider_write = (p, n) => imports.eider_write(p, n, mem);
+  for (const n of ['host_half', 'host_third']) if (typeof env[n] !== 'function') throw new TypeError('imports.' + n + ' is missing: the module declares it `extern`, so the host supplies it');
   const src = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
   const inst = await WebAssembly.instantiate(src, { env });
   mem = inst.exports.memory;
@@ -61,7 +62,7 @@ export async function load(wasm, imports = {}) {
     widen: (x) => $x.eider_widen(x),
     via_host: (x, y) => $x.eider_via_host(x, y),
     maths: (x) => $x.eider_maths(x),
-    bits: (x) => $x.eider_bits(x),
+    bits: (x) => BigInt.asUintN(64, $x.eider_bits(x)),
     text: (x) => $outStr($x.eider_text(x)),
   };
 }

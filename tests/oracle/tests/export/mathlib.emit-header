@@ -3,6 +3,9 @@
 #define EIDER_MATHLIB_H
 #include <stdint.h>
 #include <stdbool.h>
+#ifdef EIDER_MATHLIB_PREFIXED
+#define R_Vec2 mathlib_R_Vec2
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -15,5 +18,8 @@ const char* eider_greeting(void);
 int32_t eider_checked_div(int32_t a, int32_t b);
 #ifdef __cplusplus
 }
+#endif
+#ifdef EIDER_MATHLIB_PREFIXED
+#undef R_Vec2
 #endif
 #endif

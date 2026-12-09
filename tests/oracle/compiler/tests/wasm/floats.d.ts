@@ -11,5 +11,10 @@ export interface EiderExports {
   bits(x: number): bigint;
   text(x: number): string;
 }
-export interface EiderImports { [name: string]: (...args: any[]) => any }
-export function load(wasm: BufferSource | WebAssembly.Module, imports?: EiderImports): Promise<EiderExports>;
+export interface EiderImports {
+  host_half(a0: number): number;
+  host_third(a0: number): number;
+  eider_write?(address: number, length: number, memory: WebAssembly.Memory): void;
+  eider_now_ms?(): bigint;
+}
+export function load(wasm: BufferSource | WebAssembly.Module, imports: EiderImports): Promise<EiderExports>;

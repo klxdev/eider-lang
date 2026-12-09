@@ -14,9 +14,9 @@ export async function load(wasm, imports = {}) {
   const $x = inst.exports;
   return {
     memory: mem,
-    mix: (a, b) => $x.eider_mix(a, b),
+    mix: (a, b) => $x.eider_mix(a, b) >>> 0,
     sar: (v, n) => $x.eider_sar(v, n),
     flip: (v) => $x.eider_flip(v),
-    text_sum: () => $x.eider_text_sum(),
+    text_sum: () => $x.eider_text_sum() >>> 0,
   };
 }

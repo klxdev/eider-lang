@@ -42,7 +42,7 @@ export async function load(wasm, imports = {}) {
       try {
         $a0 = $bytes(data, 'byte_sum(data)');
         const $r = $x.eider_byte_sum($a0[0], $a0[1]);
-        return $r;
+        return BigInt.asUintN(64, $r);
       } finally {
         if ($a0) $x.eider_free($a0[0]);
       }

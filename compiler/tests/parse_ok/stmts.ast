@@ -205,7 +205,7 @@
           pat (PName 48:21 name=Int qual=lex)
           body (EInt 48:32 value=1))
         arm (Arm 49:9
-          pat (PName 49:18 name=Str)
+          pat (PName 49:18 name=Str qual=lex)
           body (EInt 49:25 value=2))
         arm (Arm 50:9
           pat (PVariant 50:15 name=Rect
