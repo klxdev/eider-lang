@@ -12,6 +12,24 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 - **Validation can report every field's errors in one read (#170).** A derived record stops at the first field it can't read (a nested record with violations, a value of the wrong kind, a missing member), so what is wrong with the fields beside it shows on the next try. Code that wants all of it reads through `serialization.all_errors(reader)`, a reader that wraps any format's own (`Customer.deserialize(serialization.all_errors(json.deserializer(doc, doc.root)))`; `serialization.from_value_all(v)` for a `Value`): `address.zip: must be at least 1000`, `age: must be at least 18` and ``missing field `email` `` then come in one `Error`, in field order, at every level of nesting. A value that reads costs what it did; only a failed read looks at the fields a second time, and fields with a `with` adapter or `flatten` are not read again. Nothing changes for a read that does not ask: the errors of `json.from_string`, `toml.from_string` and `serialization.from_value` are what they were in 0.10.2, and eider-json and eider-toml work unchanged. See docs/site/guide/json.md, "Validation".
 - **`fs.read_text` and `fs.write_text` (#5).** `fs.read_text(path)` gives the file as a `String`, or an error that names the first byte that isn't UTF-8 (`cannot read notes.txt: not UTF-8 text at byte 2`); `fs.write_text(path, text)` writes a `str` or a `String`. Paths are bytes as in the rest of std/fs. The rest of #5 (paths and names given as a `str` or `String`, `error.Error` for `serialization.Error` and `child.StartError`) changes what existing programs mean and waits for a minor release.
 
+### Fixed
+
+- **comptime (#276)**: a comptime constant that reads a structured comptime constant whose
+  evaluation failed no longer crashes the compiler (`index out of bounds
+  (compiler/interp.ei:415)`). A constant that uses a failed one, directly, through a function,
+  another module or a generated import, now fails with it and reports nothing: the only
+  diagnostic is the failed constant's E0807.
+- **comptime (#276)**: `List.insert`, `remove`, `truncate`, `extend`, `swap`, `remove_range`,
+  `slice`, `List.filled`, `Map.deterministic()` (same key order as the built program), `skip`
+  outside a test and core/sys's `to_string`/`send`/`take` run at compile time, with the run-time
+  results and traps. What is still not run says which builtin and where: "comptime evaluation
+  can't run `Task.catch` (app.ei:12)". docs/site/reference/comptime.md, "What runs", lists every
+  builtin and the reason for each one that is left out (floats and float formatting,
+  `Task.catch`, threads, `dyn`).
+- **Newly rejected: a float literal at comptime.** A float literal used without a float variable
+  (`comptime 1.5 < 2.5`, `comptime "{1.5}"`, `comptime (2.75 as i32)`) was evaluated to a wrong
+  value (`false`, `"Ok"`, `0`); it is E0807 like every float at compile time.
+
 ### Packages and tools
 
 - **eider-pkg reads eider.toml as typed records (#174).** Through eider-toml 0.10.1's document
