@@ -1,0 +1,66 @@
+// pkg.lockfile: eider.lock read through typed records (eider-toml's document tree and
+// std/serialization, #174): what a lock gives, what is ignored, and the errors.
+
+import core.sys
+import std.bytes
+import std.fs
+import std.io
+import pkg.lockfile
+
+fn flag(l: str, on: bool) -> List[u8] {
+    if on { return sys.lit(l) }
+    List.new()
+}
+
+fn show(root: List[u8], label: str, text: str) uses io, fs {
+    fs.write(fs.join(root, sys.lit("eider.lock")), text.bytes()).unwrap()
+    io.outln(bytes.concat(sys.lit("-- "), sys.lit(label)))
+    match lockfile.load(root) {
+        Ok(pkgs) => {
+            for p in pkgs {
+                let mut l = p.name.copy()
+                l.push(32)
+                bytes.append(inout l, p.version)
+                bytes.append(inout l, flag(" git", p.git))
+                bytes.append(inout l, flag(" toolchain", p.tool))
+                bytes.append(inout l, flag(" rev", p.is_rev))
+                bytes.append(inout l, sys.lit(" loc="))
+                // a path package's directory is absolute: print it relative to the lock
+                if bytes.starts_with(p.loc, root) { bytes.append(inout l, bytes.slice(p.loc, root.len(), p.loc.len())) } else { bytes.append(inout l, p.loc) }
+                bytes.append(inout l, sys.lit(" want="))
+                bytes.append(inout l, p.want)
+                bytes.append(inout l, sys.lit(" commit="))
+                bytes.append(inout l, p.commit)
+                bytes.append(inout l, sys.lit(" hash="))
+                bytes.append(inout l, p.hash)
+                bytes.append(inout l, sys.lit(" deps="))
+                bytes.append(inout l, bytes.join(p.deps, sys.lit(",")))
+                bytes.append(inout l, sys.lit(" grants="))
+                bytes.append(inout l, bytes.join(p.grants, sys.lit(",")))
+                io.outln(l)
+            }
+            if pkgs.len() == 0 { io.outln(sys.lit("(no packages)")) }
+        }
+        Err(e) => {
+            // the message starts with the lock's path
+            let t = e.bytes()
+            io.outln(bytes.slice(t, root.len() + 1, t.len()))
+        }
+    }
+}
+
+fn main() uses io, fs {
+    let root = fs.absolute(sys.lit("target/tmp/lockfile_test")).unwrap()
+    if fs.exists(root) { fs.remove_all(root).unwrap() }
+    fs.mkdir_all(root).unwrap()
+    show(root, "as eider-pkg writes it", "# eider.lock: written by `eider-pkg`. Do not edit.\nversion = 1\n\n[[package]]\nname = \"geom\"\nversion = \"0.2.0\"\nsource = \"path+geom\"\ndeps = []\ngrants = []\n\n[[package]]\nname = \"json\"\nversion = \"1.2.0\"\nsource = \"git+https://example.com/json.git#0123abcd\"\nhash = \"sha256-00ff\"\ndeps = [\"util\"]\ngrants = [\"io\", \"fs\"]\n\n[[package]]\nname = \"util\"\nversion = \"0.3.0\"\nsource = \"git+https://example.com/util.git#feed\"\nrev = \"main\"\nhash = \"sha256-11\"\ndeps = []\ngrants = []\n\n[[package]]\nname = \"crypto\"\nversion = \"0.10.0\"\nsource = \"toolchain+packages/crypto\"\ndeps = []\ngrants = [\"ffi\"]\n")
+    show(root, "no packages", "version = 1\n")
+    show(root, "an empty file", "")
+    show(root, "keys it does not know are ignored; deps and grants may be absent", "version = 2\nwritten-by = \"later\"\n\n[[package]]\nname = \"geom\"\nversion = \"0.2.0\"\nsource = \"path+sub/geom\"\nchecked = true\n")
+    show(root, "a syntax error has its line and column", "version = 1\n\n[[package]]\nname = \"geom\nversion = \"0.2.0\"\n")
+    show(root, "a key of the wrong type", "[[package]]\nname = \"geom\"\nversion = \"0.2.0\"\nsource = \"path+../geom\"\ndeps = \"util\"\n")
+    show(root, "an entry without a name", "[[package]]\nversion = \"0.2.0\"\nsource = \"path+../geom\"\n")
+    show(root, "a git source without a commit", "[[package]]\nname = \"json\"\nversion = \"1.2.0\"\nsource = \"git+https://example.com/json.git\"\n")
+    show(root, "package is not a list of tables", "package = 3\n")
+    fs.remove_all(root).unwrap()
+}

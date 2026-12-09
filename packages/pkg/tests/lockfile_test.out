@@ -1,0 +1,21 @@
+-- as eider-pkg writes it
+geom 0.2.0 loc=/geom want= commit= hash= deps= grants=
+json 1.2.0 git loc=https://example.com/json.git want=1.2.0 commit=0123abcd hash=sha256-00ff deps=util grants=io,fs
+util 0.3.0 git rev loc=https://example.com/util.git want=main commit=feed hash=sha256-11 deps= grants=
+crypto 0.10.0 toolchain loc=packages/crypto want= commit= hash= deps= grants=ffi
+-- no packages
+(no packages)
+-- an empty file
+(no packages)
+-- keys it does not know are ignored; deps and grants may be absent
+geom 0.2.0 loc=/sub/geom want= commit= hash= deps= grants=
+-- a syntax error has its line and column
+eider.lock:4:13: unterminated string
+-- a key of the wrong type
+eider.lock:1:1: package[0].deps: expected a list, found a string (eider-pkg writes this file: restore it, or delete it and run `eider-pkg fetch`)
+-- an entry without a name
+eider.lock:1:1: package[0]: missing field `name` (eider-pkg writes this file: restore it, or delete it and run `eider-pkg fetch`)
+-- a git source without a commit
+eider.lock:1:1: bad git source in lockfile; run `eider-pkg update`
+-- package is not a list of tables
+eider.lock:1:1: package: expected a list, found an integer (eider-pkg writes this file: restore it, or delete it and run `eider-pkg fetch`)

@@ -229,7 +229,9 @@ git URL and the exact commit, or `toolchain+packages/crypto`: a directory below 
 toolchain's root), for git packages the SHA-256 content hash of its files, the
 names of its dependencies, and the capabilities it was granted. A package whose directory,
 lock entry or files are missing when the compiler needs it is E0810, with the fix
-`run eider-pkg fetch in <dir>`.
+`run eider-pkg fetch in <dir>`. eider-pkg reads the file as typed records: a key it does not
+know is ignored, a key of the wrong type is an error that names it
+(`eider.lock:1:1: package[0].deps: expected a list, found a string`).
 
 ## Resolution
 
