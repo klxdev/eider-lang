@@ -45,6 +45,10 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 - **`std/regex`: regular expressions in linear time (#38).** `regex.compile(r"(?P<key>\w+)=(\d+)")` gives a `Regex` with `is_match`, `find`, `find_all`, `captures` (groups by number and by name), `replace` and `replace_all` (`$1`, `${name}`), `split`, and `regex.escape`. The syntax is a subset of RE2's (classes, Perl and POSIX classes, anchors, `\b`, named and non-capturing groups, non-greedy repetition, counts up to 1000, the flags `i`, `m`, `s`, `U`), and matching is a Pike VM with RE2's leftmost-first results: there is no backtracking, so a search takes time proportional to the pattern's size times the text's length whatever the pattern. Backreferences and lookaround are refused, as in RE2; so are Unicode classes (`\p{...}`) and `\C` for now, and `(?i)` folds ASCII letters only. A bad pattern is an `Error` with a kind and the byte offset. The module needs no capability. Its tests include the log of RE2's own search tests (856 patterns, 3,416 results; tests/std/regex_re2.ei).
 
+### Compiler and build
+
+- **Fewer hidden copies at calls (#270).** In `f(c, g(x))` the compiler copied `c` whenever a later argument held a method call or an `inout`, in case it wrote `c`, and kept the copy to the end of the block, so the next write to a part of `c` copied that part. The copy is now made only when the later argument can reach the same variable (a method on it, an `inout` of it, or one through a reference), and is dropped when the call returns. The compiler's own source had seven such copies of its whole state; `eiderc lint` now reports none, and checking the compiler is about 5% faster.
+
 ## 0.10.1
 
 - **A destructuring `let` takes an `if`, `match` or block on its right side (#267).** `let (a, b) = if c { f() } else { (0, 0) }` and `let Some(x) = match k { ... } else { return }` compile, as a plain `let x = if ...` always did. Before, the pattern form was E0103 and needed a name for the value first.

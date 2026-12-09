@@ -7917,13 +7917,39 @@ fn later_may_write(c: C, start: u32, len: u32, i: u32) -> bool {
     let lo = at(c, start, i)
     let hi = at(c, start, len - 1)
     if hi <= lo { return true }
+    let root = own_root(c, arg_expr(c, lo))
     for id in lo + 1..hi + 1 {
         let n = nd(c, id)
         let k = n.kind
-        if k == ast.EMethod || k == ast.SAssign || k == ast.ELambda || k == ast.EIf || k == ast.EMatch || k == ast.EBlock || k == ast.EUnsafe { return true }
-        if k == ast.EArg && n.b != 0 { return true }
+        if k == ast.SAssign || k == ast.ELambda || k == ast.EIf || k == ast.EMatch || k == ast.EBlock || k == ast.EUnsafe { return true }
+        if (k == ast.EMethod || (k == ast.EArg && n.b != 0)) && (root == NONE || method_may_write(c, n.a, root)) { return true }
     }
     false
+}
+
+/// The scope entry of the variable a plain place expression (`x`, `x.f`, `x[i]`) is rooted at, when that is a
+/// variable with storage of its own; NONE for anything else (a call's result, a constant, a type's name) and for
+/// a reference, which names another variable's place.
+fn own_root(c: C, e: u32) -> u32 {
+    let n = nd(c, e)
+    if n.kind == ast.EField || n.kind == ast.EIndex { return own_root(c, n.a) }
+    if n.kind != ast.EIdent { return NONE }
+    let li = lookup(c, ekey(c, n))
+    if li == NONE || c.scopes[li as usize].alias != NONE { return NONE }
+    li
+}
+
+/// Whether a method call on receiver `recv` can write the variable at scope entry `root` through its receiver
+/// ("C8.115"): only when the receiver is a place rooted at that variable, or at a reference (which may name a
+/// part of it). A method on another variable, on a call's result or on a type's name changes something else.
+fn method_may_write(c: C, recv: u32, root: u32) -> bool {
+    let n = nd(c, recv)
+    if n.kind == ast.EField || n.kind == ast.EIndex { return method_may_write(c, n.a, root) }
+    if n.kind == ast.ECall || n.kind == ast.EMethod || n.kind == ast.EStr || n.kind == ast.EInt { return false }
+    if n.kind != ast.EIdent { return true }
+    let li = lookup(c, ekey(c, n))
+    if li == NONE { return false }
+    li == root || c.scopes[li as usize].alias != NONE
 }
 
 fn args_may_write(c: C, start: u32, len: u32) -> bool {
@@ -9096,6 +9122,8 @@ fn no_recv() -> Recv { Recv(false, 0, PV(0, 0, NONE)) }
 /// Call declaration fi with the arguments of call node n (ECall or EMethod), inferring its
 /// type parameters.
 fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv: Recv, exp: u32, is_method: bool) -> Result[V, diag.Diag] {
+    // the snapshots this call takes of its own arguments (`snap_read`), dropped when it returns ("C8.115")
+    let mut snaps: List[Owned] = List.new()
     note_fn(inout c, n, fi)
     let f = c.fdefs[fi as usize].copy()
     let fm = f.md.copy()
@@ -9280,7 +9308,9 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
             let ro = read(inout c, recv.pv.place, recv.pv.ty, 0)
             // read before the arguments: a later argument that writes the receiver must not free what it points into
             if owns(c, recv.pv.ty) && args_may_write(c, n.c, n.d) {
-                args.push(snap_read(inout c, v_of(recv.pv.ty, ro), n.line).op)
+                let rs = snap_read(inout c, v_of(recv.pv.ty, ro), n.line)
+                if rs.op != ro && is_fresh(c, rs.op) { snaps.push(Owned(ir.op_local_id(c.ir, rs.op), rs.ty)) }
+                args.push(rs.op)
             } else {
                 args.push(ro)
             }
@@ -9355,7 +9385,11 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
                 }
                 None => {}
             }
-            if value_arg_after(c, n.c, n.d, arr.widx[i as usize]) || (owns(c, v.ty) && call_arg_after(c, n.c, n.d, arr.widx[i as usize]) && later_may_write(c, n.c, n.d, arr.widx[i as usize])) { v = snap_read(inout c, v, x.line) }
+            if value_arg_after(c, n.c, n.d, arr.widx[i as usize]) || (owns(c, v.ty) && call_arg_after(c, n.c, n.d, arr.widx[i as usize]) && later_may_write(c, n.c, n.d, arr.widx[i as usize])) {
+                let was = v.op
+                v = snap_read(inout c, v, x.line)
+                if v.op != was && is_fresh(c, v.op) { snaps.push(Owned(ir.op_local_id(c.ir, v.op), v.ty)) }
+            }
             ty = v.ty
             args.push(v.op)
         }
@@ -9498,9 +9532,23 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
     let na = args.len() as u32
     if ret == types.UNIT {
         emit(inout c, ir.S_CALL, ir.NONE, inst.ir, st, na, ret, n.line)
+        end_snaps(inout c, snaps)
         return Ok(v_of(ret, ir.op_unit(inout c.ir)))
     }
-    Ok(v_of(ret, emit_val(inout c, ir.S_CALL, inst.ir, st, na, ret, ret, n.line)))
+    let out = emit_val(inout c, ir.S_CALL, inst.ir, st, na, ret, ret, n.line)
+    end_snaps(inout c, snaps)
+    Ok(v_of(ret, out))
+}
+
+/// Drop the argument snapshots of a call that has returned: each is a temporary only the call read, and one
+/// kept to the end of the block shares its buffers with the variable it was taken of, so the next write to the
+/// variable would copy them.
+fn end_snaps(inout c: C, snaps: List[Owned]) {
+    for o in snaps {
+        if !c.fresh.contains(o.l) { continue }
+        cancel(inout c, o.l)
+        drop_local(inout c, o)
+    }
 }
 
 fn builtin(inout c: C, n: ast.Node, which: u32) -> Result[V, diag.Diag] {

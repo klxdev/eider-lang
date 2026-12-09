@@ -5739,7 +5739,7 @@ reports that write.
   (`emit-llvm compiler/main.ei`: 1.39 s to 1.43 s).
 - **Found in the compiler:** 7 places, all of the same kind: `f(c, g(x))` keeps a copy of `c`
   for the rest of the block (`snap_read`: a later argument is a call), and the next write to a
-  part of `c` copies it. Left as they are; the general cost of `snap_read` is #270.
+  part of `c` copies it. Removed by "C8.115" (#270).
 
 **`ref_cycle`** (group `correctness`, warn). `lint_ref_cycles`, after the bodies are checked:
 for every filled record and enum definition (instances of generic ones included), the first
@@ -5749,3 +5749,28 @@ type and a `dyn` value are opaque). One finding per type, at the field; the inst
 generic type share the position, so one is reported.
 
 Tests: compiler/tests/pkgs/lints/escape.ei and cycle.ei.
+
+## C8.115: an argument snapshot only where a later argument can write that variable (#270)
+
+"C8.107" and "C8.109" took the snapshot of an earlier argument (`snap_read`) whenever a later
+argument held a method call or an `inout`: either might write the variable the earlier one read.
+Most can't. `dyn_rule(c, fi[0].copy())` calls a method on `fi`, and `unify(c, m, inout s2, gs)`
+lends `s2`; neither can reach `c`. The copy shared every buffer of `c`, lived to the end of the
+block, and the next write to a part of `c` copied that part.
+
+- **The rule** (`later_may_write`, `own_root`, `method_may_write`). The earlier argument's root
+  is the variable its place expression starts at (`x`, `x.f`, `x[i]`). A later method call or
+  `inout` argument counts as a write only when its receiver or place is rooted at the same
+  variable, or at a reference (which may name a part of it). A method on another variable, on a
+  call's result or on a type's name writes something else. When the earlier argument has no root
+  of its own (it reads through a reference, or isn't a plain place), the old rule stands: any
+  method call or `inout` counts. Assignments, closures and value forms (`if`, `match`, blocks)
+  in a later argument count as before.
+- **The snapshot ends with the call** (`end_snaps`). A snapshot `call_decl` takes of an argument
+  or of the receiver is a temporary only that call reads; it is dropped right after the call
+  instead of with the block, so a later write to the variable finds its buffers unshared.
+- **Measured.** `eiderc lint compiler/main.ei` reports no `escape_copy` (it reported 7; one, in
+  consteval.ei, read `p` and lent it in the same call and was rewritten). `eiderc check
+  compiler/main.ei` on the development machine: 770 ms to 725 ms.
+- Tests: tests/run/arg_snapshot_root.ei (the value each call sees, for a write through the same
+  variable, a part of it, another variable and a mutable alias).

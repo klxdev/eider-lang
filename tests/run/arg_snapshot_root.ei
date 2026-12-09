@@ -1,0 +1,54 @@
+// An earlier argument is copied only when a later argument can write the variable it reads (#270):
+// each call must see the value the variable had when the argument was read.
+
+type Bag = { items: List[i64], n: i64 }
+
+fn total(xs: List[i64], extra: i64) -> i64 {
+    let mut t = extra
+    for x in xs { t += x }
+    t
+}
+
+fn grow(inout xs: List[i64]) -> i64 {
+    xs.push(100)
+    1
+}
+
+fn count(b: Bag, extra: i64) -> i64 { b.items.len() as i64 * 10 + b.n + extra }
+
+impl Bag {
+    fn add(inout self, v: i64) -> i64 {
+        self.items.push(v)
+        self.n += 1
+        self.n
+    }
+    fn size(self) -> i64 { self.items.len() as i64 }
+}
+
+fn main() uses io {
+    let mut xs: List[i64] = List[1, 2, 3]
+    let mut ys: List[i64] = List[10, 20]
+    // an inout of the same variable: the first argument is the list before the push
+    print(total(xs, grow(inout xs)))
+    // an inout of another variable, a method on another variable, a call's result
+    print(total(xs, grow(inout ys)))
+    print(total(xs, ys.len() as i64))
+    print(total(xs, ys.copy().len() as i64))
+    let mut b = Bag(List[1], 0)
+    let mut other = Bag(List.new(), 5)
+    // a mutating method on the same variable, and on a part of it
+    print(count(b, b.add(7)))
+    print(total(b.items, b.add(8)))
+    // on another variable
+    print(count(b, other.add(1)))
+    print(count(b, other.size()))
+    // through a mutable alias of a part of the variable
+    let mut bs: List[Bag] = List[Bag(List[1, 2], 0)]
+    let mut first = bs[0]
+    print(count(bs[0], first.add(9)))
+    print(bs[0].items.len())
+    // the variable is written after the call: the snapshot is gone by then
+    print(total(xs, grow(inout xs)))
+    xs.push(4)
+    print(xs.len())
+}

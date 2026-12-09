@@ -559,7 +559,8 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
         }
     }
     let name = resolve.key_text(p.names, resolve.item_key(p, m, n.a))
-    let v = match run_evaluator(c, resolve.key_text(p.names, resolve.item_key(p, m, sym(inout p, "__ct")))) {
+    let ct = sym(inout p, "__ct")
+    let v = match run_evaluator(c, resolve.key_text(p.names, resolve.item_key(p, m, ct))) {
         Ok(x) => x
         Err(why) => {
             // it reads an attribute naming a pending constant: after that one
