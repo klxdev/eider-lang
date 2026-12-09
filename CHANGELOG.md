@@ -57,6 +57,13 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   `SCRYPT_MAX_MEMORY`, `SCRYPT_MAX_WORK`. Parameters outside the limits are `BadLength`.
   `scrypt` is `Unsupported` on LibreSSL and on a FIPS module. No Argon2id: only OpenSSL has
   one. Additions only; nothing existing changes.
+- **A patch floor for the toolchain.** `eider = ">=0.10.3"` or `eider = ">=0.10.3, <0.12"` in
+  eider.toml, for a package that needs what a patch release added. The compiler refuses an
+  older toolchain with E0811 at the manifest (`needs Eider 0.10.3 or newer ..., but this
+  toolchain is 0.10.2`), `eider` runs only an installed toolchain at or above the floor, and
+  eider-pkg accepts the form. The plain form (`"0.10"`) and the ceiling (`<A.B`) are unchanged
+  and take no patch. Toolchains 0.10.2 and older do not know the form and refuse it with E0811
+  ("not a toolchain version or range").
 - **Newly refused manifests** (all were accepted by accident): `package.description`,
   `crypto.provider` and `build.target` that are not strings, and a `package.sandbox` that is not
   a boolean; invalid TOML that the old reader let through (a table defined twice, a key defined
