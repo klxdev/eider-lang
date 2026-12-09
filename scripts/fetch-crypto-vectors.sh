@@ -49,6 +49,9 @@ get $W/rsa_signature_3072_sha512_test.json 09aa3336fdb7be216180ce944ca7b2a052e1d
 get $W/rsa_signature_4096_sha256_test.json 957aca128e30bd02c8982f8ca482d6521d16683f4bbc3f193cdfd4c8f04bc667 rsa_signature_4096_sha256_test.json
 get $W/rsa_signature_4096_sha512_test.json 9d6e67b1eb0d7040db411835238efd20e9302399a258bdff82de3f38e0f2855a rsa_signature_4096_sha512_test.json
 get $W/rsa_signature_8192_sha256_test.json 86df4075b4ce5954726abfa00cc19ebe8b608d6d99094d5e123d6a3a86568bd9 rsa_signature_8192_sha256_test.json
+get $W/pbkdf2_hmacsha256_test.json 1bf37af2cefe40c829ee9ecebb3505bb6424be8824bc97aa3e1c2076e860d192 pbkdf2_hmacsha256_test.json
+get $W/pbkdf2_hmacsha384_test.json 892613e78d38f1b81df77f1321a59a9fbf6d5c5d1c702126b9f709d7fd242483 pbkdf2_hmacsha384_test.json
+get $W/pbkdf2_hmacsha512_test.json 6a764a448b7a283478340d58f5dc20455524e8589a935fb0d66fb851e997b1c8 pbkdf2_hmacsha512_test.json
 for f in "$tmp"/*.json; do cp "$f" "$out/wycheproof_$(basename "$f")"; done
 
 N=https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents
@@ -184,5 +187,72 @@ rfc=$out/rfc.rsp
   fields rfc5869.txt 516 622 '^A\.[1-3]\.  Test Case'
   fields rfc4231.txt 175 400 '^4\.[2-8]\.  Test Case'
 } > "$rfc"
-(cd "$out" && LC_ALL=C sha256sum wycheproof_* cavp_* rfc.rsp) > "$tmp/sums"
+
+# ---------------------------------------------------------------- password hashing (tests/crypto/kdf.ei)
+# RFC 7914 sections 11 (PBKDF2-HMAC-SHA-256) and 12 (scrypt), transcribed by program: each
+# "name (P=.., S=.., parameters) =" heading and the hex lines under it become one record. P and
+# S are the RFC's ASCII strings. Then PBKDF2-HMAC-SHA-256 over the inputs of RFC 6070 (which
+# has only SHA-1 results): no RFC prints these; they are the widely used set from
+# https://stackoverflow.com/questions/5130513/pbkdf2-hmac-sha2-test-vectors, here as Go's
+# crypto/pbkdf2 tests carry them (src/crypto/pbkdf2/pbkdf2_test.go, sha256TestVectors: the
+# lengths of RFC 6070; its 16,777,216-iteration case is in neither).
+get $R/rfc7914.txt df55932f8b6a5d271f36a634d91a25903724e189ba6c120bf7257cd47f10b197 rfc7914.txt
+kdf7914() {
+  awk '
+    /^   (PBKDF2-HMAC-SHA-256|scrypt) \(P="/ {
+      kind = $1; line = $0; getline more; line = line more
+      p = line; sub(/^[^"]*"/, "", p); sub(/".*$/, "", p)
+      s = line; sub(/^.*S="/, "", s); sub(/".*$/, "", s)
+      print ""; print (kind == "scrypt" ? "[RFC 7914 12 scrypt]" : "[RFC 7914 11 PBKDF2-HMAC-SHA-256]")
+      print "P = " p; print "S = " s
+      n = split(line, w, /[ ,()]+/)
+      for (i = 1; i <= n; i++) if (w[i] ~ /^(c|N|r|p|dkLen|dklen)=[0-9]+$/) { split(w[i], kv, "="); print (kv[1] == "dklen" ? "dkLen" : kv[1]) " = " kv[2] }
+      dk = ""; hex = 1; next }
+    hex && /^   [0-9a-f][0-9a-f]( [0-9a-f][0-9a-f])* *$/ { t = $0; gsub(" ", "", t); dk = dk t; next }
+    hex { print "DK = " dk; hex = 0 }' "$tmp/rfc7914.txt"
+}
+{
+  echo "# Password-hashing vectors (scripts/fetch-crypto-vectors.sh): RFC 7914 sections 11 (PBKDF2-HMAC-SHA-256)"
+  echo "# and 12 (scrypt), P and S as the RFC's ASCII strings; then PBKDF2-HMAC-SHA-256 over the inputs of"
+  echo "# RFC 6070 (stackoverflow.com/questions/5130513, as in Go's crypto/pbkdf2 tests; PHex and SHex are hex)"
+  kdf7914
+  cat <<'KDF'
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+P = password
+S = salt
+c = 1
+dkLen = 20
+DK = 120fb6cffcf8b32c43e7225256c4f837a86548c9
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+P = password
+S = salt
+c = 2
+dkLen = 20
+DK = ae4d0c95af6b46d32d0adff928f06dd02a303f8e
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+P = password
+S = salt
+c = 4096
+dkLen = 20
+DK = c5e478d59288c841aa530db6845c4c8d962893a0
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+P = passwordPASSWORDpassword
+S = saltSALTsaltSALTsaltSALTsaltSALTsalt
+c = 4096
+dkLen = 25
+DK = 348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c
+
+[PBKDF2-HMAC-SHA-256 with the inputs of RFC 6070]
+PHex = 7061737300776f7264
+SHex = 7361006c74
+c = 4096
+dkLen = 16
+DK = 89b69d0516f829893c696226650a8687
+KDF
+} > "$out/kdf.rsp"
+(cd "$out" && LC_ALL=C sha256sum wycheproof_* cavp_* rfc.rsp kdf.rsp) > "$tmp/sums"
 echo "vectors in $out:"; ls -la "$out" | tail -n +2

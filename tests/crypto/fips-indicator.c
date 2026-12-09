@@ -17,6 +17,10 @@
    `expect` fields: what AWS-LC-FIPS 3.1.0 answered), so that a new pin or a change in the glue
    that moves an operation in or out of the approved set is seen.
 
+   scrypt is the one operation the glue refuses on a FIPS build (it is not a FIPS-approved
+   algorithm, and nothing of it is inside the module): its line is `refused`, and anything but
+   EC_CRYPTO_EUNSUPPORTED from it is a FAIL.
+
    The indicator is the module's own account of one call. It says nothing about whether the
    machine, the build or the program around it meet FIPS 140-3 (core/crypto/README.md "FIPS"). */
 #include <stdint.h>
@@ -106,6 +110,30 @@ static int pass(void) {
     size_t pn = take(prk, sizeof prk);
     ec_in_clear(); push(prk, pn); push(aad, sizeof aad);
     OP(M[i].expand, 1, ec_crypto_hkdf_expand(M[i].alg, (int64_t)pn, 42));
+  }
+
+  /* PBKDF2: the module counts it as approved only with a password of 14 bytes or more, a salt
+     of 16 or more and 1000 iterations or more (SP 800-132; PBKDF2_verify_service_indicator in
+     the module's service_indicator.c). The glue passes anything, so both sides are recorded. */
+  static const struct { const char *name; int32_t alg; } K[] = {
+    {"PBKDF2-HMAC-SHA-256 (32-byte password, 16-byte salt, 1000 iterations)", EC_CRYPTO_SHA256},
+    {"PBKDF2-HMAC-SHA-384 (32-byte password, 16-byte salt, 1000 iterations)", EC_CRYPTO_SHA384},
+    {"PBKDF2-HMAC-SHA-512 (32-byte password, 16-byte salt, 1000 iterations)", EC_CRYPTO_SHA512},
+  };
+  for (size_t i = 0; i < sizeof K / sizeof K[0]; i++) {
+    ec_in_clear(); push(key, 32); push(msg, 16);
+    OP(K[i].name, 1, ec_crypto_pbkdf2(K[i].alg, 32, 1000, 32));
+  }
+  ec_in_clear(); push(key, 8); push(msg, 16);
+  OP("PBKDF2-HMAC-SHA-256 with an 8-byte password", 0, ec_crypto_pbkdf2(EC_CRYPTO_SHA256, 8, 1000, 32));
+  /* scrypt: refused by the glue on a FIPS build */
+  ec_in_clear(); push(key, 32); push(msg, 16);
+  int64_t sr = ec_crypto_scrypt(32, 16, 1, 1, 32);
+  if (sr != EC_CRYPTO_EUNSUPPORTED) {
+    printf("FAIL          scrypt: %lld, not refused as unsupported on a FIPS build\n", (long long)sr);
+    failed = 1;
+  } else if (!quiet) {
+    printf("refused       scrypt (not a FIPS-approved algorithm: EC_CRYPTO_EUNSUPPORTED)\n");
   }
 
   /* AEAD: the nonce is the caller's */

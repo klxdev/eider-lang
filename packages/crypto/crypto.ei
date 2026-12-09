@@ -1,6 +1,6 @@
-// crypto: hashing, MACs, key derivation, authenticated encryption, key agreement and
-// signatures for Eider, over the core's crypto provider (core/crypto.ei, core/ABI.md
-// "Crypto"). The primitives come from an OpenSSL-compatible libcrypto chosen when the
+// crypto: hashing, MACs, key derivation, password hashing, authenticated encryption, key
+// agreement and signatures for Eider, over the core's crypto provider (core/crypto.ei,
+// core/ABI.md "Crypto"). The primitives come from an OpenSSL-compatible libcrypto chosen when the
 // program is linked (AWS-LC by default; core/crypto/README.md). This package adds types and
 // checks, and behaves the same on every backend: tests/crypto runs the same vectors on each.
 //
@@ -196,6 +196,102 @@ pub fn hkdf_extract(h: Hash, salt: List[u8], ikm: List[u8]) -> Result[Prk, Error
 pub fn hkdf_expand(p: Prk, info: List[u8], len: usize) -> Result[List[u8], Error] {
     if len == 0 || len > 255 * hash_len(p.hash) { return Err(BadLength) }
     lift(abi.hkdf_expand(hash_id(p.hash), p.bytes, info, len as i64))
+}
+
+// ------------------------------------------------------------------ password hashing: PBKDF2 and scrypt
+
+// Keys and password hashes from a password, by the backend's own PBKDF2 and scrypt (the loop
+// runs in the library, not in Eider). Both are slow on purpose and can't be interrupted, so
+// the parameters are bounded: a value outside the ranges given below is Err(BadLength), on
+// every backend, before any work is done. (`Error` has no variant of its own for a parameter
+// out of range.) The password and the salt may be any length, empty included; the caller
+// decides what is too short. The result is `len` bytes, as secret as the password: compare a
+// stored hash with `ct_equal`.
+//
+// There is no Argon2id: of the backends only OpenSSL (3.2 and later) has it, and this package
+// offers only what the backend it is linked with computes itself (core/crypto/README.md,
+// "Password hashing").
+
+/// The most iterations `pbkdf2` runs (a hundred million: tens of seconds of one thread).
+pub const PBKDF2_MAX_ITERATIONS: u32 = 100000000
+
+/// The longest output of `pbkdf2` and `scrypt`, in bytes.
+pub const KDF_MAX_OUTPUT: usize = 1024
+
+/// The most memory `scrypt` uses, in bytes (1 GiB), as `scrypt_memory` counts it.
+pub const SCRYPT_MAX_MEMORY: u64 = 1073741824
+
+/// The largest `n * r * p` that `scrypt` runs (2^26: tens of seconds of one thread).
+pub const SCRYPT_MAX_WORK: u64 = 67108864
+
+/// Whether the linked backend has PBKDF2 with HMAC-`h` (every backend has it with SHA-256,
+/// SHA-384 and SHA-512; no backend is asked for another hash).
+pub fn pbkdf2_supported(h: Hash) -> bool {
+    let id = mac_id(h, abi.PBKDF2_SHA256)
+    id >= 0 && abi.supports(id)
+}
+
+/// PBKDF2 (RFC 8018 section 5.2) with HMAC-`h` as the pseudorandom function: `len` bytes
+/// derived from `password` and `salt` with `iterations` rounds. `h` is SHA-256, SHA-384 or
+/// SHA-512 (another hash is Err(Unsupported)); 1 <= iterations <= PBKDF2_MAX_ITERATIONS and
+/// 1 <= len <= KDF_MAX_OUTPUT, else Err(BadLength). A `len` above the hash's length costs a
+/// further `iterations` rounds for each block of that length and gives an attacker nothing
+/// more to do, so a password hash should not ask for more.
+///
+/// PBKDF2 is not memory-hard; for password storage prefer `scrypt` where the backend has it.
+/// The iteration count is the whole work factor: hundreds of thousands (the OWASP Password
+/// Storage Cheat Sheet's figures in December 2026 are 600,000 for SHA-256 and 220,000 for
+/// SHA-512).
+pub fn pbkdf2(h: Hash, password: List[u8], salt: List[u8], iterations: u32, len: usize) -> Result[List[u8], Error] {
+    if !sha2(h) { return Err(Unsupported) }
+    if iterations == 0 || iterations > PBKDF2_MAX_ITERATIONS || len == 0 || len > KDF_MAX_OUTPUT { return Err(BadLength) }
+    lift(abi.pbkdf2(hash_id(h), password, salt, iterations as i64, len as i64))
+}
+
+/// Whether the linked backend has scrypt. AWS-LC (the default), BoringSSL and OpenSSL do.
+/// LibreSSL does not, and a backend that runs as a FIPS module (AWS-LC-FIPS; OpenSSL with FIPS
+/// as its default) refuses it, because scrypt is not a FIPS-approved algorithm: `scrypt` is
+/// Err(Unsupported) there, and a hash made elsewhere with it cannot be checked.
+pub fn scrypt_supported() -> bool { abi.supports(abi.SCRYPT) }
+
+// n, r and p are each at most this, so the sums and products of the checks fit in a u64
+const SCRYPT_TOP: u64 = 8388608
+
+fn scrypt_params_ok(n: u64, r: u32, p: u32) -> bool {
+    let r64 = r as u64
+    let p64 = p as u64
+    if n < 2 || n > SCRYPT_TOP || r64 < 1 || r64 > SCRYPT_TOP || p64 < 1 || p64 > SCRYPT_TOP { return false }
+    if (n & (n - 1)) != 0 { return false }
+    if r64 == 1 && n >= 65536 { return false }
+    r64 * (n + p64 + 2) <= SCRYPT_MAX_MEMORY / 128 && n * r64 * p64 <= SCRYPT_MAX_WORK
+}
+
+/// The bytes `scrypt` allocates for these parameters, 128 * r * (n + p + 2), or None when
+/// `scrypt` refuses them (see there).
+pub fn scrypt_memory(n: u64, r: u32, p: u32) -> Option[u64] {
+    if !scrypt_params_ok(n, r, p) { return None }
+    Some(128 * (r as u64) * (n + (p as u64) + 2))
+}
+
+/// scrypt (RFC 7914): `len` bytes derived from `password` and `salt` with the CPU and memory
+/// cost `n`, the block size `r` and the parallelization `p` (the backend runs the `p` parts
+/// one after the other). Accepted, else Err(BadLength):
+/// - `n` a power of two, at least 2, and below 2^16 when `r` is 1 (RFC 7914 section 6);
+/// - `r` and `p` at least 1;
+/// - memory, 128 * r * (n + p + 2) bytes, at most SCRYPT_MAX_MEMORY (1 GiB): `n` = 2^19 with
+///   `r` = 8 is the largest of that shape, and `n` = 2^20 with `r` = 8 (the fourth test
+///   vector of RFC 7914) is just over;
+/// - work, n * r * p, at most SCRYPT_MAX_WORK;
+/// - 1 <= len <= KDF_MAX_OUTPUT.
+/// Err(Unsupported) on a backend without scrypt (`scrypt_supported`). Err(Failed) when the
+/// library cannot allocate the memory.
+///
+/// For password storage the OWASP Password Storage Cheat Sheet (December 2026) gives
+/// `n` = 2^17, `r` = 8, `p` = 1 (128 MiB a hash), or less memory with more passes, down to
+/// `n` = 2^13, `r` = 8, `p` = 10.
+pub fn scrypt(password: List[u8], salt: List[u8], n: u64, r: u32, p: u32, len: usize) -> Result[List[u8], Error] {
+    if !scrypt_params_ok(n, r, p) || len == 0 || len > KDF_MAX_OUTPUT { return Err(BadLength) }
+    lift(abi.scrypt(password, salt, n as i64, r as i64, p as i64, len as i64))
 }
 
 // ------------------------------------------------------------------ AEAD

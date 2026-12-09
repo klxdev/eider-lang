@@ -1,6 +1,6 @@
 // Wycheproof vectors (tests/crypto/vectors/wycheproof_*.json, C2SP/wycheproof testvectors_v1):
 // X25519, Ed25519, ECDSA P-256/SHA-256, ECDH P-256, RSA PKCS#1 v1.5 and PSS verification, ECDSA P-384 (SHA-384, SHA-512, DER and
-// P1363), ECDH P-384, AES-GCM, ChaCha20-Poly1305, HKDF, HMAC.
+// P1363), ECDH P-384, AES-GCM, ChaCha20-Poly1305, HKDF, HMAC, PBKDF2 (HMAC-SHA-256, -384, -512).
 //
 // "valid" must succeed with the expected output and "invalid" must fail, on every backend.
 // "acceptable" (legal but unusual inputs, e.g. a non-canonical X25519 u-coordinate) may go
@@ -467,6 +467,24 @@ fn hkdf(inout t: vec.Tally, f: str, h: crypto.Hash) uses io, fs {
     report_acc(f, acc)
 }
 
+fn pbkdf2(inout t: vec.Tally, f: str, h: crypto.Hash) uses io, fs {
+    let d = doc(f)
+    let mut acc = Acc(0, 0)
+    for g in groups(d) {
+        for tc in tests_of(d, g) {
+            let e = expect(d, tc)
+            let mut ok = false
+            let mut failed = false
+            match crypto.pbkdf2(h, hex_of(d, tc, "password"), hex_of(d, tc, "salt"), int_of(d, tc, "iterationCount") as u32, int_of(d, tc, "dkLen") as usize) {
+                Ok(dk) => { ok = eqb(dk, hex_of(d, tc, "dk")) }
+                Err(_) => { failed = true }
+            }
+            judge(inout t, inout acc, e, ok, failed, what(f, d, tc))
+        }
+    }
+    report_acc(f, acc)
+}
+
 fn hmac(inout t: vec.Tally, f: str, h: crypto.Hash) uses io, fs {
     let d = doc(f)
     let mut acc = Acc(0, 0)
@@ -506,5 +524,8 @@ fn main() uses io, fs {
     hkdf(inout t, "wycheproof_hkdf_sha384_test.json", crypto.Sha384)
     hmac(inout t, "wycheproof_hmac_sha256_test.json", crypto.Sha256)
     hmac(inout t, "wycheproof_hmac_sha384_test.json", crypto.Sha384)
+    pbkdf2(inout t, "wycheproof_pbkdf2_hmacsha256_test.json", crypto.Sha256)
+    pbkdf2(inout t, "wycheproof_pbkdf2_hmacsha384_test.json", crypto.Sha384)
+    pbkdf2(inout t, "wycheproof_pbkdf2_hmacsha512_test.json", crypto.Sha512)
     vec.finish(t, "wycheproof")
 }

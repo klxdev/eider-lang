@@ -14,7 +14,8 @@
 #
 # For each backend: rfc.ei (RFC 8439, 7748, 8032, 5869, 4231 and the package's misuse
 # checks), cavp.ei (NIST CAVP), wycheproof.ei, pubkey.ei (RSA, P-384, keys from DER: openssl-made
-# vectors, the key policy, negatives) and openssl-diff.sh (the system openssl command signs and
+# vectors, the key policy, negatives), kdf.ei (password hashing: PBKDF2 and scrypt, RFC 7914 and the
+# parameters that are refused; a backend without scrypt skips its vectors) and openssl-diff.sh (the system openssl command signs and
 # verifies in both directions). Then cross.ei: every pair of backends must
 # give byte-identical results for each deterministic operation both provide, and each one
 # verifies the others' fresh P-256 (random k) and Ed25519 signatures.
@@ -58,7 +59,7 @@ for b in $want; do
     esac
   fi
   have="$have $b"
-  for t in rfc cavp wycheproof pubkey; do
+  for t in rfc cavp wycheproof pubkey kdf; do
     if [ $t = wycheproof ] && [ $json = no ]; then echo "skip crypto wycheproof ($b): needs .vendor/json ($jwhy; sh scripts/vendor.sh fetch json)"; continue; fi
     start=$(date +%s)
     if scripts/ei-crypto --crypto "$b" run "tests/crypto/$t.ei" > "$out/$b.$t" 2>&1; then
