@@ -14,7 +14,9 @@
 
 import std.bytes
 import std.fs
+import std.serialization
 import toml
+import toml.doc
 import eider.vers
 import eider.home
 
@@ -74,6 +76,14 @@ pub fn installed(h: List[u8], want: vers.Want) -> Option[Tool] uses fs {
     }
 }
 
+// What `eider` reads of a project's eider.toml (#174): `eider` under [package], as a typed
+// record through eider-toml's document tree.
+@[derive(Deserialize), toml(unknown = "ignore")]
+type PackageT = { eider: Option[String] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type ProjectT = { package: Option[PackageT] }
+
 /// The nearest eider.toml at or above `dir`, and its `eider` (empty when it has none).
 pub fn project(dir: List[u8]) -> Result[Option[(List[u8], List[u8])], String] uses fs {
     let mut d = dir.copy()
@@ -81,8 +91,10 @@ pub fn project(dir: List[u8]) -> Result[Option[(List[u8], List[u8])], String] us
         let f = fs.join(d, "eider.toml".bytes())
         if fs.exists(f) {
             let src = fs.read(f)?
-            let doc = match toml.parse(src) {
-                Ok(x) => x
+            // a manifest stays in the TOML the compiler's own reader takes (the flattened
+            // reader's subset; packages/pkg/manifest.ei `in_subset` says why)
+            match toml.parse(src) {
+                Ok(_) => {}
                 Err(e) => {
                     let mut m = String.from("cannot read ")
                     m.append(text(f))
@@ -93,12 +105,22 @@ pub fn project(dir: List[u8]) -> Result[Option[(List[u8], List[u8])], String] us
                     return Err(m)
                 }
             }
-            let series: List[u8] = match toml.get(doc, "package.eider".bytes()) {
-                Some(e) => match e.val {
-                    toml.Str(s) => s
-                    _ => List.new()
+            let d = match doc.parse(src) {
+                Ok(x) => x
+                Err(e) => { return Err(home.syntax(f, e)) }
+            }
+            // an `eider` that is not a string selects nothing here: eider-pkg and the
+            // compiler say what is wrong with a manifest
+            let r: Result[ProjectT, serialization.Error] = toml.from_doc(d)
+            let series: List[u8] = match r {
+                Ok(p) => match p.package {
+                    Some(k) => match k.eider {
+                        Some(s) => s.bytes()
+                        None => List.new()
+                    }
+                    None => List.new()
                 }
-                None => List.new()
+                Err(_) => List.new()
             }
             return Ok(Some((f, series)))
         }

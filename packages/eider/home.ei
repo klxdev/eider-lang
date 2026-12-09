@@ -12,7 +12,9 @@
 import std.bytes
 import std.fs
 import std.env
+import std.serialization
 import toml
+import toml.doc
 import eider.vers
 
 pub type Config = { default: List[u8], auto_install: bool, releases: List[u8] }
@@ -60,12 +62,41 @@ pub fn installed(h: List[u8]) -> List[vers.Version] uses fs {
     vers.sorted_desc(out)
 }
 
-fn str_of(doc: List[toml.Entry], k: str) -> List[u8] {
-    match toml.get(doc, k.bytes()) {
-        Some(e) => match e.val {
-            toml.Str(s) => s
-            _ => List.new()
+/// "cannot read <file>: line N: <what>" for a TOML file that does not parse (config.toml here,
+/// a project's eider.toml in select.ei). A key written twice keeps the words it had before the
+/// parser was eider-toml's document parser (#174).
+pub fn syntax(f: List[u8], e: doc.ParseError) -> String {
+    let mut m = String.from("cannot read ")
+    m.append(String.from_bytes(f).unwrap_or(String.from("?")))
+    m.push_str(": line ")
+    m.append(String.from_int(e.line as i64))
+    m.push_str(": ")
+    if bytes.eq(e.msg.bytes(), "the key is defined twice".bytes()) { m.push_str("duplicate key") } else { m.append(e.msg) }
+    m
+}
+
+// config.toml as it is read (#174): a typed record through eider-toml's document tree. A key
+// this reader does not know is ignored, and so is one of another type (`eider` writes the file).
+@[derive(Deserialize), toml(unknown = "ignore")]
+type ConfigT = { default: Option[String], auto_install: Option[bool], releases: Option[String] }
+
+/// Member `k` of the file read as a `T`; None when it is absent or something else.
+fn member[T: serialization.Deserialize](d: doc.Doc, k: str) -> Option[T] {
+    match doc.get(d, d.root, k.bytes()) {
+        Some(id) => {
+            let r: Result[T, serialization.Error] = toml.from_node(d, id)
+            match r {
+                Ok(v) => Some(v)
+                Err(_) => None
+            }
         }
+        None => None
+    }
+}
+
+fn text_of(s: Option[String]) -> List[u8] {
+    match s {
+        Some(v) => v.bytes()
         None => List.new()
     }
 }
@@ -74,26 +105,17 @@ pub fn load_config(h: List[u8]) -> Result[Config, String] uses fs {
     let f = config_file(h)
     if !fs.exists(f) { return Ok(Config(List.new(), false, List.new())) }
     let src = fs.read(f)?
-    let doc = match toml.parse(src) {
-        Ok(d) => d
-        Err(e) => {
-            let mut m = String.from("cannot read ")
-            m.append(String.from_bytes(f).unwrap_or(String.from("config.toml")))
-            m.push_str(": line ")
-            m.append(String.from_int(e.line as i64))
-            m.push_str(": ")
-            m.append(e.msg)
-            return Err(m)
-        }
+    let d = match doc.parse(src) {
+        Ok(x) => x
+        Err(e) => { return Err(syntax(f, e)) }
     }
-    let auto = match toml.get(doc, "auto_install".bytes()) {
-        Some(e) => match e.val {
-            toml.Bool(b) => b
-            _ => false
-        }
-        None => false
+    let r: Result[ConfigT, serialization.Error] = toml.from_doc(d)
+    let c = match r {
+        Ok(x) => x
+        // a member of another type: each is read by itself, and that one counts as absent
+        Err(_) => ConfigT(member(d, "default"), member(d, "auto_install"), member(d, "releases"))
     }
-    Ok(Config(str_of(doc, "default"), auto, str_of(doc, "releases")))
+    Ok(Config(text_of(c.default), c.auto_install.unwrap_or(false), text_of(c.releases)))
 }
 
 pub fn save_config(h: List[u8], c: Config) -> Result[bool, String] uses fs {

@@ -1,0 +1,136 @@
+// pkg.manifest: eider.toml read through typed records (eider-toml's document tree and
+// std/serialization, #174): what a manifest gives, the errors with their lines, the order in
+// which they are found, what is not valid TOML, and what is outside the TOML the compiler's reader takes.
+
+import core.sys
+import std.bytes
+import std.io
+import pkg.manifest
+
+fn put(inout l: List[u8], label: str, v: List[u8]) {
+    bytes.append(inout l, sys.lit(label))
+    bytes.append(inout l, v)
+}
+
+fn show(label: str, text: str) uses io { show_text(label, text.bytes()) }
+
+/// A manifest that starts with a good [package] and goes on with `rest`.
+fn showp(label: str, rest: str) uses io { show_text(label, bytes.concat(P.bytes(), rest.bytes())) }
+
+fn show_text(label: str, text: List[u8]) uses io {
+    io.outln(bytes.concat(sys.lit("-- "), sys.lit(label)))
+    match manifest.parse(text, sys.lit("eider.toml"), sys.lit("/p")) {
+        Err(e) => io.outln(e.bytes())
+        Ok(m) => {
+            let mut l = m.name.copy()
+            put(inout l, " ", m.version)
+            put(inout l, " entry=", m.entry)
+            put(inout l, " main=", m.main)
+            io.outln(l)
+            for d in m.deps {
+                let mut x = sys.lit("  dep ")
+                bytes.append(inout x, d.name)
+                match d.source {
+                    manifest.Path(p) => put(inout x, " path=", p)
+                    manifest.Git(u, v, r) => {
+                        put(inout x, " git=", u)
+                        put(inout x, " version=", v)
+                        put(inout x, " rev=", r)
+                    }
+                    manifest.Toolchain => put(inout x, " toolchain", List.new())
+                }
+                put(inout x, " uses=", bytes.join(d.grants, sys.lit(",")))
+                put(inout x, " line=", bytes.from_u64(d.line as u64))
+                io.outln(x)
+            }
+            if m.policy.deny.len() > 0 {
+                let mut x = sys.lit("  deny ")
+                bytes.append(inout x, bytes.join(m.policy.deny, sys.lit(",")))
+                put(inout x, " line=", bytes.from_u64(m.policy.deny_line as u64))
+                io.outln(x)
+            }
+            for a in m.policy.allow {
+                let mut x = sys.lit("  allow ")
+                bytes.append(inout x, a.cap)
+                put(inout x, ": ", bytes.join(a.pkgs, sys.lit(",")))
+                put(inout x, " line=", bytes.from_u64(a.line as u64))
+                io.outln(x)
+            }
+        }
+    }
+}
+
+const P: str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+
+fn main() uses io {
+    show("every table", "# an app\n[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"lib.ei\"\nmain = \"main.ei\"\neider = \">=0.10, <0.12\"\ndescription = \"an app\"\nsandbox = true\n\n[deps.json]\ngit = \"https://example.com/json.git\"\nversion = \"1.2.0\"\nuses = [\n  \"io\",\n  \"fs\",\n]\n\n[deps.geom]\npath = \"../geom\"\n\n[deps.util]\ngit = \"https://example.com/util.git\"\nrev = \"main\"\n\n[deps.crypto]\ntoolchain = true\nuses = [\"ffi\"]\n\n[policy]\ndeny = [\"sysadmin\"]\n\n[policy.allow]\nnet = [\"json\", \"util\"]\nfs = [\"geom\"]\n\n[lints]\nunused = \"warn\"\n\n[ffi]\nsymbols = [\"sqrt\"]\nlibs = [\"m\"]\n\n[crypto]\nprovider = \"awslc\"\n\n[build]\ntarget = \"x86_64-linux-musl\"\n")
+    show("the least", P)
+    showp("inline tables and dotted keys", "[deps]\njson = {{ git = \"u\", version = \"1.0.0\", uses = [\"io\"] }}\ngeom.path = \"../g\"\n")
+    show("tables in any order; dependencies in the order of the file", "[deps.b]\npath = \"b\"\n[policy.allow]\nnet = [\"b\"]\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[deps.a]\npath = \"a\"\n")
+    showp("a table with nothing in it declares nothing", "[deps.later]\n[workspace]\n[deps]\nx = {{}}\n")
+
+    io.outln(sys.lit("== errors: the first in this order"))
+    showp("a key that is not known, wherever it is", "verison = \"1\"\n")
+    show("the first unknown key in the order of the file, before anything else", "[deps.x]\npath = 5\nbogus = 1\n[package]\nname = 7\nother = 2\n")
+    showp("in an inline table", "[deps]\nx = {{ path = \"x\", branch = \"main\" }}\n")
+    showp("a table where a value belongs", "[package.name]\nfirst = \"a\"\n")
+    show("an array of tables", "[[package]]\nname = \"app\"\n")
+    show("at the top", "name = \"app\"\n")
+    showp("a key quoted with a dot in it is one key", "[deps]\n\"x.path\" = \"x\"\n")
+    showp("a lint level is a string", "[lints]\nunused = 2\nwrong = 1\n")
+    showp("[ffi] symbols", "\n[ffi]\nsymbols = [\"ok\", \"1bad\"]\n")
+    showp("[ffi] libs", "\n[ffi]\nlibs = \"m\"\n")
+    showp("[ffi] libs holds strings", "\n[ffi]\nlibs = [\"m\", 2]\n")
+    show("no name", "[package]\nversion = \"0.1.0\"\n")
+    show("name is not a string", "[package]\nname = 5\nversion = \"0.1.0\"\n")
+    show("a bad name", "[package]\n\nname = \"My App\"\nversion = \"0.1.0\"\n")
+    show("a toolchain name", "[package]\nname = \"std\"\nversion = \"0.1.0\"\n")
+    show("no version", "[package]\nname = \"app\"\n")
+    show("a bad version", "[package]\nname = \"app\"\nversion = \"1.0\"\n")
+    show("version before entry", "[package]\nentry = 5\nname = \"app\"\nversion = true\n")
+    showp("eider", "eider = \"0.10.1\"\n")
+    showp("entry is not a string", "entry = [\"a.ei\"]\n")
+    showp("main is not a string", "main = false\n")
+    showp("a dependency name", "[deps.Json]\npath = \"j\"\n")
+    showp("a toolchain package", "[deps.core]\npath = \"../core\"\n")
+    showp("itself", "[deps.app]\npath = \".\"\n")
+    showp("path is not a string", "[deps.x]\ngit = \"u\"\npath = 5\n")
+    showp("uses is not an array", "[deps.x]\npath = \"x\"\nuses = \"io\"\n")
+    showp("uses holds strings", "[deps.x]\npath = \"x\"\nuses = [\"io\", 2]\n")
+    showp("a capability, on the line of the array", "[deps.x]\npath = \"x\"\nuses = [\n  \"io\",\n  \"disk\",\n]\n")
+    showp("toolchain is a boolean", "[deps.crypto]\ntoolchain = \"yes\"\n")
+    showp("toolchain and a path", "[deps.crypto]\ntoolchain = true\npath = \"x\"\n")
+    showp("not shipped", "[deps.json]\ntoolchain = true\n")
+    showp("a path with a version", "[deps.x]\npath = \"x\"\nversion = \"1.0.0\"\n")
+    showp("a git version", "[deps.x]\ngit = \"u\"\nversion = \"1.2\"\n")
+    showp("git without a version", "[deps.x]\ngit = \"u\"\n")
+    showp("version and rev", "[deps.x]\ngit = \"u\"\nversion = \"1.0.0\"\nrev = \"r\"\n")
+    showp("neither path nor git: reported at line 1", "[deps.x]\nuses = []\n")
+    showp("path and git", "[deps.x]\npath = \"x\"\ngit = \"u\"\n")
+    showp("the first dependency that is wrong, before [policy]", "[policy]\ndeny = 5\n[deps.a]\npath = \"a\"\n[deps.b]\ngit = \"u\"\n")
+    showp("deny is not an array", "[policy]\ndeny = \"ffi\"\n")
+    showp("deny names a capability", "[policy]\ndeny = [\"ffi\", \"disk\"]\n")
+    showp("allow names a capability", "[policy.allow]\nnet = [\"a\"]\ndisk = [\"a\"]\n")
+    showp("allow lists packages", "[policy.allow]\nnet = [\"Bad\"]\n")
+    showp("allow is an array", "[policy.allow]\nnet = \"a\"\n")
+    showp("description is a string (checked last)", "description = 5\n[deps.x]\npath = 1\n")
+    showp("description is a string", "description = 5\n")
+    showp("sandbox is a boolean", "sandbox = \"yes\"\n")
+    showp("[crypto] provider is a string", "[crypto]\nprovider = 1\n")
+    showp("[build] target is a string", "[build]\ntarget = [\"a\"]\n")
+    showp("[build] has no other key", "[build]\nstatic = true\n")
+
+    io.outln(sys.lit("== syntax: what is not TOML, or not the TOML the compiler's reader takes, with line and column"))
+    showp("a key twice", "name = \"b\"\n")
+    showp("a table twice", "[deps.x]\npath = \"x\"\n[package]\nentry = \"e.ei\"\n")
+    show("a string that does not end", "[package]\nname = \"app\nversion = \"0.1.0\"\n")
+    show("an escape", "[package]\nname = \"a\\qb\"\n")
+    show("no value", "[package]\nname =\n")
+    show("not a value", "[package]\nname = app\n")
+    show("a header that does not close", "[package\nname = \"app\"\n")
+    show("after a value", "[package]\nname = \"app\" version = \"0.1.0\"\n")
+    showp("an array", "[deps.x]\nuses = [\"io\" \"fs\"]\n")
+    show("a literal string: not in the TOML the compiler's reader takes, so refused with its words", "[package]\nname = 'app'\nversion = \"0.1.0\"\n")
+    show("a multi-line string", "[package]\nname = \"app\"\nversion = \"0.1.0\"\ndescription = \"\"\"\nan app\nin two lines\"\"\"\n")
+    show("a byte order mark", "\u{FEFF}[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+}

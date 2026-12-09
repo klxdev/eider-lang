@@ -10,6 +10,7 @@
 //!                               # ">=0.1" 0.1 or any later one, ">=0.1, <0.3" from 0.1 up
 //!                               # to, not including, 0.3 (the compiler refuses a toolchain
 //!                               # outside it, E0811)
+//!   sandbox = true              # run its programs sandboxed (optional; the compiler reads it)
 //!
 //!   [deps.json]                 # one table per dependency; the key must equal its package name
 //!   git = "https://..."         #   either git + (version | rev) ...
@@ -22,11 +23,22 @@
 //!   deny = ["ffi"]              #   never granted to any dependency
 //!   [policy.allow]
 //!   net = ["http", "rpc"]       #   only these dependencies may be granted `net`
+//!
+//! Also known here and read elsewhere: `package.description`, `[ffi] symbols` and `libs`,
+//! `[lints] <name> = "allow" | "warn" | "deny"`, `[crypto] provider`, `[build] target`, a
+//! dependency's `toolchain = true`. Any other key is an error.
+//!
+//! The file is parsed by eider-toml (`toml.doc`) and read into the
+//! records below with `@[derive(Deserialize)]`; every message carries the source line of the
+//! value it is about (`doc.line`). A member that is absent or of the wrong type never fails the
+//! read (`Slot`): the checks in `parse` say what is wrong, in the order they always did.
 
 import core.sys
 import std.bytes
 import std.fs
+import std.serialization
 import toml
+import toml.doc
 import pkg.semver
 
 pub type Source = | Path(dir: List[u8]) | Git(url: List[u8], version: List[u8], rev: List[u8]) | Toolchain
@@ -138,28 +150,108 @@ pub fn known_cap(c: List[u8]) -> bool {
     false
 }
 
-fn str_at(doc: List[toml.Entry], file: List[u8], k: List[u8]) -> Result[Option[List[u8]], String] {
-    match toml.get(doc, k) {
-        Some(e) => {
-            match e.val {
-                toml.Str(s) => Ok(Some(s))
-                _ => {
-                    let mut m = String.from("`")
-                    m.append(sys.to_string(k))
-                    m.push_str("` must be a string")
-                    Err(at(file, e.line, 1, m))
-                }
-            }
+// ---- reading (#174): typed records through eider-toml's document tree (`toml.doc`) and
+// std/serialization, as eider.lock is read (lockfile.ei). The document keeps the line of every
+// value, which is where an error is reported.
+
+/// A member as the file has it: `Has(v)` when it reads as a `T`, `Wrong` when something else
+/// is written there (the check that uses the member says what it must be, in the order the
+/// checks are made), `Absent` when nothing is: no member, or a table with no value in it.
+pub type Slot[T] = | Has(v: T) | Wrong | Absent
+
+/// A table with no value anywhere in it.
+fn hollow[D: serialization.Deserializer](d: D) -> bool {
+    if d.kind() != serialization.KMap { return false }
+    for i in 0..d.len() {
+        if !hollow(d.value_at(i)) { return false }
+    }
+    true
+}
+
+impl[T: serialization.Deserialize] serialization.Deserialize for Slot[T] {
+    fn deserialize[D: serialization.Deserializer](d: D) -> Result[Slot[T], serialization.Error] {
+        if hollow(d) { return Ok(Absent) }
+        match T.deserialize(d) {
+            Ok(v) => Ok(Has(v))
+            Err(_) => Ok(Wrong)
         }
-        None => Ok(None)
+    }
+    fn missing() -> Option[Slot[T]] { Some(Absent) }
+}
+
+/// A table whose keys are names (`[deps.<name>]`): the members in the order of the file.
+pub type Table[T] = { keys: List[List[u8]], vals: List[T] }
+
+impl[T: serialization.Deserialize] serialization.Deserialize for Table[T] {
+    fn deserialize[D: serialization.Deserializer](d: D) -> Result[Table[T], serialization.Error] {
+        let mut t: Table[T] = Table(List.new(), List.new())
+        if d.kind() != serialization.KMap { return Ok(t) }
+        for i in 0..d.len() {
+            let v = T.deserialize(d.value_at(i))?
+            t.keys.push(d.key_at(i))
+            t.vals.push(v)
+        }
+        Ok(t)
+    }
+    fn missing() -> Option[Table[T]] { Some(Table(List.new(), List.new())) }
+}
+
+// eider.toml as records. Every key the file may have is checked first, in the order of the
+// file (`known`), so the records ignore what they do not name ([lints] is the compiler's).
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type PackageT = { name: Slot[String], version: Slot[String], entry: Slot[String], main: Slot[String], eider: Slot[String], description: Slot[String], sandbox: Slot[bool] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type DepT = { path: Slot[String], git: Slot[String], version: Slot[String], rev: Slot[String], @[toml(name = "uses")] grants: Slot[List[String]], toolchain: Slot[bool] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type PolicyT = { deny: Slot[List[String]] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type FfiT = { symbols: Slot[List[String]], libs: Slot[List[String]] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type CryptoT = { provider: Slot[String] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type BuildT = { target: Slot[String] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type FileT = { package: Slot[PackageT], deps: Table[Slot[DepT]], policy: Slot[PolicyT], ffi: Slot[FfiT], crypto: Slot[CryptoT], build: Slot[BuildT] }
+
+fn absent[T](s: Slot[T]) -> bool {
+    match s {
+        Absent => true
+        _ => false
     }
 }
 
-/// The line of key `k`, or `dflt` when it's absent.
-fn line_of(doc: List[toml.Entry], k: List[u8], dflt: u32) -> u32 {
-    match toml.get(doc, k) {
-        Some(e) => e.line
+pub fn byte_lists(xs: List[String]) -> List[List[u8]] {
+    let mut out: List[List[u8]] = List.new()
+    for x in xs { out.push(x.bytes()) }
+    out
+}
+
+/// The line of the value at key `k` (`package.name`), or `dflt` when there is none.
+fn line_of(d: doc.Doc, k: List[u8], dflt: u32) -> u32 {
+    match doc.locate(d, k) {
+        Some(id) => doc.line(d, id)
         None => dflt
+    }
+}
+
+/// The string at key `k`: None when absent, an error when it is not a string.
+fn str_at(d: doc.Doc, file: List[u8], k: List[u8], s: Slot[String]) -> Result[Option[List[u8]], String] {
+    match s {
+        Has(v) => Ok(Some(v.bytes()))
+        Absent => Ok(None)
+        Wrong => {
+            let mut m = String.from("`")
+            m.append(sys.to_string(k))
+            m.push_str("` must be a string")
+            Err(at(file, line_of(d, k, 1), 1, m))
+        }
     }
 }
 
@@ -170,77 +262,112 @@ fn key(a: str, b: List[u8], c: str) -> List[u8] {
     k
 }
 
-/// `[ffi]` (docs/site/reference/unsafe-contract.md): `symbols` is an array of C identifiers, `libs` an array of library
-/// names (what follows `-l`: letters, digits and `_-+.`).
-fn check_ffi(doc: List[toml.Entry], file: List[u8]) -> Result[bool, String] {
-    for k in ["ffi.symbols", "ffi.libs"] {
-        match toml.get(doc, sys.lit(k)) {
-            Some(e) => {
-                match e.val {
-                    toml.Strs(items) => {
-                        for w in items {
-                            let mut ok = w.len() > 0
-                            for i in 0..w.len() {
-                                let c = w[i]
-                                if k == "ffi.symbols" {
-                                    if !bytes.is_ident(c) || (i == 0 && bytes.is_digit(c)) { ok = false }
-                                } else {
-                                    if !(bytes.is_ident(c) || c == 45 || c == 43 || c == 46) { ok = false }
-                                }
-                            }
-                            if !ok {
-                                let mut m = String.from("`")
-                                m.append(sys.to_string(w))
-                                m.push_str(if k == "ffi.symbols" { "` is not a C identifier (`symbols` lists the C symbols the package's externs may bind)" } else { "` is not a library name (`libs` lists what `-l` takes: letters, digits and `_-+.`)" })
-                                return Err(at(file, e.line, 1, m))
-                            }
-                        }
-                    }
-                    _ => {
-                        let mut m = String.from("`")
-                        m.push_str(k)
-                        m.push_str("` must be an array of strings")
-                        return Err(at(file, e.line, 1, m))
-                    }
-                }
-            }
-            None => {}
-        }
-    }
-    Ok(true)
+/// A value of the file with its full dotted key (`deps.json.path`; the n-th `[[a]]` table is
+/// `a.<n>`), which is what the unknown-key check goes by. `shown` is the key for a message:
+/// the same, but for a segment that was written quoted with a `.` in it, which keeps its
+/// quotes (`"deps.json".path` is not `deps.json.path`).
+type Leaf = { key: List[u8], shown: List[u8], node: u32 }
+
+fn join_key(prefix: List[u8], k: List[u8]) -> List[u8] {
+    if prefix.len() == 0 { return k }
+    let mut out = prefix.copy()
+    out.push(46)
+    bytes.append(inout out, k)
+    out
 }
 
-/// Parse eider.toml text. `file` is used in messages, `dir` is the manifest's directory.
-pub fn parse(src: List[u8], file: List[u8], dir: List[u8]) -> Result[Manifest, String] {
-    let doc = match toml.parse(src) {
-        Ok(d) => d
-        Err(e) => { return Err(at(file, e.line, e.col, e.msg)) }
+/// An array whose elements are all tables (`[[a]]`).
+fn is_tables(d: doc.Doc, id: u32) -> bool {
+    if doc.kind(d, id) != doc.ARRAY || doc.len(d, id) == 0 { return false }
+    for i in 0..doc.len(d, id) {
+        match doc.child_at(d, id, i) {
+            Some(c) => {
+                if doc.kind(d, c) != doc.TABLE { return false }
+            }
+            None => { return false }
+        }
     }
-    // every key must be one we know: catches typos like `verison`
+    true
+}
+
+/// Every value below `id` (scalars and arrays of values; tables are walked into).
+fn leaves_of(d: doc.Doc, id: u32, key: List[u8], shown: List[u8], inout out: List[Leaf]) {
+    let k = doc.kind(d, id)
+    if k == doc.TABLE {
+        for i in 0..doc.len(d, id) {
+            let name = doc.key_at(d, id, i)
+            let mut seg = name.copy()
+            if bytes.find_byte(name, 46, 0).is_some() {
+                seg = sys.lit("\"")
+                bytes.append(inout seg, name)
+                seg.push(34)
+            }
+            match doc.child_at(d, id, i) {
+                Some(c) => leaves_of(d, c, join_key(key, name), join_key(shown, seg), inout out)
+                None => {}
+            }
+        }
+    } else if is_tables(d, id) {
+        for i in 0..doc.len(d, id) {
+            let n = bytes.from_u64(i as u64)
+            match doc.child_at(d, id, i) {
+                Some(c) => leaves_of(d, c, join_key(key, n), join_key(shown, n), inout out)
+                None => {}
+            }
+        }
+    } else {
+        out.push(Leaf(key, shown, id))
+    }
+}
+
+/// The values of the file in the order they are written (a document's nodes are numbered in
+/// that order).
+fn leaves(d: doc.Doc) -> List[Leaf] {
+    let mut out: List[Leaf] = List.new()
+    leaves_of(d, d.root, List.new(), List.new(), inout out)
+    // insertion sort: the tree is nearly in file order already
+    for i in 1..out.len() {
+        let mut j = i.copy()
+        while j > 0 && out[j - 1].node > out[j].node {
+            let t = out[j - 1].copy()
+            out[j - 1] = out[j].copy()
+            out[j] = t
+            j -= 1
+        }
+    }
+    out
+}
+
+/// Every key must be one we know: catches typos like `verison`. The first that is not, in the
+/// order of the file, is the error.
+fn known(d: doc.Doc, file: List[u8], all: List[Leaf]) -> Result[bool, String] {
     // crypto.provider: the backend scripts/crypto-build.sh links (packages/crypto, core/crypto/README.md)
     // build.target: the default target of `eiderc build` (compiler/driver.ei manifest_target, which judges the triple)
-    let top_ok = ["package.name", "package.version", "package.entry", "package.main", "package.description", "package.eider", "crypto.provider", "ffi.symbols", "ffi.libs", "build.target"]
+    // package.sandbox: the package's programs are built as `--sandbox` builds them (compiler/lock.ei)
+    let top_ok = ["package.name", "package.version", "package.entry", "package.main", "package.description", "package.eider", "crypto.provider", "ffi.symbols", "ffi.libs", "build.target", "package.sandbox"]
     let dep_ok = ["path", "git", "version", "rev", "uses", "toolchain"]
-    for e in doc {
+    for e in all {
+        let line = doc.line(d, e.node)
         let mut ok = false
-        for i in 0..10 {
-            if bytes.eq(e.key, sys.lit(top_ok[i as usize])) { ok = true }
+        // a quoted key with a `.` in it only looks like one of these
+        let plain = bytes.eq(e.key, e.shown)
+        for i in 0..11 {
+            if bytes.eq(e.key, sys.lit(top_ok[i as usize])) { ok = plain }
         }
-        if bytes.eq(e.key, sys.lit("policy.deny")) { ok = true }
+        if bytes.eq(e.key, sys.lit("policy.deny")) { ok = plain }
         if bytes.starts_with(e.key, sys.lit("policy.allow.")) { ok = true }
         // [lints]: `name = "allow" | "warn" | "deny"` (eiderc lint; compiler/lint.ei, which judges the names)
         if bytes.starts_with(e.key, sys.lit("lints.")) {
-            match e.val {
-                toml.Str(_) => { ok = true }
-                _ => {
-                    let mut m = String.from("`")
-                    m.append(sys.to_string(e.key))
-                    m.push_str("` must be a string: \"allow\", \"warn\" or \"deny\"")
-                    return Err(at(file, e.line, 1, m))
-                }
+            if doc.kind(d, e.node) == doc.STR {
+                ok = true
+            } else {
+                let mut m = String.from("`")
+                m.append(sys.to_string(e.key))
+                m.push_str("` must be a string: \"allow\", \"warn\" or \"deny\"")
+                return Err(at(file, line, 1, m))
             }
         }
-        if !ok && bytes.starts_with(e.key, sys.lit("deps.")) {
+        if !ok && plain && bytes.starts_with(e.key, sys.lit("deps.")) {
             let rest = bytes.slice(e.key, 5, e.key.len())
             match bytes.find_byte(rest, 46, 0) {
                 Some(dot) => {
@@ -254,59 +381,139 @@ pub fn parse(src: List[u8], file: List[u8], dir: List[u8]) -> Result[Manifest, S
         }
         if !ok {
             let mut m = String.from("unknown key `")
-            m.append(sys.to_string(e.key))
+            m.append(sys.to_string(e.shown))
             m.push_str("`")
-            return Err(at(file, e.line, 1, m))
+            return Err(at(file, line, 1, m))
         }
     }
-    check_ffi(doc, file)?
-    let name = match str_at(doc, file, sys.lit("package.name"))? {
+    Ok(true)
+}
+
+/// `[ffi]` (docs/site/reference/unsafe-contract.md): `symbols` is an array of C identifiers, `libs` an array of library
+/// names (what follows `-l`: letters, digits and `_-+.`).
+fn check_ffi(d: doc.Doc, file: List[u8], ffi: FfiT) -> Result[bool, String] {
+    for k in ["ffi.symbols", "ffi.libs"] {
+        let slot = if k == "ffi.symbols" { ffi.symbols } else { ffi.libs }
+        let line = line_of(d, sys.lit(k), 1)
+        match slot {
+            Has(items) => {
+                for w in byte_lists(items) {
+                    let mut ok = w.len() > 0
+                    for i in 0..w.len() {
+                        let c = w[i]
+                        if k == "ffi.symbols" {
+                            if !bytes.is_ident(c) || (i == 0 && bytes.is_digit(c)) { ok = false }
+                        } else {
+                            if !(bytes.is_ident(c) || c == 45 || c == 43 || c == 46) { ok = false }
+                        }
+                    }
+                    if !ok {
+                        let mut m = String.from("`")
+                        m.append(sys.to_string(w))
+                        m.push_str(if k == "ffi.symbols" { "` is not a C identifier (`symbols` lists the C symbols the package's externs may bind)" } else { "` is not a library name (`libs` lists what `-l` takes: letters, digits and `_-+.`)" })
+                        return Err(at(file, line, 1, m))
+                    }
+                }
+            }
+            Wrong => {
+                let mut m = String.from("`")
+                m.push_str(k)
+                m.push_str("` must be an array of strings")
+                return Err(at(file, line, 1, m))
+            }
+            Absent => {}
+        }
+    }
+    Ok(true)
+}
+
+/// A syntax error, as the TOML parser gives it. A key written twice keeps the words and the
+/// place (the start of its line) it had before the parser was eider-toml's document parser.
+pub fn syntax(file: List[u8], e: doc.ParseError) -> String {
+    if bytes.eq(e.msg.bytes(), sys.lit("the key is defined twice")) { return at(file, e.line, 1, String.from("duplicate key")) }
+    at(file, e.line, e.col, e.msg)
+}
+
+/// A manifest stays in the TOML the compiler's own reader takes (compiler/lock.ei, which is
+/// eider-toml's older flattened reader: basic strings, booleans, integers, arrays of strings,
+/// inline tables), with that reader's error for what is outside it. The compiler reads
+/// eider.toml without eider-pkg and skips a manifest it cannot read where nothing is imported
+/// from it (its `eider`, `sandbox`), so a manifest eider-pkg accepted and the compiler could
+/// not read would lose those silently. This check goes when the compiler reads the document
+/// tree too; nothing else here uses the flattened reader (#174).
+pub fn in_subset(src: List[u8], file: List[u8]) -> Result[bool, String] {
+    match toml.parse(src) {
+        Ok(_) => Ok(true)
+        Err(e) => Err(at(file, e.line, e.col, e.msg))
+    }
+}
+
+/// Parse eider.toml text. `file` is used in messages, `dir` is the manifest's directory.
+pub fn parse(src: List[u8], file: List[u8], dir: List[u8]) -> Result[Manifest, String] {
+    in_subset(src, file)?
+    let d = match doc.parse(src) {
+        Ok(x) => x
+        Err(e) => { return Err(syntax(file, e)) }
+    }
+    let all = leaves(d)
+    known(d, file, all)?
+    let r: Result[FileT, serialization.Error] = toml.from_doc(d)
+    let f = match r {
+        Ok(x) => x
+        // the records take any value where they name a key (`Slot`), so this is not reached
+        Err(e) => { return Err(at(file, doc.line_at(d, e.path), 1, sys.to_string(serialization.error_text(e)))) }
+    }
+    let pkg = match f.package {
+        Has(p) => p
+        _ => PackageT(Absent, Absent, Absent, Absent, Absent, Absent, Absent)
+    }
+    match f.ffi {
+        Has(t) => { check_ffi(d, file, t)? }
+        _ => {}
+    }
+    let name = match str_at(d, file, sys.lit("package.name"), pkg.name)? {
         Some(n) => n
         None => { return Err(bad(file, 1, "missing `name` in [package]")) }
     }
     if !valid_name(name) {
-        let line = match toml.get(doc, sys.lit("package.name")) {
-            Some(e) => e.line
-            None => 1 as u32
-        }
-        return Err(bad(file, line, "package names are lowercase letters, digits and `_`, starting with a letter"))
+        return Err(bad(file, line_of(d, sys.lit("package.name"), 1), "package names are lowercase letters, digits and `_`, starting with a letter"))
     }
     if toolchain_name(name) {
-        return Err(bad(file, line_of(doc, sys.lit("package.name"), 1), "`core` and `std` are the toolchain's packages; pick another name"))
+        return Err(bad(file, line_of(d, sys.lit("package.name"), 1), "`core` and `std` are the toolchain's packages; pick another name"))
     }
-    let version = match str_at(doc, file, sys.lit("package.version"))? {
+    let version = match str_at(d, file, sys.lit("package.version"), pkg.version)? {
         Some(v) => v
         None => { return Err(bad(file, 1, "missing `version` in [package]")) }
     }
     if semver.parse(version).is_none() {
-        return Err(bad(file, line_of(doc, sys.lit("package.version"), 1), "`version` must be MAJOR.MINOR.PATCH, e.g. \"0.1.0\""))
+        return Err(bad(file, line_of(d, sys.lit("package.version"), 1), "`version` must be MAJOR.MINOR.PATCH, e.g. \"0.1.0\""))
     }
-    match str_at(doc, file, sys.lit("package.eider"))? {
+    match str_at(d, file, sys.lit("package.eider"), pkg.eider)? {
         Some(v) => {
             if !valid_need(v) {
-                return Err(bad(file, line_of(doc, sys.lit("package.eider"), 1), "`eider` is the toolchain the package needs: \"X.Y\" (that series only), \">=X.Y\" (X.Y or any later toolchain) or \">=X.Y, <A.B\" (from X.Y up to, not including, A.B)"))
+                return Err(bad(file, line_of(d, sys.lit("package.eider"), 1), "`eider` is the toolchain the package needs: \"X.Y\" (that series only), \">=X.Y\" (X.Y or any later toolchain) or \">=X.Y, <A.B\" (from X.Y up to, not including, A.B)"))
             }
         }
         None => {}
     }
-    let entry = match str_at(doc, file, sys.lit("package.entry"))? {
+    let entry = match str_at(d, file, sys.lit("package.entry"), pkg.entry)? {
         Some(e) => e
         None => bytes.concat(name, sys.lit(".ei"))
     }
     let none: List[u8] = List.new()
-    let main = match str_at(doc, file, sys.lit("package.main"))? {
+    let main = match str_at(d, file, sys.lit("package.main"), pkg.main)? {
         Some(m) => m
         None => none
     }
     let mut deps: List[Dep] = List.new()
-    for dn in toml.children(doc, sys.lit("deps")) {
-        let line = match toml.get(doc, key("deps.", dn, ".path")) {
-            Some(e) => e.line
-            None => match toml.get(doc, key("deps.", dn, ".git")) {
-                Some(e) => e.line
-                None => 1 as u32
-            }
+    for di in 0..f.deps.keys.len() {
+        let dn = f.deps.keys[di].copy()
+        let dep = match f.deps.vals[di] {
+            Has(x) => x
+            // a `[deps.<name>]` with nothing in it declares nothing
+            _ => { continue }
         }
+        let line = if !absent(dep.path) { line_of(d, key("deps.", dn, ".path"), 1) } else if !absent(dep.git) { line_of(d, key("deps.", dn, ".git"), 1) } else { 1 as u32 }
         if !valid_name(dn) { return Err(bad(file, line, "dependency names are lowercase letters, digits and `_`")) }
         if toolchain_name(dn) {
             let mut m = String.from("`")
@@ -317,39 +524,31 @@ pub fn parse(src: List[u8], file: List[u8], dir: List[u8]) -> Result[Manifest, S
             return Err(at(file, line, 1, m))
         }
         if bytes.eq(dn, name) { return Err(bad(file, line, "a package can't depend on itself")) }
-        let path = str_at(doc, file, key("deps.", dn, ".path"))?
-        let git = str_at(doc, file, key("deps.", dn, ".git"))?
-        let ver = str_at(doc, file, key("deps.", dn, ".version"))?
-        let rev = str_at(doc, file, key("deps.", dn, ".rev"))?
+        let path = str_at(d, file, key("deps.", dn, ".path"), dep.path)?
+        let git = str_at(d, file, key("deps.", dn, ".git"), dep.git)?
+        let ver = str_at(d, file, key("deps.", dn, ".version"), dep.version)?
+        let rev = str_at(d, file, key("deps.", dn, ".rev"), dep.rev)?
         let mut grants: List[List[u8]] = List.new()
-        match toml.get(doc, key("deps.", dn, ".uses")) {
-            Some(e) => {
-                match e.val {
-                    toml.Strs(items) => {
-                        for c in items {
-                            if !known_cap(c) {
-                                let mut m = String.from("unknown capability `")
-                                m.append(sys.to_string(c))
-                                m.push_str("` (known: io, clock, fs, net, threads, ffi)")
-                                return Err(at(file, e.line, 1, m))
-                            }
-                            grants.push(c)
-                        }
+        match dep.grants {
+            Has(items) => {
+                for c in byte_lists(items) {
+                    if !known_cap(c) {
+                        let mut m = String.from("unknown capability `")
+                        m.append(sys.to_string(c))
+                        m.push_str("` (known: io, clock, fs, net, threads, ffi)")
+                        return Err(at(file, line_of(d, key("deps.", dn, ".uses"), 1), 1, m))
                     }
-                    _ => { return Err(bad(file, e.line, "`uses` must be an array of capability names")) }
+                    grants.push(c)
                 }
             }
-            None => {}
+            Wrong => { return Err(bad(file, line_of(d, key("deps.", dn, ".uses"), 1), "`uses` must be an array of capability names")) }
+            Absent => {}
         }
         let mut tool = false
-        match toml.get(doc, key("deps.", dn, ".toolchain")) {
-            Some(e) => {
-                match e.val {
-                    toml.Bool(b) => { tool = b }
-                    _ => { return Err(bad(file, e.line, "`toolchain` must be true (or left out)")) }
-                }
-            }
-            None => {}
+        match dep.toolchain {
+            Has(b) => { tool = b }
+            Wrong => { return Err(bad(file, line_of(d, key("deps.", dn, ".toolchain"), 1), "`toolchain` must be true (or left out)")) }
+            Absent => {}
         }
         if tool {
             if path.is_some() || git.is_some() || ver.is_some() || rev.is_some() {
@@ -372,7 +571,7 @@ pub fn parse(src: List[u8], file: List[u8], dir: List[u8]) -> Result[Manifest, S
             (None, Some(g)) => {
                 match (ver, rev) {
                     (Some(v), None) => {
-                        if semver.parse(v).is_none() { return Err(bad(file, line_of(doc, key("deps.", dn, ".version"), line), "`version` must be MAJOR.MINOR.PATCH")) }
+                        if semver.parse(v).is_none() { return Err(bad(file, line_of(d, key("deps.", dn, ".version"), line), "`version` must be MAJOR.MINOR.PATCH")) }
                         Git(g, v, none)
                     }
                     (None, Some(r)) => Git(g, none, r)
@@ -385,58 +584,75 @@ pub fn parse(src: List[u8], file: List[u8], dir: List[u8]) -> Result[Manifest, S
         } }
         deps.push(Dep(dn, source, grants, line))
     }
-    Ok(Manifest(name, version, entry, main, deps, dir, policy_of(doc, file)?))
+    let policy = policy_of(d, file, f.policy, all)?
+    // what eider-pkg only passes on: the compiler reads these, as strings and a boolean
+    str_at(d, file, sys.lit("package.description"), pkg.description)?
+    match pkg.sandbox {
+        Wrong => { return Err(bad(file, line_of(d, sys.lit("package.sandbox"), 1), "`package.sandbox` must be true or false")) }
+        _ => {}
+    }
+    match f.crypto {
+        Has(t) => { str_at(d, file, sys.lit("crypto.provider"), t.provider)? }
+        _ => {}
+    }
+    match f.build {
+        Has(t) => { str_at(d, file, sys.lit("build.target"), t.target)? }
+        _ => {}
+    }
+    Ok(Manifest(name, version, entry, main, deps, dir, policy))
 }
 
-fn caps_list(e: toml.Entry, file: List[u8], what: str) -> Result[List[List[u8]], String] {
-    match e.val {
-        toml.Strs(items) => {
-            for c in items {
+/// `[policy]`: `deny = [caps]` and `[policy.allow] <cap> = [packages]`.
+fn policy_of(d: doc.Doc, file: List[u8], policy: Slot[PolicyT], all: List[Leaf]) -> Result[Policy, String] {
+    let mut p = Policy(List.new(), 0, List.new())
+    let deny = match policy {
+        Has(t) => t.deny
+        _ => Absent
+    }
+    let deny_line = line_of(d, sys.lit("policy.deny"), 1)
+    match deny {
+        Has(items) => {
+            let caps = byte_lists(items)
+            for c in caps {
                 if !known_cap(c) {
                     let mut m = String.from("unknown capability `")
                     m.append(sys.to_string(c))
                     m.push_str("` (known: io, clock, fs, net, threads, ffi)")
-                    return Err(at(file, e.line, 1, m))
+                    return Err(at(file, deny_line, 1, m))
                 }
             }
-            Ok(items)
+            p.deny = caps
+            p.deny_line = deny_line
         }
-        _ => Err(bad(file, e.line, what))
+        Wrong => { return Err(bad(file, deny_line, "`deny` in [policy] must be an array of capability names")) }
+        Absent => {}
     }
-}
-
-/// `[policy]`: `deny = [caps]` and `[policy.allow] <cap> = [packages]`.
-fn policy_of(doc: List[toml.Entry], file: List[u8]) -> Result[Policy, String] {
-    let mut p = Policy(List.new(), 0, List.new())
-    match toml.get(doc, sys.lit("policy.deny")) {
-        Some(e) => {
-            p.deny = caps_list(e, file, "`deny` in [policy] must be an array of capability names")?
-            p.deny_line = e.line
-        }
-        None => {}
-    }
-    for e in doc {
+    // [policy.allow] is a table of capabilities: its members, in the order of the file
+    for e in all {
         if !bytes.starts_with(e.key, sys.lit("policy.allow.")) { continue }
+        let line = doc.line(d, e.node)
         let cap = bytes.slice(e.key, 13, e.key.len())
         if !known_cap(cap) {
             let mut m = String.from("unknown capability `")
             m.append(sys.to_string(cap))
             m.push_str("` in [policy.allow] (known: io, clock, fs, net, threads, ffi)")
-            return Err(at(file, e.line, 1, m))
+            return Err(at(file, line, 1, m))
         }
-        match e.val {
-            toml.Strs(items) => {
+        let r: Result[List[String], serialization.Error] = toml.from_node(d, e.node)
+        match r {
+            Ok(xs) => {
+                let items = byte_lists(xs)
                 for n in items {
                     if !valid_name(n) {
                         let mut m = String.from("[policy.allow] lists package names; `")
                         m.append(sys.to_string(n))
                         m.push_str("` isn't one")
-                        return Err(at(file, e.line, 1, m))
+                        return Err(at(file, line, 1, m))
                     }
                 }
-                p.allow.push(Allow(cap, items, e.line))
+                p.allow.push(Allow(cap, items, line))
             }
-            _ => { return Err(bad(file, e.line, "[policy.allow] entries are `<capability> = [\"package\", ...]`")) }
+            Err(_) => { return Err(bad(file, line, "[policy.allow] entries are `<capability> = [\"package\", ...]`")) }
         }
     }
     Ok(p)

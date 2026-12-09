@@ -145,6 +145,7 @@ entry = "warehouse.ei"      # what `import warehouse` loads (default: <name>.ei)
 main = "main.ei"            # the program, for packages that are one (optional)
 eider = "0.10"               # the toolchain it needs (optional; the compiler checks it, E0811): "0.10", ">=0.10" or ">=0.10, <0.12"
 description = "What it is"  # optional
+sandbox = true              # optional: build its programs sandboxed (see Capabilities, the runtime sandbox)
 
 [deps.json]                 # one table per dependency; the key is the package's own name
 git = "https://example.com/json.git"
@@ -177,6 +178,16 @@ target = "x86_64-linux-musl" # the default `--target`: a static executable (see 
 symbols = ["deflate"]       # the C symbols its `extern "c"` functions may bind
 libs = ["z"]                # the C libraries it links (-lz)
 ```
+
+eider-pkg reads the file with eider-toml's document parser into typed records, as it reads
+`eider.lock`: an error names the line of the value it is about (`eider.toml:4:1: unknown key
+`package.verison``), the first in the order of the file, and what is not valid TOML is
+refused with its line and column (`eider.toml:6:1: the table is defined twice`). The compiler
+reads the same file with its own smaller reader (it depends only on `core` and `std`), so a
+manifest stays in the TOML that reader takes, which is what eider-pkg writes and this page
+shows: basic strings (`"..."`), booleans, integers, arrays of strings, inline tables, dotted
+keys. eider-pkg refuses the rest (a literal `'...'` or multi-line string, a float, a date)
+rather than accept a manifest the compiler cannot read.
 
 Unknown keys are errors (a typo like `verison` is caught). `[ffi]` takes `symbols` (C identifiers) and `libs`
 (library names), both arrays of strings; the compiler holds the package's externs to `symbols` (E0814) and links

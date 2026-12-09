@@ -31,7 +31,9 @@ import std.bytes
 import std.env
 import std.fs
 import std.io
+import std.serialization
 import toml
+import toml.doc
 import pkg.manifest
 import pkg.lockfile
 import pkg.store
@@ -63,34 +65,39 @@ pub fn usage() -> String {
 
 pub fn file_in(dir: List[u8]) -> List[u8] { fs.join(dir, sys.lit("supply-chain/audits.toml")) }
 
-fn key(parts: List[List[u8]]) -> List[u8] { bytes.join(parts, sys.lit(".")) }
+// audits.toml as it is read (#174): typed records through eider-toml's document tree, as
+// eider.toml is (manifest.ei, whose `Slot` and `Table` these are). A key this reader does not
+// know is ignored; a member that is not what it should be counts as not there.
 
-fn str_at(doc: List[toml.Entry], k: List[u8]) -> List[u8] {
-    match toml.get(doc, k) {
-        Some(e) => match e.val {
-            toml.Str(s) => s
-            _ => List.new()
-        }
-        None => List.new()
+@[derive(Deserialize), toml(unknown = "ignore")]
+type AuditT = { version: manifest.Slot[String], hash: manifest.Slot[String], criteria: manifest.Slot[String], @[toml(name = "uses")] caps: manifest.Slot[List[String]], who: manifest.Slot[String], notes: manifest.Slot[String] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type ImportT = { path: manifest.Slot[String] }
+
+@[derive(Deserialize), toml(unknown = "ignore")]
+type AuditsT = { audits: manifest.Table[manifest.Slot[List[manifest.Slot[AuditT]]]], imports: manifest.Table[manifest.Slot[ImportT]] }
+
+fn text_of(s: manifest.Slot[String]) -> List[u8] {
+    match s {
+        manifest.Has(v) => v.bytes()
+        _ => List.new()
     }
 }
 
-fn strs_at(doc: List[toml.Entry], k: List[u8]) -> List[List[u8]] {
-    match toml.get(doc, k) {
-        Some(e) => match e.val {
-            toml.Strs(items) => items
-            _ => List.new()
-        }
-        None => List.new()
+fn parse_text(text: List[u8], file: List[u8]) -> Result[AuditsT, String] {
+    let d = match doc.parse(text) {
+        Ok(x) => x
+        Err(e) => { return Err(manifest.syntax(file, e)) }
+    }
+    let r: Result[AuditsT, serialization.Error] = toml.from_doc(d)
+    match r {
+        Ok(x) => Ok(x)
+        Err(e) => Err(manifest.at(file, doc.line_at(d, e.path), 1, sys.to_string(serialization.error_text(e))))
     }
 }
 
-fn parse_doc(file: List[u8]) -> Result[List[toml.Entry], String] uses fs {
-    match toml.parse(fs.read(file)?) {
-        Ok(d) => Ok(d)
-        Err(e) => Err(manifest.at(file, e.line, e.col, e.msg))
-    }
-}
+fn parse_doc(file: List[u8]) -> Result[AuditsT, String] uses fs { parse_text(fs.read(file)?, file) }
 
 fn missing(file: List[u8], pkg: List[u8], n: u64, what: str) -> String {
     let mut m = sys.to_string(file)
@@ -105,26 +112,32 @@ fn missing(file: List[u8], pkg: List[u8], n: u64, what: str) -> String {
 }
 
 /// The `[[audits.<package>]]` records of a parsed file, labelled `from`.
-fn records(doc: List[toml.Entry], file: List[u8], from: List[u8]) -> Result[List[Record], String] {
+fn records(t: AuditsT, file: List[u8], from: List[u8]) -> Result[List[Record], String] {
     let mut out: List[Record] = List.new()
-    for pkg in toml.children(doc, sys.lit("audits")) {
+    for i in 0..t.audits.keys.len() {
+        let pkg = t.audits.keys[i].copy()
+        let list = match t.audits.vals[i] {
+            manifest.Has(xs) => xs
+            _ => { continue }
+        }
         let mut n: u64 = 0
-        while true {
-            let mut pre: List[List[u8]] = List.new()
-            pre.push(sys.lit("audits"))
-            pre.push(pkg)
-            pre.push(bytes.from_u64(n))
-            let mut p = key(pre)
-            p.push(46)
-            if toml.children(doc, bytes.slice(p, 0, p.len() - 1)).len() == 0 { break }
-            let version = str_at(doc, bytes.concat(p, sys.lit("version")))
-            let hash = str_at(doc, bytes.concat(p, sys.lit("hash")))
-            let who = str_at(doc, bytes.concat(p, sys.lit("who")))
+        for slot in list {
+            // a record with nothing in it ends the package's list
+            let a = match slot {
+                manifest.Has(x) => x
+                _ => { break }
+            }
+            let version = text_of(a.version)
+            let hash = text_of(a.hash)
+            let who = text_of(a.who)
             if version.len() == 0 { return Err(missing(file, pkg, n, "version")) }
             if hash.len() == 0 { return Err(missing(file, pkg, n, "hash")) }
             if who.len() == 0 { return Err(missing(file, pkg, n, "who")) }
-            out.push(Record(pkg, version, hash, str_at(doc, bytes.concat(p, sys.lit("criteria"))),
-                strs_at(doc, bytes.concat(p, sys.lit("uses"))), who, str_at(doc, bytes.concat(p, sys.lit("notes"))), from))
+            let caps = match a.caps {
+                manifest.Has(xs) => manifest.byte_lists(xs)
+                _ => List.new()
+            }
+            out.push(Record(pkg, version, hash, text_of(a.criteria), caps, who, text_of(a.notes), from))
             n += 1
         }
     }
@@ -137,12 +150,16 @@ pub fn load(dir: List[u8]) -> Result[List[Record], String] uses fs {
     let file = file_in(dir)
     let none: List[Record] = List.new()
     if !fs.exists(file) { return Ok(none) }
-    let doc = parse_doc(file)?
-    let mut out = records(doc, file, List.new())?
-    for name in toml.children(doc, sys.lit("imports")) {
-        let mut pre = sys.lit("imports.")
-        bytes.append(inout pre, name)
-        let path = str_at(doc, bytes.concat(pre, sys.lit(".path")))
+    let t = parse_doc(file)?
+    let mut out = records(t, file, List.new())?
+    for i in 0..t.imports.keys.len() {
+        let name = t.imports.keys[i].copy()
+        let path = match t.imports.vals[i] {
+            manifest.Has(t) => text_of(t.path)
+            // an `[imports.<name>]` with nothing in it names nothing
+            manifest.Absent => { continue }
+            manifest.Wrong => List.new()
+        }
         if path.len() == 0 {
             let mut m = sys.to_string(file)
             m.push_str(": [imports.")
@@ -408,10 +425,7 @@ fn certify(dir: List[u8], args: List[List[u8]]) -> Result[i32, String] uses io, 
     line(inout text, "who", toml.quote(who))
     if notes.len() > 0 { line(inout text, "notes", toml.quote(notes)) }
     // what is written must read back as records
-    match toml.parse(text) {
-        Ok(d) => { records(d, file, List.new())? }
-        Err(e) => { return Err(manifest.at(file, e.line, e.col, e.msg)) }
-    }
+    records(parse_text(text, file)?, file, List.new())?
     fs.mkdir_all(fs.dirname(file))?
     fs.write(file, text)?
     let mut l = sys.lit("certified ")
