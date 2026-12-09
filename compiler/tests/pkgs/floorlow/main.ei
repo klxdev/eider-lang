@@ -1,0 +1,3 @@
+// pkgtest: check
+// the floor is above this toolchain: E0811 at 1:1
+fn main() {}

@@ -6,11 +6,12 @@ import std.bytes
 
 pub type Fix = { line: u32, col: u32, delete: u64, insert: List[u8] }
 
-/// `file` is set when the error is in an imported file rather than the entry file.
-pub type Diag = { code: str, line: u32, col: u32, msg: List[u8], help: List[u8], fix: Option[Fix], file: List[u8] }
+/// `file` is set when the error is in an imported file rather than the entry file. `note`
+/// is a remark about the circumstances, shown after the help (resolve.ei floor_notes).
+pub type Diag = { code: str, line: u32, col: u32, msg: List[u8], help: List[u8], fix: Option[Fix], file: List[u8], note: List[u8] }
 
 pub fn new(code: str, line: u32, col: u32, msg: List[u8]) -> Diag {
-    Diag(code, line, col, msg, List.new(), None, List.new())
+    Diag(code, line, col, msg, List.new(), None, List.new(), List.new())
 }
 
 // ---- several diagnostics
@@ -249,6 +250,11 @@ pub fn render(d: Diag, file: List[u8], src: List[u8]) -> List[u8] {
         bytes.append(inout s, d.help)
         s.push(10)
     }
+    if d.note.len() > 0 {
+        bytes.append(inout s, sys.lit("  note: "))
+        bytes.append(inout s, d.note)
+        s.push(10)
+    }
     match d.fix {
         Some(f) => {
             bytes.append(inout s, sys.lit("  fix: at "))
@@ -304,6 +310,10 @@ pub fn json(d: Diag, file: List[u8]) -> List[u8] {
     if d.help.len() > 0 {
         bytes.append(inout s, sys.lit(",\"help\":"))
         jstr(inout s, d.help)
+    }
+    if d.note.len() > 0 {
+        bytes.append(inout s, sys.lit(",\"note\":"))
+        jstr(inout s, d.note)
     }
     match d.fix {
         Some(x) => {

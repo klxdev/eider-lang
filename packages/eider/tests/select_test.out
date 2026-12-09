@@ -1,0 +1,14 @@
+eider = "": 1.2.0
+eider = "1.2": 1.2.3
+eider = "1.3": 1.3.0
+eider = "1.4": none installed; eider toolchain install 1.4
+eider = ">=1.2": 1.3.0
+eider = ">=1.3": 1.3.0
+eider = ">=0.9": 1.3.0
+eider = ">=1.4": none installed; eider toolchain install latest
+eider = ">=1.2, <1.3": 1.2.3
+eider = ">=1.2, <1.4": 1.3.0
+eider = ">=1.0, <1.2": none installed; eider toolchain install 1.0
+eider = ">=1.4, <1.6": none installed; eider toolchain install 1.4
+eider = "<=1.2": is not a toolchain version or range: write "X.Y" (that series only), ">=X.Y" (X.Y or any later toolchain) or ">=X.Y, <A.B" (from X.Y up to, not including, A.B)
+eider = "1.2.0": is not a toolchain version or range: write "X.Y" (that series only), ">=X.Y" (X.Y or any later toolchain) or ">=X.Y, <A.B" (from X.Y up to, not including, A.B)

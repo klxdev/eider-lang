@@ -1,0 +1,2 @@
+// helper package for e0811_toolchain_range_form.ei: `eider` is not one of the accepted forms
+pub fn f() -> i64 { 0 }

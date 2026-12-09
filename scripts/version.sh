@@ -15,7 +15,8 @@
 # eider-json, eider-markdown, eider-logging, eider-command, eider-proto, eider-http, eider-rpc, eider-openapi, eider-compression, eider-tls, eider-postgres, eider-sql; LAYERS.md, U19): their
 # VERSION keeps the toolchain's MAJOR.MINOR, with their own PATCH. Before 1.0 a MINOR bump
 # may break compatibility, so packages name the MAJOR.MINOR they need (`eider = "0.1"` in
-# eider.toml; the compiler refuses another, E0811). So is eider-example-shopping-service, the
+# eider.toml; the compiler refuses another, E0811), or a range of them (#269: `">=0.1"`, a
+# floor, or `">=0.1, <0.3"`, a floor and a ceiling, the ceiling excluded). So is eider-example-shopping-service, the
 # example application (a VERSION, and `eider = "<MAJOR.MINOR>"` in its server/, shared/ and
 # shared-wasm/ manifests; its `version =` lines are its own packages', and verify does not
 # build it). eider-http-testclient is not one: ~/workplace/eider-http-testclient is an old
@@ -27,13 +28,16 @@
 #                              eider-pkg --version and eider-doc --version print)
 #   `version` in core/, std/, compiler/, packages/pkg/ (eider-pkg) and packages/doc/
 #   (eider-doc) eider.toml
-#   `eider` (MAJOR.MINOR) in the eider.toml of core, std, compiler, packages/* and examples/*
+#   `eider` in the eider.toml of core, std, compiler, packages/* and examples/*: the
+#   MAJOR.MINOR, or a range that accepts it
 # (.vendor/<name>, the pinned releases of eider-toml, eider-json and eider-markdown, are their
 # repositories' files and are not rewritten here: pin a new release, scripts/vendor.sh.)
 #
 # bump: `major` or `minor` moves every component (this checkout and every sibling found) to
 # the next MAJOR.MINOR with PATCH 0, and rewrites every `eider = "<old MAJOR.MINOR>"` in the
-# eider.toml files here and in the siblings; `patch` bumps one component's PATCH (default
+# eider.toml files here and in the siblings (a range is left as written: a floor still
+# accepts the new MAJOR.MINOR, and `check` and `check-siblings` fail on a ceiling that no
+# longer does, naming the file); `patch` bumps one component's PATCH (default
 # eider-lang). A sibling's own copies of its VERSION are rewritten by its
 # `scripts/version.sh sync`. Nothing is committed; the command prints what to do next (an
 # eider-lang bump changes core/version.ei, which the seed embeds: regenerate it).
@@ -97,6 +101,25 @@ toolchain_manifests() {
     [ -f "$f" ] && echo "$f"
   done
 }
+# accepts <eider value> <series>: whether `eider = "<value>"` accepts toolchain <series>: the
+# series itself, a floor at or below it (">=X.Y"), or a floor and a ceiling around it
+# (">=X.Y, <A.B", the ceiling excluded). The forms the compiler reads (E0811).
+accepts() {
+  awk -v v="$1" -v s="$2" '
+    function num(x, p) { if (x !~ /^[0-9]+\.[0-9]+$/) return -1; split(x, p, "."); return p[1] * 1000000 + p[2] }
+    BEGIN {
+      gsub(/[ \t]/, "", v); sv = num(s)
+      if (v !~ /^>=/) exit !(num(v) >= 0 && num(v) == sv)
+      n = split(substr(v, 3), part, ",")
+      lo = num(part[1])
+      if (lo < 0 || n > 2) exit 1
+      if (n == 1) exit !(lo <= sv)
+      if (part[2] !~ /^</) exit 1
+      hi = num(substr(part[2], 2))
+      if (hi <= lo) exit 1
+      exit !(lo <= sv && sv < hi)
+    }'
+}
 toml_value() { sed -n "s/^$2 = \"\(.*\)\"\$/\1/p" "$1" | head -1; }
 ei_const() { sed -n "s/^pub const $1: [a-z0-9]* = \"*\([^\"]*\)\"*\$/\1/p" core/version.ei; }
 
@@ -112,8 +135,15 @@ check_here() {
   want "core/version.ei PATCH" "$(ei_const PATCH)" "${V##*.}"
   want "core/version.ei SERIES" "$(ei_const SERIES)" "$S"
   for f in $(toolchain_manifests); do want "\`version\` in $f" "$(toml_value "$f" version)" "$V"; done
-  n=0
-  for f in $(manifests); do want "\`eider\` in $f" "$(toml_value "$f" eider)" "$S"; n=$((n + 1)); done
+  n=0; ranges=0
+  for f in $(manifests); do
+    e=$(toml_value "$f" eider); n=$((n + 1))
+    case $e in
+      "$S") ;;
+      '>='*) ranges=$((ranges + 1)); accepts "$e" "$S" || { echo "FAIL version: \`eider\` in $f is \`$e\`, which does not accept $S (VERSION is $V)"; bad=1; } ;;
+      *) want "\`eider\` in $f" "$e" "$S" ;;
+    esac
+  done
   # vendor.lock pins releases of the libraries eider-lang's tools use: the toolchain's series
   if [ -f vendor.lock ]; then
     vn=0
@@ -121,7 +151,7 @@ check_here() {
       vn=$((vn + 1)); want "vendor.lock package #$vn series" "$(series_of "$pv")" "$S"
     done
   fi
-  [ $bad = 0 ] && echo "ok   version $V: core/version.ei, $(toolchain_manifests | wc -l | tr -d ' ') toolchain eider.toml versions, \`eider = \"$S\"\` in $n eider.toml files"
+  [ $bad = 0 ] && echo "ok   version $V: core/version.ei, $(toolchain_manifests | wc -l | tr -d ' ') toolchain eider.toml versions, \`eider = \"$S\"\` in $n eider.toml files$([ $ranges = 0 ] || echo " ($ranges of them a range that accepts it)")"
   return $bad
 }
 
@@ -143,10 +173,11 @@ check_siblings() {
       fi
     fi
     if [ ! -f "$d/scripts/version.sh" ]; then
-      # no check of its own: every `eider = "..."` in its manifests is this series
+      # no check of its own: every `eider = "..."` in its manifests is this series, or a
+      # range that accepts it
       for f in $(cd "$d" && find . -name eider.toml -not -path '*/target/*' -not -path './.git/*' -not -path '*/node_modules/*'); do
-        if grep -q '^eider = "' "$d/$f" && ! grep -q "^eider = \"$S\"\$" "$d/$f"; then
-          echo "FAIL $name $sv: \`$(sed -n 's/^eider = //p' "$d/$f" | head -1)\` in $f, not \`\"$S\"\`"; bad=1; continue 2
+        if grep -q '^eider = "' "$d/$f" && ! accepts "$(toml_value "$d/$f" eider)" "$S"; then
+          echo "FAIL $name $sv: \`$(sed -n 's/^eider = //p' "$d/$f" | head -1)\` in $f, not \`\"$S\"\` or a range that accepts $S"; bad=1; continue 2
         fi
       done
     fi

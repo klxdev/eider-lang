@@ -173,9 +173,9 @@ pub fn analyze(entry: List[u8], overlay_paths: List[List[u8]], overlay_texts: Li
 }
 
 /// The diagnostics as `eiderc check` prints them (each once, final_diag).
-fn finals(ds: List[diag.Diag], entry: List[u8]) -> List[diag.Diag] {
+fn finals(ds: List[diag.Diag], entry: List[u8]) -> List[diag.Diag] uses fs {
     let mut out: List[diag.Diag] = List.new()
-    for d in diag.dedup(ds) { out.push(final_diag(d, entry)) }
+    for d in resolve.floor_notes(diag.dedup(ds), entry) { out.push(final_diag(d, entry)) }
     out
 }
 
@@ -1181,6 +1181,11 @@ pub fn dump(a: Analysis) -> List[u8] {
         if d.help.len() > 0 {
             put(inout out, " (help: ")
             bytes.append(inout out, d.help)
+            out.push(41)
+        }
+        if d.note.len() > 0 {
+            put(inout out, " (note: ")
+            bytes.append(inout out, d.note)
             out.push(41)
         }
         out.push(10)

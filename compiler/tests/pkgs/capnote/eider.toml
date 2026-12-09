@@ -1,0 +1,4 @@
+[package]
+name = "capnote"
+version = "0.1.0"
+eider = ">=0.1, <99.0"

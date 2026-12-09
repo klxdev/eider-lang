@@ -117,6 +117,22 @@ out=$(CWD=$P e build); rc=$?
 check "eider.toml asks for a series that is not installed" "$P/eider.toml (eider = \"1.3\") asks for Eider 1.3, which is not installed. Run \`eider toolchain install 1.3\`" "$out"; [ $rc = 1 ] && ok || bad "exit status: $rc"
 out=$(cd "$P" && env -u EIDER_TOOLCHAIN EIDER_AUTO_INSTALL=1 EIDER_HOME="$H" EIDER_RELEASES="file://$REL" EIDER_RELEASE_PUBKEY="$T/test.pub" "$E" build 2>&1)
 check "auto-install" "installing it (auto-install)" "$out"; check "auto-install, then run" "eiderc 1.3.0 " "$out"
+# a range (#269): the newest installed toolchain in it (1.2.0, 1.2.3 and 1.3.0 are installed)
+printf '[package]\nname = "p"\nversion = "0.1.0"\neider = ">=1.2"\n' > "$P/eider.toml"
+out=$(CWD=$P/sub e build); check "eider.toml states a floor: the newest installed" "eiderc 1.3.0 " "$out"
+printf '[package]\nname = "p"\nversion = "0.1.0"\neider = ">=1.2, <1.3"\n' > "$P/eider.toml"
+out=$(CWD=$P e build); check "a floor and a ceiling: the newest below the ceiling" "eiderc 1.2.3 " "$out"
+out=$(CWD=$P e toolchain show --json); check "show --json, a range" "\"why\":\"$P/eider.toml (eider = \\\">=1.2, <1.3\\\")\"" "$out"
+printf '[package]\nname = "p"\nversion = "0.1.0"\neider = ">=1.4"\n' > "$P/eider.toml"
+out=$(CWD=$P e build); rc=$?
+check "a floor no installed toolchain meets" "$P/eider.toml (eider = \">=1.4\") asks for Eider >=1.4, and no installed toolchain is in that range. Run \`eider toolchain install latest\`" "$out"; [ $rc = 1 ] && ok || bad "exit status: $rc"
+printf '[package]\nname = "p"\nversion = "0.1.0"\neider = "<=1.2"\n' > "$P/eider.toml"
+out=$(CWD=$P e build); rc=$?
+check "not an accepted form" "\`eider = \"<=1.2\"\` in $P/eider.toml is not a toolchain version or range: write \"X.Y\"" "$out"; [ $rc = 1 ] && ok || bad "exit status: $rc"
+# auto-install with a range, in a home of its own: the newest release in the range
+printf '[package]\nname = "p"\nversion = "0.1.0"\neider = ">=1.2, <1.3"\n' > "$P/eider.toml"
+out=$(cd "$P" && env -u EIDER_TOOLCHAIN EIDER_AUTO_INSTALL=1 EIDER_HOME="$T/home2" EIDER_RELEASES="file://$REL" EIDER_RELEASE_PUBKEY="$T/test.pub" "$E" build 2>&1)
+check "auto-install, a range" "asks for Eider >=1.2, <1.3, and no installed toolchain is in that range: installing it (auto-install)" "$out"; check "auto-install, a range, then run" "eiderc 1.2.3 " "$out"
 printf '[package]\nname = "p"\nversion = "0.1.0"\n' > "$P/eider.toml"
 out=$(CWD=$P e build); check "an eider.toml without eider: the default" "eiderc 1.2.0 " "$out"
 

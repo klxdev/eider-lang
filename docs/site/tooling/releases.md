@@ -59,17 +59,31 @@ fn main() uses io {
 
 ## Packages say which toolchain they need
 
-A package's `eider.toml` can name the toolchain MAJOR.MINOR it is written for:
+A package's `eider.toml` can say which toolchain it needs:
 
 ```toml
 [package]
 name = "warehouse"
 version = "1.4.2"   # the package's own version
-eider = "0.10"       # the toolchain it needs: MAJOR.MINOR
+eider = "0.10"       # the toolchain it needs: exactly 0.10.x
 ```
 
-The compiler checks it on every build. A package whose `eider` isn't the running
-toolchain's MAJOR.MINOR is error E0811:
+| Form | Accepts |
+|---|---|
+| `eider = "0.10"` | exactly 0.10.x |
+| `eider = ">=0.10"` | 0.10 and every later toolchain |
+| `eider = ">=0.10, <0.12"` | from 0.10 up to, not including, 0.12 |
+
+The plain form is one MAJOR.MINOR because a MINOR release may break compatibility before
+1.0. A floor (`>=`) is for a package that should keep building as the toolchain moves: it
+needs no edit and no new release when a MINOR arrives that does not break it. It is a claim
+about toolchains not yet released, so when such a package fails to compile on a newer
+toolchain the first error says that the package declares `>=X.Y` and names the toolchain. A
+ceiling (`<A.B`) limits the claim to the releases the package was checked on. There are no
+other operators.
+
+The compiler checks the field on every build. A package whose `eider` does not accept the
+running toolchain is error E0811:
 
 ```text
 error[E0811]: package `newer` needs Eider 9.9 (`eider = "9.9"` in <dir>/lib/newer/eider.toml), but this toolchain is 0.10
@@ -80,7 +94,9 @@ error[E0811]: package `newer` needs Eider 9.9 (`eider = "9.9"` in <dir>/lib/newe
   help: build it with an Eider 9.9.x toolchain, or port it to 0.10 and set `eider = "0.10"` in <dir>/lib/newer/eider.toml
 ```
 
-`eider-pkg init` writes the field, and eider-pkg checks its form (`"0.1"`, not `"0.1.0"`).
+`eider-pkg init` writes the field (the plain form, for the toolchain that ran it), and
+eider-pkg checks its form (`"0.1"`, `">=0.1"` or `">=0.1, <0.3"`; not `"0.1.0"`). `eider`
+runs the newest installed toolchain the field accepts ([eider](eider.md)).
 A package without it isn't checked. Every eider.toml in eider-lang has it, and so do the
 sibling tools' manifests.
 
@@ -94,7 +110,7 @@ scripts/version.sh check-siblings    # each sibling's VERSION has this MAJOR.MIN
 
 `scripts/verify.sh` runs both. `check` holds these equal to `VERSION`: the constants in
 `core/version.ei`; `version` in the eider.toml of core, std, compiler, packages/pkg and
-packages/doc; and `eider` (MAJOR.MINOR) in the eider.toml of core, std, compiler,
+packages/doc; and `eider` (the MAJOR.MINOR, or a range that accepts it) in the eider.toml of core, std, compiler,
 packages/* and examples/*. `check-siblings` is part of the tools leg
 (`scripts/check-tools.sh`): it reads eider-analyzer's, tree-sitter-eider's and
 eider-profiler's `VERSION` (from `EIDER_ANALYZER`, `TREE_SITTER_EIDER`, `EIDER_PROFILER`,
@@ -118,7 +134,8 @@ scripts/version.sh bump patch eider-analyzer     # one sibling only
 ```
 
 A MINOR or MAJOR bump moves every component to the new MAJOR.MINOR with PATCH 0, and
-rewrites every `eider = "<old MAJOR.MINOR>"` in eider-lang and the siblings. A PATCH bump
+rewrites every `eider = "<old MAJOR.MINOR>"` in eider-lang and the siblings (a range is left
+as written; `check` and `check-siblings` fail on a ceiling the new MAJOR.MINOR has reached). A PATCH bump
 moves one component. The script writes `VERSION` and its copies (in a sibling, through the
 sibling's `scripts/version.sh sync`) and commits nothing; it prints what comes next:
 
@@ -424,7 +441,7 @@ future one) is part of a release when it has:
   such as the toolchain it was built with: `eider-analyzer 0.1.0 (eider 0.1.0)`). An Eider
   tool keeps an Eider copy of VERSION (eider-analyzer's `lsp_version.ei`) and imports
   `core/version` for the toolchain's.
-- **`eider = "<MAJOR.MINOR>"`** in its eider.toml, if it is written in Eider.
+- **`eider = "<MAJOR.MINOR>"`** (or a range that accepts it) in its eider.toml, if it is written in Eider.
 - **A build check**: its build script reads the toolchain checkout's `VERSION` and stops,
   with a message naming both versions, when the MAJOR.MINOR differs or there is none.
 - **`scripts/version.sh check` and `sync`** (optional, recommended): `check` exits 1 when a

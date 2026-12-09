@@ -601,7 +601,7 @@ fn one(d: diag.Diag) -> List[diag.Diag] {
 /// Report every diagnostic of the run (each once, at most `--max-errors`), then the summary
 /// (human output) and, if some were left out, the note saying so; exit 1.
 fn fail(ds: List[diag.Diag], a: Args, src: List[u8]) uses io, fs {
-    let all = diag.dedup(ds)
+    let all = resolve.floor_notes(diag.dedup(ds), a.file)
     let total = all.len() as u64
     let mut shown = total.copy()
     if a.max_errors > 0 && total > a.max_errors { shown = a.max_errors }

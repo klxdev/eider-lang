@@ -1,9 +1,9 @@
 --- stderr
-error[E0811]: package `seriesbad` has `eider = "0.1.0"` (<root>/compiler/tests/pkgs/seriesbad/eider.toml), which is not a toolchain MAJOR.MINOR
+error[E0811]: package `seriesbad` has `eider = "0.1.0"` (<root>/compiler/tests/pkgs/seriesbad/eider.toml), which is not a toolchain version or range
   --> compiler/tests/pkgs/seriesbad/main.ei:1:1
   |
 1 | // pkgtest: check
   | ^
-  help: write the toolchain MAJOR.MINOR the package needs, like `eider = "0.10"`
+  help: write `eider = "0.10"` (that series only), `eider = ">=X.Y"` (X.Y or any later toolchain) or `eider = ">=X.Y, <A.B"` (from X.Y up to, not including, A.B)
 error: 1 error
 --- exit 1

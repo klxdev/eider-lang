@@ -9,6 +9,8 @@
 # of it), the `[deps.*]` pins on other siblings (git before or after version), the series text of
 # docs, tests and goldens (including a quoted `eider = \"0.10\"`), the `eiderc doc` goldens'
 # toolchain version, the releases page's version output block and `eider add --version` lines;
+# leave a range (`eider = ">=X.Y"`, `">=X.Y, <A.B"`) as written, check-siblings accepting it
+# while it covers the series and naming it once a bump passes its ceiling (#269);
 # leave history (CHANGELOG, decisions) and a package's own version alone; print the tag commands
 # of the libraries and the example, vendor.sh and the re-lock directories; and FAIL (exit 1)
 # where it cannot finish (a sibling with a bad VERSION, one whose own version line is another).
@@ -76,6 +78,11 @@ EOS
   echo "$LIB" > "$w/eider-profiler/VERSION"
   printf '[package]\nname = "profiler"\nversion = "%s"\neider = "%s"\n\n[deps.json]\nversion = "%s"\ngit = "https://github.com/klxdev/eider-json.git"\n\n[deps.local]\npath = "../x"\nversion = "9.9.9"\n' "$LIB" "$OLDS" "$LIB" > "$w/eider-profiler/eider.toml"
   printf '[package]\nname = "cli"\nversion = "%s"\neider = "%s"\n' "$LIB" "$OLDS" > "$w/eider-profiler/cli/eider.toml"
+  # eider-toml states a floor, eider-markdown a floor and a ceiling just above the old series
+  # (#269); neither has a scripts/version.sh
+  for lib in toml markdown; do mkdir -p "$w/eider-$lib"; echo "$LIB" > "$w/eider-$lib/VERSION"; done
+  printf '[package]\nname = "toml"\nversion = "%s"\neider = ">=%s"\n' "$LIB" "$OLDS" > "$w/eider-toml/eider.toml"
+  printf '[package]\nname = "markdown"\nversion = "%s"\neider = ">=0.1, <%s"\n' "$LIB" "$NEWS" > "$w/eider-markdown/eider.toml"
   # the shopping example: no root manifest; its packages' own versions are theirs
   mkdir -p "$w/eider-example-shopping-service/server"
   echo "$LIB" > "$w/eider-example-shopping-service/VERSION"
@@ -92,6 +99,9 @@ W=$T/a; mkws "$W"
 L=$W/eider-lang
 has "copy has the goldens" "$L/compiler/tests/doc/geo.json" "\"toolchain\":\"$OLD\""
 has "copy has the series text" "$L/compiler/tests/pkgs/series/main.out" "this toolchain is $OLDS"
+sib=$(bump "$W" check-siblings)
+printf '%s\n' "$sib" | grep -q "^ok   eider-toml $LIB" && ok || no "check-siblings accepts a floor at the series" "$sib"
+printf '%s\n' "$sib" | grep -q "^ok   eider-markdown $LIB" && ok || no "check-siblings accepts a range around the series" "$sib"
 out=$(bump "$W" bump minor); rc=$?
 check "minor bump exits 0" 0 $rc
 [ $rc = 0 ] || printf '%s\n' "$out" | head -20
@@ -130,6 +140,14 @@ has "a path dependency's version stays" "$W/eider-profiler/eider.toml" "version 
 has "shopping pin on http" "$W/eider-example-shopping-service/server/eider.toml" "version = \"$NEW\""
 has "shopping package's own version stays" "$W/eider-example-shopping-service/server/eider.toml" "version = \"0.1.0\""
 has "shopping series" "$W/eider-example-shopping-service/server/eider.toml" "eider = \"$NEWS\""
+
+# a range is left as written: the floor still accepts the new series, the ceiling does not
+has "a floor is not rewritten" "$W/eider-toml/eider.toml" "eider = \">=$OLDS\""
+has "toml own version" "$W/eider-toml/eider.toml" "version = \"$NEW\""
+has "a ceiling is not rewritten" "$W/eider-markdown/eider.toml" "eider = \">=0.1, <$NEWS\""
+sib=$(bump "$W" check-siblings)
+printf '%s\n' "$sib" | grep -q "^ok   eider-toml $NEW" && ok || no "check-siblings accepts the floor after the bump" "$sib"
+printf '%s\n' "$sib" | grep -q "^FAIL eider-markdown $NEW: \`\">=0.1, <$NEWS\"\` in ./eider.toml, not \`\"$NEWS\"\` or a range that accepts $NEWS" && ok || no "check-siblings names the ceiling the bump passed" "$sib"
 
 for name in eider-json eider-http eider-example-shopping-service; do
   has "tag command $name" /dev/stdin "git -C $W/$name tag -a v$NEW" <<EOF

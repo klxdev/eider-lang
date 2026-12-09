@@ -143,7 +143,7 @@ name = "warehouse"          # lowercase letters, digits and `_`, starting with a
 version = "0.1.0"           # MAJOR.MINOR.PATCH
 entry = "warehouse.ei"      # what `import warehouse` loads (default: <name>.ei)
 main = "main.ei"            # the program, for packages that are one (optional)
-eider = "0.10"               # the toolchain MAJOR.MINOR it needs (optional; the compiler checks it, E0811)
+eider = "0.10"               # the toolchain it needs (optional; the compiler checks it, E0811): "0.10", ">=0.10" or ">=0.10, <0.12"
 description = "What it is"  # optional
 
 [deps.json]                 # one table per dependency; the key is the package's own name
@@ -190,8 +190,10 @@ eider-postgres, eider-sql) is consumable through git by a user with only an inst
 toolchain. Grants (`uses`) apply to it as to any dependency, and two packages in a graph can
 not mean different things by `crypto` (a path or git `crypto` next to the toolchain's is an
 error). Other names are refused; the toolchain's `core` and `std` need no declaration. `uses` takes `io`, `fs`, `net`, `clock`, `threads` and `ffi`. `eider` must be a
-MAJOR.MINOR (`"0.1"`, not `"0.1.0"`); eider-pkg checks its form, the compiler checks it
-against the toolchain on every build.
+MAJOR.MINOR (`"0.1"`, not `"0.1.0"`: exactly that series), a floor (`">=0.1"`: that series
+or any later one) or a floor and a ceiling (`">=0.1, <0.3"`, the ceiling excluded); eider-pkg
+checks its form, the compiler checks it against the toolchain on every build. `init` writes
+the plain form.
 
 A package's modules import their own modules by the package's name (`import warehouse.util`),
 and the toolchain and their direct dependencies by theirs: `import json` loads the entry

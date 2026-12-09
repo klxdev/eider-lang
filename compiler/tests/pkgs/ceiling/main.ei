@@ -1,0 +1,3 @@
+// pkgtest: check
+// this toolchain is at or above the ceiling (exclusive): E0811 at 1:1
+fn main() {}

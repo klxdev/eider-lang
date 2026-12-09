@@ -4,6 +4,6 @@ error[E0811]: package `series` needs Eider 0.0 (`eider = "0.0"` in <root>/compil
   |
 1 | // pkgtest: check
   | ^
-  help: build it with an Eider 0.0.x toolchain, or port it to 0.10 and set `eider = "0.10"` in <root>/compiler/tests/pkgs/series/eider.toml
+  help: build it with an Eider 0.0.x toolchain, or port it to 0.10 and set `eider = "0.10"` in <root>/compiler/tests/pkgs/series/eider.toml (`eider = ">=0.0"` accepts every toolchain from 0.0 on)
 error: 1 error
 --- exit 1

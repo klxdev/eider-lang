@@ -1,0 +1,9 @@
+--- stderr
+error[E0811]: package `rangebad` has `eider = "<=0.9"` (<root>/compiler/tests/pkgs/rangebad/eider.toml), which is not a toolchain version or range
+  --> compiler/tests/pkgs/rangebad/main.ei:1:1
+  |
+1 | // pkgtest: check
+  | ^
+  help: write `eider = "0.10"` (that series only), `eider = ">=X.Y"` (X.Y or any later toolchain) or `eider = ">=X.Y, <A.B"` (from X.Y up to, not including, A.B)
+error: 1 error
+--- exit 1

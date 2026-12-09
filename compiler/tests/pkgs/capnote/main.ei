@@ -1,0 +1,5 @@
+// pkgtest: check
+// with a ceiling the package states where it was checked: no note
+fn main() {
+    let a: i64 = true
+}

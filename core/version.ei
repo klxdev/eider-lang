@@ -5,7 +5,8 @@
 // and eider-doc; the sibling tools (eider-analyzer, tree-sitter-eider, eider-profiler) share
 // its MAJOR.MINOR and have their own PATCH. Before 1.0 a MINOR bump may break compatibility,
 // so a package names the MAJOR.MINOR it needs (`eider = "0.1"` under [package] in its
-// eider.toml) and the compiler refuses any other (E0811).
+// eider.toml), or a range of them (`">=0.1"`, `">=0.1, <0.3"`), and the compiler refuses a
+// toolchain outside it (E0811).
 //
 // The constants are Eider source, so building the compiler (and the seed) reads no other
 // file: `scripts/version.sh check` (run by scripts/verify.sh) holds them equal to VERSION,
@@ -25,5 +26,6 @@ pub const MAJOR: u64 = 0
 pub const MINOR: u64 = 10
 pub const PATCH: u64 = 2
 
-/// MAJOR.MINOR: what a package's `eider = "..."` must equal.
+/// MAJOR.MINOR: what a package's `eider = "..."` must equal, or its range (`">=X.Y"`,
+/// `">=X.Y, <A.B"`) must accept.
 pub const SERIES: str = "0.10"

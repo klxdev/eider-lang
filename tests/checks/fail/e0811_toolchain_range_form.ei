@@ -1,0 +1,5 @@
+// expect: E0811 3:1
+// the imported package says `eider = "^0.9"`: only `X.Y`, `>=X.Y` and `>=X.Y, <A.B` are accepted
+import lib.badrange.badrange
+
+fn main() {}

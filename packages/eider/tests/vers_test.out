@@ -15,4 +15,27 @@ x -> invalid
 0.2.3
 true
 true
+eider = "0.1" -> 0.1
+eider = ">=0.1" -> >=0.1
+eider = " >= 0.1 , < 0.3 " -> >=0.1, <0.3
+eider = ">=0.2,<0.2" -> invalid
+eider = ">=0.2,<0.1" -> invalid
+eider = ">0.1" -> invalid
+eider = "<=0.1" -> invalid
+eider = "<0.3" -> invalid
+eider = "^0.1" -> invalid
+eider = "~0.1" -> invalid
+eider = ">=0.1.0" -> invalid
+eider = ">=0.1, <0.3, <0.4" -> invalid
+eider = ">=0.1, <=0.3" -> invalid
+eider = "" -> invalid
+0.3.1
+0.3.1
+0.2.3
+0.1.10
+true
+true
+latest
+0.4
+0.4
 1

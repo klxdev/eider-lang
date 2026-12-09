@@ -4,8 +4,9 @@
 //!    series (`0.1`);
 //! 2. `EIDER_TOOLCHAIN=<path>`: a toolchain directory (an install, with bin/eiderc) or an
 //!    eider-lang checkout (scripts/ei, seed/eiderc.wasm), for developing eider-lang;
-//! 3. the nearest eider.toml at or above the working directory that says
-//!    `eider = "MAJOR.MINOR"`: the newest installed patch of that series;
+//! 3. the nearest eider.toml at or above the working directory that says `eider = "..."`:
+//!    for `"MAJOR.MINOR"` the newest installed patch of that series, for a range
+//!    (`">=X.Y"`, `">=X.Y, <A.B"`) the newest installed toolchain in it;
 //! 4. the default (`default` in config.toml: `eider toolchain use`).
 //!
 //! A version that isn't installed is a `Missing`, which names the install command; the
@@ -149,14 +150,14 @@ pub fn select(plus: List[u8], env_tc: List[u8], cwd: List[u8], h: List[u8], defa
                 bytes.append(inout why, " (eider = \"".bytes())
                 bytes.append(inout why, series)
                 bytes.append(inout why, "\")".bytes())
-                let want = match vers.parse_series(series) {
+                let want = match vers.parse_need(series) {
                     Some(w) => w
                     None => {
                         let mut m = String.from("`eider = \"")
                         m.append(text(series))
                         m.push_str("\"` in ")
                         m.append(text(f))
-                        m.push_str(" is not MAJOR.MINOR")
+                        m.push_str(" is not a toolchain version or range: write \"X.Y\" (that series only), \">=X.Y\" (X.Y or any later toolchain) or \">=X.Y, <A.B\" (from X.Y up to, not including, A.B)")
                         return Err(Failed(m))
                     }
                 }

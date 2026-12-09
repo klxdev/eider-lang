@@ -1,0 +1,9 @@
+--- stderr
+error[E0811]: package `ceiling` needs Eider from 0.1 up to, not including, 0.2 (`eider = ">=0.1, <0.2"` in <root>/compiler/tests/pkgs/ceiling/eider.toml), but this toolchain is 0.10
+  --> compiler/tests/pkgs/ceiling/main.ei:1:1
+  |
+1 | // pkgtest: check
+  | ^
+  help: build it with an Eider toolchain older than 0.2, or check the package on this toolchain and raise the ceiling in <root>/compiler/tests/pkgs/ceiling/eider.toml
+error: 1 error
+--- exit 1

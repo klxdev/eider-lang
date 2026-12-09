@@ -1,0 +1,7 @@
+// pkgtest: check
+// a package with a floor and no ceiling fails on a newer MAJOR.MINOR: its first error
+// (only the first) carries a note naming the floor and the toolchain
+fn main() {
+    let a: i64 = true
+    let b: bool = 1
+}

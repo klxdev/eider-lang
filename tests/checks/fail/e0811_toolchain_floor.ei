@@ -1,0 +1,5 @@
+// expect: E0811 3:1
+// the imported package says `eider = ">=9.9"`: a floor this toolchain is below
+import lib.floor.floor
+
+fn main() {}

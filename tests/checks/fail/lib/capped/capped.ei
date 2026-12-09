@@ -1,0 +1,2 @@
+// helper package for e0811_toolchain_ceiling.ei: its ceiling is at or below this toolchain
+pub fn f() -> i64 { 0 }

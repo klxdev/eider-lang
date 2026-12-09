@@ -6,7 +6,8 @@ What you can rely on when you upgrade Eider, and the command that brings code fo
 
 Eider's version is `MAJOR.MINOR.PATCH` ([Versions and releases](releases.md)). A package says
 which toolchain it is written for with `eider = "MAJOR.MINOR"` in its `eider.toml`; that
-MAJOR.MINOR is its *series*.
+MAJOR.MINOR is its *series*. A package can instead state a floor (`eider = ">=0.10"`), with
+or without a ceiling (`eider = ">=0.10, <0.12"`), when it builds on more than one series.
 
 | Upgrade | What can change |
 |---|---|
@@ -33,9 +34,15 @@ Rules for every release that breaks something:
    means the same with both. A change of meaning without a compile error is a bug, and is
    fixed in a PATCH.
 
-A toolchain builds one series. A package whose `eider` key names another series is error
-E0811, so a dependency written for an older series is found when it is loaded, not when it
-misbehaves.
+A toolchain builds one series. A package whose `eider` key names another series, or a range
+the toolchain is outside, is error E0811, so a dependency written for an older series is
+found when it is loaded, not when it misbehaves.
+
+A floor without a ceiling (`eider = ">=0.10"`) says the package expects to build on every
+later toolchain. Before 1.0 that can turn out wrong, since a MINOR may break code. The
+package is then not refused; it fails where the change is, and the first error in it carries
+a note naming the floor and the toolchain. Use the plain form or a ceiling when a build
+that stops at the manifest is preferred to one that stops in the source.
 
 ## Editions
 

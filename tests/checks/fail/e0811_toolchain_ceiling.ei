@@ -1,0 +1,5 @@
+// expect: E0811 3:1
+// the imported package says `eider = ">=0.1, <0.2"`: this toolchain is at or above the ceiling
+import lib.capped.capped
+
+fn main() {}

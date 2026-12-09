@@ -1,0 +1,8 @@
+--- stderr
+error[E0401]: expected i64, found bool
+  --> compiler/tests/pkgs/capnote/main.ei:4:18
+  |
+4 |     let a: i64 = true
+  |                  ^
+error: 1 error
+--- exit 1

@@ -16,7 +16,7 @@
 //!   eider eiderc|eider-pkg|eider-doc <args>   that program, with any arguments
 //!
 //! The toolchain is chosen by `+<version>`, else EIDER_TOOLCHAIN (a path), else the nearest
-//! eider.toml's `eider = "MAJOR.MINOR"`, else the default (eider.select). Exit status: the
+//! eider.toml's `eider = "..."` (a series or a range), else the default (eider.select). Exit status: the
 //! program's; 1 when eider itself fails, 2 for a usage error.
 
 import core.version
@@ -98,7 +98,8 @@ fn help() -> List[u8] {
         "",
         "the toolchain: +<version> (+0.1.0, +0.1: its newest installed patch), else EIDER_TOOLCHAIN",
         "(a toolchain directory or an eider-lang checkout), else the nearest eider.toml's",
-        "`eider = \"MAJOR.MINOR\"` (its newest installed patch), else the default.",
+        "`eider = \"MAJOR.MINOR\"` (its newest installed patch) or a range `\">=X.Y\"`,",
+        "`\">=X.Y, <A.B\"` (the newest installed toolchain in it), else the default.",
         "",
         "environment:",
         "  EIDER_HOME            eider's directory (default ~/.eider)",
@@ -183,14 +184,24 @@ fn cwd() -> List[u8] uses io, fs { ok(fs.cwd()) }
 
 // ------------------------------------------------------------------ selection
 
+/// `<why> asks for Eider <w>, which is not installed` (for a range: `and no installed
+/// toolchain is in that range`).
+fn missing_head(w: vers.Want, why: List[u8]) -> List[u8] {
+    let mut m = why.copy()
+    bytes.append(inout m, " asks for Eider ".bytes())
+    bytes.append(inout m, vers.want_text(w))
+    match w {
+        vers.From(_, _) => bytes.append(inout m, ", and no installed toolchain is in that range".bytes())
+        vers.Between(_, _, _, _) => bytes.append(inout m, ", and no installed toolchain is in that range".bytes())
+        _ => bytes.append(inout m, ", which is not installed".bytes())
+    }
+    m
+}
+
 fn missing_text(w: vers.Want, why: List[u8]) -> String {
-    let wt = vers.want_text(w)
-    let mut m = String.from("")
-    m.append(text(why))
-    m.push_str(" asks for Eider ")
-    m.append(text(wt))
-    m.push_str(", which is not installed. Run `eider toolchain install ")
-    m.append(text(wt))
+    let mut m = text(missing_head(w, why))
+    m.push_str(". Run `eider toolchain install ")
+    m.append(text(vers.install_arg(w)))
     m.push_str("` (or set EIDER_AUTO_INSTALL=1, or `auto_install = true` in config.toml, to install it when needed)")
     m
 }
@@ -212,10 +223,8 @@ fn choose(c: Ctx, plus: List[u8]) -> select.Choice uses io, fs, net {
                         die(missing_text(w, why))
                     }
                     let mut l = "eider: ".bytes()
-                    bytes.append(inout l, why)
-                    bytes.append(inout l, " asks for Eider ".bytes())
-                    bytes.append(inout l, vers.want_text(w))
-                    bytes.append(inout l, ", which is not installed: installing it (auto-install)".bytes())
+                    bytes.append(inout l, missing_head(w, why))
+                    bytes.append(inout l, ": installing it (auto-install)".bytes())
                     io.errln(l)
                     let d = ok(install.install(c.home, src(c), w, false))
                     report_install(c, d, false)

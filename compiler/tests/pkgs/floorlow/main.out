@@ -1,0 +1,9 @@
+--- stderr
+error[E0811]: package `floorlow` needs Eider 99.0 or newer (`eider = ">=99.0"` in <root>/compiler/tests/pkgs/floorlow/eider.toml), but this toolchain is 0.10
+  --> compiler/tests/pkgs/floorlow/main.ei:1:1
+  |
+1 | // pkgtest: check
+  | ^
+  help: build it with an Eider 99.0 or newer toolchain
+error: 1 error
+--- exit 1

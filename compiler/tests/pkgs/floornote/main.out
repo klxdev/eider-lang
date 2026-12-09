@@ -1,0 +1,14 @@
+--- stderr
+error[E0401]: expected i64, found bool
+  --> compiler/tests/pkgs/floornote/main.ei:5:18
+  |
+5 |     let a: i64 = true
+  |                  ^
+  note: package `floornote` declares `eider = ">=0.1"` and this toolchain is 0.10: a change after 0.1 may be the cause
+error[E0401]: expected bool, found i32
+  --> compiler/tests/pkgs/floornote/main.ei:6:19
+  |
+6 |     let b: bool = 1
+  |                   ^
+error: 2 errors
+--- exit 1

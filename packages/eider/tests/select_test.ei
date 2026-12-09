@@ -1,0 +1,81 @@
+// eider.select: which installed toolchain a project's `eider = "..."` selects. The home is
+// a scratch directory under target/ with three fake toolchains (1.2.0, 1.2.3, 1.3.0).
+
+import std.bytes
+import std.fs
+import std.io
+import eider.select
+import eider.vers
+
+fn put(path: List[u8], text: str) uses fs {
+    fs.mkdir_all(fs.dirname(path)).unwrap()
+    fs.write(path, text.bytes()).unwrap()
+}
+
+fn toolchain(h: List[u8], v: str) uses fs {
+    let mut d = fs.join(h, "toolchains".bytes())
+    d = fs.join(d, v.bytes())
+    put(fs.join(d, "bin/eiderc".bytes()), "")
+    put(fs.join(d, "toolchain.toml".bytes()), "")
+    put(fs.join(d, "VERSION".bytes()), v)
+}
+
+/// What a project that says `eider = "<need>"` runs with (the default is 1.2.0).
+fn show(h: List[u8], proj: List[u8], need: str) uses io, fs {
+    let mut m = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n".bytes()
+    if need.len() > 0 {
+        bytes.append(inout m, "eider = \"".bytes())
+        bytes.append(inout m, need.bytes())
+        bytes.append(inout m, "\"\n".bytes())
+    }
+    fs.write(fs.join(proj, "eider.toml".bytes()), m).unwrap()
+    let mut l = "eider = \"".bytes()
+    bytes.append(inout l, need.bytes())
+    bytes.append(inout l, "\": ".bytes())
+    match select.select(List.new(), List.new(), proj, h, "1.2.0".bytes()) {
+        Ok(c) => bytes.append(inout l, c.tool.version)
+        Err(e) => match e {
+            select.Missing(w, _) => {
+                bytes.append(inout l, "none installed; eider toolchain install ".bytes())
+                bytes.append(inout l, vers.install_arg(w))
+            }
+            select.Failed(msg) => {
+                // the message names the manifest's path: print what follows it
+                let t = msg.bytes()
+                match bytes.find(t, " is not ".bytes(), 0) {
+                    Some(i) => bytes.append(inout l, bytes.slice(t, i + 1, t.len()))
+                    None => bytes.append(inout l, t)
+                }
+            }
+        }
+    }
+    io.outln(l)
+}
+
+fn main() uses io, fs {
+    let root = fs.absolute("target/tmp/select_test".bytes()).unwrap()
+    if fs.exists(root) { fs.remove_all(root).unwrap() }
+    let h = fs.join(root, "home".bytes())
+    let proj = fs.join(root, "proj".bytes())
+    fs.mkdir_all(proj).unwrap()
+    toolchain(h, "1.2.0")
+    toolchain(h, "1.2.3")
+    toolchain(h, "1.3.0")
+    show(h, proj, "")
+    show(h, proj, "1.2")
+    show(h, proj, "1.3")
+    show(h, proj, "1.4")
+    // a floor: the newest installed toolchain from it on
+    show(h, proj, ">=1.2")
+    show(h, proj, ">=1.3")
+    show(h, proj, ">=0.9")
+    show(h, proj, ">=1.4")
+    // a floor and a ceiling (exclusive)
+    show(h, proj, ">=1.2, <1.3")
+    show(h, proj, ">=1.2, <1.4")
+    show(h, proj, ">=1.0, <1.2")
+    show(h, proj, ">=1.4, <1.6")
+    show(h, proj, "<=1.2")
+    show(h, proj, "1.2.0")
+    fs.remove_all(root).unwrap()
+}

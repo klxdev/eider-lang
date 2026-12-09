@@ -1,12 +1,15 @@
-//! vers: toolchain versions (MAJOR.MINOR.PATCH), the series a package asks for
-//! (MAJOR.MINOR), and what a user may type for one (`latest`, `0.1`, `0.1.0`, `v0.1.0`).
+//! vers: toolchain versions (MAJOR.MINOR.PATCH), what a package asks for (a series
+//! MAJOR.MINOR, or a range `>=X.Y` or `>=X.Y, <A.B`), and what a user may type for one
+//! (`latest`, `0.1`, `0.1.0`, `v0.1.0`).
 
 import std.bytes
 
 pub type Version = { major: u64, minor: u64, patch: u64 }
 
-/// A request for a toolchain: the newest of all, the newest patch of a series, or one version.
-pub type Want = | Latest | Series(major: u64, minor: u64) | Exact(v: Version)
+/// A request for a toolchain: the newest of all, the newest patch of a series, one version,
+/// or the newest from series `lo_major.lo_minor` on (`From`), below `hi_major.hi_minor`
+/// when there is a ceiling (`Between`).
+pub type Want = | Latest | Series(major: u64, minor: u64) | Exact(v: Version) | From(lo_major: u64, lo_minor: u64) | Between(lo_major: u64, lo_minor: u64, hi_major: u64, hi_minor: u64)
 
 fn number(p: List[u8]) -> Option[u64] {
     if p.len() == 0 || p.len() > 9 { return None }
@@ -50,13 +53,34 @@ pub fn parse_want(s0: List[u8]) -> Option[Want] {
     }
 }
 
-/// An `eider = "MAJOR.MINOR"` value.
-pub fn parse_series(s: List[u8]) -> Option[Want] {
+fn series(s: List[u8]) -> Option[(u64, u64)] {
     let parts = bytes.split(s, 46)
     if parts.len() != 2 { return None }
     let a = number(parts[0])?
     let b = number(parts[1])?
-    Some(Series(a, b))
+    Some((a, b))
+}
+
+fn series_lt(a: u64, b: u64, c: u64, d: u64) -> bool { a < c || (a == c && b < d) }
+
+/// An `eider = "..."` value: `X.Y` (that series), `>=X.Y` (that series or any later one) or
+/// `>=X.Y, <A.B` (from X.Y up to, not including, A.B; A.B above X.Y). Spaces around the
+/// parts are allowed. The compiler reads the same forms (compiler/resolve.ei parse_need).
+pub fn parse_need(s0: List[u8]) -> Option[Want] {
+    let s = bytes.trim(s0)
+    if !(s.len() >= 2 && s[0] == 62 && s[1] == 61) {
+        let (a, b) = series(s)?
+        return Some(Series(a, b))
+    }
+    let parts = bytes.split(bytes.slice(s, 2, s.len()), 44)
+    if parts.len() > 2 { return None }
+    let (a, b) = series(bytes.trim(parts[0]))?
+    if parts.len() == 1 { return Some(From(a, b)) }
+    let top = bytes.trim(parts[1])
+    if top.len() < 2 || top[0] != 60 { return None }
+    let (c, d) = series(bytes.trim(bytes.slice(top, 1, top.len())))?
+    if !series_lt(a, b, c, d) { return None }
+    Some(Between(a, b, c, d))
 }
 
 pub fn compare(a: Version, b: Version) -> i32 {
@@ -71,6 +95,8 @@ pub fn matches(w: Want, v: Version) -> bool {
         Latest => true
         Series(a, b) => v.major == a && v.minor == b
         Exact(x) => compare(x, v) == 0
+        From(a, b) => !series_lt(v.major, v.minor, a, b)
+        Between(a, b, c, d) => !series_lt(v.major, v.minor, a, b) && series_lt(v.major, v.minor, c, d)
     }
 }
 
@@ -125,5 +151,23 @@ pub fn want_text(w: Want) -> List[u8] {
             out
         }
         Exact(v) => text(v)
+        From(a, b) => bytes.concat(">=".bytes(), want_text(Series(a, b)))
+        Between(a, b, c, d) => {
+            let mut out = want_text(From(a, b))
+            bytes.append(inout out, ", <".bytes())
+            bytes.append(inout out, want_text(Series(c, d)))
+            out
+        }
+    }
+}
+
+/// What `eider toolchain install` takes to install a toolchain `w` accepts: `w` itself, and
+/// for a range `latest` (a floor) or its first series (with a ceiling, which the latest
+/// release may be past).
+pub fn install_arg(w: Want) -> List[u8] {
+    match w {
+        From(_, _) => "latest".bytes()
+        Between(a, b, _, _) => want_text(Series(a, b))
+        _ => want_text(w)
     }
 }

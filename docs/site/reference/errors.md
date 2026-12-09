@@ -2078,9 +2078,11 @@ writes `eider.lock` and puts each package where the lock says.
 
 ## E0811
 
-**A package written for another toolchain**: a package's `eider.toml` says
-`eider = "X.Y"`, the toolchain MAJOR.MINOR it needs, and that isn't this compiler's
-(`eiderc --version`), or the value is not a MAJOR.MINOR (`"0.1.0"`, `"latest"`). Before 1.0
+**A package written for another toolchain**: a package's `eider.toml` says which toolchain
+it needs and this compiler (`eiderc --version`) is not one of them: `eider = "X.Y"` and
+this is another MAJOR.MINOR; `eider = ">=X.Y"` and this is older than X.Y;
+`eider = ">=X.Y, <A.B"` and this is older than X.Y, or is A.B or newer. Or the value is
+none of these three forms (`"0.1.0"`, `"latest"`, `"^0.9"`, `"<=0.9"`). Before 1.0
 a MINOR release may break compatibility, so every build checks it. Reported at 1:1 of the
 entry file for the entry file's own package, and at the first import that loads a module of
 any other package; each package once. A package without `eider` is not checked. See
@@ -2104,9 +2106,43 @@ error[E0811]: package `newer` needs Eider 9.9 (`eider = "9.9"` in <dir>/lib/newe
   help: build it with an Eider 9.9.x toolchain, or port it to 0.10 and set `eider = "0.10"` in <dir>/lib/newer/eider.toml
 ```
 
-Fix: build with a toolchain of the MAJOR.MINOR the package names (a release bundle has
-matching versions of everything; see [Releases](../tooling/releases.md)), or update the
-package for this toolchain and change its `eider`.
+With a range the message names the range and the toolchain
+([`e0811_toolchain_floor.ei`](../../../tests/checks/fail/e0811_toolchain_floor.ei),
+[`e0811_toolchain_ceiling.ei`](../../../tests/checks/fail/e0811_toolchain_ceiling.ei)):
+
+```text
+error[E0811]: package `floor` needs Eider 9.9 or newer (`eider = ">=9.9"` in <dir>/lib/floor/eider.toml), but this toolchain is 0.10
+  help: build it with an Eider 9.9 or newer toolchain
+error[E0811]: package `capped` needs Eider from 0.1 up to, not including, 0.2 (`eider = ">=0.1, <0.2"` in <dir>/lib/capped/eider.toml), but this toolchain is 0.10
+  help: build it with an Eider toolchain older than 0.2, or check the package on this toolchain and raise the ceiling in <dir>/lib/capped/eider.toml
+```
+
+A value that is none of the accepted forms
+([`e0811_toolchain_range_form.ei`](../../../tests/checks/fail/e0811_toolchain_range_form.ei)):
+
+```text
+error[E0811]: package `badrange` has `eider = "^0.9"` (<dir>/lib/badrange/eider.toml), which is not a toolchain version or range
+  help: write `eider = "0.10"` (that series only), `eider = ">=X.Y"` (X.Y or any later toolchain) or `eider = ">=X.Y, <A.B"` (from X.Y up to, not including, A.B)
+```
+
+Fix: build with a toolchain the package accepts (a release bundle has matching versions of
+everything; see [Releases](../tooling/releases.md)), or update the package for this
+toolchain and change its `eider`. A package that compiles unchanged on later toolchains can
+state a floor (`eider = ">=X.Y"`) instead of one MAJOR.MINOR; the help of the error says so
+when the package names an older MAJOR.MINOR.
+
+A floor is a claim about toolchains that did not exist when it was written. When a package
+with a floor and no ceiling fails to compile on a toolchain newer than the floor, the first
+error in that package carries a note:
+
+```text
+error[E0401]: expected i64, found bool
+  --> main.ei:5:18
+  |
+5 |     let a: i64 = true
+  |                  ^
+  note: package `floornote` declares `eider = ">=0.1"` and this toolchain is 0.10: a change after 0.1 may be the cause
+```
 
 ## E0812
 

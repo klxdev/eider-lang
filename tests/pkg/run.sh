@@ -853,8 +853,49 @@ check "bad package version" "eider-pkg: <T>/bad/eider.toml:3:1: \`version\` must
 exit 1" "$(pkg bad fetch)"
 manifest "$T/bad" bad 0.1.0 'eider = "0.1.0"
 '
-check "eider is a MAJOR.MINOR" "eider-pkg: <T>/bad/eider.toml:4:1: \`eider\` is the toolchain MAJOR.MINOR the package needs, e.g. \"0.1\"
+needmsg='`eider` is the toolchain the package needs: "X.Y" (that series only), ">=X.Y" (X.Y or any later toolchain) or ">=X.Y, <A.B" (from X.Y up to, not including, A.B)'
+check "eider is a MAJOR.MINOR, not a full version" "eider-pkg: <T>/bad/eider.toml:4:1: $needmsg
 exit 1" "$(pkg bad fetch)"
+
+# ---- the toolchain a package asks for (#269): a series, a floor, or a floor and a ceiling
+for v in '<=0.9' '>0.9' '^0.9' '>=0.9, <0.9' '>=0.9, <=0.12' '>=0.9.0'; do
+  manifest "$T/bad" bad 0.1.0 "eider = \"$v\"
+"
+  check "eider = \"$v\" is refused" "eider-pkg: <T>/bad/eider.toml:4:1: $needmsg
+exit 1" "$(pkg bad fetch)"
+done
+# floorlib states a floor, the program a floor and a ceiling: both accept this toolchain
+mkdir -p "$T/floorlib" "$T/rng"
+manifest "$T/floorlib" floorlib 0.1.0 'eider = ">=0.1"
+'
+printf 'pub fn n() -> i64 { 7 }\n' > "$T/floorlib/floorlib.ei"
+manifest "$T/rng" rng 0.1.0 'main = "main.ei"
+eider = ">=0.1, <99.0"
+'
+printf 'import floorlib\n\nfn main() uses io { print(floorlib.n()) }\n' > "$T/rng/main.ei"
+check "add a dependency that states a floor" "added floorlib 0.1.0 — it uses nothing
+locked 1 package(s)
+exit 0" "$(pkg rng add floorlib --path ../floorlib)"
+check "a floor and a range: the program runs" "7
+exit 0" "$(run rng)"
+# a floor above this toolchain: eider-pkg accepts the manifest (it is well formed), the
+# compiler refuses the package at the import (E0811)
+manifest "$T/floorlib" floorlib 0.1.0 'eider = ">=99.0"
+'
+check "fetch accepts a floor above the toolchain" "exit 0" "$(pkg rng fetch | tail -1)"
+check "the compiler refuses it: E0811 names the range and the toolchain" "error[E0811]: package \`floorlib\` needs Eider 99.0 or newer (\`eider = \">=99.0\"\` in <T>/floorlib/eider.toml), but this toolchain is $series
+exit 1" "$(run rng | sed -n '1p;$p')"
+# at or above the ceiling
+manifest "$T/floorlib" floorlib 0.1.0 'eider = ">=0.1, <0.2"
+'
+check "E0811 at the ceiling" "error[E0811]: package \`floorlib\` needs Eider from 0.1 up to, not including, 0.2 (\`eider = \">=0.1, <0.2\"\` in <T>/floorlib/eider.toml), but this toolchain is $series
+exit 1" "$(run rng | sed -n '1p;$p')"
+# a package with a floor that fails on a newer toolchain: the first error says so
+manifest "$T/floorlib" floorlib 0.1.0 'eider = ">=0.1"
+'
+printf 'pub fn n() -> i64 { true }\n' > "$T/floorlib/floorlib.ei"
+check "a floor, a failure on a newer toolchain: the note" "  note: package \`floorlib\` declares \`eider = \">=0.1\"\` and this toolchain is $series: a change after 0.1 may be the cause
+exit 1" "$(run rng | grep -e 'note:' -e '^exit')"
 
 # ---- the version (VERSION, docs/site/tooling/releases.md)
 

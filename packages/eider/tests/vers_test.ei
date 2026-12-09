@@ -20,6 +20,19 @@ fn show(s: str) uses io {
     }
 }
 
+fn need(s: str) uses io {
+    let mut l = "eider = \"".bytes()
+    bytes.append(inout l, s.bytes())
+    match vers.parse_need(s.bytes()) {
+        Some(w) => {
+            bytes.append(inout l, "\" -> ".bytes())
+            bytes.append(inout l, vers.want_text(w))
+        }
+        None => bytes.append(inout l, "\" -> invalid".bytes())
+    }
+    io.outln(l)
+}
+
 fn v(s: str) -> vers.Version { vers.parse(s.bytes()).unwrap() }
 
 fn main() uses io {
@@ -41,6 +54,32 @@ fn main() uses io {
     io.outln(vers.text(vers.best(vers.parse_want("0.1".bytes()).unwrap(), vs).unwrap()))
     io.outln(vers.text(vers.best(vers.Latest, vs).unwrap()))
     print(vers.best(vers.parse_want("0.3".bytes()).unwrap(), vs).is_none())
-    print(vers.parse_series("0.1.0".bytes()).is_none())
+    print(vers.parse_need("0.1.0".bytes()).is_none())
+    // eider.toml's `eider`: a series, a floor, a floor and a ceiling; nothing else
+    need("0.1")
+    need(">=0.1")
+    need(" >= 0.1 , < 0.3 ")
+    need(">=0.2,<0.2")
+    need(">=0.2,<0.1")
+    need(">0.1")
+    need("<=0.1")
+    need("<0.3")
+    need("^0.1")
+    need("~0.1")
+    need(">=0.1.0")
+    need(">=0.1, <0.3, <0.4")
+    need(">=0.1, <=0.3")
+    need("")
+    // the newest installed toolchain in the range
+    vs.push(v("0.3.1"))
+    io.outln(vers.text(vers.best(vers.parse_need(">=0.1".bytes()).unwrap(), vs).unwrap()))
+    io.outln(vers.text(vers.best(vers.parse_need(">=0.2".bytes()).unwrap(), vs).unwrap()))
+    io.outln(vers.text(vers.best(vers.parse_need(">=0.1, <0.3".bytes()).unwrap(), vs).unwrap()))
+    io.outln(vers.text(vers.best(vers.parse_need(">=0.1, <0.2".bytes()).unwrap(), vs).unwrap()))
+    print(vers.best(vers.parse_need(">=0.4".bytes()).unwrap(), vs).is_none())
+    print(vers.best(vers.parse_need(">=0.0, <0.1".bytes()).unwrap(), vs).is_none())
+    io.outln(vers.install_arg(vers.parse_need(">=0.4".bytes()).unwrap()))
+    io.outln(vers.install_arg(vers.parse_need(">=0.4, <0.6".bytes()).unwrap()))
+    io.outln(vers.install_arg(vers.parse_need("0.4".bytes()).unwrap()))
     print(vers.compare(v("1.10.0"), v("1.9.9")))
 }

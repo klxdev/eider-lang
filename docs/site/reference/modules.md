@@ -188,7 +188,7 @@ name = "warehouse"        # lowercase letters, digits, _; not `core` or `std`
 version = "0.1.0"         # MAJOR.MINOR.PATCH
 entry = "warehouse.ei"    # what `import warehouse` loads (default: <name>.ei)
 main = "main.ei"          # the program entry for eider-pkg (optional)
-eider = "0.10"             # the toolchain MAJOR.MINOR it needs (optional)
+eider = "0.10"             # the toolchain it needs (optional): "0.10", ">=0.10" or ">=0.10, <0.12"
 
 [deps.json]               # one table per dependency, named like the package
 path = "../json"          # a local directory ...
@@ -253,12 +253,22 @@ No lock, no entry for the package, a missing directory, or an `eider.toml`/`eide
 that doesn't parse is E0810, whose fix is to run `eider-pkg fetch`. The compiler never
 touches the network and doesn't re-hash the store; eider-pkg checks hashes when it fetches.
 
-`eider = "0.10"` says which toolchain MAJOR.MINOR the package is written for. Before 1.0 a
-MINOR release may break compatibility, so the compiler checks it on every build: a package
-whose `eider` is not the running toolchain's MAJOR.MINOR (`eiderc --version`), or is not a
-MAJOR.MINOR at all, is E0811, reported at 1:1 of the entry file for the entry file's own
+`eider` says which toolchain the package needs, in one of three forms:
+
+| Form | Accepts |
+|---|---|
+| `eider = "0.10"` | exactly 0.10.x |
+| `eider = ">=0.10"` | 0.10 and every later toolchain (a floor) |
+| `eider = ">=0.10, <0.12"` | from 0.10 up to, not including, 0.12 (a floor and a ceiling) |
+
+There are no other operators. Before 1.0 a MINOR release may break compatibility, so the
+plain form means that MAJOR.MINOR only, and the compiler checks the field on every build: a
+package whose `eider` does not accept the running toolchain (`eiderc --version`), or is none
+of the three forms, is E0811, reported at 1:1 of the entry file for the entry file's own
 package and at the first import that loads a module of any other package. A package without
-the field is not checked. See [Releases](../tooling/releases.md).
+the field is not checked. When a package with a floor and no ceiling fails to compile on a
+toolchain newer than its floor, the first error in it carries a note that names the floor
+and the toolchain. See [Releases](../tooling/releases.md).
 
 ## eider-pkg
 

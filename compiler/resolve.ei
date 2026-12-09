@@ -78,8 +78,8 @@ pub type Module = {
 /// A package: `dir` (canonical) holds its eider.toml, which names it and its direct
 /// dependencies with the capabilities each is granted (`grants`, parallel to `deps`); `err`
 /// says why that file can't be used (then the package has no name and its files are
-/// identified as files in no package). `eider` is the toolchain MAJOR.MINOR it needs (""
-/// when it doesn't say), `vchecked` whether that was checked yet (E0811, `series_diag`). `ffi` is whether
+/// identified as files in no package). `eider` is the toolchain it asks for ("" when it
+/// doesn't say; `parse_need`), `vchecked` whether that was checked yet (E0811, `check_series`). `ffi` is whether
 /// eider.toml has an `[ffi]` table: the C symbols (`ffi_syms`) its externs may bind and the C libraries
 /// (`ffi_libs`) it links (E0814, `ffi_diags`).
 pub type Pkg = { dir: List[u8], name: List[u8], entry: List[u8], deps: List[List[u8]], err: List[u8], grants: List[List[List[u8]]], eider: List[u8], vchecked: bool, lints: List[List[u8]], lint_levels: List[List[u8]], ffi: bool, ffi_syms: List[List[u8]], ffi_libs: List[List[u8]] }
@@ -966,16 +966,95 @@ pub fn migrate_imports(file: List[u8], src: List[u8], json: bool) -> List[u8] us
     out
 }
 
-// ---- the toolchain series (docs/site/tooling/releases.md)
+// ---- the toolchain a package needs (docs/site/tooling/compatibility.md)
 //
-// A package's eider.toml may say which toolchain MAJOR.MINOR it needs: `eider = "0.1"`
-// under [package]. Before 1.0 a MINOR bump may break compatibility, so any other value
-// than this compiler's (core/version.ei's SERIES, which scripts/version.sh holds equal to
-// VERSION) is E0811: at 1:1 of the entry file for the entry file's own package, else at
-// the first import that loads a module of the package. Each package is checked once.
+// A package's eider.toml may say which toolchain it needs, under [package]:
+//
+//     eider = "0.10"            exactly 0.10.x
+//     eider = ">=0.10"          0.10 or any later toolchain
+//     eider = ">=0.10, <0.12"   from 0.10 up to, not including, 0.12
+//
+// Before 1.0 a MINOR bump may break compatibility, so the plain form means that series
+// only. A toolchain outside what the package asks for (this compiler's MAJOR.MINOR:
+// core/version.ei, which scripts/version.sh holds equal to VERSION) is E0811: at 1:1 of
+// the entry file for the entry file's own package, else at the first import that loads a
+// module of the package. Each package is checked once.
 
-/// Check package pk's `eider` (once) and report E0811 at (line, col) of `file` when it isn't
-/// this toolchain's MAJOR.MINOR.
+/// What `eider = "..."` asks for: one series (`exact`: `lo`), or every toolchain from `lo`
+/// on, up to but not including `hi` when `capped`.
+pub type Need = { exact: bool, capped: bool, lo_major: u64, lo_minor: u64, hi_major: u64, hi_minor: u64 }
+
+/// MAJOR.MINOR: two runs of digits joined by one `.`.
+fn series_of(v: List[u8]) -> Option[(u64, u64)] {
+    let parts = bytes.split(v, 46)
+    if parts.len() != 2 { return None }
+    if parts[0].len() > 9 || parts[1].len() > 9 { return None }
+    match bytes.parse_u64(parts[0]) {
+        Some(a) => match bytes.parse_u64(parts[1]) {
+            Some(b) => Some((a, b))
+            None => None
+        }
+        None => None
+    }
+}
+
+fn series_lt(a: u64, b: u64, c: u64, d: u64) -> bool { a < c || (a == c && b < d) }
+
+/// The value of `eider = "..."`: `X.Y`, `>=X.Y` or `>=X.Y, <A.B` (A.B above X.Y). Spaces
+/// around the parts are allowed. None for anything else.
+pub fn parse_need(v0: List[u8]) -> Option[Need] {
+    let v = bytes.trim(v0)
+    if !(v.len() >= 2 && v[0] == 62 && v[1] == 61) {
+        return match series_of(v) {
+            Some((a, b)) => Some(Need(true, false, a, b, 0, 0))
+            None => None
+        }
+    }
+    let parts = bytes.split(bytes.slice(v, 2, v.len()), 44)
+    if parts.len() > 2 { return None }
+    let (a, b) = match series_of(bytes.trim(parts[0])) {
+        Some(x) => x
+        None => return None
+    }
+    if parts.len() == 1 { return Some(Need(false, false, a, b, 0, 0)) }
+    let top = bytes.trim(parts[1])
+    if top.len() < 2 || top[0] != 60 { return None }
+    let (c, d) = match series_of(bytes.trim(bytes.slice(top, 1, top.len()))) {
+        Some(x) => x
+        None => return None
+    }
+    if !series_lt(a, b, c, d) { return None }
+    Some(Need(false, true, a, b, c, d))
+}
+
+/// Whether toolchain MAJOR.MINOR `major`.`minor` is what `n` asks for.
+pub fn need_met(n: Need, major: u64, minor: u64) -> bool {
+    if n.exact { return n.lo_major == major && n.lo_minor == minor }
+    if series_lt(major, minor, n.lo_major, n.lo_minor) { return false }
+    !n.capped || series_lt(major, minor, n.hi_major, n.hi_minor)
+}
+
+fn series_text(major: u64, minor: u64) -> List[u8] {
+    let mut out = bytes.from_u64(major)
+    out.push(46)
+    bytes.append(inout out, bytes.from_u64(minor))
+    out
+}
+
+/// `n` in words: `0.9`, `0.9 or newer`, `from 0.9 up to, not including, 0.12`.
+fn need_text(n: Need) -> List[u8] {
+    let lo = series_text(n.lo_major, n.lo_minor)
+    if n.exact { return lo }
+    if !n.capped { return bytes.concat(lo, sys.lit(" or newer")) }
+    let mut out = sys.lit("from ")
+    bytes.append(inout out, lo)
+    bytes.append(inout out, sys.lit(" up to, not including, "))
+    bytes.append(inout out, series_text(n.hi_major, n.hi_minor))
+    out
+}
+
+/// Check package pk's `eider` (once) and report E0811 at (line, col) of `file` when this
+/// toolchain isn't what it asks for.
 fn check_series(inout p: Program, pk: u32, line: u32, col: u32, file: List[u8], inout diags: List[diag.Diag]) {
     if pk == NOPKG { return }
     if p.pkgs[pk as usize].vchecked { return }
@@ -983,62 +1062,126 @@ fn check_series(inout p: Program, pk: u32, line: u32, col: u32, file: List[u8], 
     let k = p.pkgs[pk as usize].copy()
     if k.eider.len() == 0 { return }
     let want = sys.lit(version.SERIES)
-    if bytes.eq(k.eider, want) { return }
     let mf = join(k.dir, sys.lit("eider.toml"))
-    let mut d = diag.new("E0811", line, col, series_msg(k, mf))
+    let mut m = sys.lit("package `")
+    bytes.append(inout m, k.name)
+    let n = match parse_need(k.eider) {
+        Some(x) => x
+        None => {
+            bytes.append(inout m, sys.lit("` has `eider = \""))
+            bytes.append(inout m, k.eider)
+            bytes.append(inout m, sys.lit("\"` ("))
+            bytes.append(inout m, mf)
+            bytes.append(inout m, sys.lit("), which is not a toolchain version or range"))
+            let mut d = diag.new("E0811", line, col, m)
+            d.help = quoted("write `eider = \"", want, "\"` (that series only), `eider = \">=X.Y\"` (X.Y or any later toolchain) or `eider = \">=X.Y, <A.B\"` (from X.Y up to, not including, A.B)")
+            diags.push(in_file(d, file))
+            return
+        }
+    }
+    if need_met(n, version.MAJOR, version.MINOR) { return }
+    bytes.append(inout m, sys.lit("` needs Eider "))
+    bytes.append(inout m, need_text(n))
+    bytes.append(inout m, sys.lit(" (`eider = \""))
+    bytes.append(inout m, k.eider)
+    bytes.append(inout m, sys.lit("\"` in "))
+    bytes.append(inout m, mf)
+    bytes.append(inout m, sys.lit("), but this toolchain is "))
+    bytes.append(inout m, want)
+    let mut d = diag.new("E0811", line, col, m)
     let mut h = sys.lit("")
-    if valid_series(k.eider) {
+    if n.exact {
         h = quoted("build it with an Eider ", k.eider, ".x toolchain, or port it to ")
         bytes.append(inout h, want)
         bytes.append(inout h, sys.lit(" and set `eider = \""))
         bytes.append(inout h, want)
         bytes.append(inout h, sys.lit("\"` in "))
         bytes.append(inout h, mf)
+        // an older package: a floor would have accepted this toolchain
+        if series_lt(n.lo_major, n.lo_minor, version.MAJOR, version.MINOR) {
+            bytes.append(inout h, sys.lit(" (`eider = \">="))
+            bytes.append(inout h, k.eider)
+            bytes.append(inout h, sys.lit("\"` accepts every toolchain from "))
+            bytes.append(inout h, k.eider)
+            bytes.append(inout h, sys.lit(" on)"))
+        }
+    } else if series_lt(version.MAJOR, version.MINOR, n.lo_major, n.lo_minor) {
+        h = quoted("build it with an Eider ", series_text(n.lo_major, n.lo_minor), " or newer toolchain")
+        if n.capped { bytes.append(inout h, quoted(" (older than ", series_text(n.hi_major, n.hi_minor), ")")) }
     } else {
-        h = quoted("write the toolchain MAJOR.MINOR the package needs, like `eider = \"", want, "\"`")
+        h = quoted("build it with an Eider toolchain older than ", series_text(n.hi_major, n.hi_minor), ", or check the package on this toolchain and raise the ceiling in ")
+        bytes.append(inout h, mf)
     }
     d.help = h
     diags.push(in_file(d, file))
 }
 
-fn series_msg(k: Pkg, mf: List[u8]) -> List[u8] {
-    let mut m = sys.lit("package `")
-    bytes.append(inout m, k.name)
-    if !valid_series(k.eider) {
-        bytes.append(inout m, sys.lit("` has `eider = \""))
-        bytes.append(inout m, k.eider)
-        bytes.append(inout m, sys.lit("\"` ("))
-        bytes.append(inout m, mf)
-        bytes.append(inout m, sys.lit("), which is not a toolchain MAJOR.MINOR"))
-        return m
+/// The note for the first error in each package that states a floor without a ceiling
+/// (`eider = ">=X.Y"`) when this toolchain is a newer MAJOR.MINOR than the floor: the
+/// package was accepted, so a change between the two may be why it fails. `entry` is the
+/// file of a diagnostic that names none. E0811 itself gets no note.
+pub fn floor_notes(ds: List[diag.Diag], entry: List[u8]) -> List[diag.Diag] uses fs {
+    let mut out: List[diag.Diag] = List.new()
+    let mut done: List[List[u8]] = List.new()
+    for d0 in ds {
+        let mut d = d0.copy()
+        out.push(d0)
+        if bytes.eq(sys.lit(d.code), sys.lit("E0811")) { continue }
+        let f = if d.file.len() > 0 { d.file.copy() } else { entry.copy() }
+        let mf = manifest_above(canonical(f))
+        if mf.len() == 0 { continue }
+        let mut seen = false
+        for x in done {
+            if bytes.eq(x, mf) { seen = true }
+        }
+        if seen { continue }
+        done.push(mf)
+        let note = floor_note(mf)
+        if note.len() == 0 { continue }
+        d.note = note
+        let last = out.len() - 1
+        out[last] = d
     }
-    bytes.append(inout m, sys.lit("` needs Eider "))
-    bytes.append(inout m, k.eider)
-    bytes.append(inout m, sys.lit(" (`eider = \""))
-    bytes.append(inout m, k.eider)
-    bytes.append(inout m, sys.lit("\"` in "))
-    bytes.append(inout m, mf)
-    bytes.append(inout m, sys.lit("), but this toolchain is "))
-    bytes.append(inout m, sys.lit(version.SERIES))
-    m
+    out
 }
 
-/// MAJOR.MINOR: two runs of digits joined by one `.`.
-fn valid_series(v: List[u8]) -> bool {
-    let mut dots = 0
-    let mut run = 0
-    for c in v {
-        if c == 46 {
-            if run == 0 { return false }
-            dots += 1
-            run = 0
-        } else if bytes.is_digit(c) {
-            run += 1
-        } else {
-            return false
-        }
+/// The eider.toml of the nearest directory above the file `canon` that has one ("" for none).
+fn manifest_above(canon: List[u8]) -> List[u8] uses fs {
+    let mut dir = dir_of(canon)
+    while dir.len() > 0 {
+        let mf = join(dir, sys.lit("eider.toml"))
+        if fs.exists(mf) { return mf }
+        if dir.len() == 1 && dir[0] == 47 { break }
+        dir = dir_of(dir)
     }
-    dots == 1 && run > 0
+    List.new()
+}
+
+fn floor_note(mf: List[u8]) -> List[u8] uses fs {
+    let none: List[u8] = List.new()
+    let x = match fs.read(mf) {
+        Ok(t) => match lock.manifest(t) {
+            Ok(x) => x
+            Err(_) => return none
+        }
+        Err(_) => return none
+    }
+    let n = match parse_need(x.eider) {
+        Some(n) => n
+        None => return none
+    }
+    if n.exact || n.capped || !series_lt(n.lo_major, n.lo_minor, version.MAJOR, version.MINOR) { return none }
+    let lo = series_text(n.lo_major, n.lo_minor)
+    let mut m = sys.lit("package `")
+    bytes.append(inout m, x.name)
+    bytes.append(inout m, sys.lit("` declares `eider = \""))
+    bytes.append(inout m, x.eider)
+    bytes.append(inout m, sys.lit("\"` and this toolchain is "))
+    bytes.append(inout m, sys.lit(version.SERIES))
+    bytes.append(inout m, sys.lit(": a change after "))
+    bytes.append(inout m, lo)
+    bytes.append(inout m, sys.lit(" may be the cause"))
+    m
 }
 
 /// E0808: two different files `a` and `b` (canonical) have one module identity.

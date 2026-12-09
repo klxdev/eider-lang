@@ -79,8 +79,10 @@ The first of these that applies:
    `scripts/ei` and `seed/eiderc.wasm`, whose compiler `scripts/ei` builds from the seed when
    needed). This is how eider-lang itself is developed: point it at your checkout.
 3. **The project's `eider.toml`**: the nearest one at or above the working directory, if
-   it says `eider = "MAJOR.MINOR"` under `[package]` ([Versions and
-   releases](releases.md)): the newest installed patch of that series.
+   it says `eider = "..."` under `[package]` ([Versions and
+   releases](releases.md)): for `"MAJOR.MINOR"` the newest installed patch of that series;
+   for a range (`">=X.Y"`, or `">=X.Y, <A.B"` with a ceiling that is excluded) the newest
+   installed toolchain in the range.
 4. **The default**: `eider toolchain use <version>`, kept in `~/.eider/config.toml`.
 
 When the version asked for isn't installed, eider stops and names the command that
@@ -90,8 +92,16 @@ installs it:
 eider: /home/me/warehouse/eider.toml (eider = "0.10") asks for Eider 0.10, which is not installed. Run `eider toolchain install 0.10` (or set EIDER_AUTO_INSTALL=1, or `auto_install = true` in config.toml, to install it when needed)
 ```
 
+For a range no installed toolchain is in, the message names `eider toolchain install latest`
+(a floor) or the range's first series (with a ceiling):
+
+```text
+eider: /home/me/warehouse/eider.toml (eider = ">=0.12") asks for Eider >=0.12, and no installed toolchain is in that range. Run `eider toolchain install latest` (or set EIDER_AUTO_INSTALL=1, or `auto_install = true` in config.toml, to install it when needed)
+```
+
 With `EIDER_AUTO_INSTALL=1` (or `auto_install = true` in config.toml) it installs the
-toolchain instead, with the same checks, and carries on. `eider toolchain show` says what
+toolchain instead (for a range, the newest release in it), with the same checks, and
+carries on. `eider toolchain show` says what
 was chosen and why:
 
 ```text
@@ -107,6 +117,11 @@ project `eider` runs the newest installed patch of that series, installing it fi
 `EIDER_AUTO_INSTALL=1`, and the compiler refuses a toolchain of another series (E0811). A pin to an
 exact patch version is not provided: a patch release does not break compatibility
 ([Versions and releases](releases.md)), so the series is the unit; to try one patch, `eider +0.8.1 ...`.
+
+A project that should follow the toolchain states a floor instead: `eider = ">=0.10"`, or
+`eider = ">=0.10, <0.12"` to stop before a series it was not checked on. `eider` then runs
+the newest installed toolchain in the range (it does not look for a newer release; `eider
+toolchain install latest` does), and the compiler refuses one outside it (E0811).
 
 ## Where things go
 

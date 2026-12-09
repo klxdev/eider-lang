@@ -262,8 +262,8 @@ cat > "$B/README.md" <<EOF
 The Eider toolchain and the tools shipped with it, released together (RELEASE.toml has each
 component's version and commit). Every component has the toolchain's MAJOR.MINOR ($S);
 PATCH versions are each component's own. Before 1.0 a MINOR may break compatibility:
-packages say \`eider = "$S"\` in their eider.toml, and the compiler refuses any other
-(E0811).
+packages say \`eider = "$S"\` in their eider.toml (or a range that accepts it, such as
+\`">=$S"\`), and the compiler refuses a toolchain the package does not accept (E0811).
 
 | Directory | Version | What |
 |---|---|---|

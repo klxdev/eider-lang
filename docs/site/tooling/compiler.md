@@ -269,6 +269,11 @@ diagnostic is one line on stdout:
 {"error":"E0308","span":{"file":"e1.ei","line":7,"col":12},"message":"can't call `push` on `orders` while `o` refers into it","help":"`o` is used after this change, which may free, move or replace what it refers to; use it before the change, or bind a copy with `.copy()`","fix":{"at":{"line":6,"col":22},"delete":0,"insert":".copy()"}}
 ```
 
+A diagnostic can also carry a `note:` line (`"note"` in JSON), a remark about the
+circumstances and not about the code: the first error in a package that states a toolchain
+floor (`eider = ">=X.Y"`) and fails on a newer toolchain names both
+([E0811](../reference/errors.md#e0811)).
+
 A fix is an insertion and a deletion at one position; applying it never produces the same
 error again (the compile-fail suite checks every fix). Nothing is compiled to C after an
 error.
