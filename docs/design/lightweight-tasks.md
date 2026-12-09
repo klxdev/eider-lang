@@ -31,8 +31,8 @@ Changed:
 
 New: `EIDER_TASKS=threads` makes `spawn` start OS threads again (debugging, bisecting a
 suspected scheduler bug); `EIDER_TASK_STACK=<bytes>`, `EIDER_WORKERS`, `EIDER_WORKERS_MAX`,
-`EIDER_TASK_MAX`. Not in this version: a dedicated-thread `spawn` (for code that needs its own
-OS thread, FFI that blocks, thread-local C state); see "Open".
+`EIDER_TASK_MAX`. `task.spawn_thread(f)` (#180) is a spawn on an OS thread of its own, for code
+that needs one (FFI that blocks, thread-local C state, a long computation); see "Open" 2.
 
 ## Alternatives considered (C830)
 
@@ -348,8 +348,15 @@ cost grew with the worker count (the spawner paid for waking sleepers), which #1
 ## Open (for the user)
 
 1. ~~C830 replaces the stackless half of C4.~~ Confirmed by the user, 2026-11-04.
-2. Dedicated OS threads: `spawn` always makes tasks; code that must have its own thread
-   (a blocking C library, thread-local C state) has `EIDER_TASKS=threads` as a process-wide
-   switch only. A per-spawn form (`thread.spawn`) needs a compiler builtin.
+2. ~~Dedicated OS threads~~ (done, #180): `task.spawn_thread(f)` in std/task. It needed no
+   builtin: the function marks the calling thread (`ei_spawn_dedicated`, a runtime entry point
+   bound in core/os.ei) and calls `spawn`, whose `ei_thread_start` takes the mark and starts a
+   guarded OS thread instead of a task. The thread publishes its end the way a task does, so a
+   task that joins it parks (core/RUNTIME.md "A thread of its own"). Considered: an option on
+   `spawn` (a builtin's signature to change, and every backend with it, for one flag); a
+   separate handle type (a `Task[T]` that is joined and dropped like the others is the point).
+   The starvation guard's growth was already capped by `EIDER_WORKERS_MAX` (256); the cap is
+   now tested (tests/core/task_test.c `test_worker_cap`) and in the user documentation.
+   Workers the guard added are not ended when the blocking stops; they sleep.
 3. macOS/BSD: epoll is Linux; a kqueue reactor and aarch64 assembly are follow-ups; those
    targets keep OS threads for now.

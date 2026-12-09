@@ -240,6 +240,146 @@ static void test_starvation_guard(void) {
   close(fds[1]);
 }
 
+// ---- a thread of its own (#180): ei_spawn_dedicated before a spawn
+
+#include <pthread.h>
+
+static int count_dir(const char *path);
+
+static void *self_id(void *arg) {
+  *(pthread_t *)arg = pthread_self();
+  ec_sleep_ns(2 * 1000 * 1000); /* a task parks here; a thread sleeps */
+  return NULL;
+}
+
+static void *thread_joiner(void *arg) {
+  ei_thread_join(arg); /* a task joining a thread of its own: it parks */
+  return NULL;
+}
+
+static void test_spawn_thread(void) {
+  enum { N = 6, T = 64 };
+  struct timespec ts = {0, 50 * 1000 * 1000};
+  /* the threads the tasks run on (the workers), and the one a dedicated spawn runs on */
+  static ei_thread th[T];
+  static pthread_t ids[T];
+  for (int i = 0; i < T; i++) ei_thread_start(&th[i], self_id, &ids[i]);
+  for (int i = 0; i < T; i++) {
+    ei_thread_join(&th[i]);
+    ei_thread_destroy(&th[i]);
+  }
+  ei_thread own, j1, j2;
+  pthread_t own_id;
+  ei_spawn_dedicated();
+  ei_thread_start(&own, self_id, &own_id);
+  ei_thread_start(&j1, thread_joiner, &own); /* (the mark was taken: these two are tasks) */
+  ei_thread_start(&j2, thread_joiner, &own);
+  ei_thread_join(&j1);
+  ei_thread_join(&j2);
+  ei_thread_join(&own);
+  ei_thread_destroy(&j1);
+  ei_thread_destroy(&j2);
+  ei_thread_destroy(&own);
+  int same = 0;
+  for (int i = 0; i < T; i++) same += pthread_equal(ids[i], own_id) != 0;
+  EQI(same, 0);
+  /* N threads of their own blocked in read(2): N more threads, no worker is held (a task runs at once)
+     and none is added */
+  nanosleep(&ts, NULL);
+  int before = count_dir("/proc/self/task");
+  int fds[2];
+  CHECK(pipe(fds) == 0);
+  static pipe_ctx ps[N];
+  static ei_thread rd[N];
+  for (int i = 0; i < N; i++) {
+    ps[i] = (pipe_ctx){fds[0], fds[1], -1, 0};
+    ei_spawn_dedicated();
+    ei_thread_start(&rd[i], blocked_reader, &ps[i]);
+  }
+  nanosleep(&ts, NULL);
+  EQI(count_dir("/proc/self/task"), before + N);
+  pipe_ctx wp = {fds[0], fds[1], 0, 0};
+  ei_thread wt;
+  int64_t t0 = now_ms();
+  ei_thread_start(&wt, late_writer, &wp);
+  ei_thread_join(&wt);
+  CHECK(now_ms() - t0 < 1000);
+  ei_thread_destroy(&wt);
+  int64_t sum = 0;
+  for (int i = 0; i < N; i++) {
+    ei_thread_join(&rd[i]);
+    sum += ps[i].got;
+    ei_thread_destroy(&rd[i]);
+  }
+  EQI(sum, N);
+  EQI(count_dir("/proc/self/task"), before); /* joined: the threads are gone */
+  close(fds[0]);
+  close(fds[1]);
+}
+
+// ---- the cap of the starvation guard (#180): EIDER_WORKERS_MAX. In a process of its own (the
+// variables are read when the scheduler starts): 2 workers, at most 3, 8 tasks blocked in read(2).
+
+static atomic_int cap_started;
+
+static void *cap_reader(void *arg) {
+  pipe_ctx *p = arg;
+  char c;
+  atomic_fetch_add(&cap_started, 1);
+  p->got = read(p->rfd, &c, 1);
+  return NULL;
+}
+
+static void child_cap(void) {
+  enum { N = 8 };
+  setenv("EIDER_WORKERS", "2", 1);
+  setenv("EIDER_WORKERS_MAX", "3", 1);
+  ei_set_file("task_test");
+  struct timespec ts = {0, 300 * 1000 * 1000};
+  ei_thread first;
+  pthread_t id;
+  ei_thread_start(&first, self_id, &id);
+  ei_thread_join(&first);
+  ei_thread_destroy(&first);
+  int before = count_dir("/proc/self/task"); /* this thread, 2 workers, the monitor */
+  int fds[2];
+  if (pipe(fds) != 0) _exit(2);
+  static pipe_ctx ps[N];
+  static ei_thread th[N];
+  for (int i = 0; i < N; i++) {
+    ps[i] = (pipe_ctx){fds[0], fds[1], -1, 0};
+    ei_thread_start(&th[i], cap_reader, &ps[i]);
+  }
+  nanosleep(&ts, NULL); /* 30 ticks of the guard: it would have added every worker it may */
+  int bad = 0;
+  if (count_dir("/proc/self/task") != before + 1) bad |= 1; /* one worker more, the third */
+  if (atomic_load(&cap_started) != 3) bad |= 2;              /* three tasks run (and block); five wait */
+  if (write(fds[1], "xxxxxxxx", N) != N) bad |= 4;
+  int64_t sum = 0;
+  for (int i = 0; i < N; i++) {
+    ei_thread_join(&th[i]);
+    sum += ps[i].got;
+    ei_thread_destroy(&th[i]);
+  }
+  if (sum != N) bad |= 8;
+  if (count_dir("/proc/self/task") != before + 1) bad |= 16;
+  _exit(bad);
+}
+
+static void test_worker_cap(void) {
+  fflush(stdout);
+  fflush(stderr);
+  pid_t pid = fork();
+  if (pid == 0) {
+    execl("/proc/self/exe", "task_test", "cap", (char *)NULL);
+    _exit(99);
+  }
+  int st = 0;
+  waitpid(pid, &st, 0);
+  CHECK(WIFEXITED(st));
+  EQI(WEXITSTATUS(st), 0);
+}
+
 // ---- a trap contained by ei_try after the task parked and (likely) moved to another worker
 
 static ei_chan go_chan, done_chan;
@@ -1091,6 +1231,7 @@ static void test_slabs(void) {
 
 int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "overflow") == 0) child_overflow();
+  if (argc > 1 && strcmp(argv[1], "cap") == 0) child_cap();
   if (argc > 1 && strcmp(argv[1], "threads") == 0) {
     /* the same parker tests with OS threads (EIDER_TASKS=threads) */
     setenv("EIDER_TASKS", "threads", 1);
@@ -1113,6 +1254,8 @@ int main(int argc, char **argv) {
   RUN(test_tree);
   RUN(test_spawn_join_local);
   RUN(test_spawn_spread);
+  RUN(test_spawn_thread);
+  RUN(test_worker_cap);
   RUN(test_sleep_overlaps);
   RUN(test_fd_wait);
   RUN(test_fd_wait2);

@@ -621,6 +621,10 @@ typedef struct {
 #define EI_THREAD_ALTSTACK ((size_t)64 << 10)
 /* Starts run(arg) on a guarded stack; traps "cannot create a thread". */
 void ei_thread_start(ei_thread *t, void *(*run)(void *), void *arg);
+/* The next ei_thread_start of the calling thread (or task) starts an OS thread of its own, not a
+   task (core/RUNTIME.md "A thread of its own"; std/task `spawn_thread` calls it right before
+   its `spawn`). Where spawn starts threads anyway it changes nothing. */
+void ei_spawn_dedicated(void);
 /* Waits for the thread; safe to call from several threads and more than once. */
 void ei_thread_join(ei_thread *t);
 /* Joins if needed, then releases the handle. Only the last owner calls it. */

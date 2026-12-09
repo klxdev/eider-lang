@@ -78,9 +78,16 @@ What the program still has to know:
 
 - A task is not preempted. One that computes for a long time, or blocks in a system call
   (`read` on a blocking descriptor, a C library), keeps its worker; when every worker has
-  been stuck for 10 ms with tasks waiting, the runtime starts another (up to
-  `EIDER_WORKERS_MAX`, default 256). Prefer waits that park (`fd.wait_ready`,
-  non-blocking descriptors) to blocking system calls.
+  been stuck for 10 ms with tasks waiting, the runtime starts another, until there are
+  `EIDER_WORKERS_MAX` of them (default 256, which is also the most it can be; never fewer than
+  `EIDER_WORKERS`). At the cap no thread is added: tasks that are ready wait until a blocked
+  worker returns. Workers that were added stay and sleep when idle. Prefer waits that park
+  (`fd.wait_ready`, non-blocking descriptors) to blocking system calls.
+- `task.spawn_thread(f)` (std/task) is `spawn(f)` on an OS thread of its own: for a call that
+  blocks in a C library, for C state in thread-locals (a task may continue on another thread
+  after a wait), for a long computation. It returns a `Task[T]` like `spawn`; a wait inside it
+  blocks that thread, and a task that joins it parks. Each call is one more thread, and only
+  the system bounds them.
 - Reading and writing a file parks the task on Linux when it has to wait, where the kernel has io_uring and lets
   the program use it: `fs.read`, `fs.write`, `fs.append`, `fs.read_range`, `fd.read_at`,
   `fd.write_at`, `fd.sync`. Elsewhere, and with `EIDER_IO_URING=off`, these are blocking

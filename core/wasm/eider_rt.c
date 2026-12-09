@@ -444,6 +444,7 @@ void ei_thread_start(ei_thread *t, void *(*run)(void *), void *arg) {
   (void)arg;
   ei_trap("cannot create a thread", 0);
 }
+void ei_spawn_dedicated(void) {}
 void ei_thread_join(ei_thread *t) {
   (void)t;
   ei_trap(EI_WASM_NO_THREADS, 0);

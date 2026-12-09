@@ -313,6 +313,7 @@ failure of the underlying primitive.
 | `ei_rc` (`atomic_uint_least64_t`), `ei_rc_init` (=1), `ei_rc_inc`, `bool ei_rc_dec` | shared-handle count (`Task`, `Mutex`, `Chan`); `ei_rc_dec` returns `true` for the last reference, and only that caller frees. Sequentially consistent. |
 | `ei_mutex`, `ei_mutex_init/lock/unlock/destroy` | an error-checking `pthread_mutex_t`: locking it again on the thread that holds it (a `Mutex.update` closure using the same Mutex) traps `cannot lock a mutex` instead of being undefined (a plain mutex would deadlock) |
 | `ei_thread`, `ei_thread_start(t, run, arg)` | starts `run(arg)` on a guarded stack of its own ("Stack overflow"); `t` must stay where it is until `ei_thread_destroy` (it is the new thread's argument) |
+| `ei_spawn_dedicated()` | marks the calling thread (a thread-local, read out of line): its next `ei_thread_start` starts an OS thread of its own even where spawn makes tasks ("A thread of its own" below); std/task's `spawn_thread` calls it right before its `spawn`, and nothing waits in between |
 | `ei_thread_join(t)` | waits once; safe from several threads at once and repeatedly (`Task.join` on shared handles); frees the thread's stack |
 | `ei_thread_destroy(t)` | joins if needed, then releases; last owner only |
 | `ei_chan`, `ei_chan_init(c, elem_size)` | unbounded FIFO of `elem_size`-byte values (0 is allowed) |
@@ -357,7 +358,24 @@ generated glue and the compiler don't know the difference.
 | a Parker (`ec_parker_*`, core/ABI.md "Parkers") in a task | the wait is the same reactor record as a descriptor wait, with a timer and no descriptor, attached to the parker through `ec_pk_attach`/`ec_pk_detach`; an unpark completes the record under the parker's stripe lock, then the reactor's (that order everywhere), and the waiter detaches under the same lock before its record goes, so a wake never meets a dead record. `ec_fd_wait_ev` adds a descriptor to the same record (cancelling a descriptor wait). A thread waits with `poll(2)` on a waker of its own (one eventfd per thread that ever parks) |
 | file I/O in a task (core/ABI.md "Async file I/O") | on Linux `ec_fd_pread`, `ec_fd_pwrite`, `ec_fd_sync` and the reads and writes of `ec_read_file` / `ec_write_file` are io_uring requests: the task parks on a Parker of its own until a thread of the core (the reaper) has read the completion. The core asks the scheduler one thing, through `ec_block_hook`'s last member `in_task` (non-zero on a task's stack): a thread that is not a task makes the system call. The ring, the reaper and the fallback are all in core/eider_core.c; `EIDER_IO_URING=off` turns the ring off |
 | `ec_poll_wait` in a task | the task waits for the poller's own descriptor to be readable (an epoll set is readable while events are pending), then collects them without waiting: a `Loop` costs the task, not a worker |
-| the starvation guard | the reactor ticks every 10 ms while tasks are queued and no worker is idle; if no worker has switched tasks since the last tick, it starts one more worker, up to `EIDER_WORKERS_MAX` (256) |
+| the starvation guard | the monitor ticks every 10 ms while tasks are queued and no worker is idle; if no worker has switched tasks since the last tick, it starts one more worker. The cap is `EIDER_WORKERS_MAX`: default 256, never below `EIDER_WORKERS`, never above 256 (the size of the worker table). At the cap nothing more is started: the tasks that are queued wait until a blocked worker returns. Workers that were added stay (they sleep when there is nothing to do) |
+
+### A thread of its own
+
+`ei_spawn_dedicated()` followed by `ei_thread_start` starts an OS thread (the guarded stack of
+"Threads") where it would have made a task: for code that blocks in a system call or a C
+library, keeps C thread-local state, or computes for long (#180). What runs on it is not a
+task: it has no worker, so `ei_chan_recv`, `ec_fd_wait`, `ec_sleep_ns` and a join block the
+thread, as they do in a program without tasks, and it never moves to another thread. It ends
+like a task, though: the `ei_thread` has a task record (`dedicated`, with only `done`, the
+joiners and the number in use) that the thread publishes when its function returns, so a task
+that joins it parks, and a thread that joins it waits on the join condition; the joiner then
+calls `pthread_join` (the thread is returning) and releases the stack. It is counted in the live
+tasks that the listing's first line gives but is not listed, and nothing bounds the number of such
+threads (the system refuses at some point: `cannot create a thread`). With `EIDER_TASKS=threads`,
+and where there are no tasks, the mark is taken and changes nothing. The form is a mark on the
+thread and not an argument because `spawn` is lowered by the compiler to `ei_h_start`, which has
+no room for one; a builtin was not needed.
 
 Thread-local state moves with the task: the `ei_try` frame list (a trap after a park is
 contained by the `catch` that was running, on whichever worker), the guard range of the stack

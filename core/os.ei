@@ -307,3 +307,8 @@ pub fn atomic_store(h: i64, v: i64, order: i32) -> i64 uses ffi { unsafe { ec_at
 pub fn atomic_swap(h: i64, v: i64, order: i32) -> i64 uses ffi { unsafe { ec_atomic_swap(h, v, order) } }
 pub fn atomic_add(h: i64, n: i64, order: i32) -> i64 uses ffi { unsafe { ec_atomic_add(h, n, order) } }
 pub fn atomic_cas(h: i64, expected: i64, desired: i64, order: i32) -> i64 uses ffi { unsafe { ec_atomic_cas(h, expected, desired, order) } }
+
+// The next `spawn` of the calling thread or task starts an OS thread of its own (core/RUNTIME.md
+// "A thread of its own"; std/task `spawn_thread`). Only the `ffi` capability, like guard_enter.
+extern "c" fn ei_spawn_dedicated()
+pub fn spawn_dedicated() uses ffi { unsafe { ei_spawn_dedicated() } }

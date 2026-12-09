@@ -19,8 +19,11 @@
 //!   group. What a trapped job built is not dropped (it leaks), and a `sync.Lock` it held in
 //!   `modify` stays empty: see "What is safe afterwards" in docs/runtime.md.
 //!
-//! These run on OS threads; when the compiler makes stackless tasks from functions that use a
-//! blocking capability (C4), the same API runs them on the pool's workers instead.
+//! - `spawn_thread(f)`: `spawn` on an OS thread of its own, for code that blocks in system
+//!   calls or C libraries, uses C thread-locals, or computes for long (#180).
+//!
+//! `spawn` makes a lightweight task where the platform has them (docs/runtime.md "Tasks"), so a
+//! group's children and a pool's workers are tasks; `spawn_thread` is the way to an OS thread.
 
 import core.os
 import std.sync
@@ -242,6 +245,21 @@ pub fn catch[T](f: fn() -> T) -> Result[T, String] { Task.catch(f) }
 /// goes on if `f` traps.
 pub fn spawn_caught[T](f: fn() -> T) -> Task[Result[T, String]] uses threads {
     spawn(|| -> Result[T, String] { Task.catch(f) })
+}
+
+/// `spawn` of an OS thread of its own that runs `f`, where `spawn` makes a task: for code that
+/// blocks in a system call or a C library (a task would hold a scheduler thread for as long),
+/// that keeps state in C thread-locals (a task may resume on another thread after every wait),
+/// or that computes for a long time and must not take a worker from the tasks. `join`, the
+/// drop of the handle, channels, locks and `catch` are as for any `Task`; a wait inside `f`
+/// blocks its thread, and a task that joins it parks. Each call is one more thread (8 MiB of
+/// address space, a kernel thread): nothing bounds them but the system (`cannot create a
+/// thread`), so this is for a few long-lived threads, not for one per request. With
+/// `EIDER_TASKS=threads`, and where the platform has no tasks, it is `spawn`.
+pub fn spawn_thread[T](f: fn() -> T) -> Task[T] uses threads {
+    // the mark is taken by the spawn below, on this thread: nothing waits in between
+    os.spawn_dedicated()
+    spawn(f)
 }
 
 /// What a child runs: `f` with the token (unless it is cancelled already), recording an

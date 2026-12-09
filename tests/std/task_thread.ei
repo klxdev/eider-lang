@@ -1,0 +1,124 @@
+// task.spawn_thread (#180): a spawn on an OS thread of its own. Its result and its join (from the
+// main thread, from a task, from several holders), a trap contained in it, a channel between it
+// and tasks, a thread that blocks in a sleep while tasks go on, and spawns made from it.
+
+import std.chan
+import std.sync
+import std.task
+import std.time
+
+fn value() -> i64 uses threads {
+    let t = task.spawn_thread(|| -> i64 6 * 7)
+    t.join()
+}
+
+// a task joins a thread (the task parks), and a thread joins tasks (the thread blocks)
+fn joined_by_a_task() -> i64 uses io, threads, clock {
+    let outer = spawn(|| -> i64 {
+        let th = task.spawn_thread(|| -> i64 {
+            time.sleep_ms(20)
+            let inner = spawn(|| -> i64 5)
+            inner.join() + 30
+        })
+        th.join() + 100
+    })
+    outer.join()
+}
+
+fn several_joiners() -> i64 uses io, threads, clock {
+    let th = task.spawn_thread(|| -> i64 {
+        time.sleep_ms(20)
+        7
+    })
+    let mut ts: List[Task[i64]] = List.new()
+    for i in 0..8 {
+        let h = th
+        ts.push(spawn(|| -> i64 h.join()))
+    }
+    let mut sum: i64 = 0
+    for t in ts { sum += t.join() }
+    sum + th.join()
+}
+
+fn contained() -> String uses threads {
+    let t = task.spawn_thread(|| -> Result[i64, String] {
+        task.catch(|| -> i64 {
+            let xs: List[i64] = List.new()
+            xs[3]
+        })
+    })
+    match t.join() {
+        Ok(v) => String.from("no trap")
+        Err(why) => String.from("contained")
+    }
+}
+
+// threads produce, tasks consume, through a channel and a lock
+fn through_a_channel(threads: i64, each: i64) -> i64 uses io, threads, clock {
+    let c: Chan[i64] = Chan.new()
+    let total = sync.lock(0 as i64)
+    let mut producers: List[Task[i64]] = List.new()
+    for p in 0..threads {
+        let cc = c
+        producers.push(task.spawn_thread(|| -> i64 {
+            for k in 0..each { cc.send(k + 1) }
+            each
+        }))
+    }
+    let mut consumers: List[Task[i64]] = List.new()
+    for k in 0..4 {
+        let cc = c
+        let tt = total
+        consumers.push(spawn(|| -> i64 {
+            let mut n: i64 = 0
+            let mut going = true
+            while going {
+                match cc.recv() {
+                    Some(v) => {
+                        tt.modify(|inout s: i64| -> i64 { s += v; s })
+                        n += 1
+                    }
+                    None => { going = false }
+                }
+            }
+            n
+        }))
+    }
+    let mut sent: i64 = 0
+    for p in producers { sent += p.join() }
+    c.close()
+    let mut got: i64 = 0
+    for k in consumers { got += k.join() }
+    if got != sent { return -1 }
+    total.get()
+}
+
+// 16 threads asleep for 150 ms do not hold the workers: 200 tasks run meanwhile
+fn tasks_go_on() -> bool uses io, threads, clock {
+    let t0 = time.mono_ms()
+    let mut sleepers: List[Task[i64]] = List.new()
+    for i in 0..16 {
+        sleepers.push(task.spawn_thread(|| -> i64 {
+            time.sleep_ms(150)
+            1
+        }))
+    }
+    let mut ts: List[Task[i64]] = List.new()
+    for i in 0..200 { ts.push(spawn(|| -> i64 i as i64)) }
+    let mut sum: i64 = 0
+    for t in ts { sum += t.join() }
+    let quick = time.mono_ms() - t0
+    let mut woke: i64 = 0
+    for s in sleepers { woke += s.join() }
+    let all = time.mono_ms() - t0
+    sum == 19900 && woke == 16 && quick < 140 && all >= 150 && all < 2000
+}
+
+fn main() uses io, threads, clock {
+    print(value())
+    print(joined_by_a_task())
+    print(several_joiners())
+    print(contained())
+    print(through_a_channel(3, 500))
+    print(tasks_go_on())
+}

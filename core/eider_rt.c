@@ -940,6 +940,7 @@ struct ei_task {
   atomic_int wkind, wflags;
   atomic_int_least64_t warg, warg2, wsince;
   ei_task *rprev, *rnext; /* the registry of live tasks */
+  bool dedicated;         /* not a task: a thread of its own (dedicated_start); only done, joiners and id are used */
 #ifdef EI_RT_PROFILE
   uint16_t pdepth;
   ei_prof_frame *pframes;
@@ -1988,6 +1989,35 @@ static ei_task *task_create(void *(*run)(void *), void *arg) {
   return t;
 }
 
+/* A spawn that asked for a thread of its own (ei_spawn_dedicated): what it runs is not a task (it
+   has no worker: a wait in it blocks its thread, as in a program without tasks), but it ends
+   like one, so a task that joins it parks instead of blocking its worker in pthread_join. The
+   record is a task's with only `done`, `joiners` and `id` in use. */
+static void *dedicated_main(void *p) {
+  ei_task *k = p;
+  k->run(k->arg);
+  task_published(k); /* after this a joiner may free k */
+  return NULL;
+}
+
+static bool dedicated_start(ei_thread *t, void *(*run)(void *), void *arg) {
+  ei_task *k = calloc(1, sizeof *k);
+  if (!k) return false;
+  k->run = run;
+  k->arg = arg;
+  k->dedicated = true;
+  k->id = atomic_fetch_add(&S.next_id, 1) + 1;
+  atomic_fetch_add(&S.live, 1); /* task_published takes it off again */
+  t->run = dedicated_main;
+  t->arg = k;
+  t->task = (struct ei_task *)k;
+  if (thread_start_guarded(t)) return true;
+  atomic_fetch_sub(&S.live, 1);
+  t->task = NULL;
+  free(k);
+  return false;
+}
+
 /* Task.join: parks the calling task, or blocks the calling thread, until t has ended. */
 static void task_join(ei_task *t) {
 #ifdef EI_RT_PROFILE
@@ -2893,7 +2923,20 @@ static bool tasks_on(void) {
 
 #endif
 
+/* The next spawn of this thread is for a thread of its own. Out of line, like every thread-local a
+   task may use (docs/design/lightweight-tasks.md "Thread-locals across a park"); nothing waits
+   between ei_spawn_dedicated and the ei_thread_start that takes the mark. */
+static _Thread_local bool next_dedicated;
+__attribute__((noinline)) void ei_spawn_dedicated(void) { next_dedicated = true; }
+__attribute__((noinline)) static bool dedicated_take(void) {
+  bool d = next_dedicated;
+  next_dedicated = false;
+  return d;
+}
+
 void ei_thread_start(ei_thread *t, void *(*run)(void *), void *arg) {
+  bool own = dedicated_take();
+  (void)own;
   ei_mutex_init(&t->mu);
   t->joined = false;
   t->run = run;
@@ -2906,8 +2949,13 @@ void ei_thread_start(ei_thread *t, void *(*run)(void *), void *arg) {
 #endif
 #if defined(EI_TASKS)
   if (tasks_on()) {
-    t->task = (struct ei_task *)task_create(run, arg);
-    return;
+    if (!own) {
+      t->task = (struct ei_task *)task_create(run, arg);
+      return;
+    }
+    if (dedicated_start(t, run, arg)) return;
+    ei_mutex_destroy(&t->mu);
+    ei_trap("cannot create a thread", 0);
   }
 #endif
 #if defined(EI_GUARDED_STACKS)
@@ -2925,6 +2973,14 @@ void ei_thread_join(ei_thread *t) {
   if (t->task) {
     task_join((ei_task *)t->task);
     ei_mutex_lock(&t->mu);
+    if (!t->joined && ((ei_task *)t->task)->dedicated) {
+      /* a thread of its own: it has published its end and is returning, so this does not wait
+         for long (a task that joins parked in task_join, not here) */
+      pthread_join(t->th, NULL);
+      map_release(t->map, t->map_len);
+      t->map = NULL;
+      t->map_len = 0;
+    }
     t->joined = true;
     ei_mutex_unlock(&t->mu);
     return;

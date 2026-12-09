@@ -233,6 +233,16 @@ waits for every child whatever happens (structured), then returns Ok(results) or
 error) and detaches the group's token from its parent. Dropping a group without `wait` still
 joins its threads (a Task's last drop joins it).
 
+**A thread of its own.** `task.spawn_thread(f)` is `spawn(f)` on an OS thread of its own
+(#180), for the code a task is wrong for: a call that blocks in the system or in a C library
+(in a task it holds a scheduler thread for as long), C state in thread-locals (a task may
+continue on another thread after any wait), a long computation that must not take a worker away
+from the tasks. The result is a `Task[T]` like any other (`join`, the join at the last drop,
+`catch` inside it, channels and locks shared with tasks); a wait inside `f` blocks the thread,
+and a task that joins it parks. Every call is one more thread, bounded only by the system, so it
+is for a few long-lived threads; work that blocks briefly and often is better as tasks, which
+the starvation guard covers (below).
+
 **Pool.** `task.pool(workers, queue)`; `submit(job, dl)` (Err if the queue stays full until
 `dl`, or after shutdown: then the job never runs), `run(f, dl) -> Future[T]` with `fut.get(dl)`
 (cancel-safe: giving up leaves the result for a later `get`) and `fut.result(dl)` (the same, but
@@ -484,7 +494,9 @@ run on tasks as they were written. core/RUNTIME.md "Tasks" has the contract.
 
 Behaviour that differs from threads: a task is not preempted (a loop that never waits holds
 its worker; a blocking system call too, which the starvation guard answers by starting another
-worker after 10 ms); a child spawned by a task runs on the spawner's worker when the spawner
+worker after 10 ms, up to `EIDER_WORKERS_MAX` threads: 256 unless set lower, and at least
+`EIDER_WORKERS`; at the cap, queued tasks wait for a blocked worker to return, and the workers
+that were added stay; `task.spawn_thread` gives such code a thread of its own instead); a child spawned by a task runs on the spawner's worker when the spawner
 waits for it, and is handed to an idle worker within about 2 ms when it does not; a task cannot wait inside `Mutex.update`; `EIDER_TASKS=threads` restores
 one OS thread per `spawn`.
 
