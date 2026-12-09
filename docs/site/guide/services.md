@@ -16,6 +16,10 @@ complete example with an end-to-end test.
 | [eider-markdown](https://github.com/klxdev/eider-markdown) | `markdown` | a CommonMark subset plus GFM tables, rendered to safe HTML |
 | [eider-logging](https://github.com/klxdev/eider-logging) | `logging` | structured logging as JSON lines: levels (and `Off`), typed fields, context fields for trace ids, a memory sink for tests |
 | [eider-command](https://github.com/klxdev/eider-command) | `command` | a program's command line derived from a record: flags, subcommands, generated help, bash/zsh/fish completions |
+| [eider-tracing](https://github.com/klxdev/eider-tracing) | `tracing` | distributed tracing: spans, W3C trace context, samplers, JSON-lines and OTLP exporters, middleware for eider-http and JSON-RPC |
+| [eider-kv](https://github.com/klxdev/eider-kv) | `kv` | a persistent embedded ordered key-value store with atomic conditional batches, scans and snapshots |
+| [eider-auth](https://github.com/klxdev/eider-auth) | `auth` | JWT verification and signing, an OAuth 2 / OIDC client (authorization code with PKCE), password hashing |
+| [eider-template](https://github.com/klxdev/eider-template) | `template` | HTML templates escaped by context, checked against the data's type at compile time |
 
 The guides:
 

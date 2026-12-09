@@ -47,6 +47,10 @@ version = ...`) with grants:
 | eider-tls | `tls` (TLS 1.3 client and server, X.509; over the toolchain's own packages/crypto: `[deps.crypto] toolchain = true`, decision C898) | new (issue 29) |
 | eider-postgres | `postgres` (PostgreSQL client: wire v3, SCRAM-SHA-256, pool, typed queries; TLS through eider-tls, behind `postgres.secure`; tests need podman and a postgres image, else skipped) | new (issue 36) |
 | eider-sql | `sql` (checked SQL on eider-postgres: a SQL checker with no database, sqlc-style `gen`, comptime checking, forward-only migrations, transaction helpers, a typed dynamic-SQL builder; `eider-sql` CLI; server tests need podman, else skipped) | new (issue 104) |
+| eider-tracing | `tracing` (spans, W3C trace context, samplers, JSON-lines and OTLP/HTTP JSON exporters; middleware for eider-http and JSON-RPC; trace ids on eider-logging records) | new (issue 215) |
+| eider-kv | `kv` (a persistent embedded ordered key-value store: a copy-on-write B+tree in one file, atomic batches with conditions on per-item versions, scans, snapshots, crash recovery) | new (issue 232) |
+| eider-auth | `auth` (JWT/JWS/JWK, an OAuth 2 authorization-code client with PKCE, OIDC discovery and ID tokens, password hashing; over the toolchain's packages/crypto) | new (issue 121) |
+| eider-template | `template` (HTML templates escaped by context at parse time, checked against the data's type at compile time) | new (issue 121) |
 
 The editor tooling and the profiler (eider-analyzer, tree-sitter-eider, eider-profiler) are
 sibling repositories too. Each sibling builds against an eider-lang checkout (`EIDER_ROOT`,
