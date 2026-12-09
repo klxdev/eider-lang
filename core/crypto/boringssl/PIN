@@ -1,0 +1,8 @@
+# The pinned BoringSSL release scripts/crypto-build.sh boringssl fetches and builds (sh syntax).
+# BoringSSL tags a release from its main branch about monthly: 0.20261208.0 is the tag of
+# 2026-12-08. Google gives no API or ABI stability guarantee, so a new pin means building the
+# glue and running tests/crypto again (sh tests/crypto/run.sh --san boringssl awslc).
+TAG=0.20261208.0
+COMMIT=c7106ddc0d6b65b3bfbc82513f521ab7f53dbe94
+# https://github.com/google/boringssl/archive/refs/tags/0.20261208.0.tar.gz
+TARBALL_SHA256=422f8e945310dfb2100521335623739108501440eb2ebdefc0bb68f060a695f6

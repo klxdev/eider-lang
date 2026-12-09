@@ -3,10 +3,11 @@
 #
 #   sh tests/crypto/run.sh [--san] [backend...]
 #
-# Backends (default: all four): awslc, awslc-noasm (AWS-LC without assembly), openssl,
-# libressl. A backend that isn't available here is reported as `skip` with the reason
-# (scripts/crypto-build.sh --check); no backend is downloaded: fetch first with
-# scripts/fetch-awslc.sh, scripts/crypto-build.sh libressl or fetch-openssl-headers.
+# Backends (default: all of them): awslc, awslc-noasm (AWS-LC without assembly), awslc-aead,
+# openssl, libressl, boringssl. A backend that isn't available here is reported as `skip`
+# with the reason (scripts/crypto-build.sh --check); no backend is downloaded: fetch first with
+# scripts/fetch-awslc.sh, scripts/crypto-build.sh libressl, scripts/crypto-build.sh boringssl
+# or fetch-openssl-headers.
 # wycheproof.ei and cross.ei read JSON with eider-json, the pinned release in .vendor/json
 # (fetched on first use by scripts/vendor.sh); they are `skip` when it can't be fetched.
 # --san: also run the RFC vectors with the glue and the program under ASan+UBSan.
@@ -22,7 +23,7 @@ cd "$(dirname "$0")/../.." || exit 1
 EIDER_CACHE=off; export EIDER_CACHE
 san=0
 if [ "${1:-}" = --san ]; then san=1; shift; fi
-want=${*:-awslc awslc-noasm awslc-aead openssl libressl}
+want=${*:-awslc awslc-noasm awslc-aead openssl libressl boringssl}
 out=target/crypto/test
 mkdir -p "$out"
 fail=0
@@ -30,8 +31,14 @@ have=
 json=
 for b in $want; do
   why=$(sh scripts/crypto-build.sh --check "$b" 2>&1) || { echo "skip crypto ($b): ${why#crypto-build: }"; continue; }
-  if [ "$b" = libressl ] && [ ! -f target/crypto/libressl/libeider_crypto.a ]; then
-    echo "skip crypto ($b): not built (sh scripts/crypto-build.sh libressl fetches LibreSSL and builds it)"; continue
+  # the backends whose build downloads a release: only when already built
+  case $b in
+    libressl) name=LibreSSL ;;
+    boringssl) name=BoringSSL ;;
+    *) name= ;;
+  esac
+  if [ -n "$name" ] && [ ! -f "target/crypto/$b/libeider_crypto.a" ]; then
+    echo "skip crypto ($b): not built (sh scripts/crypto-build.sh $b fetches $name and builds it)"; continue
   fi
   if ! sh scripts/crypto-build.sh "$b" > "$out/$b.build" 2>&1; then
     echo "FAIL crypto ($b): backend did not build ($out/$b.build)"; fail=1; continue

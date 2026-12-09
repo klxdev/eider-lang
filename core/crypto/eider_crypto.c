@@ -58,7 +58,9 @@
 #elif FAMILY == EC_CRYPTO_OPENSSL
 #define HAVE_BLAKE2B_512 1 /* EVP_blake2b512 */
 #endif
-#if FAMILY != EC_CRYPTO_BORINGSSL
+/* BoringSSL has no release numbers; SHA-3 is there in the pinned release (core/crypto/boringssl/PIN,
+   BORINGSSL_API_VERSION 45), which is the oldest one this was compiled against. */
+#if FAMILY != EC_CRYPTO_BORINGSSL || BORINGSSL_API_VERSION >= 45
 #define HAVE_SHA3 1 /* EVP_sha3_256/384/512 */
 #endif
 /* BoringSSL has ChaCha20-Poly1305 only as an EVP_AEAD, not as an EVP_CIPHER. EIDER_CRYPTO_EVP_AEAD

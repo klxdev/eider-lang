@@ -5,6 +5,6 @@ eider = "0.10"
 description = "Hashes, HMAC, HKDF, AEAD, X25519, Ed25519 and P-256 over the core's crypto provider (an OpenSSL-compatible libcrypto; AWS-LC by default)"
 
 # The backend a program links (scripts/crypto-build.sh, scripts/ei-crypto read this table in
-# the program's eider.toml; this one only documents it): awslc, openssl, libressl.
+# the program's eider.toml; this one only documents it): awslc, openssl, libressl, boringssl.
 [crypto]
 provider = "awslc"

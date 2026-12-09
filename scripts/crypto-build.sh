@@ -12,6 +12,10 @@
 #              openssl: the system's OpenSSL 3 libcrypto (pkg-config, $EIDER_OPENSSL_INCLUDE,
 #                       or headers from `fetch-openssl-headers`)
 #              libressl: a pinned LibreSSL release fetched into target/ (needs make)
+#              boringssl: the BoringSSL release pinned in core/crypto/boringssl/PIN, fetched into
+#                       target/crypto/boringssl-src (or $EIDER_BORINGSSL_TARBALL) and compiled
+#                       with $CXX (a C++17 compiler, default c++) and $CC only: no CMake, Go,
+#                       Ninja or Perl
 #              fetch-openssl-headers: put the openssl-devel headers matching the installed
 #                       libcrypto into target/crypto/openssl-devel (dnf download; no root)
 #   --san      compile the glue with -fsanitize=address,undefined (target/crypto/<backend>-san)
@@ -168,6 +172,78 @@ libressl() {
   echo "-l eider_crypto" > "$out/libs"
 }
 
+# ---------------------------------------------------------------- BoringSSL (fetched, pinned)
+# The release in core/crypto/boringssl/PIN, hash- and commit-checked like AWS-LC's
+# (scripts/fetch-awslc.sh). BoringSSL lists its sources, with the assembly already generated,
+# in gen/sources.cmake so that builds other than its CMake one need no Go or Perl; this reads
+# CRYPTO_SOURCES and BCM_SOURCES (C++) and the two _ASM lists (every platform's .S files:
+# each is empty except on its own platform) and compiles them with the flags of BoringSSL's
+# CMakeLists.txt. libcrypto's objects are built once and shared with the --san build.
+boringssl() {
+  . "$root/core/crypto/boringssl/PIN"
+  CXX=${CXX:-c++}
+  # shellcheck disable=SC2086
+  set -- $CXX
+  command -v "$1" >/dev/null || unavailable "needs a C++17 compiler ($1 not found; set CXX): BoringSSL's libcrypto is C++"
+  v=$root/target/crypto/boringssl-src
+  tarball=${EIDER_BORINGSSL_TARBALL:-$root/target/crypto/fetch/boringssl-$TAG.tar.gz}
+  if [ "$(cat "$v/COMMIT" 2>/dev/null)" != "$COMMIT" ] && [ ! -f "$tarball" ]; then
+    command -v curl >/dev/null || unavailable "needs curl to fetch BoringSSL (or EIDER_BORINGSSL_TARBALL=<file>)"
+  fi
+  [ $mode = check ] && return 0
+  if [ "$(cat "$v/COMMIT" 2>/dev/null)" != "$COMMIT" ]; then
+    mkdir -p "$root/target/crypto/fetch"
+    if [ ! -f "$tarball" ]; then
+      curl -fsSL -o "$tarball.part" "https://github.com/google/boringssl/archive/refs/tags/$TAG.tar.gz"
+      mv "$tarball.part" "$tarball"
+    fi
+    got=$(sha256sum "$tarball" | cut -d' ' -f1)
+    [ "$got" = "$TARBALL_SHA256" ] || { echo "crypto-build: $tarball has SHA-256 $got, PIN says $TARBALL_SHA256" >&2; exit 1; }
+    # GitHub records the commit in the archive's pax header ("52 comment=<sha>")
+    c=$(gzip -dc "$tarball" | head -c 1024 | tr '\0' '\n' | sed -n 's/^52 comment=//p')
+    [ "$c" = "$COMMIT" ] || { echo "crypto-build: archive records commit '$c', PIN says $COMMIT" >&2; exit 1; }
+    # what libcrypto is built from: its sources, the generated assembly and lists, the headers
+    top=boringssl-$TAG
+    rm -rf "$v" "$v.tmp"; mkdir -p "$v.tmp"
+    tar -xzf "$tarball" -C "$v.tmp" "$top/crypto" "$top/gen" "$top/include" "$top/third_party/fiat" "$top/LICENSE"
+    mv "$v.tmp/$top" "$v"; rmdir "$v.tmp"
+    echo "$COMMIT" > "$v/COMMIT"
+    echo "crypto-build: fetched BoringSSL $TAG ($COMMIT): $(du -sh "$v" | cut -f1) in target/crypto/boringssl-src" >&2
+  fi
+  lc=$crypto_out/boringssl
+  mkdir -p "$lc"
+  cxxflags="-std=c++17 -O2 -fPIC -pthread -fno-strict-aliasing -fno-common -fvisibility=hidden -fno-exceptions -fno-rtti -DBORINGSSL_IMPLEMENTATION -I$v/include"
+  key=$( { echo "$COMMIT $cxxflags"; $CXX --version 2>/dev/null | head -1; $CC --version 2>/dev/null | head -1; } | cksum)
+  if [ ! -f "$lc/libcrypto.a" ] || [ "$(cat "$lc/key" 2>/dev/null)" != "$key" ]; then
+    rm -rf "$lc/obj"; mkdir -p "$lc/obj"
+    start=$(date +%s)
+    for l in CRYPTO_SOURCES BCM_SOURCES CRYPTO_SOURCES_ASM BCM_SOURCES_ASM; do
+      awk -v want="$l" '$1 == "set(" { getline; on = ($1 == want); next } $1 == ")" { on = 0 } on && NF { print $1 }' "$v/gen/sources.cmake"
+    done > "$lc/sources.txt"
+    [ -s "$lc/sources.txt" ] || { echo "crypto-build: no sources found in $v/gen/sources.cmake" >&2; exit 1; }
+    # $1 = output dir, $2 = c++, $3 = its flags, $4 = cc, $5 = source dir, $6 = the file (from xargs)
+    xargs -P "$jobs" -n 1 sh -c '
+      f=$6; o=$1/obj/$(echo "$f" | tr / _).o
+      case $f in
+        *.S) $4 -fPIC -I"$5/include" -Wa,--noexecstack -c "$5/$f" -o "$o" ;;
+        *) $2 $3 -c "$5/$f" -o "$o" ;;
+      esac || { echo "crypto-build: failed to compile $f" >&2; exit 255; }
+    ' sh "$lc" "$CXX" "$cxxflags" "$CC" "$v" < "$lc/sources.txt" 2>"$lc/build.log" ||
+      { tail -20 "$lc/build.log" >&2; echo "crypto-build: BoringSSL did not build (log: $lc/build.log)" >&2; exit 1; }
+    rm -f "$lc/libcrypto.a"
+    $AR rcs "$lc/libcrypto.a" "$lc"/obj/*.o
+    echo "$key" > "$lc/key"
+    echo "crypto-build: BoringSSL $TAG compiled in $(($(date +%s) - start)) s with $jobs jobs" >&2
+  fi
+  glue "-I$v/include" "$lc/libcrypto.a"
+  # BoringSSL compiles without exceptions and RTTI so that libcrypto needs no C++ runtime, but
+  # a compiler may still leave a reference to it (gcc 16: operator delete in evp_ctx.cc);
+  # then the program links the C++ runtime as well
+  libs="-l eider_crypto"
+  if nm -u "$lc/libcrypto.a" 2>/dev/null | grep -q ' U _Z\(d[la]\|n[wa]\|St\)'; then libs="$libs -l stdc++"; fi
+  echo "$libs" > "$out/libs"
+}
+
 # ---------------------------------------------------------------- the glue
 # $1 = include flags for libcrypto's headers; $2 = libcrypto: a static archive whose objects
 # go into libeider_crypto.a, or linker flags (shared library, linked by the program)
@@ -191,8 +267,8 @@ case $backend in
   openssl) step=openssl ;;
   libressl) step=libressl ;;
   fetch-openssl-headers) fetch_openssl_headers; exit 0 ;;
-  boringssl) unavailable "not built by this script yet (the glue supports it: core/crypto/README.md, \"Backends\")" ;;
-  *) echo "crypto-build: unknown backend $backend (awslc, awslc-noasm, openssl, libressl)" >&2; exit 1 ;;
+  boringssl) step=boringssl ;;
+  *) echo "crypto-build: unknown backend $backend (awslc, awslc-noasm, awslc-aead, openssl, libressl, boringssl)" >&2; exit 1 ;;
 esac
 if [ $mode = check ]; then $step; exit 0; fi
 if [ $mode = build ] || [ ! -f "$out/libeider_crypto.a" ] || [ "$root/core/crypto/eider_crypto.c" -nt "$out/libeider_crypto.a" ]; then

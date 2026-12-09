@@ -143,10 +143,10 @@ if [ -z "$skip_verify" ]; then
   # release notes (publish.sh) list what was not run
   skipped_file=target/release-skipped-legs.txt
   rm -f "$skipped_file"
-  if grep "^skip" target/release-verify.log | grep -v "^skip debug" | grep -qv "^skip crypto (\(openssl\|libressl\))"; then
+  if grep "^skip" target/release-verify.log | grep -v "^skip debug" | grep -qv "^skip crypto (\(openssl\|libressl\|boringssl\))"; then
     if [ -n "$allow_skipped" ]; then
       echo "release: --allow-skipped-legs: releasing although verify skipped the legs above; RELEASE.toml and the release notes will say so"
-      grep "^skip" target/release-verify.log | grep -v "^skip debug" | grep -v "^skip crypto (\(openssl\|libressl\))" | sed 's/^skip //; s/ *$//' > "$skipped_file"
+      grep "^skip" target/release-verify.log | grep -v "^skip debug" | grep -v "^skip crypto (\(openssl\|libressl\|boringssl\))" | sed 's/^skip //; s/ *$//' > "$skipped_file"
     else
       die "verify skipped a leg (above): a release needs every leg to run; fetch what is missing (sh scripts/fetch-awslc.sh, sh scripts/vendor.sh fetch, clang with wasm32, wasm-ld, node) and run verify again (--allow-skipped-legs: release anyway and say so in RELEASE.toml)"
     fi

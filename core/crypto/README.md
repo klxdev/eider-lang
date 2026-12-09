@@ -12,7 +12,7 @@ linked:
 | AWS-LC, EVP_AEAD path (`awslc-aead`) | the glue's BoringSSL path for ChaCha20-Poly1305, run on AWS-LC | tested |
 | **OpenSSL 3** (`openssl`) | the system's libcrypto, linked dynamically; headers from pkg-config, `$EIDER_OPENSSL_INCLUDE`, or `scripts/crypto-build.sh fetch-openssl-headers` | tested against the installed 3.5.8 (headers of 3.5.9 from Fedora's openssl-devel, fetched with `dnf download`, since openssl-devel isn't installed) |
 | LibreSSL (`libressl`) | 4.4.0, pinned, fetched and built into `target/` by `scripts/crypto-build.sh libressl` (its configure + make) | tested |
-| BoringSSL | not built by the scripts | the glue supports it (`OPENSSL_IS_BORINGSSL`: no SHA-3, ChaCha20-Poly1305 through EVP_AEAD, BLAKE2b-256); the EVP_AEAD branch is exercised by `awslc-aead`, the rest is the same code as AWS-LC's; not compiled against BoringSSL itself. BoringSSL is not the default because Google states it has no API/ABI stability guarantees and isn't meant for general use; AWS-LC is its maintained, versioned, FIPS-capable fork (and the rustls default) |
+| BoringSSL (`boringssl`) | release 0.20261208.0, pinned and hash-checked (`core/crypto/boringssl/PIN`), fetched and built into `target/` by `scripts/crypto-build.sh boringssl` with a C++17 compiler and `$CC` only (no CMake, Go, Ninja or Perl) | tested: all vectors, cross checks, ASan+UBSan ("BoringSSL" below). Not the default: Google states it has no API/ABI stability guarantees and isn't meant for general use; AWS-LC is its maintained, versioned, FIPS-capable fork (and the rustls default) |
 
 The rustls model (docs/research/rust.md, section 3): protocols (TLS 1.3, X.509) are written in
 Eider, where they are memory-safe; only the primitives are unmanaged code, and they come from a
@@ -95,17 +95,17 @@ import and those that reject it at verification answer alike.
 
 ## Coverage
 
-| Algorithm | AWS-LC | OpenSSL 3 | LibreSSL | BoringSSL (by the code) |
+| Algorithm | AWS-LC | OpenSSL 3 | LibreSSL | BoringSSL |
 |---|---|---|---|---|
 | SHA-256/384/512, HMAC and HKDF with them | yes | yes | yes | yes |
-| SHA3-256/384/512 | yes | yes | yes | no |
+| SHA3-256/384/512 | yes | yes | yes | yes (`BORINGSSL_API_VERSION` 45, the pinned release, or later) |
 | BLAKE2b-256 | yes | no | no | yes |
 | BLAKE2b-512 | no | yes | no | no |
 | AES-128-GCM, AES-256-GCM | yes | yes | yes | yes |
 | ChaCha20-Poly1305 | yes (EVP_CIPHER; `awslc-aead`: EVP_AEAD) | yes | yes | yes (EVP_AEAD) |
 | X25519, Ed25519, ECDSA P-256 (SHA-256), ECDH P-256 | yes | yes | yes | yes |
-| ECDSA P-384 and P-256 with SHA-256/384/512, ECDH P-384 | yes | yes | yes | yes (by the code) |
-| RSA PKCS#1 v1.5 and RSASSA-PSS (SHA-256/384/512) verify and sign, 2048-8192 bits; keys from SPKI, PKCS#8, PKCS#1, SEC1 | yes | yes | yes | yes (by the code) |
+| ECDSA P-384 and P-256 with SHA-256/384/512, ECDH P-384 | yes | yes | yes | yes |
+| RSA PKCS#1 v1.5 and RSASSA-PSS (SHA-256/384/512) verify and sign, 2048-8192 bits; keys from SPKI, PKCS#8, PKCS#1, SEC1 | yes | yes | yes | yes |
 | `RAND_bytes`, `CRYPTO_memcmp` | yes | yes | yes | yes |
 
 `ec_crypto_supports` reports this at run time; packages/crypto returns `Err(Unsupported)` for
@@ -116,7 +116,7 @@ the gaps, never a fallback.
 Every function and macro `eider_crypto.c` uses, so a new backend can be checked against it:
 
 - **Digests:** `EVP_Digest`, `EVP_sha256`, `EVP_sha384`, `EVP_sha512`, `EVP_sha3_256`,
-  `EVP_sha3_384`, `EVP_sha3_512` (not BoringSSL), `EVP_blake2b256` (AWS-LC, BoringSSL),
+  `EVP_sha3_384`, `EVP_sha3_512` (BoringSSL: from API version 45), `EVP_blake2b256` (AWS-LC, BoringSSL),
   `EVP_blake2b512` (OpenSSL), `EVP_MD_size`, `EVP_MAX_MD_SIZE`.
 - **MAC / KDF:** `HMAC` (the one-shot function, not deprecated in OpenSSL 3; HKDF-Extract
   uses it too, see below); `EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF)`, `EVP_PKEY_derive_init`,
@@ -191,7 +191,7 @@ Verification and signing are what X.509 chains and TLS servers need; nothing els
 ## Choosing a backend
 
 A backend is a static library, `target/crypto/<backend>/libeider_crypto.a` (the glue plus, for
-AWS-LC and LibreSSL, every libcrypto object, so one `-l` is enough). The driver links it by
+AWS-LC, LibreSSL and BoringSSL, every libcrypto object, so one `-l` is enough). The driver links it by
 itself: when a program imports `core/crypto` (so does `packages/crypto`), `eiderc build|run|test`
 picks the provider, runs `scripts/crypto-build.sh` (which builds the backend when the archive is
 missing or older than the glue, and prints its progress on stderr), appends `-L<dir>` and the
@@ -203,7 +203,7 @@ Decision C802.
 An installed toolchain has no `scripts/`: it ships AWS-LC's portable build for its target,
 `lib/crypto/awslc-noasm/libeider_crypto.a` with its `libs` file (decision C898), and the driver
 links that when there is no `scripts/crypto-build.sh` next to `core/`. There `awslc` and
-`awslc-noasm` name it; `openssl`, `libressl`, `awslc-aead` and the sanitizer build
+`awslc-noasm` name it; `openssl`, `libressl`, `boringssl`, `awslc-aead` and the sanitizer build
 (`EIDER_CRYPTO_SAN`) need an eider-lang checkout. The archive is built for the release's target
 with zig against musl and links into programs built with the host's libc.
 
@@ -278,10 +278,61 @@ integrity-check build and is not wired into these scripts: build it with AWS-LC'
 (`-DFIPS=1`) and point the `openssl` backend at it (`EIDER_OPENSSL_INCLUDE`,
 `EIDER_OPENSSL_LIB`), since the glue compiles against its headers unchanged; it stays opt-in.
 
+## BoringSSL
+
+**Provenance** (core/crypto/boringssl/PIN): github.com/google/boringssl tag `0.20261208.0`,
+commit `c7106ddc0d6b65b3bfbc82513f521ab7f53dbe94`, release tarball
+`https://github.com/google/boringssl/archive/refs/tags/0.20261208.0.tar.gz`, SHA-256
+`422f8e945310dfb2100521335623739108501440eb2ebdefc0bb68f060a695f6`; the commit is checked
+against the archive's pax header, as for AWS-LC. BoringSSL tags its main branch about monthly
+and promises no API or ABI stability, so the pin is one release that was built and tested, and
+moving it means building and testing again (`sh tests/crypto/run.sh --san boringssl awslc`).
+
+**Fetch and build:** `sh scripts/crypto-build.sh boringssl` downloads the release once (75 MB,
+cached in `target/crypto/fetch/`; `EIDER_BORINGSSL_TARBALL=<file>` uses a saved one), checks it,
+and extracts `crypto/`, `gen/`, `include/`, `third_party/fiat/` and the license (65 MB) into
+`target/crypto/boringssl-src`. BoringSSL's own build is CMake, but it lists its sources, with
+the assembly already generated, in `gen/sources.cmake` for other build systems; the script
+reads the four libcrypto lists from that file (`CRYPTO_SOURCES`, `BCM_SOURCES` and their `_ASM`
+lists: 247 C++ files and 123 assembly files, every platform's, each empty except on its own)
+and compiles them with the flags of BoringSSL's CMakeLists.txt (`-std=c++17
+-fno-strict-aliasing -fno-common -fvisibility=hidden -fno-exceptions -fno-rtti
+-DBORINGSSL_IMPLEMENTATION`, plus `-O2 -fPIC`). What is needed: a C++17 compiler (`$CXX`,
+default `c++`), `$CC` for the assembly and the glue, `ar`, `tar`, `sha256sum`, and `curl`
+unless the tarball is there. No CMake, Go, Ninja or Perl. `--check` exits 2 with the reason
+when the C++ compiler, or curl with nothing fetched, is missing. Measured in the Fedora 44
+virtual machine (8 virtual AMD EPYC CPUs, gcc 16.2): **21 s with 8 jobs**; `libcrypto.a` is
+4.2 MB (text 1.95 MB, data 68 KB, bss 35 KB); tests/crypto/rfc.ei builds to 1.8 MB.
+
+**The C++ runtime.** BoringSSL's libcrypto is C++ compiled without exceptions and RTTI so that
+it needs no C++ runtime, but in this release one reference is left with both gcc 16 and
+clang 22 (`operator delete(void*, size_t)` from the destructor in `crypto/evp/evp_ctx.cc`).
+The script looks for such references in the archive and, when there are any, writes
+`-l eider_crypto -l stdc++` to the backend's `libs` file, so a program on this backend also
+links libstdc++ (dynamically). The other backends need only the C library.
+
+**What the glue needed.** `eider_crypto.c` compiled against BoringSSL's headers with the full
+warning set and passed every vector unchanged: its `OPENSSL_IS_BORINGSSL` paths (the family
+name, BLAKE2b-256, ChaCha20-Poly1305 through `EVP_AEAD`) were right. One thing was out of date:
+the glue assumed BoringSSL has no SHA-3, and the pinned release has `EVP_sha3_256/384/512`, so
+SHA-3 is now on for `BORINGSSL_API_VERSION` 45 (the pinned release) and later. BoringSSL still
+has no `EVP_chacha20_poly1305` cipher, and no BLAKE2b-512.
+
+**Tests** (in that virtual machine): rfc 110, cavp 1781, wycheproof 10987 (+324 skipped, the
+same as every backend), pubkey 461, openssl-diff 29, rfc and pubkey under ASan+UBSan, and the
+cross checks against each of the other five backends (identical deterministic outputs and
+signatures verified both ways). aarch64: the backend cross-built with zig (`CC="zig cc -target
+aarch64-linux-musl"`, `CXX="zig c++ -target aarch64-linux-musl"`, `AR="zig ar"`,
+`EIDER_CRYPTO_OUT`), rfc, cavp, wycheproof and pubkey built as static aarch64 programs and
+run under qemu-aarch64 user emulation: the same counts, no failure. That run was by hand; no
+script does it.
+
 ## Tests
 
 `tests/crypto/run.sh [--san] [backend...]` (from `tests/packages.sh` for the default backend
-and from `scripts/verify.sh` for all of them, with `--san`):
+and from `scripts/verify.sh` for all of them, with `--san`; a backend that is not fetched or
+built is a `skip` line with the reason, and `openssl`, `libressl` and `boringssl` are optional:
+scripts/release.sh accepts their skips):
 
 | Program | Vectors | Checks per backend |
 |---|---|---|
@@ -335,6 +386,7 @@ about 190-320 MB/s and 65-75 MB/s.
 |---|---|
 | `eider_crypto.h`, `eider_crypto.c` | the ABI and the glue (the only C written for crypto) |
 | `awslc/PIN`, `awslc/files.sha256`, `awslc/sources/*.txt`, `awslc/cflags.sh` | the AWS-LC pin, per-file hashes, source lists, compile flags |
+| `boringssl/PIN` | the BoringSSL pin (tag, commit, tarball hash) |
 | `../eider_core_ext.h` | the core buffers seen from C linked into the same program |
 | `../crypto.ei` | the Eider bindings |
 | `scripts/fetch-awslc.sh`, `scripts/crypto-build.sh`, `scripts/ei-crypto`, `scripts/crypto-bench.sh`, `scripts/fetch-crypto-vectors.sh` | fetch, build, run, benchmark, vectors |
