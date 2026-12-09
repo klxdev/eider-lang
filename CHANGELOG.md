@@ -81,6 +81,7 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 ### Compiler and build
 
 - **Fewer hidden copies at calls (#270).** In `f(c, g(x))` the compiler copied `c` whenever a later argument held a method call or an `inout`, in case it wrote `c`, and kept the copy to the end of the block, so the next write to a part of `c` copied that part. The copy is now made only when the later argument can reach the same variable (a method on it, an `inout` of it, or one through a reference), and is dropped when the call returns. The compiler's own source had seven such copies of its whole state; `eiderc lint` now reports none, and checking the compiler is about 5% faster.
+- **Compiler speed (#8).** Loading asks the file system for a file's canonical path once per program instead of once per `import` statement (487 → 59 `realpath` calls for the compiler itself): on a network or bind-mounted file system `eiderc check` of the compiler goes from about 0.69 s to 0.45 s, and a no-op build from 1.55 s to 1.1 s. On a local disk a no-op build and `check` use 5–6% fewer instructions: a call collects its arguments' reads only when it borrows something and builds its label only for a diagnostic, a name's key takes one lookup instead of two, and the cut into units skips names its tables cannot hold. The compiler's output is unchanged, byte for byte.
 
 ### Cross builds
 
