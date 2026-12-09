@@ -457,6 +457,8 @@ fn op(p: lower.P, fr: Fr, id: u32) -> Result[Val, Trap] {
     if o.kind == ir.O_BOOL { return Ok(vbool(o.v == 1)) }
     if o.kind == ir.O_STR { return Ok(vstr(p.ir.strs[o.a as usize])) }
     if o.kind == ir.O_UNIT { return Ok(vunit()) }
+    // a float literal (a function with a float local is refused when it is called)
+    if o.kind == ir.O_FLOAT { return Err(cannot(FLOATS)) }
     Ok(local(p, fr, o.a))
 }
 
