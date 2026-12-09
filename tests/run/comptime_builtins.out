@@ -1,0 +1,10 @@
+ints: same (11744002954992426427)
+texts: same (10794495576286374542)
+nested: same (9516871278719625486)
+map of integers: same (4848988157473543357)
+map of text: same (14971582373379303884)
+map of shapes: same (1729723786732100751)
+buffers: same (16025545895145562177)
+true
+[4, 2, 3] [] [0, 1, 2, 3, 4] 1 [] ["ab", "abc", "ab"] [4, 2, 3, 4, 2, 3] ["five", "three", "eight", "one", "seven", "nine", "four", "ten", "six", "two"] {"five": 4, "three": 5, "eight": 5, "one": 3, "seven": 5, "nine": 4, "four": 4, "ten": 3, "six": 3, "two": 3}
+[-3, -3, -3]

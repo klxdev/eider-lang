@@ -1,0 +1,13 @@
+// expect: E0807 11:11
+// A failed constant of another module, read here directly, through that module's functions and through its
+// own dependent constant: the only diagnostic is the failed constant's, in lib/failtab.ei (line 11).
+import lib.failtab
+
+fn mine(t: failtab.Table) -> usize { t.names.len() }
+
+const A: usize = comptime failtab.size(failtab.T)
+const B: usize = comptime failtab.D + 1
+const C: usize = comptime failtab.width()
+const E: usize = comptime mine(failtab.T)
+
+fn main() uses io { print(A + B + C + E) }

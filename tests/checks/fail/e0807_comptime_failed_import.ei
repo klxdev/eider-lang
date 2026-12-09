@@ -1,0 +1,15 @@
+// expect: E0807 13:7
+// A generated module whose text needs a failed constant is not generated, and neither it nor what uses it is
+// reported: only the failed constant is.
+import m = comptime gen(T)
+type Table = { n: i32 }
+fn make(n: i32) -> Table { Table(10 / n) }
+fn gen(t: Table) -> String {
+    let mut out = String.from("pub fn f() -> i64 {{ ")
+    out.append("{t.n}")
+    out.push_str(" }}")
+    out
+}
+const T: Table = comptime make(0)
+const X: i64 = comptime m.f() + 1
+fn main() uses io { print(m.f() + X) }

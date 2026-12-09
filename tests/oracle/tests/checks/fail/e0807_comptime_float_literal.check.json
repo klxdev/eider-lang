@@ -1,0 +1,2 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_float_literal.ei","line":4,"col":7},"message":"comptime evaluation of `X` failed: comptime evaluation can't use floating point (f32, f64); it evaluates integers, bool and str"}
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_float_literal.ei","line":5,"col":7},"message":"comptime evaluation of `Y` failed: comptime evaluation can't use floating point (f32, f64); it evaluates integers, bool and str"}

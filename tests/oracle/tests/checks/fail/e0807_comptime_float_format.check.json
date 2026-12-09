@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_float_format.ei","line":4,"col":7},"message":"comptime evaluation of `X` failed: comptime evaluation can't run float formatting (tests/checks/fail/e0807_comptime_float_format.ei:4)"}

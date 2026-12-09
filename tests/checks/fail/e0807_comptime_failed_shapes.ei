@@ -1,0 +1,31 @@
+// expect: E0807 27:7
+// The same for a failed List, enum value, Option, String and nested record, read through functions, `match`,
+// a closure and a user's Eq: one diagnostic, the first failed constant's (the rest of the failed ones follow it).
+type Color = | Red | Green(x: i32) | Blue
+type Outer = { c: Color, o: Option[List[i32]], s: String }
+type K = { id: i32 }
+impl Eq for K { fn eq(self, o: K) -> bool { self.id + L[0] == o.id } }
+fn list(n: i32) -> List[i32] {
+    if n > 0 { panic("bad list") }
+    List.new()
+}
+fn outer(n: i32) -> Outer { Outer(Green(10 / n), None, String.from("s")) }
+fn total(xs: List[i32]) -> i32 { xs.sum() }
+fn rank(c: Color) -> i32 { match c { Red => 1, Green(x) => x, Blue => 3 } }
+fn inner(o: Outer) -> usize { match o.o { Some(xs) => xs.len(), None => o.s.len() } }
+fn through() -> i32 {
+    let f = |k: i32| total(L) + k
+    f(1)
+}
+const A: i32 = comptime total(L)
+const B: i32 = comptime rank(O.c)
+const C: usize = comptime inner(O)
+const D: i32 = comptime through()
+const E: bool = comptime K(1) == K(1)
+const F: i32 = comptime match O.c { Red => 1, Green(x) => x, Blue => 3 }
+const G: i32 = comptime L[0] + L.len() as i32
+const L: List[i32] = comptime list(1)
+const O: Outer = comptime outer(0)
+fn main() uses io { print(A + B + D + F + G)
+ print(C)
+ print(E) }

@@ -1,0 +1,8 @@
+// expect: E0807 7:7
+// `slice` with its start after its end: slice out of bounds.
+fn f(a: usize, b: usize) -> usize {
+    let xs = List[String.from("a"), String.from("b"), String.from("c")]
+    xs.slice(a, b).len()
+}
+const X: usize = comptime f(2, 1)
+fn main() uses io { print(X) }

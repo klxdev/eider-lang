@@ -6,10 +6,12 @@
 // would: integer arithmetic is checked as llvm.ei's lowering checks it, the operation traits
 // (==, compare, hash, Show, copy, Default) follow llvm.ei's glue, user impls included, and a
 // Map keeps the runtime's slots (hash, probing, growth), so iterating one walks the same order.
-// Nothing reaches the outside: `print` appends to `St.out`, the only `extern "c"` functions it
-// knows are core/sys.ei's buffer and text helpers (ec_str_len, ec_str_byte, ec_in_*, ec_out_*),
-// and every other one, like a thread or the clock, is a failure. The checker's capabilities
-// keep comptime code away from those anyway; the interpreter makes it so by construction.
+// A `Map.deterministic()` hashes with the runtime's SipHash and fixed key, so its order is the
+// built program's too. Nothing reaches the outside: `print` appends to `St.out`, the only
+// `extern "c"` functions it knows are core/sys.ei's buffer and text helpers (ec_str_len,
+// ec_str_byte, ec_in_*, ec_out_*), and every other one, like a thread or the clock, is a
+// failure. The checker's capabilities keep comptime code away from those anyway; the
+// interpreter makes it so by construction.
 //
 // Values (`Val`) are small records over copy-on-write Lists, so passing and storing one is a
 // share and value semantics come for free: S_READ, S_CLONE and S_MOVE are copies of the
@@ -20,9 +22,12 @@
 // keeps that equal to passing the place.
 //
 // What it refuses (an `Err` that consteval reports as E0807): records with their own Drop
-// (comptime evaluation doesn't run Drop), threads, the clock, and externs other than the ones
-// above; a call depth beyond MAX_DEPTH is the runtime's stack overflow message, and more than
-// MAX_STEPS statements stop the evaluation.
+// (comptime evaluation doesn't run Drop), floats, `dyn` values, threads, `Task.catch`, the
+// clock, and externs other than the ones above (docs/site/reference/comptime.md, "What runs",
+// has every builtin and the reason for each one left out); a call depth beyond MAX_DEPTH is the
+// runtime's stack overflow message, and more than MAX_STEPS statements stop the evaluation.
+// A function that uses a comptime constant whose evaluation failed is not run either
+// (POISONED): the constant being evaluated fails with it, silently.
 
 import core.sys
 import std.bytes
@@ -51,7 +56,8 @@ pub const K_ENUM: u32 = 6
 /// `xs` the elements
 pub const K_LIST: u32 = 7
 /// `n` the count, `b` the slot states (0 empty, 1 used, 2 removed; its length is the
-/// capacity), xs[0] the keys and xs[1] the values by slot, xs[2] the used slot count
+/// capacity), xs[0] the keys and xs[1] the values by slot, xs[2] the used slot count; a
+/// `Map.deterministic()` has an xs[3] (see key_hash)
 pub const K_MAP: u32 = 8
 /// a fn value: `n` the IR function, `xs` the captured values
 pub const K_FN: u32 = 9
@@ -66,7 +72,15 @@ type Cell = { v: Val, st: i64, q: List[Val], closed: bool }
 
 /// The interpreter's state: the cells, what `print` wrote, core/sys.ei's input and output
 /// buffers, the call depth and the statements run.
-pub type St = { heap: List[Cell], out: List[u8], inb: List[u8], outb: List[u8], depth: u32, steps: u64, deep: Map[u32, bool] }
+pub type St = {
+    heap: List[Cell], out: List[u8], inb: List[u8], outb: List[u8], depth: u32, steps: u64, deep: Map[u32, bool],
+    /// by IR function, whether it can be run (`runnable`): 0 not looked at yet, FN_OK, FN_FLOAT, FN_POISON
+    fnk: List[u8],
+}
+
+const FN_OK: u8 = 1
+const FN_FLOAT: u8 = 2
+const FN_POISON: u8 = 3
 
 /// A frame: the function, its locals, its module (for trap file names).
 type Fr = { f: u32, locals: List[Val], file: u32 }
@@ -86,12 +100,14 @@ pub type Trap = { msg: List[u8] }
 /// The result of a call: its value, and its parameters' final values (`inout` copy-out).
 type Called = { v: Val, params: List[Val] }
 
+const FLOATS: str = "use floating point (f32, f64); it evaluates integers, bool and str"
+
 const MAX_DEPTH: u32 = 1000
 const MAX_STEPS: u64 = 1000000000
 
 fn s(x: str) -> List[u8] { sys.lit(x) }
 
-pub fn new() -> St { St(List.new(), List.new(), List.new(), List.new(), 0, 0, Map.new()) }
+pub fn new() -> St { St(List.new(), List.new(), List.new(), List.new(), 0, 0, Map.new(), List.new()) }
 
 // ---- values
 
@@ -198,6 +214,39 @@ fn trapb(p: lower.P, fr: Fr, msg: List[u8], line: u32) -> Trap {
 fn cannot(what: str) -> Trap {
     let mut m = s("comptime evaluation can't ")
     bytes.append(inout m, s(what))
+    Trap(m)
+}
+
+/// What `run` answers when the evaluation would read a value of the error type: the evaluator of a
+/// constant keeps the comptime constants whose evaluation failed as constants of that type, which
+/// check silently, so its IR can hold the checker's stand-in for one (an integer 0 of the error type,
+/// whatever the constant's type was). Such a function is never run: consteval.ei fails the constant
+/// without a diagnostic of its own.
+pub const POISONED: str = "comptime evaluation reads a constant whose evaluation failed"
+
+fn poisoned() -> Trap { Trap(s(POISONED)) }
+
+/// A builtin comptime evaluation doesn't run (docs/site/reference/comptime.md has the list and the
+/// reasons): its name as programs write it, and the file and line of the call.
+fn no_builtin(p: lower.P, fr: Fr, x: ir.Stmt) -> Trap {
+    let b = x.a
+    let mut m = s("comptime evaluation can't run ")
+    if b == ir.B_FMT_FLOAT {
+        bytes.append(inout m, s("float formatting"))
+    } else if b == ir.B_TASK_CATCH {
+        bytes.append(inout m, s("`Task.catch`"))
+    } else if b == ir.B_TEST_FAIL || b == ir.B_TEST_SKIP {
+        bytes.append(inout m, s("a test's `assert` or `skip`"))
+    } else {
+        bytes.append(inout m, s("the builtin `"))
+        bytes.append(inout m, s(ir.builtin_name(b)))
+        m.push(96)
+    }
+    bytes.append(inout m, s(" ("))
+    bytes.append(inout m, file_of(p, fr, x.line))
+    m.push(58)
+    bytes.append(inout m, bytes.from_u64(x.line as u64))
+    m.push(41)
     Trap(m)
 }
 
@@ -329,24 +378,47 @@ fn ncap(p: lower.P, f: u32) -> u32 {
     n
 }
 
+/// Whether function f can be run, judged by its locals' types once per evaluation: FN_POISON when it
+/// uses a failed constant (it then holds a local of the error type, see POISONED), FN_FLOAT when it has
+/// a float local (floats are not evaluated at compile time: an interpreter that computed them with
+/// integers would answer wrongly, docs/decisions.md C660), else FN_OK.
+fn runnable(p: lower.P, inout st: St, f: u32) -> u8 {
+    if st.fnk.len() == 0 {
+        for i in 0..p.ir.fns.len() { st.fnk.push(0) }
+    }
+    let known = st.fnk[f as usize]
+    if known != 0 { return known }
+    let fd = p.ir.fns[f as usize]
+    let mut k = FN_OK
+    for i in 0..fd.lcount {
+        if k == FN_OK && has_float(p, p.ir.locals[(fd.lstart + i) as usize].ty, 0) { k = FN_FLOAT }
+    }
+    for i in 0..fd.lcount {
+        if types.has_poison(p.t, p.ir.locals[(fd.lstart + i) as usize].ty) { k = FN_POISON }
+    }
+    st.fnk[f as usize] = k
+    k
+}
+
 /// Call function f with environment env (a closure's captures) and arguments args (moved
 /// into the callee's parameters).
 fn call(p: lower.P, inout st: St, f: u32, env: List[Val], inout args: List[Val]) -> Result[Called, Trap] {
     let fd = p.ir.fns[f as usize]
     let mut fr = Fr(f, List.new(), fd.file)
     if fd.body == 0 {
-        let r = extern_call(p, inout st, f, args)?
-        return Ok(Called(r, List.new()))
+        let r = extern_call(p, inout st, f, inout args)?
+        // (an `inout` parameter's final value goes back, as from any call)
+        let mut eparams: List[Val] = List.new()
+        for i in 0..args.len() { eparams.push(args[i].replace(undef())) }
+        return Ok(Called(r, eparams))
     }
     st.depth += 1
     if st.depth > MAX_DEPTH {
         return Err(Trap(s("eider: runtime error: stack overflow (program:0)")))
     }
-    for i in 0..fd.lcount {
-        // floats are not evaluated at compile time: an interpreter that computed them with
-        // integers would answer wrongly (docs/decisions.md C660)
-        if has_float(p, p.ir.locals[(fd.lstart + i) as usize].ty, 0) { return Err(cannot("use floating point (f32, f64); it evaluates integers, bool and str")) }
-    }
+    let fk = runnable(p, inout st, f)
+    if fk == FN_POISON { return Err(poisoned()) }
+    if fk == FN_FLOAT { return Err(cannot(FLOATS)) }
     for i in 0..fd.lcount { fr.locals.push(undef()) }
     let nc = env.len()
     for i in 0..nc { fr.locals[i] = env[i] }
@@ -375,13 +447,19 @@ fn local(p: lower.P, fr: Fr, l: u32) -> Val {
     v
 }
 
-fn op(p: lower.P, fr: Fr, id: u32) -> Val {
+fn op(p: lower.P, fr: Fr, id: u32) -> Result[Val, Trap] {
     let o = p.ir.ops[id as usize]
-    if o.kind == ir.O_INT { return vint(o.v) }
-    if o.kind == ir.O_BOOL { return vbool(o.v == 1) }
-    if o.kind == ir.O_STR { return vstr(p.ir.strs[o.a as usize]) }
-    if o.kind == ir.O_UNIT { return vunit() }
-    local(p, fr, o.a)
+    if o.kind == ir.O_INT {
+        // the checker's value of the error type (check.ei `poison_v`): a failed constant's
+        if tk(p, o.ty) == types.T_POISON { return Err(poisoned()) }
+        return Ok(vint(o.v))
+    }
+    if o.kind == ir.O_BOOL { return Ok(vbool(o.v == 1)) }
+    if o.kind == ir.O_STR { return Ok(vstr(p.ir.strs[o.a as usize])) }
+    if o.kind == ir.O_UNIT { return Ok(vunit()) }
+    // a float literal (a function with a float local is refused when it is called)
+    if o.kind == ir.O_FLOAT { return Err(cannot(FLOATS)) }
+    Ok(local(p, fr, o.a))
 }
 
 /// Resolve place id to its root local, pushing the child indexes onto steps (bounds checked).
@@ -402,7 +480,7 @@ fn path(p: lower.P, fr: Fr, id: u32, inout steps: List[u32]) -> Result[u32, Trap
     } else if pl.kind == ir.P_DEREF {
         steps.push(0)
     } else {
-        let i = op(p, fr, pl.b).n
+        let i = op(p, fr, pl.b)?.n
         let base = at(local(p, fr, root), steps, 0)
         if i >= base.xs.len() as u64 { return Err(trap(p, fr, "index out of bounds", pl.line)) }
         steps.push(i as u32)
@@ -460,7 +538,7 @@ fn set_dst(inout fr: Fr, dst: u32, v: Val) {
 /// Argument a of a call or builtin: an operand, or (ARG_PLACE) the value of a place.
 fn arg(p: lower.P, fr: Fr, a: u32) -> Result[Val, Trap] {
     if a >= ir.ARG_PLACE { return read(p, fr, a - ir.ARG_PLACE) }
-    Ok(op(p, fr, a))
+    op(p, fr, a)
 }
 
 fn arg_ty(p: lower.P, a: u32) -> u32 {
@@ -480,7 +558,7 @@ fn stmt(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[Flow, Trap] {
     if st.steps > MAX_STEPS { return Err(cannot("run for more than 1000000000 IR statements")) }
     if k == ir.S_IF {
         let x = p.ir.stmts[id as usize]
-        if op(p, fr, x.a).n == 1 { return block(p, inout st, inout fr, x.b) }
+        if op(p, fr, x.a)?.n == 1 { return block(p, inout st, inout fr, x.b) }
         return block(p, inout st, inout fr, x.c)
     }
     if k == ir.S_LOOP { return loop_stmt(p, inout st, inout fr, id) }
@@ -493,7 +571,7 @@ fn stmt(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[Flow, Trap] {
     if k == ir.S_RETURN {
         let a = p.ir.stmts[id as usize].a
         if a == 0 { return Ok(Flow(F_RET, 0, vunit())) }
-        return Ok(Flow(F_RET, 0, op(p, fr, a - 1)))
+        return Ok(Flow(F_RET, 0, op(p, fr, a - 1)?))
     }
     simple(p, inout st, inout fr, id)?
     Ok(next())
@@ -528,7 +606,7 @@ fn call_stmt(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Tr
     let mut args: List[Val] = List.new()
     for i in 0..x.c {
         let a = barg(p, x, i)
-        if a >= ir.ARG_PLACE { args.push(undef()) } else { args.push(op(p, fr, a)) }
+        if a >= ir.ARG_PLACE { args.push(undef()) } else { args.push(op(p, fr, a)?) }
     }
     let mut locs: List[Loc] = List.new()
     for i in 0..x.c {
@@ -541,7 +619,7 @@ fn call_stmt(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Tr
     let mut f = x.a.copy()
     let mut env: List[Val] = List.new()
     if k == ir.S_CALLV {
-        let fv = op(p, fr, x.a)
+        let fv = op(p, fr, x.a)?
         if fv.n == NONE as u64 { return Err(cannot("call an unset fn value")) }
         f = fv.n as u32
         env = fv.xs
@@ -562,7 +640,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
     let x = p.ir.stmts[id as usize]
     let k = x.kind
     if k == ir.S_COPY || k == ir.S_CLONE {
-        let v = op(p, fr, x.a)
+        let v = op(p, fr, x.a)?
         set_dst(inout fr, x.dst, v)
         return Ok(true)
     }
@@ -572,7 +650,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_STORE {
-        let v = op(p, fr, x.b)
+        let v = op(p, fr, x.b)?
         write(p, inout fr, x.a, v)?
         return Ok(true)
     }
@@ -587,7 +665,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
     }
     if k == ir.S_NOTE { return Ok(true) }
     if k == ir.S_UNARY {
-        let v = op(p, fr, x.b)
+        let v = op(p, fr, x.b)?
         if x.a == ir.U_NOT {
             set_dst(inout fr, x.dst, vbool(v.n == 0))
             return Ok(true)
@@ -602,8 +680,8 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_BINARY {
-        let a = op(p, fr, x.b)
-        let b = op(p, fr, x.c)
+        let a = op(p, fr, x.b)?
+        let b = op(p, fr, x.c)?
         let o = x.a
         if o == ast.OP_EQ || o == ast.OP_NE {
             let e = eq(p, inout st, x.ty, a, b)?
@@ -621,7 +699,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_CAST {
-        let v = op(p, fr, x.a)
+        let v = op(p, fr, x.a)?
         let from = ikind(p, ir.op_ty(p.ir, x.a))
         let r = cast(p, fr, v.n, from, ikind(p, x.ty), x.line)?
         set_dst(inout fr, x.dst, vint(r))
@@ -635,18 +713,18 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
             return Err(Trap(m))
         }
         let mut xs: List[Val] = List.new()
-        for i in 0..x.c { xs.push(op(p, fr, barg(p, x, i))) }
+        for i in 0..x.c { xs.push(op(p, fr, barg(p, x, i))?) }
         set_dst(inout fr, x.dst, agg(xs))
         return Ok(true)
     }
     if k == ir.S_VARIANT {
         let mut xs: List[Val] = List.new()
-        for i in 0..x.c { xs.push(op(p, fr, barg(p, x, i))) }
+        for i in 0..x.c { xs.push(op(p, fr, barg(p, x, i))?) }
         set_dst(inout fr, x.dst, venum(x.a, xs))
         return Ok(true)
     }
     if k == ir.S_REPEAT {
-        let v = op(p, fr, x.a)
+        let v = op(p, fr, x.a)?
         let mut xs: List[Val] = List.new()
         for i in 0..x.b { xs.push(v) }
         set_dst(inout fr, x.dst, agg(xs))
@@ -658,7 +736,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_PRINT {
-        let v = op(p, fr, x.a)
+        let v = op(p, fr, x.a)?
         let mut o: List[u8] = List.new()
         show_into(p, inout st, x.ty, v, inout o, false)?
         bytes.append(inout st.out, o)
@@ -666,11 +744,11 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_PANIC {
-        let m = op(p, fr, x.a)
+        let m = op(p, fr, x.a)?
         return Err(trapb(p, fr, m.b, x.line))
     }
     if k == ir.S_ASSERT {
-        let c = op(p, fr, x.a)
+        let c = op(p, fr, x.a)?
         if c.n == 1 { return Ok(true) }
         if x.b > 0 { return Err(trapb(p, fr, p.ir.strs[(x.b - 1) as usize], x.line)) }
         return Err(trap(p, fr, "assertion failed", x.line))
@@ -717,6 +795,7 @@ fn builtin(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
     if (b >= ir.B_SPAWN && b <= ir.B_CHAN_CLOSE) || b == ir.B_MUTEX_MODIFY { return cell_op(p, inout st, inout fr, x) }
     if b == ir.B_MAP_GET || b == ir.B_MAP_CONTAINS || b == ir.B_MAP_INSERT || b == ir.B_MAP_REMOVE || (b >= ir.B_MAP_KEYS && b <= ir.B_MAP_ENTRIES) { return map_op(p, inout st, inout fr, x) }
     if b == ir.B_LIST_PUSH || b == ir.B_LIST_POP || b == ir.B_LIST_CLEAR || b == ir.B_LIST_CONTAINS || b == ir.B_LIST_SUM { return list_op(p, inout st, inout fr, x) }
+    if b >= ir.B_LIST_INSERT && b <= ir.B_LIST_FILLED { return list_edit(p, inout st, inout fr, x) }
     if b == ir.B_STR_PUSH || b == ir.B_STR_APPEND || (b >= ir.B_STR_BYTE && b <= ir.B_STR_PUSH_BYTE) || b == ir.B_BYTES_LIT { return text_op(p, inout st, inout fr, x) }
     if b == ir.B_STR_PAD || b == ir.B_FMT_INT || b == ir.B_STR_IS { return fmt_op(p, inout fr, x) }
     value_op(p, inout st, inout fr, x)
@@ -840,11 +919,18 @@ fn value_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, T
     }
     if b == ir.B_LIST_NEW { return Ok(vlist(List.new())) }
     if b == ir.B_MAP_NEW { return Ok(empty_map()) }
+    if b == ir.B_MAP_DETERMINISTIC {
+        let mut m = empty_map()
+        m.xs.push(vbool(true))
+        return Ok(m)
+    }
+    // `skip` in a function that no test called (the evaluator has no tests): the runtime's ei_test_skip_now
+    if b == ir.B_TEST_SKIP_NOW { return Err(trap(p, fr, "skip() outside a test", 0)) }
     if b == ir.B_BOX_NEW {
         let v = arg(p, fr, barg(p, x, 0))?
         return Ok(agg(one(v)))
     }
-    Err(cannot("run this builtin"))
+    Err(no_builtin(p, fr, x))
 }
 
 fn text_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Trap] {
@@ -889,7 +975,7 @@ fn text_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
         if bad == d.len() as u64 { return Ok(venum(0, one(vstr(d)))) }
         return Ok(venum(1, one(vint(bad))))
     }
-    Err(cannot("run this builtin"))
+    Err(no_builtin(p, fr, x))
 }
 
 fn list_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Trap] {
@@ -933,7 +1019,88 @@ fn list_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
         for e in l.xs { acc = binary(p, fr, ast.OP_ADD, x.ty, acc, e.n, x.line)? }
         return Ok(vint(acc))
     }
-    Err(cannot("run this builtin"))
+    Err(no_builtin(p, fr, x))
+}
+
+/// xs[a..b] (a <= b <= its length).
+fn span(xs: List[Val], a: u64, b: u64) -> List[Val] {
+    let mut out: List[Val] = List.new()
+    let mut i = a.copy()
+    while i < b {
+        out.push(xs[i as usize])
+        i += 1
+    }
+    out
+}
+
+/// The in-place List operations, `slice` and `List.filled` (ir.ei, B_LIST_INSERT to B_LIST_FILLED), with
+/// the bounds checks and messages of llvm.ei's list_ops: indexes are compared unsigned, as 64-bit values,
+/// before anything is changed.
+fn list_edit(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Trap] {
+    let b = x.a
+    if b == ir.B_LIST_FILLED {
+        let v = arg(p, fr, barg(p, x, 0))?
+        let n = arg(p, fr, barg(p, x, 1))?.n
+        // each element counts as a statement run, so a length no evaluation could fill stops here
+        if n > MAX_STEPS || st.steps + n > MAX_STEPS { return Err(cannot("run for more than 1000000000 IR statements")) }
+        st.steps += n
+        let mut xs: List[Val] = List.new()
+        let mut i: u64 = 0
+        while i < n {
+            xs.push(v)
+            i += 1
+        }
+        return Ok(vlist(xs))
+    }
+    if b == ir.B_LIST_SLICE {
+        let l = arg(p, fr, barg(p, x, 0))?
+        let lo = arg(p, fr, barg(p, x, 1))?.n
+        let hi = arg(p, fr, barg(p, x, 2))?.n
+        if lo > hi || hi > l.xs.len() as u64 { return Err(trap(p, fr, "slice out of bounds", x.line)) }
+        return Ok(vlist(span(l.xs, lo, hi)))
+    }
+    let a1 = arg(p, fr, barg(p, x, 1))?
+    let mut a2 = undef()
+    if b == ir.B_LIST_INSERT || b == ir.B_LIST_SWAP || b == ir.B_LIST_REMOVE_RANGE { a2 = arg(p, fr, barg(p, x, 2))? }
+    let lc = recv(p, inout fr, x)?
+    let mut l = take_loc(inout fr, lc)
+    let mut old = l.xs.replace(List.new())
+    let n = old.len() as u64
+    let i = a1.n
+    let j = a2.n
+    let mut r = vunit()
+    if b == ir.B_LIST_INSERT {
+        if i > n { return Err(trap(p, fr, "index out of bounds", x.line)) }
+        let mut xs = span(old, 0, i)
+        xs.push(a2)
+        for k in (i as usize)..old.len() { xs.push(old[k]) }
+        l.xs = xs
+    } else if b == ir.B_LIST_REMOVE {
+        if i >= n { return Err(trap(p, fr, "index out of bounds", x.line)) }
+        r = old[i as usize]
+        let mut xs = span(old, 0, i)
+        for k in (i as usize + 1)..old.len() { xs.push(old[k]) }
+        l.xs = xs
+    } else if b == ir.B_LIST_TRUNCATE {
+        l.xs = if i < n { span(old, 0, i) } else { old }
+    } else if b == ir.B_LIST_REMOVE_RANGE {
+        if i > j || j > n { return Err(trap(p, fr, "slice out of bounds", x.line)) }
+        let mut xs = span(old, 0, i)
+        for k in (j as usize)..old.len() { xs.push(old[k]) }
+        l.xs = xs
+    } else if b == ir.B_LIST_SWAP {
+        if i >= n || j >= n { return Err(trap(p, fr, "index out of bounds", x.line)) }
+        let t = old[i as usize].replace(undef())
+        old[i as usize] = old[j as usize].replace(undef())
+        old[j as usize] = t
+        l.xs = old
+    } else {
+        // B_LIST_EXTEND: the other List's elements go onto the end
+        for e in a1.xs { old.push(e) }
+        l.xs = old
+    }
+    put_loc(inout fr, lc, l)
+    Ok(r)
 }
 
 fn map_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Trap] {
@@ -983,7 +1150,7 @@ fn map_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tra
         }
         return Ok(vlist(xs))
     }
-    Err(cannot("run this builtin"))
+    Err(no_builtin(p, fr, x))
 }
 
 fn trait_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Trap] {
@@ -1025,7 +1192,7 @@ fn trait_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, T
         let tag: u32 = if c < 0 { 0 } else if c == 0 { 1 } else { 2 }
         return Ok(venum(tag, List.new()))
     }
-    Err(cannot("run this builtin"))
+    Err(no_builtin(p, fr, x))
 }
 
 fn cell_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Trap] {
@@ -1079,7 +1246,7 @@ fn cell_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
         return Err(cannot("wait for a channel (recv would block forever)"))
     }
     if b == ir.B_SPAWN || b == ir.B_TASK_JOIN { return Err(cannot("start threads")) }
-    Err(cannot("run this builtin"))
+    Err(no_builtin(p, fr, x))
 }
 
 /// The receiver of a mutating builtin: its first argument, a place.
@@ -1173,7 +1340,7 @@ fn ref_op(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tra
 
 // ---- core/sys.ei's externs
 
-fn extern_call(p: lower.P, inout st: St, f: u32, args: List[Val]) -> Result[Val, Trap] {
+fn extern_call(p: lower.P, inout st: St, f: u32, inout args: List[Val]) -> Result[Val, Trap] {
     let mut sym: List[u8] = List.new()
     for x in p.ir.externs {
         if x.f == f { sym = x.symbol }
@@ -1191,6 +1358,26 @@ fn extern_call(p: lower.P, inout st: St, f: u32, args: List[Val]) -> Result[Val,
     if bytes.eq(sym, s("ec_in_push")) {
         st.inb.push((args[0].n & 255) as u8)
         return Ok(vunit())
+    }
+    // a List[u8] crosses in one call (core/ABI.md, "Bulk transfer")
+    if bytes.eq(sym, s("ec_in_set")) || bytes.eq(sym, s("ec_in_append")) {
+        if bytes.eq(sym, s("ec_in_set")) { st.inb = List.new() }
+        for e in args[0].xs { st.inb.push((e.n & 255) as u8) }
+        return Ok(vunit())
+    }
+    if bytes.eq(sym, s("ec_out_copy")) {
+        // out[from, from + the list's length), clipped to out, into the list: the number of bytes copied
+        let from = args[1].n
+        let have = st.outb.len() as u64
+        if neg_val(from) || from >= have { return Ok(vint(0)) }
+        let mut cnt = args[0].xs.len() as u64
+        if cnt > have - from { cnt = have - from }
+        let mut k: u64 = 0
+        while k < cnt {
+            args[0].xs[k as usize] = vint(st.outb[(from + k) as usize] as u64)
+            k += 1
+        }
+        return Ok(vint(cnt))
     }
     if bytes.eq(sym, s("ec_in_cstr")) {
         let mut t: List[u8] = List.new()
@@ -1391,6 +1578,123 @@ fn hash(p: lower.P, inout st: St, ty: u32, v: Val) -> Result[u64, Trap] {
         for e in v.xs { h = mix64(h ^ hash(p, inout st, t.a, e)?) }
     }
     Ok(h)
+}
+
+// SipHash-1-3 (core/eider_sip.inc), the hash of a `Map.deterministic()`'s keys: its key is the runtime's
+// EI_MAP_DET_K0/K1, so the slots, and with them the order of keys(), are the built program's.
+
+type Sip = { v0: u64, v1: u64, v2: u64, v3: u64 }
+
+fn rotl(v: u64, b: u64) -> u64 { (v << b) | (v >> (64 - b)) }
+
+fn sip_new() -> Sip {
+    let k0: u64 = 0x0123456789abcdef
+    let k1: u64 = 0xfedcba9876543210
+    Sip(k0 ^ 0x736f6d6570736575, k1 ^ 0x646f72616e646f6d, k0 ^ 0x6c7967656e657261, k1 ^ 0x7465646279746573)
+}
+
+fn sip_round(inout h: Sip) {
+    h.v0 = h.v0 +% h.v1
+    h.v1 = rotl(h.v1, 13) ^ h.v0
+    h.v0 = rotl(h.v0, 32)
+    h.v2 = h.v2 +% h.v3
+    h.v3 = rotl(h.v3, 16) ^ h.v2
+    h.v0 = h.v0 +% h.v3
+    h.v3 = rotl(h.v3, 21) ^ h.v0
+    h.v2 = h.v2 +% h.v1
+    h.v1 = rotl(h.v1, 17) ^ h.v2
+    h.v2 = rotl(h.v2, 32)
+}
+
+fn sip_word(inout h: Sip, m: u64) {
+    h.v3 = h.v3 ^ m
+    sip_round(inout h)
+    h.v0 = h.v0 ^ m
+}
+
+fn sip_final(inout h: Sip, last: u64) -> u64 {
+    sip_word(inout h, last)
+    h.v2 = h.v2 ^ 255
+    sip_round(inout h)
+    sip_round(inout h)
+    sip_round(inout h)
+    h.v0 ^ h.v1 ^ h.v2 ^ h.v3
+}
+
+/// ei_sip13_w: one word.
+fn sip_w(w: u64) -> u64 {
+    let mut h = sip_new()
+    sip_word(inout h, w)
+    sip_final(inout h, 8 << 56)
+}
+
+/// ei_sip13_w2: two words.
+fn sip_w2(a: u64, b: u64) -> u64 {
+    let mut h = sip_new()
+    sip_word(inout h, a)
+    sip_word(inout h, b)
+    sip_final(inout h, 16 << 56)
+}
+
+/// ei_sip13_str: the bytes of a text.
+fn sip_bytes(t: List[u8]) -> u64 {
+    let mut h = sip_new()
+    let n = t.len()
+    let mut i: usize = 0
+    while i + 8 <= n {
+        let mut m: u64 = 0
+        let mut j: usize = 8
+        while j > 0 {
+            j -= 1
+            m = (m << 8) | (t[i + j] as u64)
+        }
+        sip_word(inout h, m)
+        i += 8
+    }
+    let mut last = (n as u64) << 56
+    let mut j: usize = 0
+    while i + j < n {
+        last = last | ((t[i + j] as u64) << ((8 * j) as u64))
+        j += 1
+    }
+    sip_final(inout h, last)
+}
+
+/// The hash of a `Map.deterministic()`'s key (llvm.ei's hash_val and g_hash with a seed): the walk of
+/// `hash`, every step through SipHash under the fixed key.
+fn shash(p: lower.P, inout st: St, ty: u32, v: Val) -> Result[u64, Trap] {
+    let k = tk(p, ty)
+    if k == types.T_STR || k == types.T_STRING { return Ok(sip_bytes(v.b)) }
+    if k == types.T_UNIT || k == types.T_NEVER { return Ok(sip_w(0)) }
+    if !lower.is_struct_kind(k) { return Ok(sip_w(v.n)) }
+    let f = custom(p, lower.TR_HASH, ty)
+    if f != NONE {
+        let r = call_user(p, inout st, f, one(v))?
+        return Ok(sip_w(r.v.n))
+    }
+    let t = types.get(p.t, ty)
+    let mut h: u64 = 11400714819323198485
+    if k == types.T_RECORD || k == types.T_TUPLE {
+        let ms = parts(p, ty)
+        for i in 0..ms.len() { h = sip_w2(h, shash(p, inout st, ms[i], v.xs[i])?) }
+    } else if k == types.T_ENUM {
+        h = sip_w2(h, v.n)
+        let ms = vparts(p, ty, v.n as u32)
+        for i in 0..ms.len() { h = sip_w2(h, shash(p, inout st, ms[i], v.xs[i])?) }
+    } else if k == types.T_LIST {
+        h = sip_w2(h, v.xs.len() as u64)
+        for e in v.xs { h = sip_w2(h, shash(p, inout st, t.a, e)?) }
+    } else if k == types.T_ARRAY || k == types.T_BOX {
+        for e in v.xs { h = sip_w2(h, shash(p, inout st, t.a, e)?) }
+    }
+    Ok(h)
+}
+
+/// The hash that places `key` in Map m (of key type kt): `Map.deterministic()`'s (it has a fourth part)
+/// is the runtime's; any other Map's order is unspecified, and it keeps the unseeded hash.
+fn key_hash(p: lower.P, inout st: St, kt: u32, m: Val, key: Val) -> Result[u64, Trap] {
+    if m.xs.len() > 3 { return shash(p, inout st, kt, key) }
+    hash(p, inout st, kt, key)
 }
 
 fn int_text(n: u64, signed: bool) -> List[u8] {
@@ -1609,7 +1913,7 @@ fn map_find(p: lower.P, inout st: St, mt: u32, m: Val, key: Val) -> Result[i64, 
     let cap = m.b.len() as u64
     if cap == 0 { return Ok(-1) }
     let kt = types.get(p.t, mt).a
-    let mut i = hash(p, inout st, kt, key)? & (cap - 1)
+    let mut i = key_hash(p, inout st, kt, m, key)? & (cap - 1)
     for n in 0..cap {
         let sv = m.b[i as usize]
         if sv == 0 { return Ok(-1) }
@@ -1643,7 +1947,7 @@ fn map_insert(p: lower.P, inout st: St, mt: u32, inout m: Val, key: Val, v: Val)
         for j in 0..cap {
             if m.b[j as usize] != 1 { continue }
             let kj = m.xs[0].xs[j as usize]
-            let mut i = hash(p, inout st, kt, kj)? & (nc - 1)
+            let mut i = key_hash(p, inout st, kt, m, kj)? & (nc - 1)
             while ns[i as usize] != 0 { i = (i + 1) & (nc - 1) }
             ks[i as usize] = kj
             vs[i as usize] = m.xs[1].xs[j as usize]
@@ -1655,7 +1959,7 @@ fn map_insert(p: lower.P, inout st: St, mt: u32, inout m: Val, key: Val, v: Val)
         m.xs[2] = vint(m.n)
     }
     let cap2 = m.b.len() as u64
-    let mut i = hash(p, inout st, kt, key)? & (cap2 - 1)
+    let mut i = key_hash(p, inout st, kt, m, key)? & (cap2 - 1)
     while m.b[i as usize] == 1 { i = (i + 1) & (cap2 - 1) }
     if m.b[i as usize] == 0 { m.xs[2] = vint(m.xs[2].n + 1) }
     m.xs[0].xs[i as usize] = key

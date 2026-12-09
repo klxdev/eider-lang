@@ -1,0 +1,8 @@
+// expect: E0807 7:7
+// `remove` at the length: index out of bounds.
+fn f(i: usize) -> i32 {
+    let mut xs = List[1, 2, 3]
+    xs.remove(i)
+}
+const X: i32 = comptime f(3)
+fn main() uses io { print(X) }

@@ -1,0 +1,14 @@
+// A module whose comptime constant fails (tests/checks/fail/e0807_comptime_failed_module.ei).
+pub type Table = { names: List[String], n: i32 }
+
+pub fn make(n: i32) -> Table {
+    if n > 0 { panic("bad table") }
+    Table(List.new(), 1)
+}
+
+pub fn size(t: Table) -> usize { t.names.len() }
+
+pub const T: Table = comptime make(1)
+pub const D: usize = comptime size(T)
+
+pub fn width() -> usize { size(T) + 1 }

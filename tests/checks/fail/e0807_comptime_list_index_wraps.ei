@@ -1,0 +1,10 @@
+// expect: E0807 9:7
+// An index computed below zero is a huge unsigned one where the List checks it: the subtraction traps first,
+// as in the built program (integer overflow in -).
+fn f(n: usize) -> usize {
+    let mut xs = List[1, 2, 3]
+    xs.truncate(n - 4)
+    xs.len()
+}
+const X: usize = comptime f(3)
+fn main() uses io { print(X) }

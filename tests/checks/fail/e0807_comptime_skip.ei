@@ -1,0 +1,8 @@
+// expect: E0807 7:7
+// `skip` in a function that no test called is the runtime's trap (skip() outside a test).
+fn f(n: i32) -> i32 {
+    if n > 2 { skip("not here") }
+    n
+}
+const X: i32 = comptime f(3)
+fn main() uses io { print(X) }

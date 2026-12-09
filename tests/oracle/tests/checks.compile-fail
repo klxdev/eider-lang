@@ -164,7 +164,23 @@ compile-fail tests (tests/checks/fail)
   ok   e0805_generic_export.ei      E0805 at 2:11
   ok   e0806_wasm_str.ei            E0806 at 3:17
   ok   e0806_wasm_threads.ei        E0806 at 1:1
+  ok   e0807_comptime_failed_import.ei E0807 at 13:7
+  ok   e0807_comptime_failed_module.ei E0807 at 11:11
+  ok   e0807_comptime_failed_record.ei E0807 at 18:7
+  ok   e0807_comptime_failed_shapes.ei E0807 at 27:7
+  ok   e0807_comptime_float_format.ei E0807 at 4:7
+  ok   e0807_comptime_float_literal.ei E0807 at 4:7
+  ok   e0807_comptime_list_filled_huge.ei E0807 at 4:7
+  ok   e0807_comptime_list_index_wraps.ei E0807 at 9:7
+  ok   e0807_comptime_list_insert.ei E0807 at 8:7
+  ok   e0807_comptime_list_remove.ei E0807 at 7:7
+  ok   e0807_comptime_list_remove_range.ei E0807 at 8:7
+  ok   e0807_comptime_list_slice.ei E0807 at 7:7
+  ok   e0807_comptime_list_slice_end.ei E0807 at 7:7
+  ok   e0807_comptime_list_swap.ei  E0807 at 8:7
   ok   e0807_comptime_map.ei        E0807 at 8:7
+  ok   e0807_comptime_skip.ei       E0807 at 7:7
+  ok   e0807_comptime_task_catch.ei E0807 at 8:7
   ok   e0807_comptime_trap.ei       E0807 at 4:7
   ok   e0807_embed_absolute.ei      E0807 at 2:25
   ok   e0807_embed_bytes_escape.ei  E0807 at 2:30
@@ -218,6 +234,7 @@ compile-pass tests (tests/checks/pass)
   ok   pass_bitwise_units_bytes.ei
   ok   pass_capabilities.ei
   ok   pass_capability_polymorphism.ei
+  ok   pass_comptime_list_ops.ei
   ok   pass_comptime_str.ei
   ok   pass_comptime_values.ei
   ok   pass_distinct.ei
@@ -241,5 +258,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-239 passed, 0 failed; error-code coverage 78/78
+256 passed, 0 failed; error-code coverage 78/78
 --- exit 0

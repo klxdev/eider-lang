@@ -3741,7 +3741,8 @@ program's:
   messages; Mutex `get`/`set`/`update` and Chan `send`/`recv`/`close` work on one thread (a
   `recv` that would block forever stops the evaluation);
 - core/sys.ei's `ec_str_len`, `ec_str_byte`, `ec_in_*` and `ec_out_*` are emulated (so
-  `sys.lit` and `sys.to_string` work), and every other extern is refused.
+  `sys.lit` and `sys.to_string` work; the bulk `ec_in_set`, `ec_in_append` and `ec_out_copy`
+  since 0.10.3), and every other extern is refused.
 
 Refused, as E0807 "comptime evaluation of `X` failed: comptime evaluation can't ...": a
 value of a record with its own Drop (C503; the built program would run `drop` when the last
@@ -3751,8 +3752,39 @@ runtime's own stack overflow message, `eider: runtime error: stack overflow (pro
 The bound comes from the interpreter's own stack: each interpreted call costs about 4 KB of
 the compiler's 8 MiB stack (measured with `-fstack-usage`), which is why `stmt` keeps only
 the control flow and the builtins are split into groups (`value_op`, `text_op`, `list_op`,
-`map_op`, `trait_op`, `cell_op`, `ref_op`): a call made from a builtin (a closure, a user
+`list_edit`, `map_op`, `trait_op`, `cell_op`, `ref_op`): a call made from a builtin (a closure, a user
 impl) then adds a small frame.
+
+**0.10.3: failed constants and the builtins that were missing.** Two bugs of the interpreter.
+
+- *A constant that read a failed one.* A comptime constant whose evaluation failed stays in the
+  later evaluators as a constant of the error type (`e` = 2), which checks silently. The
+  checker's stand-in for a value of that type is an integer operand 0 (`poison_v`), so the IR of
+  an evaluator that named a failed constant was not well typed, and the interpreter ran it: a
+  failed integer read as 0 (and `10 / A` reported a second E0807), a failed record passed to a
+  function was an integer where `at` expected parts, and the compiler trapped (`index out of
+  bounds (compiler/interp.ei:415)`). Now `call` does not run a function that has a local of the
+  error type (`runnable`, which also holds the refusal of float locals and is judged once per
+  function and evaluation), and `op` (which returns a `Result` for this) does not read an operand of it:
+  either stops the evaluation with `interp.POISONED`, and `eval_all` then fails the constant
+  like the one it read, with no diagnostic (`quiet`, the code `cascade` as in check.ei). The
+  same holds for a constant that uses a generated module that failed. Nothing in a program
+  without a failed constant has the error type, so nothing else changes.
+- *Builtins.* `value_op` and its siblings answered "can't run this builtin" for the in-place
+  List operations, `slice`, `List.filled`, `Map.deterministic()`, `skip` outside a test and
+  `Task.catch`, and `extern_call` did not know `ec_in_set`, `ec_in_append` and `ec_out_copy`,
+  which core/sys.ei has used since "C8.50" (so `sys.to_string` had stopped working at compile
+  time). All but `Task.catch` now run (`list_edit`; `shash` and `key_hash` for the Map; an
+  extern's `inout` argument is copied out like any call's), and the message that is left
+  names the builtin and the call's file and line (`no_builtin`). The table of every builtin,
+  with the reason for each one that is not run, is in docs/site/reference/comptime.md, "What
+  runs". A float literal used without a float local (`comptime 1.5 < 2.5`, `comptime "{1.5}"`)
+  was read as local 0 of the frame and gave a wrong value; it is refused like every float.
+- Tests: tests/run/comptime_builtins.ei (each new builtin through a few thousand pseudo-random
+  operations, at compile time and at run time, compared), tests/safety/diff/gen2.ei (the
+  generator now writes the List operations), tests/checks/fail/e0807_comptime_list_*.ei,
+  `e0807_comptime_skip.ei`, `e0807_comptime_task_catch.ei`, `e0807_comptime_float_{literal,format}.ei`,
+  `e0807_comptime_failed_{record,shapes,import,module}.ei`, tests/checks/pass/pass_comptime_list_ops.ei.
 
 **Order and what an evaluator leaves out (C501).** `eval_all` tries the constants in item
 order. An evaluator leaves out the pending constants (as in C7) and now also every function,
@@ -4334,7 +4366,9 @@ Map's), and an impl on a List can't use any of them (E0116).
   the element out and `ei_list_close`s; `truncate` and `remove_range` drop the elements that go
   (a loop, only when the element type owns heap data) before `ei_list_close`; `swap` goes through
   a temporary; `slice` and `filled` allocate a buffer and clone (one `memcpy` when the element
-  type owns nothing). The comptime interpreter refuses them (`cannot run this builtin`).
+  type owns nothing). The comptime interpreter ran none of them until 0.10.3 ("comptime evaluation
+  can't run this builtin"); since then `list_edit` in interp.ei runs them with the same checks and
+  messages ("C8.11", "0.10.3").
 - **Views are not done.** `slice` copies. A view sharing the buffer needs an offset in every
   List (the count lives in the header before `data`), a read-only type and rules for views that
   outlive their List: left open in #16 and in decision C800.
@@ -4361,7 +4395,8 @@ has the contract; compiler/tests/run/ffi_bytes.ei the test. The module that bind
 instantiates the prelude's `Result` with `T` and `String`; the glue kind GK_CATCH makes
 `catchrun_R(fv, slot)` (calls the closure, keeps its result in the slot) and `catch_R(f)`
 (runs `ei_try(catchrun_R, f, slot, &msg)` and builds the Result). It needs no capability (it
-starts no thread). The interpreter refuses it. Tests: compiler/tests/run/task_catch.ei, and
+starts no thread). The interpreter refuses it (what a catch contains differs in a WebAssembly
+module, and the frames it abandons are not unwound: "C8.11", "0.10.3"). Tests: compiler/tests/run/task_catch.ei, and
 tests/std/task_trap.ei for std/task.
 
 ## C8.52: seeded Map hashing (#55)
@@ -4377,7 +4412,8 @@ key; `find_`, `ins_` and the rehash use the map's. `Map.deterministic()` (B_MAP_
 is `Map.new()` with the key set to the constants `EI_MAP_DET_K0/K1`. The interpreter's Maps
 keep the old hash (it never needs the same order as a built program: the order is
 unspecified now), so compiler/tests/run/comptime_interp.ei folds Maps with an operation that does
-not depend on the order. Tests: compiler/tests/run/map_seeded.ei, tests/core's SipHash vectors,
+not depend on the order; a `Map.deterministic()` is hashed with SipHash under the fixed key there
+too since 0.10.3 (`shash`, `key_hash` in interp.ei), so its order is the built program's. Tests: compiler/tests/run/map_seeded.ei, tests/core's SipHash vectors,
 tests/bench/map.ei (scripts/bench.sh).
 
 ## C8.53: closures capture by reference (#4)

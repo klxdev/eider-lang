@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_task_catch.ei","line":8,"col":7},"message":"comptime evaluation of `X` failed: comptime evaluation can't run `Task.catch` (tests/checks/fail/e0807_comptime_task_catch.ei:5)"}

@@ -1,0 +1,7 @@
+// expect: E0807 4:7
+// Floats are not evaluated at compile time, a float literal that is only formatted or compared included:
+// 0.10.2 evaluated these to a wrong value.
+const X: bool = comptime 1.5 < 2.5
+const Y: str = comptime "{1.5}"
+fn main() uses io { print(X)
+ print(Y) }

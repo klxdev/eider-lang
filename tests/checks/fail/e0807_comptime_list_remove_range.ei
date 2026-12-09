@@ -1,0 +1,9 @@
+// expect: E0807 8:7
+// `remove_range` past the end: slice out of bounds.
+fn f(a: usize, b: usize) -> usize {
+    let mut xs = List[1, 2, 3]
+    xs.remove_range(a, b)
+    xs.len()
+}
+const X: usize = comptime f(1, 9)
+fn main() uses io { print(X) }

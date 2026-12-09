@@ -145,8 +145,10 @@ pub fn eval_all(p: resolve.Program) -> Evaluated uses fs {
                     d = t2.d
                 }
                 failed(inout prog, x)
-                fails.push(x)
-                fdiags.push(d)
+                if !is_quiet(d) {
+                    fails.push(x)
+                    fdiags.push(d)
+                }
                 progress = true
             }
         }
@@ -159,8 +161,10 @@ pub fn eval_all(p: resolve.Program) -> Evaluated uses fs {
                 if prog.mods.len() > had { ment = mentions(prog) }
                 if !t.ok {
                     failed(inout prog, x)
-                    fails.push(x)
-                    fdiags.push(cycle_help(prog, rest, t.d))
+                    if !is_quiet(t.d) {
+                        fails.push(x)
+                        fdiags.push(cycle_help(prog, rest, t.d))
+                    }
                 }
             }
             rest = List.new()
@@ -513,6 +517,11 @@ fn in_mod(p: resolve.Program, m: u32, d: diag.Diag) -> diag.Diag {
     d2
 }
 
+/// The failure of a constant that reads one whose evaluation failed: it fails too, and is not reported
+/// (as check.ei's `cascade` diagnostics are not).
+fn quiet() -> diag.Diag { diag.new("cascade", 0, 0, List.new()) }
+fn is_quiet(d: diag.Diag) -> bool { bytes.eq(s(d.code), s("cascade")) }
+
 fn done() -> Try { Try(true, false, diag.new("E0807", 0, 0, List.new())) }
 fn fail(d: diag.Diag) -> Try { Try(false, false, d) }
 
@@ -568,6 +577,8 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
                 Some(_) => true
                 None => false
             }
+            // it uses a constant whose evaluation failed: that one was reported, this one says nothing more
+            if bytes.eq(why, s(interp.POISONED)) { return fail(quiet()) }
             let mut msg = s("comptime evaluation of `")
             bytes.append(inout msg, name)
             bytes.append(inout msg, s("` failed: "))

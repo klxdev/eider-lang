@@ -1,0 +1,45 @@
+// The List operations in place, `slice`, `List.filled`, `Map.deterministic()` and core/sys's buffer helpers
+// run in a `comptime` initializer (docs/site/reference/comptime.md, "What runs"): a table is built, cut and
+// rearranged at compile time, and the constants are plain values afterwards.
+import core.sys
+
+type Route = { path: String, weight: u8 }
+
+fn tail_len(xs: List[u8]) -> usize {
+    let t = xs.slice(1, xs.len())
+    t.len()
+}
+
+fn routes() -> List[Route] {
+    let mut rs: List[Route] = List.filled(Route(String.from("/"), 0), 2)
+    rs.insert(1, Route(String.from("/users"), 3))
+    rs.extend(List[Route(String.from("/orders"), 2), Route(String.from("/health"), 1)])
+    rs.swap(0, 4)
+    let last = rs.remove(rs.len() - 1)
+    rs.insert(0, last)
+    rs.remove_range(2, 3)
+    rs.truncate(4)
+    rs
+}
+
+fn names() -> String {
+    let mut seen: Map[String, bool] = Map.deterministic()
+    for r in routes() { seen.insert(r.path.copy(), true) }
+    let mut out = String.from("")
+    for k in seen.keys() {
+        if out.len() > 0 { out.push_str(" ") }
+        out.append(k)
+    }
+    out
+}
+
+const N: usize = comptime tail_len("abc".bytes())
+const ROUTES: List[Route] = comptime routes()
+const FIRST: str = comptime routes()[0].path
+const NAMES: str = comptime names()
+const ZEROS: List[i32] = comptime List.filled(0, 8).slice(2, 5)
+const TEXT: str = comptime sys.to_string(List[104, 105, 0, 33])
+
+fn main() uses io {
+    print("{N} {ROUTES.len()} {FIRST} {NAMES} {ZEROS} {TEXT}")
+}
