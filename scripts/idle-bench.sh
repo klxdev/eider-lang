@@ -8,7 +8,8 @@
 # address space, mappings, threads, and the system's available memory before and after (which
 # includes the kernel's sockets). The limits it can hit are printed with the numbers:
 # RLIMIT_NOFILE (raised to its hard limit), vm.max_map_count (two mappings per task stack),
-# the client's ephemeral ports (PORTS destination ports of 10,000 connections each).
+# the client's ephemeral ports (PORTS destination ports of 10,000 connections each), and the
+# kernel's connection-tracking table (nf_conntrack_max) where a firewall tracks connections.
 cd "$(dirname "$0")/.." || exit 1
 TARGET=${1:-100000}
 PORTS=${2:-$(((TARGET + 9999) / 10000))}
@@ -19,7 +20,12 @@ trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
 $E build tests/bench/scale/idle_server.ei -o "$T/server" || exit 1
 $E build tests/bench/scale/idle_client.ei -o "$T/client" || exit 1
 ulimit -n "$(ulimit -Hn)" 2>/dev/null
-echo "limits: nofile $(ulimit -n), vm.max_map_count $(cat /proc/sys/vm/max_map_count), $(nproc) CPUs"
+# (connection tracking, when a firewall rule turns it on, holds one entry per connection, loopback
+# included: at nf_conntrack_max the kernel drops the SYNs and the connections stop coming, #185)
+ct_max=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null)
+ct_count() { cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo 0; }
+ct0=$(ct_count)
+echo "limits: nofile $(ulimit -n), vm.max_map_count $(cat /proc/sys/vm/max_map_count), nf_conntrack_max ${ct_max:-none} ($ct0 in use), $(nproc) CPUs"
 avail() { awk '/^MemAvailable/ {print $2}' /proc/meminfo; }
 status() { awk -v k="$2" '$1 == k ":" {print $2}' "/proc/$1/status"; }
 mkfifo "$T/sin" "$T/cin"
@@ -48,7 +54,13 @@ while :; do
   [ "$n" -ge $((TARGET + f0)) ] && break
   if [ "$n" = "$last" ]; then same=$((same + 1)); else same=0; fi
   last=$n
-  if [ $same -ge 15 ]; then echo "stalled at $n descriptors for 30 s: the connections stopped coming"; break; fi
+  if [ $same -ge 15 ]; then
+    echo "stalled at $n descriptors for 30 s: the connections stopped coming"
+    if [ -n "$ct_max" ] && [ "$(ct_count)" -ge "$ct_max" ]; then
+      echo "  the connection-tracking table is full ($(ct_count) of $ct_max entries): raise net.netfilter.nf_conntrack_max, or run where no firewall rule tracks loopback connections"
+    fi
+    break
+  fi
   if [ $(($(date +%s) - t0)) -gt 1500 ]; then echo "gave up after 1500 s at $n descriptors"; break; fi
 done
 t1=$(date +%s)

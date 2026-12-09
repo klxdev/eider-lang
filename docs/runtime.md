@@ -479,11 +479,18 @@ Linux 7.2, 16 CPUs, gcc -O2, `tests/bench/scale/tasks_scale.ei` (`TASKS=n`, run
 | idle connections, one task each parked on its socket (`scripts/idle-bench.sh N`, tests/bench/scale/idle_server.ei) | `cannot create a thread` far below 10,000 | 100,000: 459 MiB resident (4.8 KB each, 2 mappings each), 262,074 reached in 111 s: 1.2 GiB, 524,252 mappings; the system as a whole (sockets included) falls by 14.6 KB per connection |
 | the compiler's own `emit-llvm` run (`bench.sh` self) | 375 ms | 377 ms (interleaved, 9 runs each; the compiler does not spawn) |
 
-The idle-connection run asked for 500,000 and stalled at 262,074 descriptors (the script reports a
-30 s stall; the cause was not found: the mapping and descriptor limits were not reached). The per
-task cost is flat from 20,000 to 262,000, and the kernel's socket memory is about two thirds of
-the system's cost per connection, so a stackless transform (M4) would save at most a third of
-the memory of a million idle connections.
+The idle-connection run asked for 500,000 and stalled at 262,074 descriptors. The limit was the
+kernel's connection-tracking table, not the runtime (#185): where a firewall rule tracks
+connections (Docker and most distributions' firewalls add one), every connection holds an entry,
+loopback included, and at `net.netfilter.nf_conntrack_max` (262,144 by default on a machine of
+that size) the kernel drops the next SYN silently. Measured on Fedora 44, 8 CPUs, 0.10.2: with
+no tracking, 300,000 connections open in 9 s (1,393 MiB resident, 4.9 KB each, 15.3 KB each for
+the system as a whole); with one `ct state` rule loaded and the default maximum, the same run
+stops at 262,144 tracked connections. `scripts/idle-bench.sh` prints the table's size with the
+other limits and names it when a stall fills it. A server that must hold more connections than
+that raises `nf_conntrack_max` or exempts its traffic from tracking (`notrack`). The per task cost is flat from 20,000 to 300,000, and the
+kernel's socket memory is about two thirds of the system's cost per connection, so a stackless
+transform (M4) would save at most a third of the memory of a million idle connections.
 
 The echo server is slower than threads at 1,000 connections because every wake-up passes
 through a reactor thread and a worker (two hand-offs where a blocked thread has one); a worker
