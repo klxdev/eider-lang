@@ -1,0 +1,12 @@
+// expect: E0308 9:14
+fn change(inout xs: List[String]) -> usize {
+    xs[1] = String.from("changed")
+    0
+}
+fn main() uses io {
+    let mut xs: List[String] = List[String.from("first"), String.from("second")]
+    match xs[1] {
+        s if change(inout xs) == 0 => print(s.len())
+        _ => print(0)
+    }
+}

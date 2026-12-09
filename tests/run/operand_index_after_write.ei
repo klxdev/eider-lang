@@ -1,0 +1,13 @@
+// The index of `xs[i]` is evaluated before the element is read: an index that empties the list gives a bounds
+// trap, not a read of the old buffer (#273).
+
+fn one(inout xs: List[String]) -> usize {
+    xs = List.new()
+    1
+}
+
+fn main() uses io {
+    let mut xs: List[String] = List[String.from("first"), String.from("second")]
+    print(xs.len())
+    print(xs[one(inout xs)].len())
+}

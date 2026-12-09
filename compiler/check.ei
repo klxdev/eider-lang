@@ -339,6 +339,9 @@ pub type C = {
     trace_keep: u32,
     /// generators ("C8.112")
     g: Gen,
+    /// the snapshots the expressions being checked took of their own operands (`snap_operand`), each dropped
+    /// when its expression ends (`expr`, "C8.116")
+    snaps: List[Owned],
 }
 
 /// A generator's `next` whose body was checked: IR function f, the generator's type, what `next` returns
@@ -979,7 +982,7 @@ fn tmp(inout c: C, ty: u32, line: u32) -> u32 { ir.temp(inout c.ir, ty, line) }
 
 fn emit(inout c: C, kind: u32, dst: u32, a: u32, b: u32, x: u32, ty: u32, line: u32) {
     // a write that may invalidate a reference is noted for the protection rule ("References")
-    if c.rf.any && (kind == ir.S_STORE || kind == ir.S_CALL || kind == ir.S_CALLV || kind == ir.S_BUILTIN) { note_writes(inout c, kind, a, b, x) }
+    if c.rf.any && (kind == ir.S_STORE || kind == ir.S_CALL || kind == ir.S_CALLV || kind == ir.S_BUILTIN || kind == ir.S_DYNCALL) { note_writes(inout c, kind, a, b, x) }
     ir.emit(inout c.ir, kind, dst, a, b, x, ty, line)
 }
 
@@ -4342,18 +4345,49 @@ fn dyn_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             break
         }
     }
-    let ro = recv_op(inout c, pv)
+    // `inout self`: the receiver is passed as its place, as to a declared method, so that the call un-shares
+    // the buffers the place is reached through and is a write for the protection rule ("C8.116"); the
+    // statement's operand is then (), and the place is its first argument
+    let self_inout = ndm(c, tr.m, atm(c, tr.m, tm.e, 0)).c == 1 && pv.op == NONE
+    let mut ro = ir.op_unit(inout c.ir)
+    if !self_inout { ro = recv_read(inout c, n, pv) }
     let mut args: List[u32] = List.new()
     args.push(ir.op_int(inout c.ir, types.U32, idx as u64))
+    let mut roots: List[Bor] = List.new()
+    if self_inout {
+        args.push(pv.place + ir.ARG_PLACE)
+        let r = root(c, n.a)
+        if r.ok { roots.push(bor_of(c, r, n.a)) }
+    }
     for i in 0..n.d {
         let a = nd(c, at(c, n.c, i))
         let x = nd(c, a.a)
         let pn = ndm(c, tr.m, atm(c, tr.m, tm.e, i + 1))
         if a.b == 1 { return Err(err("E0304", x.line, x.col, q("parameter `", nm(c, pn.a), "` is not `inout`; remove the `inout`"))) }
         let pty = resolve_with(inout c, tr.m, pn.b, no_subst())?
-        let v = expr(inout c, a.a, pty)?
+        // an argument that reads what `inout self` borrows (E0301, as `call_decl` has it)
+        let mut late: Option[diag.Diag] = None
+        if roots.len() > 0 && !evaluated_first(c, a.a) {
+            let mut rds: List[Rd] = List.new()
+            reads(c, a.a, inout rds)
+            let mut found = false
+            for rd in rds {
+                if found || !bor_overlap(roots[0], rd.b) { continue }
+                found = true
+                late = Some(read_conflict(c, x.line, x.col, rd, roots[0]))
+            }
+        }
+        let mut v = expr(inout c, a.a, pty)?
+        match late {
+            Some(ld) => {
+                if !scalar_copy(c, v.ty) { return Err(ld) }
+                v = snap_read(inout c, v, x.line)
+            }
+            None => {}
+        }
         if !same(c, v.ty, pty) { return Err(mismatch(c, x.line, x.col, pty, v.ty)) }
-        args.push(v.op)
+        // read before the later arguments ("C8.116")
+        args.push(before_args(inout c, v, a.a, n.c, i + 1, n.d, x.line).op)
     }
     let mut ret = types.UNIT
     if tm.g > 0 { ret = resolve_with(inout c, tr.m, tm.g - 1, no_subst())? }
@@ -4416,7 +4450,7 @@ fn new_checker(p: resolve.Program, lib: bool) -> C {
         no_subst(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(),
         0, Map.new(), true, resolve.NOMOD, resolve.NOMOD, types.UNIT, List.new(), 0, 0, 0, 0, no_hint(), 0, false, lib, 0, false, Rec(false, List.new(), List.new(), List.new()),
         List.new(), List.new(), false, Map.new(), false, false, Map.new(), List.new(), lt, no_refs(),
-        Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0, 0, no_gen())
+        Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0, 0, no_gen(), List.new())
 }
 
 /// Every item of the program in load order (resolve.ei), as (module, node) pairs.
@@ -7698,15 +7732,19 @@ fn expr(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
     }
     // a recovery point: a failed expression is recorded and stands for an error value
     let sp = snap(c)
+    let sm = c.snaps.len()
     let v = match expr_raw(inout c, e, exp) {
         Ok(x) => x
         Err(d) => {
+            while c.snaps.len() > sm { c.snaps.pop() }
             if fatal(d) { return Err(d) }
             record(inout c, d)
             restore(inout c, sp)
             return Ok(poison_v(inout c))
         }
     }
+    // the snapshots this expression took of its own operands end with it ("C8.116")
+    if c.snaps.len() > sm { end_operand_snaps(inout c, sm) }
     if c.rec.on {
         let n = nd(c, e)
         if n.kind == ast.EIdent || n.kind == ast.EField || n.kind == ast.ECall || n.kind == ast.EMethod { note_ty(inout c, n, v.ty) }
@@ -7902,7 +7940,26 @@ fn value_arg_after(c: C, start: u32, len: u32, i: u32) -> bool {
 fn call_arg_after(c: C, start: u32, len: u32, i: u32) -> bool {
     for j in i + 1..len {
         let x = arg_expr(c, at(c, start, j))
-        if may_write_args(c, x) { return true }
+        if may_write_args(c, x) || (wraps_call(c, x) && expr_writes(c, x, NONE)) { return true }
+    }
+    false
+}
+
+/// Whether argument e is of a form that may hold a call without being one: a tuple, List or array literal,
+/// an element or field (`ks[f(inout xs)]`, `g(inout xs).k`), a string with `{...}` ("C8.116"). When something in
+/// it writes a variable (`expr_writes`), `later_may_write` looks inside for the variable the earlier argument read.
+fn wraps_call(c: C, e: u32) -> bool {
+    let k = nd(c, e).kind
+    k == ast.ETuple || k == ast.EArray || k == ast.EIndex || k == ast.EField || k == ast.EFieldAt || k == ast.EFmt || k == ast.ERepeat
+}
+
+/// Whether the receiver of declared method call n (expression `re`), read before the arguments, needs a
+/// snapshot: an argument is a call, method call, operator, cast, `?` or value form ("C8.107"), or holds one
+/// that can write the receiver's variable ("C8.116").
+fn recv_args_write(c: C, n: ast.Node, re: u32) -> bool {
+    if args_may_write(c, n.c, n.d) { return true }
+    for j in 0..n.d {
+        if wraps_call(c, arg_expr(c, at(c, n.c, j))) { return args_write(c, n.c, 0, n.d, own_root(c, re)) }
     }
     false
 }
@@ -7977,6 +8034,166 @@ fn snap_read(inout c: C, v: V, line: u32) -> V {
     }
     let o = take(inout c, v, line)
     mk_fresh(inout c, v_of(v.ty, o), line)
+}
+
+// ---- operands read before a later operand runs ("C8.116")
+//
+// The operands of an expression are evaluated left to right, the receiver first. A place that holds heap data
+// is read as a buffer pointer with no count, so a later operand of the same expression that writes the variable
+// could free what the earlier one points into. `call_decl` and `construct` have their own form of the rule
+// ("C8.107", "C8.115"); every other expression form that reads an operand and then evaluates another comes
+// through here: the receiver of a builtin, `Ref`, handle, `dyn` or language-trait method (`recv_read`), the
+// arguments of a builtin method (`eval_args`), of a `dyn` method and of a call through a fn value, the fn value
+// itself, the elements of a tuple, List or array literal, and the left operand of a comparison.
+
+/// Whether evaluating expression e can write the variable at scope entry `root` (NONE: any variable). A write
+/// is an `inout` argument or a method call whose place or receiver is rooted at that variable or at a
+/// reference (`method_may_write`), except a builtin method that only reads its receiver (`reads_only`), or an
+/// `if`, `match` or block (not looked into). A closure literal is not one: its body runs later, and a closure
+/// cannot write a variable it captures (E0303). A kind this walk does not know counts as a write.
+fn expr_writes(c: C, e: u32, root: u32) -> bool {
+    let n = nd(c, e)
+    let k = n.kind
+    if k == ast.EInt || k == ast.EFloat || k == ast.EStr || k == ast.EBool || k == ast.EBytes || k == ast.EIdent || k == ast.ELambda || k == ast.EError || k == ast.EReflect { return false }
+    if k == ast.EUnary { return expr_writes(c, n.b, root) }
+    if k == ast.ECast || k == ast.ETry || k == ast.EField || k == ast.EFieldAt || k == ast.ERepeat || k == ast.EHole { return expr_writes(c, n.a, root) }
+    if k == ast.EBinary { return expr_writes(c, n.b, root) || expr_writes(c, n.c, root) }
+    if k == ast.EIndex { return expr_writes(c, n.a, root) || expr_writes(c, n.b, root) }
+    if k == ast.EArray || k == ast.ETuple || k == ast.EFmt { return exprs_write(c, n.c, 0, n.d, root) }
+    if k == ast.ECall { return args_write(c, n.c, 0, n.d, root) }
+    if k == ast.EMethod {
+        // (g: a reflected method, `x.[m](...)`)
+        if n.g != 0 { return true }
+        if place_may_write(c, n.a, root) && !reads_only(c, n) { return true }
+        return expr_writes(c, n.a, root) || args_write(c, n.c, 0, n.d, root)
+    }
+    true
+}
+
+/// Whether a write through expression e (an `inout` argument, the receiver of a method call) can write the
+/// variable at scope entry `root` (NONE: any variable). Only a place can: one rooted at that variable, or at a
+/// reference into it (`method_may_write` takes every reference to be one; here the place the reference names
+/// says which variable it is in). A call's result, a literal, a type's or a module's name are no variable.
+fn place_may_write(c: C, e: u32, root: u32) -> bool {
+    let n = nd(c, e)
+    if n.kind == ast.EField || n.kind == ast.EIndex { return place_may_write(c, n.a, root) }
+    if n.kind == ast.ECall || n.kind == ast.EMethod || n.kind == ast.EStr || n.kind == ast.EInt { return false }
+    if n.kind != ast.EIdent { return true }
+    let li = lookup(c, ekey(c, n))
+    if li == NONE { return false }
+    if root == NONE || li == root { return true }
+    let v = c.scopes[li as usize]
+    if v.alias == NONE { return false }
+    if v.refid == NONE { return true }
+    // the local the reference's place is rooted at
+    let mut p = c.rf.refs[v.refid as usize].place
+    let mut steps = 0
+    while c.ir.places[p as usize].kind != ir.P_LOCAL {
+        p = c.ir.places[p as usize].a
+        steps += 1
+        if steps > 64 { return true }
+    }
+    c.ir.places[p as usize].a == c.scopes[root as usize].ir
+}
+
+/// `expr_writes` for any of the expressions `from..len` of the list at `start`.
+fn exprs_write(c: C, start: u32, from: u32, len: u32, root: u32) -> bool {
+    for j in from..len {
+        if expr_writes(c, at(c, start, j), root) { return true }
+    }
+    false
+}
+
+/// `expr_writes` for any of the arguments `from..len` of the Arg list at `start`: an `inout` argument writes
+/// its place.
+fn args_write(c: C, start: u32, from: u32, len: u32, root: u32) -> bool {
+    for j in from..len {
+        let a = nd(c, at(c, start, j))
+        // (c = 1: a `comptime for`, one argument per iteration)
+        if a.c == 1 { return true }
+        if a.b != 0 && place_may_write(c, a.a, root) { return true }
+        if expr_writes(c, a.a, root) { return true }
+    }
+    false
+}
+
+/// The type of a plain place expression (`x`, `x.f`, `x[i]`) as its declarations give it, without checking
+/// it; NONE when that takes more.
+fn plain_ty(c: C, e: u32) -> u32 {
+    let n = nd(c, e)
+    if n.kind == ast.EIdent {
+        let li = lookup(c, ekey(c, n))
+        if li == NONE { return NONE }
+        return c.scopes[li as usize].ty
+    }
+    if n.kind != ast.EField && n.kind != ast.EIndex { return NONE }
+    let bt = plain_ty(c, n.a)
+    if bt == NONE { return NONE }
+    let t = types.get(c.t, bt)
+    if n.kind == ast.EIndex {
+        if t.kind == types.T_LIST || t.kind == types.T_ARRAY { return t.a }
+        return NONE
+    }
+    if t.kind != types.T_RECORD { return NONE }
+    match types.find_field(c.t, types.def_of(c.t, bt), n.b) {
+        Some(i) => types.field(c.t, types.def_of(c.t, bt).start, i).ty
+        None => NONE
+    }
+}
+
+/// Whether method call n is a builtin method of String, str, List or Map that only reads its receiver, or any
+/// builtin method of a Ref, Mutex, Chan or Task: the receiver's type is known from its declarations, and a
+/// type's own impl cannot take a builtin's name (E0116).
+fn reads_only(c: C, n: ast.Node) -> bool {
+    let t = plain_ty(c, n.a)
+    if t == NONE { return false }
+    let tk = types.kind(c.t, t)
+    // a handle's builtin methods work on what it points to: none writes the variable that holds the handle
+    if tk == types.T_REF || tk == types.T_MUTEX || tk == types.T_CHAN || tk == types.T_TASK { return builtin_method(c, tk, n.b) }
+    if tk != types.T_STRING && tk != types.T_STR && tk != types.T_LIST && tk != types.T_MAP { return false }
+    if !builtin_method(c, tk, n.b) { return false }
+    let mi = sym_index(c.w.hm, n.b)
+    mi == M_LEN || mi == M_IS_EMPTY || mi == M_GET || mi == M_CONTAINS || mi == M_SUM || mi == M_BYTE || mi == M_SLICE || mi == M_BYTES || (mi >= M_KEYS && mi <= M_ENTRIES)
+}
+
+/// Whether operand v, read from a place, would dangle if a later operand wrote its variable: it holds heap
+/// data and is not a value of its own.
+fn unowned_read(c: C, v: V) -> bool { owns(c, v.ty) && ir.op_is_local(c.ir, v.op) && !is_fresh(c, v.op) }
+
+/// A snapshot of operand v (`snap_read`) that ends with the expression being checked (`expr`), unless it has
+/// moved into the expression's value by then.
+fn snap_operand(inout c: C, v: V, line: u32) -> V {
+    let sv = snap_read(inout c, v, line)
+    if sv.op != v.op && is_fresh(c, sv.op) { c.snaps.push(Owned(ir.op_local_id(c.ir, sv.op), sv.ty)) }
+    sv
+}
+
+/// Operand v of expression `e`, read before the arguments `from..len` of the Arg list at `start` run: a
+/// snapshot when one of them can write the variable it was read from.
+fn before_args(inout c: C, v: V, e: u32, start: u32, from: u32, len: u32, line: u32) -> V {
+    if from >= len || !unowned_read(c, v) || !args_write(c, start, from, len, own_root(c, e)) { return v }
+    snap_operand(inout c, v, line)
+}
+
+/// Element v (expression `e`) of a tuple, List or array literal, read before the elements `from..len` of the
+/// expression list at `start` run: a snapshot when one of them can write the variable it was read from. The
+/// literal then moves the snapshot into its value, where it would have copied the element.
+fn before_elems(inout c: C, v: V, e: u32, start: u32, from: u32, len: u32, line: u32) -> V {
+    if from >= len || !unowned_read(c, v) || !exprs_write(c, start, from, len, own_root(c, e)) { return v }
+    snap_operand(inout c, v, line)
+}
+
+/// Drop the operand snapshots taken since mark `m` that are still temporaries of their own.
+fn end_operand_snaps(inout c: C, m: usize) {
+    while c.snaps.len() > m {
+        let o: Owned = match c.snaps.pop() {
+            Some(x) => x
+            None => Owned(NONE, 0)
+        }
+        if o.l == NONE || !c.fresh.contains(o.l) { continue }
+        cancel(inout c, o.l)
+        drop_local(inout c, o)
+    }
 }
 
 /// A name that isn't a local: a constant, a unit variant, or an error.
@@ -8230,6 +8447,9 @@ fn binary0(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     } else {
         vl = expr(inout c, n.b, exp_operand)?
         if types.is_ranged(c.t, vl.ty) { ranged = vl.ty }
+        // the left operand of a comparison of Strings, Lists or records is read before the right one
+        // runs ("C8.116")
+        if unowned_read(c, vl) && expr_writes(c, n.c, own_root(c, n.b)) { vl = snap_operand(inout c, vl, n.line) }
         vr = expr(inout c, n.c, if is_lit(c, n.c) { arith_ty(c, vl.ty) } else { vl.ty })?
         if ranged == NONE && types.is_ranged(c.t, vr.ty) { ranged = vr.ty }
     }
@@ -8424,7 +8644,8 @@ fn array_lit(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
             return Err(mismatch(c, xn.line, xn.col, want, v.ty))
         }
         if first == NONE || poisoned(c, first) { first = v.ty }
-        vs.push(v)
+        // read before the later elements ("C8.116")
+        vs.push(before_elems(inout c, v, x, n.c, i + 1, n.d, n.line))
     }
     let mut ops: List[u32] = List.new()
     for v in vs { ops.push(take(inout c, v, n.line)) }
@@ -8465,7 +8686,8 @@ fn list_lit(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
             return Err(mismatch(c, xn.line, xn.col, first, v.ty))
         }
         if first == NONE || poisoned(c, first) { first = v.ty }
-        vs.push(v)
+        // read before the later elements ("C8.116")
+        vs.push(before_elems(inout c, v, x, n.c, i + 1, n.d, n.line))
     }
     if first == types.UNIT || first == types.NEVER {
         return Err(err("E0401", n.line, n.col, s("a List can't hold values of type ()")))
@@ -8498,7 +8720,8 @@ fn tuple_lit(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
             return Err(err("E0401", xn.line, xn.col, s("tuple elements can't be ()")))
         }
         tys.push(v.ty)
-        vs.push(v)
+        // read before the later elements ("C8.116")
+        vs.push(before_elems(inout c, v, x, n.c, i + 1, n.d, n.line))
     }
     let ty = types.tuple(inout c.t, tys)
     let mut ops: List[u32] = List.new()
@@ -8825,7 +9048,8 @@ fn call_in(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         let pl = local_place(inout c, v)
         let fv = v_of(v.ty, read(inout c, pl, v.ty, 0))
         let label = kt(c, k)
-        return call_value(inout c, n, label, fv)
+        let froot = if v.alias == NONE { li } else { NONE }
+        return call_value(inout c, n, label, fv, froot)
     }
     let fi = mget(c.fns, k)
     if fi == NONE {
@@ -9308,7 +9532,7 @@ fn call_decl(inout c: C, n: ast.Node, label: List[u8], fi: u32, sb0: Subst, recv
         } else {
             let ro = read(inout c, recv.pv.place, recv.pv.ty, 0)
             // read before the arguments: a later argument that writes the receiver must not free what it points into
-            if owns(c, recv.pv.ty) && args_may_write(c, n.c, n.d) {
+            if owns(c, recv.pv.ty) && recv_args_write(c, n, recv.e) {
                 let rs = snap_read(inout c, v_of(recv.pv.ty, ro), n.line)
                 if rs.op != ro && is_fresh(c, rs.op) { snaps.push(Owned(ir.op_local_id(c.ir, rs.op), rs.ty)) }
                 args.push(rs.op)
@@ -10125,7 +10349,8 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
                     let fp = ir.place_field(inout c.ir, pv.place, i, ft)
                     let fv = v_of(ft, read(inout c, fp, ft, 0))
                     let label = nm(c, n.b)
-                    return call_value(inout c, n, label, fv)
+                    let froot = own_root(c, n.a)
+                    return call_value(inout c, n, label, fv, froot)
                 }
             }
             None => {}
@@ -10317,21 +10542,21 @@ fn trait_method(inout c: C, n: ast.Node, pv: PV, tr: u32) -> Result[V, diag.Diag
             return Err(err("E0301", r.line, r.col, q("`", kt(c, rr.key), "` is borrowed mutably by another argument of this call and can't be read here")))
         }
         assignable_or_record(inout c, a.a, "borrow as inout")
-        let ro = recv_op(inout c, pv)
+        let ro = recv_read(inout c, n, pv)
         let opv = place_expr(inout c, a.a)?
         if !same(c, opv.ty, types.STRING) { return Err(mismatch(c, x.line, x.col, types.STRING, opv.ty)) }
         builtin_op(inout c, ir.B_SHOW, two(opv.place + ir.ARG_PLACE, ro), types.UNIT, n.line)
         return Ok(v_of(types.UNIT, ir.op_unit(inout c.ir)))
     }
     if tr == TR_EQ || tr == TR_ORD {
-        let ro = recv_op(inout c, pv)
+        let ro = recv_read(inout c, n, pv)
         let vs = eval_args(inout c, n, one(ty), label)?
         let o = vs[0]
         if tr == TR_EQ { return Ok(v_of(types.BOOL, emit_val(inout c, ir.S_BINARY, ast.OP_EQ, ro, o.op, ty, types.BOOL, n.line))) }
         let oty = ordering_ty(inout c, n.line, n.col)?
         return Ok(v_of(oty, builtin_op(inout c, ir.B_COMPARE, two(ro, o.op), oty, n.line)))
     }
-    let ro = recv_op(inout c, pv)
+    let ro = recv_read(inout c, n, pv)
     eval_args(inout c, n, List.new(), label)?
     if tr == TR_COPY {
         // the receiver is a fresh value (a call's result, a literal): the copy is of a temporary
@@ -10403,7 +10628,8 @@ fn eval_args(inout c: C, n: ast.Node, tys: List[u32], label: List[u8]) -> Result
         let t = tys[i as usize]
         let v = expr(inout c, a.a, t)?
         if !same(c, v.ty, t) { return Err(mismatch(c, x.line, x.col, t, v.ty)) }
-        vs.push(v)
+        // read before the later arguments ("C8.116")
+        vs.push(before_args(inout c, v, a.a, n.c, i + 1, n.d, x.line))
     }
     Ok(vs)
 }
@@ -10472,7 +10698,9 @@ fn heap_static(inout c: C, n: ast.Node, head: u32, exp: u32) -> Result[V, diag.D
         if exp != NONE && types.kind(c.t, exp) == types.T_LIST { hint = types.get(c.t, exp).a }
         let ae = arg_expr(c, at(c, n.c, 0))
         let x = nd(c, ae)
-        let v = expr(inout c, ae, hint)?
+        let v0 = expr(inout c, ae, hint)?
+        // read before the length is evaluated ("C8.116")
+        let v = before_args(inout c, v0, ae, n.c, 1, n.d, x.line)
         if hint != NONE && !same(c, v.ty, hint) { return Err(mismatch(c, x.line, x.col, hint, v.ty)) }
         if v.ty == types.UNIT || v.ty == types.NEVER { return Err(err("E0401", x.line, x.col, s("can't make a List of ()"))) }
         let be = arg_expr(c, at(c, n.c, 1))
@@ -10526,6 +10754,14 @@ fn recv_op(inout c: C, pv: PV) -> u32 {
     read(inout c, pv.place, pv.ty, 0)
 }
 
+/// The receiver of method call n, read before its arguments are evaluated: a snapshot when one of them can
+/// write the variable it is read from ("C8.116").
+fn recv_read(inout c: C, n: ast.Node, pv: PV) -> u32 {
+    let ro = recv_op(inout c, pv)
+    if n.d == 0 { return ro }
+    before_args(inout c, v_of(pv.ty, ro), n.a, n.c, 0, n.d, n.line).op
+}
+
 /// Methods of String, List, Map and Box. Mutating methods need the
 /// receiver to be assignable and take it as a place.
 fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
@@ -10540,13 +10776,13 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
     let is_map = tk == types.T_MAP
     let is_cstr = tk == types.T_STR
     if (is_str || is_cstr || is_list || is_map) && (mi == M_LEN || mi == M_IS_EMPTY) {
-        let ro = recv_op(inout c, pv)
+        let ro = recv_read(inout c, n, pv)
         eval_args(inout c, n, List.new(), label)?
         if mi == M_LEN { return Ok(v_of(types.USIZE, builtin_op(inout c, ir.B_LEN, one(ro), types.USIZE, n.line))) }
         return Ok(v_of(types.BOOL, builtin_op(inout c, ir.B_IS_EMPTY, one(ro), types.BOOL, n.line)))
     }
     if is_map && mi == M_LEN {
-        let ro = recv_op(inout c, pv)
+        let ro = recv_read(inout c, n, pv)
         eval_args(inout c, n, List.new(), label)?
         return Ok(v_of(types.USIZE, builtin_op(inout c, ir.B_LEN, one(ro), types.USIZE, n.line)))
     }
@@ -10620,14 +10856,14 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             return Ok(v_of(types.UNIT, builtin_op(inout c, ir.B_LIST_REMOVE_RANGE, args, types.UNIT, n.line)))
         }
         if mi == M_SLICE {
-            let ro = recv_op(inout c, pv)
+            let ro = recv_read(inout c, n, pv)
             let vs = eval_args(inout c, n, two(types.USIZE, types.USIZE), label)?
             let mut args = two(ro, vs[0].op)
             args.push(vs[1].op)
             return Ok(v_of(ty, builtin_op(inout c, ir.B_LIST_SLICE, args, ty, n.line)))
         }
         if mi == M_GET {
-            let ro = recv_op(inout c, pv)
+            let ro = recv_read(inout c, n, pv)
             let vs = eval_args(inout c, n, one(types.USIZE), label)?
             let lp = place_of_op(inout c, ro, ty, n.line)
             let ep = ir.place_index(inout c.ir, lp, vs[0].op, el, n.line)
@@ -10636,7 +10872,7 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             return Ok(v_of(el, o))
         }
         if mi == M_CONTAINS {
-            let ro = recv_op(inout c, pv)
+            let ro = recv_read(inout c, n, pv)
             let vs = eval_args(inout c, n, one(el), label)?
             if !has_trait(c, TR_EQ, el) { return Err(lack_err(c, "E0401", n.line, n.col, q("`", label, "`"), TR_EQ, el)) }
             return Ok(v_of(types.BOOL, builtin_op(inout c, ir.B_LIST_CONTAINS, two(ro, vs[0].op), types.BOOL, n.line)))
@@ -10653,7 +10889,7 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             if !types.is_int(c.t, el) && !types.is_float(c.t, el) && !poisoned(c, el) {
                 return Err(err("E0401", n.line, n.col, q("`sum` needs a List of integers or floats, found List[", ts(c, el), "]")))
             }
-            let ro = recv_op(inout c, pv)
+            let ro = recv_read(inout c, n, pv)
             eval_args(inout c, n, List.new(), label)?
             // (a List of a ranged type sums to its base type)
             let st_ = arith_ty(c, el)
@@ -10673,7 +10909,7 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             return Ok(v_of(types.UNIT, builtin_op(inout c, ir.B_MAP_INSERT, args, types.UNIT, n.line)))
         }
         if mi == M_CONTAINS {
-            let ro = recv_op(inout c, pv)
+            let ro = recv_read(inout c, n, pv)
             let vs = eval_args(inout c, n, one(kty), label)?
             return Ok(v_of(types.BOOL, builtin_op(inout c, ir.B_MAP_CONTAINS, two(ro, vs[0].op), types.BOOL, n.line)))
         }
@@ -10684,14 +10920,14 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
         }
         if mi >= M_KEYS && mi <= M_ENTRIES {
             // copies in slot order (docs/compiler.md, "C8.20")
-            let ro = recv_op(inout c, pv)
+            let ro = recv_read(inout c, n, pv)
             eval_args(inout c, n, List.new(), label)?
             let lt = map_list_type(inout c, ty, mi)
             let b = if mi == M_KEYS { ir.B_MAP_KEYS } else if mi == M_VALUES { ir.B_MAP_VALUES } else { ir.B_MAP_ENTRIES }
             return Ok(v_of(lt, builtin_op(inout c, b, one(ro), lt, n.line)))
         }
         if mi == M_GET {
-            let ro = recv_op(inout c, pv)
+            let ro = recv_read(inout c, n, pv)
             let vs = eval_args(inout c, n, one(kty), label)?
             let opt = option_of(inout c, vty, n)?
             let o = builtin_op(inout c, ir.B_MAP_GET, two(ro, vs[0].op), opt, n.line)
@@ -10702,7 +10938,7 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
     if tk == types.T_BOX {
         let el = t.a
         if mi == M_GET {
-            let ro = recv_op(inout c, pv)
+            let ro = recv_read(inout c, n, pv)
             eval_args(inout c, n, List.new(), label)?
             let bp = place_of_op(inout c, ro, ty, n.line)
             let dp = ir.place_deref(inout c.ir, bp, el)
@@ -10728,19 +10964,19 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
 /// V.ty is NONE when `mi` isn't one of them.
 fn text_method(inout c: C, n: ast.Node, pv: PV, mi: u32, label: List[u8]) -> Result[V, diag.Diag] {
     if mi == M_BYTE {
-        let ro = recv_op(inout c, pv)
+        let ro = recv_read(inout c, n, pv)
         let vs = eval_args(inout c, n, one(types.USIZE), label)?
         return Ok(v_of(types.U8, builtin_op(inout c, ir.B_STR_BYTE, two(ro, vs[0].op), types.U8, n.line)))
     }
     if mi == M_SLICE {
-        let ro = recv_op(inout c, pv)
+        let ro = recv_read(inout c, n, pv)
         let vs = eval_args(inout c, n, two(types.USIZE, types.USIZE), label)?
         let mut args = two(ro, vs[0].op)
         args.push(vs[1].op)
         return Ok(v_of(types.STRING, builtin_op(inout c, ir.B_STR_SLICE, args, types.STRING, n.line)))
     }
     if mi == M_BYTES {
-        let ro = recv_op(inout c, pv)
+        let ro = recv_read(inout c, n, pv)
         eval_args(inout c, n, List.new(), label)?
         let lt = types.list_of(inout c.t, types.U8)
         return Ok(v_of(lt, builtin_op(inout c, ir.B_STR_BYTES, one(ro), lt, n.line)))
@@ -11077,8 +11313,10 @@ fn lambda_body(inout c: C, e: u32, ret_hint: u32) -> Result[u32, diag.Diag] {
     Ok(ret)
 }
 
-/// Call the closure value fv with the arguments of call node n.
-fn call_value(inout c: C, n: ast.Node, label: List[u8], fv: V) -> Result[V, diag.Diag] {
+/// Call the closure value fv0 with the arguments of call node n. `froot`: the scope entry of the variable fv0
+/// was read from (`own_root`), or NONE.
+fn call_value(inout c: C, n: ast.Node, label: List[u8], fv0: V, froot: u32) -> Result[V, diag.Diag] {
+    let mut fv = fv0.copy()
     if types.kind(c.t, fv.ty) != types.T_FN {
         let d = if poisoned(c, fv.ty) { quiet() } else { err("E0112", n.line, n.col, q2("`", label, "` has type ", ts(c, fv.ty), ", so it can't be called")) }
         return fail_call(inout c, d, n.c, n.d)
@@ -11113,6 +11351,8 @@ fn call_value(inout c: C, n: ast.Node, label: List[u8], fv: V) -> Result[V, diag
             }
         }
     }
+    // the fn value is read before the arguments: one of them may replace the variable that holds it ("C8.116")
+    if n.d > 0 && unowned_read(c, fv) && args_write(c, n.c, 0, n.d, froot) { fv = snap_operand(inout c, fv, n.line) }
     let mut args: List[u32] = List.new()
     for i in 0..n.d {
         let a = nd(c, at(c, n.c, i))
@@ -11151,7 +11391,8 @@ fn call_value(inout c: C, n: ast.Node, label: List[u8], fv: V) -> Result[V, diag
             None => {}
         }
         if !same(c, v.ty, t) { return Err(mismatch(c, x.line, x.col, t, v.ty)) }
-        args.push(v.op)
+        // read before the later arguments ("C8.116")
+        args.push(before_args(inout c, v, a.a, n.c, i + 1, n.d, x.line).op)
     }
     Ok(v_of(r, callv(inout c, fv.op, args, r, n.line)))
 }
@@ -11271,7 +11512,7 @@ fn combinator(inout c: C, n: ast.Node, pv: PV, mi: u32) -> Result[V, diag.Diag] 
     let mut want = NONE
     if mi == M_FILTER || mi == M_ANY || mi == M_ALL { want = types.BOOL }
     if mi == M_FOR_EACH { want = types.UNIT }
-    let ro = recv_op(inout c, pv)
+    let ro = recv_read(inout c, n, pv)
     let fv = closure_arg(inout c, n, 0, one(el), want)?
     let ae = nd(c, arg_expr(c, at(c, n.c, 0)))
     if poisoned(c, fv.ty) || poisoned(c, el) { return Ok(poison_v(inout c)) }
@@ -11352,9 +11593,11 @@ fn combinator(inout c: C, n: ast.Node, pv: PV, mi: u32) -> Result[V, diag.Diag] 
 fn fold_list(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
     let ty = pv.ty
     let el = types.get(c.t, ty).a
-    let ro = recv_op(inout c, pv)
+    let ro = recv_read(inout c, n, pv)
     let ie = arg_expr(c, at(c, n.c, 0))
-    let init = expr(inout c, ie, NONE)?
+    let init0 = expr(inout c, ie, NONE)?
+    // read before the closure argument is evaluated ("C8.116")
+    let init = before_args(inout c, init0, ie, n.c, 1, n.d, n.line)
     let acc_ty = init.ty
     let fv = closure_arg(inout c, n, 1, two(acc_ty, el), acc_ty)?
     let want = types.fn_of(inout c.t, two(acc_ty, el), acc_ty)
@@ -11553,26 +11796,41 @@ fn ref_new(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     Ok(v_of(ty, builtin_op(inout c, ir.B_REF_NEW, one(o), ty, n.line)))
 }
 
-/// `get`, `set`, `read` and `update` of a Ref.
+/// The receiver of a Ref, Mutex, Chan or Task method, a handle: read where it is written, before the
+/// arguments, unless one of them can write the variable it is read from. Then this is NONE and the handle is
+/// read when the method runs (`handle_recv`): `r.set(f(inout r))` sets the Ref that `r` holds after `f`, as
+/// `xs.push(f(inout xs))` pushes to the List `xs` holds then. Read first, the handle would name a cell the
+/// argument may have freed ("C8.116").
+fn handle_first(inout c: C, n: ast.Node, pv: PV) -> u32 {
+    if pv.op == NONE && n.d > 0 && args_write(c, n.c, 0, n.d, own_root(c, n.a)) { return NONE }
+    recv_op(inout c, pv)
+}
+
+fn handle_recv(inout c: C, pv: PV, first: u32) -> u32 {
+    if first != NONE { return first }
+    recv_op(inout c, pv)
+}
+
+/// `get`, `set`, `read` and `update` of a Ref (the receiver: `handle_first`).
 fn ref_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Diag] {
     let ty = pv.ty
     let el = types.get(c.t, ty).a
     let label = label_of(c, ts(c, ty), n.b)
+    let r0 = handle_first(inout c, n, pv)
     if is_word(c, n.b, "get") {
-        let ro = recv_op(inout c, pv)
         eval_args(inout c, n, List.new(), label)?
+        let ro = handle_recv(inout c, pv, r0)
         return Ok(v_of(el, builtin_op(inout c, ir.B_REF_GET, one(ro), el, n.line)))
     }
     if is_word(c, n.b, "set") {
-        let ro = recv_op(inout c, pv)
         let vs = eval_args(inout c, n, one(el), label)?
         let x = take(inout c, vs[0], n.line)
+        let ro = handle_recv(inout c, pv, r0)
         return Ok(v_of(types.UNIT, builtin_op(inout c, ir.B_REF_SET, two(ro, x), types.UNIT, n.line)))
     }
     let upd = is_word(c, n.b, "update")
     if upd || is_word(c, n.b, "read") {
         if n.d != 1 { return Err(err("E0405", n.line, n.col, q("`", label, "` takes exactly one closure"))) }
-        let ro = recv_op(inout c, pv)
         let pt = if upd { types.inout_of(inout c.t, el) } else { el }
         // the result is the call's: its expected type, else a block-bodied closure's is ()
         let mut rh = exp.copy()
@@ -11599,6 +11857,7 @@ fn ref_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Diag]
         if r == types.NEVER { return Err(err("E0401", ae.line, ae.col, s("the closure never returns a value"))) }
         // the closure is borrowed: its owner (a fresh temporary or a variable) drops it
         let b = if upd { ir.B_REF_UPDATE } else { ir.B_REF_READ }
+        let ro = handle_recv(inout c, pv, r0)
         return Ok(v_of(r, builtin_op(inout c, b, two(ro, fv.op), r, n.line)))
     }
     let mut d = err("E0115", n.line, n.col, q2("type ", ts(c, ty), " has no method `", nm(c, n.b), "`"))
@@ -11606,32 +11865,32 @@ fn ref_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Diag]
     Err(d)
 }
 
-/// Methods of Task, Mutex and Chan.
+/// Methods of Task, Mutex and Chan (the receiver: `handle_first`).
 fn thread_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Diag] {
     let ty = pv.ty
     let t = types.get(c.t, ty)
     let el = t.a
     let label = label_of(c, ts(c, ty), n.b)
+    let r0 = handle_first(inout c, n, pv)
     if t.kind == types.T_TASK && is_word(c, n.b, "join") {
-        let ro = recv_op(inout c, pv)
         eval_args(inout c, n, List.new(), label)?
+        let ro = handle_recv(inout c, pv, r0)
         return Ok(v_of(el, builtin_op(inout c, ir.B_TASK_JOIN, one(ro), el, n.line)))
     }
     if t.kind == types.T_MUTEX {
         if is_word(c, n.b, "get") {
-            let ro = recv_op(inout c, pv)
             eval_args(inout c, n, List.new(), label)?
+            let ro = handle_recv(inout c, pv, r0)
             return Ok(v_of(el, builtin_op(inout c, ir.B_MUTEX_GET, one(ro), el, n.line)))
         }
         if is_word(c, n.b, "set") {
-            let ro = recv_op(inout c, pv)
             let vs = eval_args(inout c, n, one(el), label)?
             let x = take(inout c, vs[0], n.line)
+            let ro = handle_recv(inout c, pv, r0)
             return Ok(v_of(types.UNIT, builtin_op(inout c, ir.B_MUTEX_SET, two(ro, x), types.UNIT, n.line)))
         }
         if is_word(c, n.b, "update") {
             if n.d != 1 { return Err(err("E0405", n.line, n.col, s("`update` takes exactly one closure"))) }
-            let ro = recv_op(inout c, pv)
             let fv = closure_arg(inout c, n, 0, one(el), el)?
             let want = types.fn_of(inout c.t, one(el), el)
             if !same(c, fv.ty, want) {
@@ -11639,12 +11898,12 @@ fn thread_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Di
                 return Err(mismatch(c, ae.line, ae.col, want, fv.ty))
             }
             // the closure is borrowed: its owner (a fresh temporary or a variable) drops it
+            let ro = handle_recv(inout c, pv, r0)
             return Ok(v_of(types.UNIT, builtin_op(inout c, ir.B_MUTEX_UPDATE, two(ro, fv.op), types.UNIT, n.line)))
         }
         if is_word(c, n.b, "modify") {
             // `modify(f: fn(inout T) -> R) -> R`: f changes the value in place under the lock
             if n.d != 1 { return Err(err("E0405", n.line, n.col, s("`modify` takes exactly one closure"))) }
-            let ro = recv_op(inout c, pv)
             let pt = types.inout_of(inout c.t, el)
             let mut rh = exp.copy()
             let a0 = nd(c, arg_expr(c, at(c, n.c, 0)))
@@ -11666,31 +11925,31 @@ fn thread_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Di
             }
             let r = ft.b
             if r == types.NEVER { return Err(err("E0401", ae.line, ae.col, s("the closure never returns a value"))) }
+            let ro = handle_recv(inout c, pv, r0)
             return Ok(v_of(r, builtin_op(inout c, ir.B_MUTEX_MODIFY, two(ro, fv.op), r, n.line)))
         }
     }
     if t.kind == types.T_CHAN {
         if is_word(c, n.b, "send") {
-            let ro = recv_op(inout c, pv)
             let vs = eval_args(inout c, n, one(el), label)?
             let x = take(inout c, vs[0], n.line)
+            let ro = handle_recv(inout c, pv, r0)
             return Ok(v_of(types.UNIT, builtin_op(inout c, ir.B_CHAN_SEND, two(ro, x), types.UNIT, n.line)))
         }
         if is_word(c, n.b, "close") {
-            let ro = recv_op(inout c, pv)
             eval_args(inout c, n, List.new(), label)?
+            let ro = handle_recv(inout c, pv, r0)
             return Ok(v_of(types.UNIT, builtin_op(inout c, ir.B_CHAN_CLOSE, one(ro), types.UNIT, n.line)))
         }
         if is_word(c, n.b, "recv") {
-            let ro = recv_op(inout c, pv)
             eval_args(inout c, n, List.new(), label)?
             let opt = option_of(inout c, el, n)?
+            let ro = handle_recv(inout c, pv, r0)
             return Ok(v_of(opt, builtin_op(inout c, ir.B_CHAN_RECV, one(ro), opt, n.line)))
         }
         let timed = is_word(c, n.b, "recv_timeout")
         if timed || is_word(c, n.b, "try_recv") {
             // one value if there is one now (`try_recv`) or within `ms` milliseconds
-            let ro = recv_op(inout c, pv)
             let mut ms = ir.op_int(inout c.ir, types.I64, 0)
             if timed {
                 let vs = eval_args(inout c, n, one(types.I64), label)?
@@ -11699,6 +11958,7 @@ fn thread_method(inout c: C, n: ast.Node, pv: PV, exp: u32) -> Result[V, diag.Di
                 eval_args(inout c, n, List.new(), label)?
             }
             let opt = option_of(inout c, el, n)?
+            let ro = handle_recv(inout c, pv, r0)
             return Ok(v_of(opt, builtin_op(inout c, ir.B_CHAN_RECV, two(ro, ms), opt, n.line)))
         }
     }
@@ -13782,6 +14042,13 @@ fn guard_cond(inout c: C, arm: ast.Node, cond: u32, binds: List[Bind], pre: List
     let v = expr(inout c, arm.e - 1, types.BOOL)?
     if !same(c, v.ty, types.BOOL) { return Err(mismatch(c, g.line, g.col, types.BOOL, v.ty)) }
     emit(inout c, ir.S_COPY, hit, v.op, 0, 0, types.BOOL, g.line)
+    // the arm's body binds the same references again, after the guard: they are in use across
+    // it, so a guard that writes the place they refer to is an E0308 like a write in the body
+    // ("C8.116"; the body would read a payload the guard freed or replaced)
+    for b in binds {
+        let li = lookup(c, b.key)
+        if li != NONE && c.scopes[li as usize].refid != NONE { ref_note(inout c, N_USE, c.scopes[li as usize].refid) }
+    }
     pop_frame(inout c, true)
     pop_scope(inout c)
     if pre.len() > 0 {

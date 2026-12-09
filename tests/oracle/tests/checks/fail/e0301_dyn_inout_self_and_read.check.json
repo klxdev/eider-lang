@@ -1,0 +1,1 @@
+{"error":"E0301","span":{"file":"tests/checks/fail/e0301_dyn_inout_self_and_read.ei","line":16,"col":19},"message":"`d` is borrowed mutably by another argument of this call and can't be read here"}

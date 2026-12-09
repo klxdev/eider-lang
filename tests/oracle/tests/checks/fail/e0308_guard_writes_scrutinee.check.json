@@ -1,0 +1,1 @@
+{"error":"E0308","span":{"file":"tests/checks/fail/e0308_guard_writes_scrutinee.ei","line":9,"col":14},"message":"can't pass `xs` as `inout` while `s` refers into it","help":"`s` is used after this change, which may free, move or replace what it refers to; use it before the change, or bind a copy with `.copy()`","fix":{"at":{"line":8,"col":16},"delete":0,"insert":".copy()"}}

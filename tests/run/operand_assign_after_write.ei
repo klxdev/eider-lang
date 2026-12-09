@@ -1,0 +1,14 @@
+// The value of `xs[i] = v` is evaluated before the element is located: a value that empties the list gives a
+// bounds trap, not a store into the old buffer (#273).
+
+fn wreck_s(inout xs: List[String]) -> String {
+    xs = List.new()
+    String.from("new")
+}
+
+fn main() uses io {
+    let mut xs: List[String] = List[String.from("first"), String.from("second")]
+    print(xs.len())
+    xs[1] = wreck_s(inout xs)
+    print(xs.len())
+}

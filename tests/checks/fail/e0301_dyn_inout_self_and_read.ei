@@ -1,0 +1,17 @@
+// expect: E0301 16:19
+trait Shape {
+    fn merge(inout self, o: dyn Shape) -> usize
+    fn tag(self) -> String
+}
+type Rect = { t: String }
+impl Shape for Rect {
+    fn merge(inout self, o: dyn Shape) -> usize {
+        self.t = String.from("replaced")
+        o.tag().len()
+    }
+    fn tag(self) -> String { self.t }
+}
+fn main() uses io {
+    let mut d: dyn Shape = Rect(String.from("original"))
+    print(d.merge(d))
+}

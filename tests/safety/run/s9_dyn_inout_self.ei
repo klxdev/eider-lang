@@ -1,0 +1,76 @@
+// A `dyn` method with `inout self` writes the place it is called on like a static method does (#273, CB4): the
+// place is made unique first, so a copy that shares its buffers keeps its value.
+
+trait Shape {
+    fn area(self) -> i64
+    fn scale(inout self, k: i64)
+    fn rename(inout self, s: String) -> usize
+    fn label(self) -> String
+}
+
+type Rect = { w: i64, h: i64, tag: String }
+
+impl Shape for Rect {
+    fn area(self) -> i64 { self.w * self.h }
+    fn scale(inout self, k: i64) { self.w = self.w * k }
+    fn rename(inout self, s: String) -> usize {
+        self.tag = s
+        self.tag.len()
+    }
+    fn label(self) -> String { self.tag }
+}
+
+fn rect(w: i64, h: i64) -> Rect { Rect(w, h, String.from("a-tag-that-is-long-enough-to-be-on-the-heap")) }
+
+fn twice(inout d: dyn Shape) { d.scale(2) }
+
+fn pick(inout shapes: List[dyn Shape]) -> usize {
+    shapes.push(rect(5, 5))
+    1
+}
+
+type Holder = { s: dyn Shape, n: i64 }
+
+fn main() uses io {
+    // an element of a List that shares its buffer with a copy
+    let mut shapes: List[dyn Shape] = List.new()
+    shapes.push(rect(1, 2))
+    let keep = shapes.copy()
+    shapes[0].scale(3)
+    print(keep[0].area())
+    print(shapes[0].area())
+    // through a mutable alias
+    let keep2 = shapes.copy()
+    let mut d = shapes[0]
+    d.scale(10)
+    print(keep2[0].area())
+    print(shapes[0].area())
+    // through an inout parameter
+    let keep3 = shapes.copy()
+    twice(inout shapes[0])
+    print(keep3[0].area())
+    print(shapes[0].area())
+    // a local
+    let mut one: dyn Shape = rect(2, 2)
+    one.scale(5)
+    print(one.area())
+    // the index of the place is evaluated once, before the call
+    shapes[pick(inout shapes)].scale(2)
+    print(shapes[1].area())
+    print(shapes.len())
+    // a field of a record
+    let mut hs: List[Holder] = List[Holder(rect(3, 3), 0)]
+    let hk = hs.copy()
+    hs[0].s.scale(2)
+    print(hk[0].s.area())
+    print(hs[0].s.area())
+    // an argument that reads the receiver is evaluated before the call
+    hs[0].s.scale(hs[0].s.area())
+    print(hk[0].s.area())
+    print(hs[0].s.area())
+    // a method that frees and replaces part of the value
+    let keep4 = shapes.copy()
+    print(shapes[0].rename(String.from("renamed-to-another-long-enough-string")))
+    print(keep4[0].label())
+    print(shapes[0].label())
+}

@@ -1,0 +1,2 @@
+2
+eider: runtime error: index out of bounds (tests/run/operand_assign_after_write.ei:12)

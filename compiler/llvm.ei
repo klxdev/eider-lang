@@ -1728,14 +1728,15 @@ fn stmt(inout e: E, p: lower.P, id: u32) {
         checks(inout e, p, s.a)
         return
     }
-    if k == ir.S_CALL || k == ir.S_BUILTIN || k == ir.S_CLOSURE {
+    // (a call through a fn value and a `dyn` method with `inout self` take places too: "C8.116")
+    if k == ir.S_CALL || k == ir.S_BUILTIN || k == ir.S_CLOSURE || k == ir.S_CALLV || k == ir.S_DYNCALL {
         for i in 0..s.c {
             let a = p.ir.extra[(s.b + i) as usize]
             if a >= ir.ARG_PLACE { checks(inout e, p, a - ir.ARG_PLACE) }
         }
     }
     if k == ir.S_STORE || k == ir.S_MOVE || k == ir.S_DROP { uniqs(inout e, p, s.a) }
-    if k == ir.S_CALL || k == ir.S_CALLV {
+    if k == ir.S_CALL || k == ir.S_CALLV || k == ir.S_DYNCALL {
         for i in 0..s.c {
             let a = p.ir.extra[(s.b + i) as usize]
             if a >= ir.ARG_PLACE { uniqs(inout e, p, a - ir.ARG_PLACE) }
@@ -2523,10 +2524,21 @@ fn dyn_value(inout e: E, p: lower.P, s: ir.Stmt) {
 }
 
 /// S_DYNCALL: the method's function out of the vtable, called with the environment, the
-/// `self` pointer (the environment) and the arguments.
+/// `self` pointer (the environment) and the arguments. For a method with `inout self` the dyn value is
+/// the place that is the first argument (made unique by `stmt`, as a store to it would be), not operand a.
 fn dyn_call(inout e: E, p: lower.P, s: ir.Stmt) {
-    let dty = ir.op_ty(p.ir, s.a)
-    let dv = opa(inout e, p, s.a)
+    let mut dty = NONE
+    let mut dv: List[u8] = List.new()
+    let mut first: u32 = 1
+    if s.c > 1 && p.ir.extra[(s.b + 1) as usize] >= ir.ARG_PLACE {
+        let pl = p.ir.extra[(s.b + 1) as usize] - ir.ARG_PLACE
+        dty = p.ir.places[pl as usize].ty
+        dv = paddr(inout e, p, pl)
+        first = 2
+    } else {
+        dty = ir.op_ty(p.ir, s.a)
+        dv = opa(inout e, p, s.a)
+    }
     let idx = p.ir.ops[p.ir.extra[s.b as usize] as usize].v
     let mut ptys: List[u32] = List.new()
     ptys.push(types.STR)
@@ -2535,7 +2547,7 @@ fn dyn_call(inout e: E, p: lower.P, s: ir.Stmt) {
     let mut args: List[List[u8]] = List.new()
     args.push(env)
     args.push(env)
-    for i in 1..s.c {
+    for i in first..s.c {
         let a = p.ir.extra[(s.b + i) as usize]
         ptys.push(ir.op_ty(p.ir, a))
         args.push(oparg(inout e, p, a))

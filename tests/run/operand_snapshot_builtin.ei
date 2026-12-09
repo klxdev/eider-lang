@@ -1,0 +1,165 @@
+// An operand that is read before a later operand of the same expression writes its variable keeps the value it
+// had when it was read (#273, CB3): the receiver and the arguments of builtin methods.
+
+fn long(s: str) -> String {
+    let mut t = String.from(s)
+    let mut i = 0
+    while i < 20000 { t.push_str("-and-more-text"); i += 1 }
+    t
+}
+
+fn fresh() -> List[String] {
+    let mut xs: List[String] = List.new()
+    xs.push(long("first"))
+    xs.push(long("second"))
+    xs
+}
+
+// replaces the list: its buffer and both strings (about 280 kB each) are freed
+fn wreck(inout xs: List[String]) -> usize {
+    xs = List.new()
+    0
+}
+
+fn wreck_s(inout xs: List[String]) -> String {
+    xs = List.new()
+    long("first")
+}
+
+// reads the last byte of s, so a freed buffer does not go unnoticed
+fn last(s: String) -> usize { s.byte(s.len() - 1) as usize + s.len() }
+
+type W = { items: List[String], n: usize }
+
+fn wreck_w(inout w: W) -> String {
+    w = W(List.new(), 0)
+    String.from("x")
+}
+
+fn wreck_ws(inout ws: List[W]) -> String {
+    ws = List.new()
+    String.from("x")
+}
+
+fn grow(inout xs: List[String]) -> usize {
+    let mut i = 0
+    while i < 3000 { xs.push(String.from("q")); i += 1 }
+    0
+}
+
+fn mk_len(inout xs: List[String]) -> fn(String) -> usize {
+    xs = List.new()
+    |s| s.len()
+}
+
+fn mk_pred(inout xs: List[String]) -> fn(String) -> bool {
+    xs = List.new()
+    |s| s.len() > 3
+}
+
+fn mk_unit(inout xs: List[String]) -> fn(String) {
+    xs = List.new()
+    |s| {}
+}
+
+fn mk_fold(inout xs: List[String]) -> fn(String, i64) -> String {
+    xs = List.new()
+    |a, y| a
+}
+
+fn wreck_str(inout s: String) -> usize {
+    s = String.from("")
+    3
+}
+
+fn wreck_map(inout m: Map[String, String]) -> String {
+    m = Map.new()
+    String.from("k")
+}
+
+fn stop_at(inout xs: List[String], k: usize) -> Result[String, String] {
+    if k == 2 {
+        xs = List.new()
+        return Err(String.from("stop"))
+    }
+    Ok(String.from("zz"))
+}
+
+fn count(inout xs: List[String]) -> Result[usize, String] {
+    let mut n: usize = 0
+    let mut k: usize = 0
+    while k < 5 {
+        if xs.contains(stop_at(inout xs, k)?) { n += 1 }
+        k += 1
+    }
+    Ok(n)
+}
+
+fn main() uses io {
+    // List receivers
+    let mut xs = fresh()
+    print(xs.contains(wreck_s(inout xs)))
+    print(xs.len())
+    xs = fresh()
+    let ys = xs.slice(wreck(inout xs), 2)
+    print(last(ys[1]))
+    xs = fresh()
+    print(last(xs.get(wreck(inout xs) + 1)))
+    xs = List[String.from("a"), String.from("b")]
+    print(xs.fold(grow(inout xs), |a, s| a + s.len()))
+    print(xs.len())
+    xs = fresh()
+    let ls = xs.map(mk_len(inout xs))
+    print(ls[1])
+    xs = fresh()
+    print(xs.any(mk_pred(inout xs)))
+    xs = fresh()
+    print(xs.all(mk_pred(inout xs)))
+    xs = fresh()
+    print(xs.filter(mk_pred(inout xs)).len())
+    xs = fresh()
+    xs.for_each(mk_unit(inout xs))
+    print(xs.len())
+    // the receiver is a field, an element reached through a reference, and an argument that indexes
+    let mut w = W(fresh(), 1)
+    print(w.items.contains(wreck_w(inout w)))
+    let mut ws: List[W] = List[W(fresh(), 1)]
+    let r = ws[0]
+    print(r.items.contains(wreck_ws(inout ws)))
+    xs = fresh()
+    let qs: List[String] = List[String.from("q")]
+    print(xs.contains(qs[wreck(inout xs)]))
+    // String receivers
+    let mut s = String.from("a-string-that-is-long-enough")
+    print(s.byte(wreck_str(inout s)))
+    s = String.from("a-string-that-is-long-enough")
+    print(s.slice(wreck_str(inout s), 20))
+    print(s.len())
+    // Map receivers
+    let mut m: Map[String, String] = Map.new()
+    m.insert(String.from("k"), long("v"))
+    print(m.contains(wreck_map(inout m)))
+    m.insert(String.from("k"), long("v"))
+    match m.get(wreck_map(inout m)) {
+        Some(v) => print(last(v))
+        None => print(0)
+    }
+    // the arguments of a builtin among themselves
+    xs = fresh()
+    let mut seen: Map[String, String] = Map.new()
+    seen.insert(xs[1], wreck_s(inout xs))
+    for k in seen.keys() { print(last(k)) }
+    xs = fresh()
+    let ns: List[i64] = List[1, 2]
+    print(last(ns.fold(xs[1], mk_fold(inout xs))))
+    xs = fresh()
+    let fl = List.filled(xs[1], wreck(inout xs) + 2)
+    print(last(fl[1]))
+    // an early exit between the read and the call drops the copy
+    xs = fresh()
+    match count(inout xs) {
+        Ok(n) => print(n)
+        Err(e) => print(e)
+    }
+    print(xs.len())
+}

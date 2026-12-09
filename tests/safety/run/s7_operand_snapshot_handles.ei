@@ -1,0 +1,50 @@
+// A handle receiver (Ref, Mutex, Chan) whose variable an argument replaces: the method works on the handle the
+// variable holds when the call is made, never on a freed cell (#273, CB3).
+
+fn long(s: str) -> String {
+    let mut t = String.from(s)
+    let mut i = 0
+    while i < 20000 { t.push_str("-and-more-text"); i += 1 }
+    t
+}
+
+fn swap_ref(inout r: Ref[List[i64]]) -> List[i64] {
+    r = Ref.new(List.new())
+    let mut big: List[i64] = List.new()
+    let mut i = 0
+    while i < 100 { big.push(7); i += 1 }
+    big
+}
+
+fn mk_update(inout r: Ref[String]) -> fn(inout String) -> usize {
+    r = Ref.new(String.from("new"))
+    |inout s| s.len()
+}
+
+fn swap_mutex(inout m: Mutex[String]) -> String {
+    m = Mutex.new(String.from("new"))
+    long("val")
+}
+
+fn swap_chan(inout ch: Chan[i64]) -> i64 {
+    ch = Chan.new()
+    7
+}
+
+fn main() uses io {
+    let mut r: Ref[List[i64]] = Ref.new(List.new())
+    r.set(swap_ref(inout r))
+    print(r.get().len())
+    let mut q: Ref[String] = Ref.new(long("orig"))
+    print(q.update(mk_update(inout q)))
+    let mut m: Mutex[String] = Mutex.new(long("orig"))
+    m.set(swap_mutex(inout m))
+    print(m.get().len())
+    let mut ch: Chan[i64] = Chan.new()
+    ch.send(swap_chan(inout ch))
+    print(ch.recv())
+    // no argument writes the receiver: as before
+    let keep = r
+    r.set(List[1, 2, 3])
+    print(keep.get().len())
+}

@@ -1,0 +1,12 @@
+// expect: E0308 9:20
+fn clear(inout o: Option[String]) -> usize {
+    o = None
+    0
+}
+fn main() uses io {
+    let mut o: Option[String] = Some(String.from("payload"))
+    match o {
+        Some(s) if clear(inout o) == 0 => print(s.len())
+        _ => print(0)
+    }
+}

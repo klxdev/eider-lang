@@ -1,0 +1,13 @@
+// An `inout` argument of a call through a fn value is bounds-checked like any other place (#273: it was not,
+// and the call wrote outside the List).
+
+fn set_it(inout x: i64) { x = 7 }
+
+fn main() uses io {
+    let mut xs: List[i64] = List[1, 2, 3]
+    let g: fn(inout i64) = set_it
+    g(inout xs[1])
+    print(xs[1])
+    g(inout xs[5000000])
+    print(xs[1])
+}

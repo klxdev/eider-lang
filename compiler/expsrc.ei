@@ -417,7 +417,9 @@ fn rhs(inout st: St, x: ir.Stmt) -> Rhs {
         return value(call_text(s("dyn"), xs))
     }
     if k == ir.S_DYNCALL {
-        let f = op(inout st, x.a)
+        // (a method with `inout self`: the receiver is the place that is the first argument)
+        let on_place = x.c > 1 && st.ir.extra[(x.b + 1) as usize] >= ir.ARG_PLACE
+        let f = if on_place { place(inout st, st.ir.extra[(x.b + 1) as usize] - ir.ARG_PLACE) } else { op(inout st, x.a) }
         let xs = args(inout st, x.b, x.c)
         return effect(cat(cat(cat(f, s(".dyncall(")), join(xs, 0)), s(")")))
     }

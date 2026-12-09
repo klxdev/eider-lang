@@ -1,0 +1,4 @@
+7
+--- stderr
+eider: runtime error: index out of bounds (tests/run/fn_value_inout_bounds.ei:11)
+--- exit 101

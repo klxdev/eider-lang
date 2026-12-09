@@ -1,0 +1,90 @@
+// Tuple, List and array literals, record literals, interpolated strings and comparisons: an element or operand
+// read before a later one writes its variable keeps the value it had (#273, CB3). Scalars were never affected.
+
+fn long(s: str) -> String {
+    let mut t = String.from(s)
+    let mut i = 0
+    while i < 20000 { t.push_str("-and-more-text"); i += 1 }
+    t
+}
+
+fn fresh() -> List[String] {
+    let mut xs: List[String] = List.new()
+    xs.push(long("first"))
+    xs.push(long("second"))
+    xs
+}
+
+// replaces the list: its buffer and both strings (about 280 kB each) are freed
+fn wreck(inout xs: List[String]) -> usize {
+    xs = List.new()
+    0
+}
+
+fn wreck_s(inout xs: List[String]) -> String {
+    xs = List.new()
+    long("first")
+}
+
+// reads the last byte of s, so a freed buffer does not go unnoticed
+fn last(s: String) -> usize { s.byte(s.len() - 1) as usize + s.len() }
+
+type Pr = { s: String, k: usize }
+type P = { a: String, b: i64 }
+
+fn mk_p(inout p: P) -> P {
+    p = P(String.from("n"), 2)
+    P(long("x"), 1)
+}
+
+fn pick[T: Default](inout a: List[T]) -> T {
+    a = List.new()
+    T.default()
+}
+
+fn same_first[T: Eq + Default](inout a: List[T]) -> bool { a[0] == pick(inout a) }
+
+fn bump(inout n: i64) -> i64 {
+    n = 100
+    1
+}
+
+fn main() uses io {
+    let mut xs = fresh()
+    let t = (xs[1], wreck(inout xs))
+    print(last(t.0))
+    xs = fresh()
+    let l = List[xs[1], wreck_s(inout xs)]
+    print(last(l[0]))
+    print(last(l[1]))
+    xs = fresh()
+    let a = [xs[1], wreck_s(inout xs)]
+    print(last(a[0]))
+    xs = fresh()
+    let p = Pr(xs[1], wreck(inout xs))
+    print(last(p.s))
+    xs = fresh()
+    let i = "{xs[1]}{wreck(inout xs)}"
+    print(last(i))
+    // comparisons
+    xs = fresh()
+    print(xs[0] == wreck_s(inout xs))
+    xs = fresh()
+    print(xs[0] != wreck_s(inout xs))
+    xs = fresh()
+    print(xs[0] < wreck_s(inout xs))
+    xs = fresh()
+    print(xs[0].eq(wreck_s(inout xs)))
+    let mut q = P(long("x"), 1)
+    print(q == mk_p(inout q))
+    print(q.b)
+    xs = fresh()
+    print(same_first(inout xs))
+    // scalars are read by value
+    let mut n: i64 = 5
+    let st = (n, bump(inout n))
+    print(st.0)
+    let mut k: i64 = 5
+    print(k + bump(inout k))
+    print(k)
+}

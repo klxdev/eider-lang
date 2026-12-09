@@ -1,0 +1,4 @@
+2
+--- stderr
+eider: runtime error: index out of bounds (tests/run/operand_index_after_write.ei:12)
+--- exit 101

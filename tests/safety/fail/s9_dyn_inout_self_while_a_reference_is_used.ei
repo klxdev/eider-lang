@@ -1,0 +1,17 @@
+// expect: E0308 15:15
+trait Shape {
+    fn area(self) -> i64
+    fn scale(inout self, k: i64)
+}
+type Rect = { w: i64, h: i64 }
+impl Shape for Rect {
+    fn area(self) -> i64 { self.w * self.h }
+    fn scale(inout self, k: i64) { self.w = self.w * k }
+}
+fn main() uses io {
+    let mut shapes: List[dyn Shape] = List.new()
+    shapes.push(Rect(1, 2))
+    let d = shapes[0]
+    shapes[0].scale(3)
+    print(d.area())
+}

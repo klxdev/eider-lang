@@ -69,7 +69,9 @@
 //             capturing the value, whose environment glue is the dyn value's; [b/c] = the captured value
 //             (moved), then one integer operand per method of the trait: the function that calls that
 //             method of the value's type (`env, inout self, args...` in a closure body's convention)
-//   S_DYNCALL dst := call method (integer operand [b]) of the dyn value op a with args [b+1..b+c) (borrowed)
+//   S_DYNCALL dst := call method (integer operand [b]) of the dyn value op a with args [b+1..b+c) (borrowed);
+//             for a method with `inout self` op a is () and [b+1] is the dyn value's place + ARG_PLACE,
+//             un-shared before the call as an `inout` argument's is ("C8.116")
 //   S_NOTE    the checker's own note for the protection rule (a = kind, b = index; check.ei,
 //             "References"); removed before checking ends, so no IR that is used has one
 //   S_ADDR    local dst (L_REF) := the address of place a ("C8.54"): a read-only reference through

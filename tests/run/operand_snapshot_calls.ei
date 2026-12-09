@@ -1,0 +1,162 @@
+// The snapshot rule in the calls it did not reach (#273, CB3): a `dyn` receiver and the arguments of its methods,
+// a call through a fn value (its arguments and the fn value itself), an argument or receiver read before a later
+// argument that is a tuple, a List literal, an index, a field or an interpolated string and writes its variable,
+// and a trait method called through a bound.
+
+fn long(s: str) -> String {
+    let mut t = String.from(s)
+    let mut i = 0
+    while i < 20000 { t.push_str("-and-more-text"); i += 1 }
+    t
+}
+
+fn fresh() -> List[String] {
+    let mut xs: List[String] = List.new()
+    xs.push(long("first"))
+    xs.push(long("second"))
+    xs
+}
+
+// replaces the list: its buffer and both strings (about 280 kB each) are freed
+fn wreck(inout xs: List[String]) -> usize {
+    xs = List.new()
+    0
+}
+
+fn wreck_s(inout xs: List[String]) -> String {
+    xs = List.new()
+    long("first")
+}
+
+// reads the last byte of s, so a freed buffer does not go unnoticed
+fn last(s: String) -> usize { s.byte(s.len() - 1) as usize + s.len() }
+
+fn slen(s: String, k: usize) -> usize { last(s) + k }
+
+trait Shape {
+    fn grow(self, k: usize) -> usize
+    fn mix(self, s: String, k: usize) -> usize
+}
+
+type Rect = { w: usize, tag: String }
+
+impl Shape for Rect {
+    fn grow(self, k: usize) -> usize { last(self.tag) + self.w + k }
+    fn mix(self, s: String, k: usize) -> usize { last(s) + k + self.w }
+}
+
+fn replace_it(inout d: dyn Shape) -> usize {
+    d = Rect(1, String.from("x"))
+    0
+}
+
+fn mk_big() -> fn(usize) -> usize {
+    let big = long("cap")
+    |k| last(big) + k
+}
+
+fn mk_small() -> fn(usize) -> usize { |k| k }
+
+fn wreck_fn(inout g: fn(usize) -> usize) -> usize {
+    g = mk_small()
+    0
+}
+
+type H = { f: fn(usize) -> usize }
+
+fn wreck_h(inout h: H) -> usize {
+    h = H(mk_small())
+    0
+}
+
+type K = { k: usize }
+
+fn mk_k(inout xs: List[String]) -> K {
+    xs = List.new()
+    K(0)
+}
+
+fn pair(s: String, t: (usize, usize)) -> usize { last(s) + t.0 }
+fn listed(s: String, t: List[usize]) -> usize { last(s) + t.len() }
+fn texts(s: String, t: String) -> usize { last(s) + t.len() }
+
+type W = { items: List[String] }
+
+impl W {
+    fn tot(self, t: (usize, usize)) -> usize { last(self.items[1]) + t.0 }
+}
+
+fn wreck_w(inout w: W) -> usize {
+    w = W(List.new())
+    0
+}
+
+type Pr = { s: String, t: (usize, usize) }
+
+trait Sizer {
+    fn size(self, k: usize) -> usize
+}
+
+impl Sizer for W {
+    fn size(self, k: usize) -> usize { last(self.items[1]) + k }
+}
+
+impl Default for W {
+    fn default() -> W { W(List.new()) }
+}
+
+fn reset[T: Default](inout t: T) -> usize {
+    t = T.default()
+    0
+}
+
+fn sized[T: Sizer + Default](inout t: T) -> usize { t.size(reset(inout t)) }
+
+fn main() uses io {
+    // a dyn receiver, and the arguments of a dyn method
+    let mut d: dyn Shape = Rect(5, long("original"))
+    print(d.grow(replace_it(inout d)))
+    print(d.grow(0))
+    let mut xs = fresh()
+    let e: dyn Shape = Rect(1, String.from("e"))
+    print(e.mix(xs[1], wreck(inout xs)))
+    // a fn value: its arguments, and the fn value itself (a local, a field)
+    xs = fresh()
+    let f: fn(String, usize) -> usize = slen
+    print(f(xs[1], wreck(inout xs)))
+    xs = fresh()
+    let g = |s: String, k: usize| last(s) + k
+    print(g(xs[1], wreck(inout xs)))
+    let mut c = mk_big()
+    print(c(wreck_fn(inout c)))
+    print(c(4))
+    let mut h = H(mk_big())
+    print(h.f(wreck_h(inout h)))
+    print(h.f(5))
+    // a later argument that is not itself a call
+    xs = fresh()
+    print(pair(xs[1], (0, wreck(inout xs))))
+    xs = fresh()
+    print(listed(xs[1], List[wreck(inout xs)]))
+    xs = fresh()
+    let ks: List[usize] = List[5]
+    print(slen(xs[1], ks[wreck(inout xs)]))
+    xs = fresh()
+    print(slen(xs[1], mk_k(inout xs).k))
+    xs = fresh()
+    print(texts(xs[1], "{wreck(inout xs)}"))
+    let mut w = W(fresh())
+    print(w.tot((0, wreck_w(inout w))))
+    xs = fresh()
+    let p = Pr(xs[1], (0, wreck(inout xs)))
+    print(last(p.s))
+    // a method that writes a place whose index wrecks the receiver's variable
+    xs = fresh()
+    let mut outs: List[String] = List[String.from("")]
+    xs[1].show(inout outs[wreck(inout xs)])
+    print(last(outs[0]))
+    // a trait method through a bound
+    let mut v = W(fresh())
+    print(sized(inout v))
+    print(v.items.len())
+}
