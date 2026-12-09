@@ -81,8 +81,8 @@ pub type Module = {
 /// identified as files in no package). `eider` is the toolchain it asks for ("" when it
 /// doesn't say; `parse_need`), `vchecked` whether that was checked yet (E0811, `check_series`). `ffi` is whether
 /// eider.toml has an `[ffi]` table: the C symbols (`ffi_syms`) its externs may bind and the C libraries
-/// (`ffi_libs`) it links (E0814, `ffi_diags`).
-pub type Pkg = { dir: List[u8], name: List[u8], entry: List[u8], deps: List[List[u8]], err: List[u8], grants: List[List[List[u8]]], eider: List[u8], vchecked: bool, lints: List[List[u8]], lint_levels: List[List[u8]], ffi: bool, ffi_syms: List[List[u8]], ffi_libs: List[List[u8]] }
+/// (`ffi_libs`) it links (E0814, `ffi_diags`). `sandbox`: its eider.toml says `sandbox = true` under [package].
+pub type Pkg = { dir: List[u8], name: List[u8], entry: List[u8], deps: List[List[u8]], err: List[u8], grants: List[List[List[u8]]], eider: List[u8], vchecked: bool, lints: List[List[u8]], lint_levels: List[List[u8]], ffi: bool, ffi_syms: List[List[u8]], ffi_libs: List[List[u8]], sandbox: bool }
 
 /// eider.lock in `dir` (`missing`: there is none; `err`: it doesn't parse).
 pub type Lock = { dir: List[u8], missing: bool, err: List[u8], pkgs: List[lock.Locked] }
@@ -1237,7 +1237,7 @@ fn dir_lookup(p: Program, dir: List[u8]) -> u32 {
 /// Read the eider.toml `mf` of the package in `dir`.
 fn add_pkg(inout p: Program, dir: List[u8], mf: List[u8]) -> u32 uses fs {
     let none: List[u8] = List.new()
-    let mut pk = Pkg(dir, none, none, List.new(), none, List.new(), none, false, List.new(), List.new(), false, List.new(), List.new())
+    let mut pk = Pkg(dir, none, none, List.new(), none, List.new(), none, false, List.new(), List.new(), false, List.new(), List.new(), false)
     match fs.read(mf) {
         Ok(t) => {
             match lock.manifest(t) {
@@ -1252,6 +1252,7 @@ fn add_pkg(inout p: Program, dir: List[u8], mf: List[u8]) -> u32 uses fs {
                     pk.ffi = x.ffi
                     pk.ffi_syms = x.ffi_syms
                     pk.ffi_libs = x.ffi_libs
+                    pk.sandbox = x.sandbox
                 }
                 Err(e) => { pk.err = cannot(mf, e) }
             }
@@ -1860,6 +1861,26 @@ fn module_with_pre(p: Program, pre: u32) -> u32 {
         if p.mods[i].pre == pre { return i as u32 }
     }
     NOMOD
+}
+
+/// Whether the program has unmanaged code outside core and std (an `extern` function, an `unsafe fn`
+/// or an `unsafe` block in a module of another package, or of no package): what the runtime sandbox
+/// can then enforce is coarser (docs/design/runtime-sandbox.md, "Unmanaged code").
+pub fn unmanaged_outside_core(p: Program) -> bool {
+    for u in package_caps(p) {
+        if !bytes.eq(u.cap, sys.lit("ffi")) { continue }
+        if u.pkg == NOPKG { return true }
+        if !toolchain_pkg(p, u.pkg) { return true }
+    }
+    false
+}
+
+/// Whether the entry file's package asks for the runtime sandbox (`sandbox = true` under [package]).
+pub fn entry_sandbox(p: Program) -> bool {
+    if p.mods.len() == 0 { return false }
+    let pk = p.mods[0].pkg
+    if pk == NOPKG { return false }
+    p.pkgs[pk as usize].sandbox
 }
 
 pub fn toolchain_pkg(p: Program, pk: u32) -> bool {

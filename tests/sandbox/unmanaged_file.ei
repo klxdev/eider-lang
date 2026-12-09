@@ -1,0 +1,34 @@
+// The runtime sandbox (#84): unmanaged code cannot reach what `main` does not declare. This
+// program declares `io` and `ffi` and binds the core's own C functions itself, which is what a
+// C library linked into a program could do behind the compiler's capability check (Eider code
+// calling std/fs without `fs` does not compile: E0201). Built with --sandbox, looking at a
+// file is refused with "permission denied" and creating one ends the program with the
+// sandbox's message (exit 101). Without the flag both succeed. The argument is a directory.
+
+import core.sys
+import std.env
+
+extern "c" fn ec_fd_open(flags: i32, mode: i32) -> i64
+extern "c" fn ec_fd_close(fd: i32) -> i64
+
+fn open(path: List[u8], flags: i32) -> i64 uses ffi {
+    sys.send(path)
+    let fd = unsafe { ec_fd_open(flags, 420) }
+    if fd >= 0 { unsafe { ec_fd_close(fd as i32) } }
+    fd
+}
+
+fn main() uses io, ffi {
+    let args = env.args()
+    if args.len() < 2 {
+        print("usage: unmanaged_file <dir>")
+        return
+    }
+    let mut path = args[1].copy()
+    for c in "/made-by-c".bytes() { path.push(c) }
+    let r = open(args[1], 0)
+    if r >= 0 { print("reading the directory: opened") } else { print("reading the directory: error {0 - r}") }
+    // 1 | 4: for writing, created if missing
+    let w = open(path, 5)
+    if w >= 0 { print("creating a file: created") } else { print("creating a file: error {0 - w}") }
+}

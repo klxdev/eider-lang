@@ -1,0 +1,3 @@
+before the socket
+eider: runtime error: sandbox: system call socket needs capability `net`, which `main` does not declare
+exit 101

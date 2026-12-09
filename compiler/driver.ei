@@ -637,6 +637,7 @@ fn core_units(cc: List[List[u8]], core: List[u8], tool: List[u8]) -> List[build.
     let co = fs.join(core, s("eider_core.c"))
     let mut cdeps: List[List[u8]] = List.new()
     cdeps.push(read_or_fail(fs.join(core, s("eider_core_ext.h"))))
+    cdeps.push(read_or_fail(fs.join(core, s("eider_sandbox.inc"))))
     units.push(build.Unit(s("eider_core"), s(".c"), read_or_fail(co), co, cc, tool, cdeps))
     units
 }

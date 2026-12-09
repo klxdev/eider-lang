@@ -102,6 +102,9 @@ type Args = {
     generated: bool,
     /// `build --object`: stop at the program's object file; nothing is linked (#263)
     object: bool,
+    /// `build|run --sandbox` (1), `--no-sandbox` (2), neither (0: [package] `sandbox` of eider.toml decides):
+    /// the program applies the runtime sandbox when it starts (docs/design/runtime-sandbox.md)
+    sandbox: u32,
 }
 
 /// Comparisons go through a function so no owned temporary sits in an `else if` condition
@@ -142,6 +145,9 @@ fn usage_text() -> List[u8] {
         "  eiderc build|run|test <file.ei> --crypto <backend>  the crypto backend a program importing core/crypto links",
         "                                             (else $EIDER_CRYPTO, [crypto] provider in eider.toml, awslc; built when missing)",
         "  eiderc build|run|test <file.ei> --profile[=cpu,mem,conc]  with the profiler (docs/runtime.md \"Profiler\")",
+        "  eiderc build|run <file.ei> --sandbox       the program confines itself at start to what `main` declares in `uses` (Linux: seccomp",
+        "                                             and Landlock; docs/runtime.md \"Sandbox\"); also `sandbox = true` under [package] in",
+        "                                             eider.toml, which --no-sandbox overrides; EIDER_SANDBOX=off turns it off at run time",
         "  eiderc test <file.ei> [-l lib]             run the `test` blocks (a module with no `main` too)",
         "  eiderc test [<file.ei>] --coverage [--lcov FILE]  also report which lines of the package's modules the tests ran",
         "  eiderc test [<file.ei>] --coverage-functions  that report, and the lines run of each function",
@@ -343,6 +349,7 @@ fn parse_args() -> Args uses io, fs {
     let mut max_errors = diag.MAX_ERRORS
     let mut all_errors = false
     let mut portable = false
+    let mut sandbox: u32 = 0
     let mut private = false
     let mut profile: u32 = 0
     let mut debug = false
@@ -512,6 +519,10 @@ fn parse_args() -> Args uses io, fs {
             all_errors = true
         } else if is(a, "--portable") {
             portable = true
+        } else if is(a, "--sandbox") {
+            sandbox = 1
+        } else if is(a, "--no-sandbox") {
+            sandbox = 2
         } else if is(a, "--max-errors") {
             if i >= argv.len() { usage_error(sys.lit("`--max-errors` needs a number")) }
             match bytes.parse_u64(argv[i]) {
@@ -588,7 +599,9 @@ fn parse_args() -> Args uses io, fs {
     if coverage && !is(cmd, "test") { usage_error(sys.lit("`--coverage`, `--coverage-functions`, `--coverage-min`, `--lcov` and `--coverage-data` go with `test`")) }
     if coverage && compile_fail { usage_error(sys.lit("`--coverage` measures `test` blocks, not a compile-fail suite")) }
     if coverage && (profile > 0) { usage_error(sys.lit("`--coverage` and `--profile` don't go together")) }
-    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, cov_fns, cov_min, watch, no_opt, target, test_jobs, lint_deps, generated, object)
+    if sandbox > 0 && (tests || lib || wasm_core || !(is(cmd, "build") || is(cmd, "run") || is(cmd, "emit-llvm"))) { usage_error(sys.lit("`--sandbox` and `--no-sandbox` go with build, run or emit-llvm of a program (not a test driver, --lib or --wasm)")) }
+    if sandbox == 1 && profile > 0 { usage_error(sys.lit("`--sandbox` and `--profile` don't go together: the profiler writes its file when the program ends")) }
+    Args(cmd, file, json, out, release, tests, lib, libs, wasm, wasm_core, compile_fail, overlay, max_errors, all_errors, private, profile, pargs, jobs, debug, crypto, portable, filter, bench, strict, fuzz, lints, list, write, check, ir_text, coverage, lcov, cov_data, cov_fns, cov_min, watch, no_opt, target, test_jobs, lint_deps, generated, object, sandbox)
 }
 
 /// Print `d` as tests/oracle records: JSON on stdout, or the rendered form (against the source of
@@ -946,6 +959,8 @@ fn run_watch(a: Args) -> i32 uses io, fs, net, clock {
     }
     if is(a.cmd, "run") {
         if a.debug { fl.push(sys.lit("-g")) }
+        if a.sandbox == 1 { fl.push(sys.lit("--sandbox")) }
+        if a.sandbox == 2 { fl.push(sys.lit("--no-sandbox")) }
         return watch.run_program(me, a.file, a.release, fl, a.pargs)
     }
     let mut args: List[List[u8]] = List.new()
@@ -1145,7 +1160,15 @@ fn main() uses io, fs, net, clock {
         }
         // the target: wasm32, else the one clang builds for (x86-64 or AArch64)
         let arch = if wt { abi.WASM32 } else { driver.target_arch(a.target) }
-        let out = match llvm.program_prof(lp, a.file, tests, a.lib, paths, here, a.debug && !wt, arch, a.profile, driver.version(), !wt && driver.llvm_f0x()) {
+        // the runtime sandbox (docs/design/runtime-sandbox.md): asked for by --sandbox, or by the entry
+        // package's eider.toml for the programs `build` and `run` make (never a test driver, a library,
+        // a WebAssembly module or a profiling build); 2 when C code other than the core's is linked
+        let mut sandbox: u32 = 0
+        let program = !tests && !a.lib && !wt && (is(a.cmd, "build") || is(a.cmd, "run") || is(a.cmd, "emit-llvm"))
+        if program && (a.sandbox == 1 || (a.sandbox == 0 && a.profile == 0 && resolve.entry_sandbox(c.p))) {
+            sandbox = if libs.len() > 0 || resolve.unmanaged_outside_core(c.p) { 2 } else { 1 }
+        }
+        let out = match llvm.program_prof(lp, a.file, tests, a.lib, paths, here, a.debug && !wt, arch, a.profile, driver.version(), !wt && driver.llvm_f0x(), sandbox) {
             Ok(o) => o
             Err(m) => {
                 let mut msg = sys.lit("eiderc: internal error: ")

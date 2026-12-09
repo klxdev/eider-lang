@@ -1,0 +1,19 @@
+// The runtime sandbox (#84): a program with `io`, `fs` and `net` may start other programs,
+// which inherit the sandbox. What is left to refuse (`sysadmin`) is refused with an error
+// code, since a child has no handler for it; the child here runs as usual.
+
+import std.proc
+
+fn main() uses io, fs, net {
+    let mut argv: List[List[u8]] = List.new()
+    argv.push("sh".bytes())
+    argv.push("-c".bytes())
+    argv.push("echo from the child; exit 3".bytes())
+    match proc.output(argv) {
+        Ok(o) => {
+            print("child exit: {o.code}")
+            print("child printed {o.out.len()} bytes")
+        }
+        Err(e) => print("error: {e}")
+    }
+}

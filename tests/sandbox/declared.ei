@@ -1,0 +1,77 @@
+// The runtime sandbox (#84, docs/design/runtime-sandbox.md): a program that declares what it
+// uses runs as it does without the sandbox. Files from the main thread and from tasks, the
+// clock, spawn and join; then what /proc says about the process. tests/sandbox/run.sh runs it
+// built with --sandbox (one seccomp filter of its own), without the flag (none), and with the
+// flag and EIDER_SANDBOX=off (none). The arguments: a directory to work in, and the number of
+// seccomp filters the caller already has (a container's).
+
+import std.bytes
+import std.env
+import std.fs
+import std.time
+
+/// How many seccomp filters the process has, by /proc/self/status (a kernel before 5.9 only
+/// says whether there is one).
+fn filters() -> u64 uses fs {
+    let mut n: u64 = 0
+    match fs.read("/proc/self/status".bytes()) {
+        Ok(text) => {
+            let mut counted = false
+            for l in bytes.lines(text) {
+                if bytes.starts_with(l, "Seccomp_filters:".bytes()) {
+                    n = bytes.parse_u64(bytes.trim(bytes.slice(l, 16, l.len()))).unwrap_or(0)
+                    counted = true
+                }
+            }
+            if !counted {
+                for l in bytes.lines(text) {
+                    if bytes.starts_with(l, "Seccomp:".bytes()) && bytes.eq(bytes.trim(bytes.slice(l, 8, l.len())), "2".bytes()) { n = 1 }
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    n
+}
+
+fn work(dir: List[u8], i: i64) -> Result[i64, String] uses fs {
+    let path = fs.join(dir, "task-{i}".bytes())
+    let mut data: List[u8] = List.new()
+    for k in 0..(1000 * (i + 1)) { data.push((k % 251) as u8) }
+    fs.write(path, data)?
+    let back = fs.read(path)?
+    fs.remove_all(path)?
+    Ok(back.len() as i64)
+}
+
+fn main() uses io, fs, clock, threads {
+    let args = env.args()
+    if args.len() < 2 {
+        print("usage: declared <dir> [<filters the caller has>]")
+        return
+    }
+    let dir = args[1]
+    let t0 = time.mono_ns()
+    let mut ts: List[Task[Result[i64, String]]] = List.new()
+    for i in 0..8 {
+        let d = dir.copy()
+        ts.push(spawn(|| -> Result[i64, String] { work(d, i as i64) }))
+    }
+    let mut total: i64 = 0
+    for t in ts {
+        match t.join() {
+            Ok(n) => { total += n }
+            Err(e) => print("task: {e}")
+        }
+    }
+    print("tasks wrote and read {total} bytes")
+    match fs.list(dir) {
+        Ok(names) => print("left in the directory: {names.len()}")
+        Err(e) => print("list: {e}")
+    }
+    time.sleep_ms(2)
+    print("the clock moved: {time.mono_ns() > t0}")
+    // the filters this process has beyond those it was started with (a container's)
+    let base = if args.len() > 2 { bytes.parse_u64(args[2]).unwrap_or(0) } else { 0 }
+    print("seccomp filters of its own: {filters() - base}")
+}

@@ -18,7 +18,10 @@ import std.bytes
 ///
 /// `[ffi]` (docs/site/reference/unsafe-contract.md): `ffi` says the table is there, `ffi_syms` the C symbols the
 /// package's `extern "c"` functions may bind (`symbols = [...]`), `ffi_libs` the C libraries it links (`libs = [...]`).
-pub type Manifest = { name: List[u8], entry: List[u8], deps: List[List[u8]], grants: List[List[List[u8]]], eider: List[u8], lints: List[List[u8]], lint_levels: List[List[u8]], ffi: bool, ffi_syms: List[List[u8]], ffi_libs: List[List[u8]] }
+///
+/// `sandbox`: `sandbox = true` under [package], which builds the package's programs as `--sandbox` does
+/// (docs/design/runtime-sandbox.md).
+pub type Manifest = { name: List[u8], entry: List[u8], deps: List[List[u8]], grants: List[List[List[u8]]], eider: List[u8], lints: List[List[u8]], lint_levels: List[List[u8]], ffi: bool, ffi_syms: List[List[u8]], ffi_libs: List[List[u8]], sandbox: bool }
 
 /// One `[[package]]` of eider.lock: `path` is the directory of a `path+<dir>` source
 /// (relative to the lock's directory unless absolute) or of a `toolchain+<dir>` one (`tool`:
@@ -57,7 +60,7 @@ pub fn manifest(src: List[u8]) -> Result[Manifest, List[u8]] {
     let mut levels: List[List[u8]] = List.new()
     for l in lints { levels.push(text_at(doc, bytes.concat(sys.lit("lints."), l))) }
     let has_ffi = children(doc, sys.lit("ffi")).len() > 0
-    Ok(Manifest(name, entry, deps, grants, text_at(doc, sys.lit("package.eider")), lints, levels, has_ffi, items_at(doc, sys.lit("ffi.symbols")), items_at(doc, sys.lit("ffi.libs"))))
+    Ok(Manifest(name, entry, deps, grants, text_at(doc, sys.lit("package.eider")), lints, levels, has_ffi, items_at(doc, sys.lit("ffi.symbols")), items_at(doc, sys.lit("ffi.libs")), bytes.eq(text_at(doc, sys.lit("package.sandbox")), sys.lit("true"))))
 }
 
 /// eider.lock text: its packages in file order.
@@ -222,8 +225,8 @@ fn join_key(prefix: List[u8], k: List[u8]) -> List[u8] {
     out
 }
 
-/// A value for key `k`: strings and string arrays are kept, integers and booleans skipped,
-/// inline tables flattened.
+/// A value for key `k`: strings and string arrays are kept, integers and booleans skipped
+/// (but for `package.sandbox`, kept as its text), inline tables flattened.
 fn value(inout p: P, k: List[u8], inout out: List[Entry]) -> Result[bool, List[u8]] {
     let none: List[List[u8]] = List.new()
     let c = peek(p)
@@ -272,11 +275,15 @@ fn value(inout p: P, k: List[u8], inout out: List[Entry]) -> Result[bool, List[u
     }
     // an integer or a boolean
     let mut any = false
+    let mut word: List[u8] = List.new()
     while bytes.is_ident(peek(p)) || peek(p) == 45 || peek(p) == 43 {
         any = true
+        word.push(peek(p))
         bump(inout p)
     }
     if !any { return Err(fail(p, "expected a value")) }
+    // the one boolean the compiler reads: `sandbox` under [package]
+    if bytes.eq(k, sys.lit("package.sandbox")) { out.push(Entry(k, word, none)) }
     Ok(true)
 }
 

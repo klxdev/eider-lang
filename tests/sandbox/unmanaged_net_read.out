@@ -1,0 +1,4 @@
+reading /etc/hosts: opened
+reading the directory: error 13
+eider: runtime error: sandbox: system call openat needs capability `fs`, which `main` does not declare
+exit 101

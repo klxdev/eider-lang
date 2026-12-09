@@ -1,0 +1,37 @@
+// The runtime sandbox (#84): `net` without `fs`. The name resolver of the C library reads its
+// configuration (/etc/hosts, /etc/resolv.conf, ...), so reading is not refused by the system
+// call filter; Landlock is what keeps it to those files. This program (io, net, ffi) opens
+// files for reading through the core's C function: /etc/hosts opens, and the directory given
+// as the argument is refused with "permission denied" (13) where the kernel has Landlock
+// (X.out). On a kernel without Landlock it opens (X.nolandlock.out): the documented
+// degradation. Opening for writing ends the program either way.
+
+import core.sys
+import std.env
+
+extern "c" fn ec_fd_open(flags: i32, mode: i32) -> i64
+extern "c" fn ec_fd_close(fd: i32) -> i64
+
+fn open(path: List[u8], flags: i32) -> i64 uses ffi {
+    sys.send(path)
+    let fd = unsafe { ec_fd_open(flags, 420) }
+    if fd >= 0 { unsafe { ec_fd_close(fd as i32) } }
+    fd
+}
+
+fn show(what: str, r: i64) uses io {
+    if r >= 0 { print("{what}: opened") } else { print("{what}: error {0 - r}") }
+}
+
+fn main() uses io, net, ffi {
+    let args = env.args()
+    if args.len() < 2 {
+        print("usage: unmanaged_net_read <dir>")
+        return
+    }
+    show("reading /etc/hosts", open("/etc/hosts".bytes(), 0))
+    show("reading the directory", open(args[1], 0))
+    let mut path = args[1].copy()
+    for c in "/made-by-c".bytes() { path.push(c) }
+    show("creating a file", open(path, 5))
+}

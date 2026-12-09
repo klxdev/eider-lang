@@ -145,6 +145,9 @@ type E = {
     fx: bool,
     /// in a `@[track_caller]` function: the register holding the caller's line (else empty)
     cline: List[u8],
+    /// --sandbox (docs/design/runtime-sandbox.md): 0 no; 1 the generated `main` applies the runtime
+    /// sandbox; 2 the same, and the program has unmanaged code outside core
+    sandbox: u32,
 }
 
 // ---- text
@@ -7104,7 +7107,33 @@ fn main_fn(inout e: E, p: lower.P, file: List[u8], f: u32) {
         gret_v(inout e, p, lit("0"))
     }
     gfn_end(inout e, p, gf)
-    entry_main(inout e, p)
+    let mut caps: u64 = 0
+    if e.sandbox > 0 {
+        caps = caps_mask(p.ir.fns[f as usize].caps)
+        if e.sandbox > 1 { caps += 65536 }
+    }
+    entry_main(inout e, p, e.sandbox > 0, caps)
+}
+
+/// The capability set `caps` (a function's `uses` as the IR has it: names separated by `, `) as
+/// a mask: bit i is capability i of types.cap_name (what ec_sandbox takes, core/ABI.md "Sandbox").
+fn caps_mask(caps: List[u8]) -> u64 {
+    let mut mask: u64 = 0
+    let mut bit: u64 = 1
+    for i in 0..types.NCAPS {
+        let name = lit(types.cap_name(i))
+        let mut at: usize = 0
+        while at < caps.len() {
+            let mut end = at
+            while end < caps.len() && caps[end] != 44 { end += 1 }
+            let mut lo = at
+            while lo < end && caps[lo] == 32 { lo += 1 }
+            if bytes.eq(bytes.slice(caps, lo, end), name) { mask = mask | bit }
+            at = end + 1
+        }
+        bit = bit * 2
+    }
+    mask
 }
 
 /// The attribute that makes the prologue of a frame larger than a page touch every page of it
@@ -7115,10 +7144,16 @@ fn probe_attr(e: E) -> List[u8] {
     lit(" \"probe-stack\"=\"inline-asm\"")
 }
 
-/// `main`: the runtime runs ei_main_body on its guarded thread.
-fn entry_main(inout e: E, p: lower.P) {
+/// `main`: the runtime runs ei_main_body on its guarded thread. With `sandbox` it first applies
+/// the runtime sandbox for the capability set `caps` of the Eider `main` (core/eider_sandbox.inc).
+fn entry_main(inout e: E, p: lower.P, sandbox: bool, caps: u64) {
     declare(inout e, lit("ei_main"), lit("declare i32 @ei_main(ptr)"))
-    e.fns.push(lit("define i32 @main() nounwind \x7b\nentry:\n  %r = call i32 @ei_main(ptr @ei_main_body)\n  ret i32 %r\n\x7d\n\n"))
+    let mut pre: List[u8] = List.new()
+    if sandbox {
+        declare(inout e, lit("ec_sandbox"), lit("declare void @ec_sandbox(i64)"))
+        pre = catb(lit("  call void @ec_sandbox(i64 "), cat(bytes.from_u64(caps), ")\n"))
+    }
+    e.fns.push(catb(lit("define i32 @main() nounwind \x7b\nentry:\n"), cat(pre, "  %r = call i32 @ei_main(ptr @ei_main_body)\n  ret i32 %r\n\x7d\n\n")))
 }
 
 /// The test driver: each `test` block through the runtime's ei_test (it prints `test <name>
@@ -7147,7 +7182,7 @@ fn test_main(inout e: E, p: lower.P, file: List[u8]) {
     let c = rt_call(inout e, p, "ei_tests_done", tys2(types.I32, types.I32), args2(bytes.from_u64(total), n), types.I32)
     gret_v(inout e, p, c)
     gfn_end(inout e, p, gf)
-    entry_main(inout e, p)
+    entry_main(inout e, p, false, 0)
 }
 
 /// A library's entry points: `eider_<name>` for each `export fn`, with the C convention of
@@ -7234,17 +7269,17 @@ pub const MIN_LLVM: u64 = 17
 /// the target (llvm_abi.ei: X86_64, AARCH64, WASM32 for `--wasm`/`--wasm-core`, whose module
 /// names its triple and exports `eider_<name>`; no debug info there). A function this
 /// backend can't lower is an internal error naming it and the construct.
-pub fn program(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32) -> Result[Out, List[u8]] { program_prof(p, file, tests, lib, paths, dir, debug, arch, 0, List.new(), false) }
+pub fn program(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32) -> Result[Out, List[u8]] { program_prof(p, file, tests, lib, paths, dir, debug, arch, 0, List.new(), false, 0) }
 
 /// `program` with the profiler (`what`: lower.prof_what's bits, 0 for none; `version`: the
 /// toolchain's, recorded in the profile): every function that calls or loops (lower.framed)
 /// keeps a frame on the runtime's shadow stack (eider_rt.h ei_prof_*, inline here), stores
 /// the line of each statement that calls, allocates or drops (lower.prof_marks), and the glue
 /// reports copy-on-write, growth, rehash, Drop, `.copy()` and Ref events.
-pub fn program_prof(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32, what: u32, version: List[u8], fx: bool) -> Result[Out, List[u8]] {
+pub fn program_prof(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32, what: u32, version: List[u8], fx: bool, sandbox: u32) -> Result[Out, List[u8]] {
     let wasm = arch == abi.WASM32
     let names = lower.c_names(p)?
-    let mut e = E(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), abi.new_lay(p, arch), List.new(), names.tys, names.fns, List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), 0, 0, 0, false, List.new(), 0, 0, 0, List.new(), List.new(), false, abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new(), debug, false, List.new(), List.new(), List.new(), 4, 0, 0, Map.new(), Map.new(), paths, dir, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), what, version, false, List.new(), 0, fx, List.new())
+    let mut e = E(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), abi.new_lay(p, arch), List.new(), names.tys, names.fns, List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), 0, 0, 0, false, List.new(), 0, 0, 0, List.new(), List.new(), false, abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new(), debug, false, List.new(), List.new(), List.new(), 4, 0, 0, Map.new(), Map.new(), paths, dir, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), what, version, false, List.new(), 0, fx, List.new(), sandbox)
     let nosig = abi.Sig(abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new())
     for f in 0..p.ir.fns.len() {
         e.isigs.push(nosig.copy())

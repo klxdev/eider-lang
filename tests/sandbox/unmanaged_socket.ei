@@ -1,0 +1,12 @@
+// The runtime sandbox (#84): as unmanaged_file.ei, for the network. `main` declares `io` and
+// `ffi` and calls the core's socket function directly. Built with --sandbox the call ends
+// the program with the sandbox's message (exit 101); without the flag it returns a socket.
+
+extern "c" fn ec_sock_open(family: i32, kind: i32, nonblock: i32) -> i64
+
+fn main() uses io, ffi {
+    print("before the socket")
+    // 4: IPv4, 1: a stream (TCP)
+    let s = unsafe { ec_sock_open(4, 1, 0) }
+    if s >= 0 { print("a socket: opened") } else { print("a socket: error {0 - s}") }
+}

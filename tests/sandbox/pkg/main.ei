@@ -1,0 +1,23 @@
+// A package whose eider.toml says `sandbox = true` under [package]: `eiderc build` and `run`
+// make its programs as `--sandbox` does (tests/sandbox/run.sh; --no-sandbox overrides it).
+// The argument is the number of seccomp filters the caller already has.
+
+import std.bytes
+import std.env
+import std.fs
+
+fn main() uses io, fs {
+    let args = env.args()
+    let base = if args.len() > 1 { bytes.parse_u64(args[1]).unwrap_or(0) } else { 0 }
+    match fs.read("/proc/self/status".bytes()) {
+        Ok(text) => {
+            for l in bytes.lines(text) {
+                if bytes.starts_with(l, "Seccomp_filters:".bytes()) {
+                    let n = bytes.parse_u64(bytes.trim(bytes.slice(l, 16, l.len()))).unwrap_or(0)
+                    print("seccomp filters of its own: {n - base}")
+                }
+            }
+        }
+        Err(e) => print(e)
+    }
+}

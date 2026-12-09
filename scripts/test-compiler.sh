@@ -98,6 +98,10 @@
 #             directories left over, eviction (LRU trim, the automatic trim, clean, size).
 #   doc:      `eiderc doc` of compiler/tests/doc/shapes (JSON, text, --private) and of one of
 #             its files equals the goldens there; core, std and packages/* document cleanly.
+#   sandbox:  programs built with --sandbox (#84, docs/design/runtime-sandbox.md): tests/sandbox/run.sh
+#             (what `main` declares works, what it does not is refused, the opt-out, nothing
+#             without the flag, every std test under the sandbox); it skips with the reason
+#             where the kernel refuses a seccomp filter.
 #   usage:    `--help` lists every command and equals the oracle (X.help); unknown
 #             options/commands, stray arguments, a bad `-j` or `cache` subcommand exit 2; `--version` and `version` print
 #             `eiderc <VERSION>`; `run <file> [--] args...` passes the arguments to the program
@@ -493,6 +497,8 @@ done
 if [ "$wagree" = "$wtotal" ]; then v="ok  "; else v="FAIL"; fi
 echo "$v wasm: $wagree/$wtotal files agree on check --wasm and emit-header --wasm"
 if out=$(sh compiler/tests/wasm/run.sh $new 2>&1); then echo "$out"; else echo "$out"; fail=1; fi
+# the runtime capability sandbox (tests/sandbox/run.sh; it skips with the reason where the kernel refuses a filter)
+if out=$(EIDERC=$new sh tests/sandbox/run.sh 2>&1); then echo "$out"; else echo "$out"; fail=1; fi
 # unit: compiler modules driven by a program in compiler/tests/unit, compared with the .out
 # (hand-checked: sha256.out against FIPS 180-4 and sha256sum)
 for f in compiler/tests/unit/*.ei; do

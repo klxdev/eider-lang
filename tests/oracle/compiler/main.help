@@ -20,6 +20,9 @@ usage:
   eiderc build|run|test <file.ei> --crypto <backend>  the crypto backend a program importing core/crypto links
                                              (else $EIDER_CRYPTO, [crypto] provider in eider.toml, awslc; built when missing)
   eiderc build|run|test <file.ei> --profile[=cpu,mem,conc]  with the profiler (docs/runtime.md "Profiler")
+  eiderc build|run <file.ei> --sandbox       the program confines itself at start to what `main` declares in `uses` (Linux: seccomp
+                                             and Landlock; docs/runtime.md "Sandbox"); also `sandbox = true` under [package] in
+                                             eider.toml, which --no-sandbox overrides; EIDER_SANDBOX=off turns it off at run time
   eiderc test <file.ei> [-l lib]             run the `test` blocks (a module with no `main` too)
   eiderc test [<file.ei>] --coverage [--lcov FILE]  also report which lines of the package's modules the tests ran
   eiderc test [<dir>]                        run the tests of every module of the package in this directory (or <dir>)
