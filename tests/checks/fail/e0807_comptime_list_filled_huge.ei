@@ -1,0 +1,5 @@
+// expect: E0807 4:7
+// `List.filled` counts one statement per element, so a length no evaluation could fill stops it
+// (comptime evaluation can't run for more than 1000000000 IR statements).
+const X: usize = comptime List.filled(0, 4000000000).len()
+fn main() uses io { print(X) }

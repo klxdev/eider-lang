@@ -2,7 +2,7 @@
 // a List, a String, a Map and a record, with copy-on-write copies, aliases that write the original, loops and
 // branches. Each function returns a checksum of everything it built; main compares the compile-time interpreter's
 // result (`const C = comptime f(..)`) with the compiled call. Only what the interpreter implements is generated
-// (List.insert, remove, extend and slice are not: "comptime evaluation can't run this builtin", E0807).
+// (the List operations in place, `slice` and `List.filled` since 0.10.3).
 //   gen2.ei SEED COUNT
 import std.env
 import std.bytes
@@ -58,7 +58,7 @@ fn idx(inout r: Rng) -> String {
 fn putc(inout out: List[String], s: str) { out.push(String.from(s)) }
 
 fn stmt(inout r: Rng, d: u64, inout out: List[String]) {
-    let k = pick(inout r, 16)
+    let k = pick(inout r, 23)
     let e = expr(inout r, 3)
     if k == 0 { out.push("    x = x +% {e}") }
     else if k == 1 { out.push("    l.push({e})") }
@@ -112,6 +112,44 @@ fn stmt(inout r: Rng, d: u64, inout out: List[String]) {
         putc(inout out, "    }} else {{")
         stmt(inout r, d + 1, inout out)
         putc(inout out, "    }}")
+    }
+    else if k == 16 {
+        let e2 = expr(inout r, 2)
+        out.push("    l.insert(((({e2}) & 255) as usize) % (l.len() + 1), {e})")
+    }
+    else if k == 17 {
+        let i = idx(inout r)
+        out.push("    if l.len() > 1 {{ x = x +% l.remove({i}) }}")
+    }
+    else if k == 18 {
+        // a List extended with a part of itself (at most three elements)
+        let i = idx(inout r)
+        let u = next(inout r) % 100000000
+        out.push("    let a{u} = {i}")
+        out.push("    let b{u} = if a{u} + 3 < l.len() {{ a{u} + 3 }} else {{ l.len() }}")
+        out.push("    l.extend(l.slice(a{u}, b{u}))")
+    }
+    else if k == 19 {
+        let i = idx(inout r)
+        let j = idx(inout r)
+        out.push("    l.swap({i}, {j})")
+    }
+    else if k == 20 {
+        let i = idx(inout r)
+        out.push("    if l.len() > 1 {{ l.remove_range(1 + ({i}) % (l.len() - 1), l.len()) }}")
+    }
+    else if k == 21 {
+        // a slice is a List of its own; a truncate beyond the length changes nothing
+        let i = idx(inout r)
+        let u = next(inout r) % 100000000
+        out.push("    let mut t{u} = l.slice({i}, l.len())")
+        out.push("    t{u}[0] = t{u}[0] +% {e}")
+        out.push("    for v in t{u} {{ y = y +% v }}")
+        out.push("    l.truncate(1 + ((({e}) & 15) as usize))")
+    }
+    else if k == 22 {
+        let e2 = expr(inout r, 2)
+        out.push("    l.extend(List.filled({e}, (({e2}) & 3) as usize))")
     }
     else if k == 14 { putc(inout out, "    p = P(p.b, p.a)") }
     else { putc(inout out, "    s = s.copy()") }

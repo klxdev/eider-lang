@@ -1,0 +1,9 @@
+// expect: E0807 8:7
+// `Task.catch` is not run at compile time (what it contains depends on the platform: a WebAssembly module
+// can't contain a trap). The message names it and the line of the call.
+fn f(n: i32) -> i32 {
+    let r = Task.catch(|| -> i32 { 10 / n })
+    match r { Ok(v) => v, Err(_) => -1 }
+}
+const X: i32 = comptime f(0)
+fn main() uses io { print(X) }

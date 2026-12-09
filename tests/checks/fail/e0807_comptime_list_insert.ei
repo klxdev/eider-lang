@@ -1,0 +1,9 @@
+// expect: E0807 8:7
+// `insert` past the end: the trap of the built program, at compile time (index out of bounds).
+fn f(i: usize) -> usize {
+    let mut xs = List[1, 2, 3]
+    xs.insert(i, 9)
+    xs.len()
+}
+const X: usize = comptime f(4)
+fn main() uses io { print(X) }

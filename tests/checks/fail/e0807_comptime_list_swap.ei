@@ -1,0 +1,9 @@
+// expect: E0807 8:7
+// `swap` with the second index out of range (the first is checked first, then the second).
+fn f(i: usize, j: usize) -> i32 {
+    let mut xs = List[1, 2, 3]
+    xs.swap(i, j)
+    xs[0]
+}
+const X: i32 = comptime f(0, 3)
+fn main() uses io { print(X) }

@@ -1,0 +1,8 @@
+// expect: E0807 7:7
+// `slice` past the end of a List inside a record: slice out of bounds.
+type T = { xs: List[u8] }
+fn f(t: T, b: usize) -> List[u8] {
+    t.xs.slice(1, b)
+}
+const X: List[u8] = comptime f(T("abc".bytes()), 4)
+fn main() uses io { print(X) }

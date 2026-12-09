@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_skip.ei","line":7,"col":7},"message":"comptime evaluation of `X` failed: eider: runtime error: skip() outside a test (tests/checks/fail/e0807_comptime_skip.ei:0)"}

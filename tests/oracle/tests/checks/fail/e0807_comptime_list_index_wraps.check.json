@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_list_index_wraps.ei","line":9,"col":7},"message":"comptime evaluation of `X` failed: eider: runtime error: integer overflow in - (tests/checks/fail/e0807_comptime_list_index_wraps.ei:6)"}
