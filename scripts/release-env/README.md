@@ -8,7 +8,7 @@ so on Fedora 45 the TSan legs skip. Fedora 44 works. This directory is that envi
 
 | File | What |
 |---|---|
-| `packages.txt` | the dnf packages (clang 22, the sanitizers, gdb, lldb, CBMC, a musl sysroot, node, git, gh, minisign ...) |
+| `packages.txt` | the dnf packages (clang 22, the sanitizers, gdb, lldb, CBMC, the musl sysroots, qemu-aarch64, node, git, gh, minisign ...) |
 | `eider-release.yaml` | the hatchd image recipe (preferred): `hatchd image build scripts/release-env/eider-release.yaml --name eider-release` |
 | `Containerfile` | the same for podman or docker: `podman build -t eider-release:44 -f scripts/release-env/Containerfile scripts/release-env` |
 | `vm-run.sh`, `vm-job.sh` | run a command in a hatchd VM from that image (below) |
@@ -89,7 +89,7 @@ podman system service --time=0 unix://$W/podman.sock &
 podman run --rm --network=host --userns=keep-id --user $(id -u):$(id -g) \
   --security-opt label=disable --security-opt seccomp=unconfined --cap-add=SYS_PTRACE \
   -e HOME=$W/home -e VERIFY_JOBS=4 -e CONTAINER_HOST=unix://$W/podman.sock \
-  -e EIDER_RELEASE_KEY=/key/release.key -e ZIG=/zig/zig -e EIDER_CLANG_FETCH=1 -e EIDER_SYSROOT=/opt/musl-sysroot \
+  -e EIDER_RELEASE_KEY=/key/release.key -e ZIG=/zig/zig -e EIDER_CLANG_FETCH=1 -e EIDER_SYSROOT=/opt/musl-sysroot -e EIDER_SYSROOT_AARCH64=/opt/musl-sysroot-aarch64 \
   -v $W:$W -v ~/.config/eider:/key:ro -v "$(mise where zig)":/zig:ro -w $W/eider-lang \
   eider-release:44 sh scripts/publish.sh X.Y.Z --dry-run
 ```

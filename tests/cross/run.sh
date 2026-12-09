@@ -143,9 +143,9 @@ else
     # (A copy of the sysroot, with one more member in its libc.a.)
     if [ -n "${EIDER_SYSROOT:-}" ]; then
       c3=$work/cache3
-      cp -R "$EIDER_SYSROOT" "$work/sysroot"
+      cp -RL "$EIDER_SYSROOT" "$work/sysroot"
       sb() { EIDER_SYSROOT=$work/sysroot EIDER_CACHE=$c3 "$eiderc" build "$app/src/hello.ei" --target x86_64-linux-musl -o "$work/s-musl" > "$work/build" 2>&1; }
-      # (a real file of the copy: never the original's through a symbolic link)
+      # (the copy follows symbolic links, so its libc.a is a file of its own: never the original's)
       libc=$(find "$work/sysroot" -name libc.a -type f | head -1)
       printf 'int eider_cross_test_member;\n' > "$work/member.c"
       if [ -z "$libc" ]; then
