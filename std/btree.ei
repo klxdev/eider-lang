@@ -1,0 +1,662 @@
+//! std/btree: `BTreeMap[K, V]`, a map ordered by its keys, for any `K: Ord`. `get`, `insert`
+//! and `remove` are O(log n); `keys()`, `values()`, `entries()`, `iter()` and `for` give the
+//! entries in ascending key order; `first`/`last`, the bound lookups and `range` find entries
+//! by position in that order. (The built-in Map is a hash table: O(1) lookups, but it lists
+//! its entries in slot order.) A value like any other: copies don't share.
+//!
+//! Representation. A B-tree: a node holds between 7 and 15 entries in ascending order (the
+//! root may hold fewer) and, unless it is a leaf, one child more than it has entries, with
+//! every key of child `i` between entry `i - 1` and entry `i`. All leaves are at the same
+//! depth. A node is a record of three Lists (keys, values, children); the children are nodes
+//! held directly in the List, so the tree is one nested value and needs no arena, free list
+//! or `Box`.
+//!
+//! Why nested Lists and not an arena of nodes with indices: Lists are copy-on-write, so a
+//! copy of a tree shares every node with the original and costs O(1), and the first write to
+//! either one copies only the nodes on the path it changes (at most 46 slots per level, a
+//! count increment each), not the tree. An arena is a single List, which that first write
+//! would copy whole: O(n / 8) node headers. A tree nobody shares is changed in place: the
+//! operations go down through `inout` child elements and nothing is copied.
+//!
+//! Why 7 to 15 entries (minimum degree 8, up to 16 children): an insert or a remove inside
+//! a node moves up to 15 elements, a lookup compares against at most 4 keys per node
+//! (binary search), and a million entries are at most 7 levels deep (6 when filled in
+//! random order). Wider nodes make the tree lower but every node copied after a `.copy()`
+//! larger. Measured with a million random `i64` keys: nodes of up to 31 or 63 entries were
+//! 20 to 35% faster for inserts, lookups and removes in a tree nobody shares, but a write to
+//! a tree that shares its nodes with a copy (a snapshot taken before each write) took 1.5 to
+//! 2 times as long. Sharing is what this memory model makes common (a snapshot kept, a `for`
+//! over the map, a result handed out of a Lock), so the node stays small. Narrower nodes
+//! (up to 7 entries) were slower at everything.
+//!
+//! Costs: `get`, `contains`, `insert`, `remove`, `first`, `last`, `pop_first`, `pop_last`
+//! and the bound lookups O(log n); `range`, `from` and `until` O(log n + the entries they
+//! return); `keys`, `values`, `entries`, a whole `iter()`, `==` and printing O(n); a `for`
+//! over the map itself O(n log n) (see `Iter` below); `len`, `is_empty`, `clear` and
+//! `.copy()` O(1).
+
+/// The fewest entries of a node other than the root (the minimum degree less one).
+const MIN: usize = 7
+/// The most entries of a node.
+const MAX: usize = 15
+
+/// A node: `keys[i]` belongs with `vals[i]`; `kids` is empty in a leaf and has
+/// `keys.len() + 1` nodes otherwise. Part of `BTreeMap`'s representation: change a tree only
+/// through its methods.
+pub type Node[K, V] = { keys: List[K], vals: List[V], kids: List[Node[K, V]] }
+
+/// An ordered map (see the module comment).
+pub type BTreeMap[K, V] = { root: Node[K, V], n: usize }
+
+pub fn new[K: Ord, V]() -> BTreeMap[K, V] { BTreeMap(leaf(), 0) }
+
+/// A map of the pairs in `xs`; of two pairs with the same key the later one stays.
+pub fn from_list[K: Ord, V](xs: List[(K, V)]) -> BTreeMap[K, V] {
+    let mut t: BTreeMap[K, V] = new()
+    for (k, v) in xs { t.insert(k, v) }
+    t
+}
+
+fn leaf[K, V]() -> Node[K, V] { Node(List.new(), List.new(), List.new()) }
+
+/// What an insert into a subtree did: replaced a value (the old one), added an entry, or added
+/// one and split the subtree's root, whose upper half and the entry between the halves go to
+/// the parent.
+type Ins[K, V] = | Replaced(V) | Added | Split(K, V, Node[K, V])
+
+/// Where `k` is among the keys of `n`: the index of the first key that is not less than `k`
+/// (`keys.len()` when all are less), and whether that key equals `k`.
+fn search[K: Ord, V](n: Node[K, V], k: K) -> (usize, bool) {
+    let mut lo: usize = 0
+    let mut hi = n.keys.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        match n.keys[mid].compare(k) {
+            Less => { lo = mid + 1 }
+            Equal => return (mid, true)
+            Greater => { hi = mid }
+        }
+    }
+    (lo, false)
+}
+
+/// The index of the first key of `n` that is greater than `k`.
+fn search_above[K: Ord, V](n: Node[K, V], k: K) -> usize {
+    let (i, found) = search(n, k)
+    if found { return i + 1 }
+    i
+}
+
+fn find[K: Ord, V](n: Node[K, V], k: K) -> Option[V] {
+    let (i, found) = search(n, k)
+    if found { return Some(n.vals[i]) }
+    if n.kids.len() == 0 { return None }
+    find(n.kids[i], k)
+}
+
+fn has[K: Ord, V](n: Node[K, V], k: K) -> bool {
+    let (i, found) = search(n, k)
+    if found { return true }
+    if n.kids.len() == 0 { return false }
+    has(n.kids[i], k)
+}
+
+/// Takes the upper half of the over-full `n` (16 entries) out of it: `n` keeps 8 entries,
+/// the result is the entry between the halves and a node with the other 7.
+fn split[K: Ord, V](inout n: Node[K, V]) -> Ins[K, V] {
+    let mid = MIN + 1
+    let len = n.keys.len()
+    let rk = n.keys.slice(mid + 1, len)
+    let rv = n.vals.slice(mid + 1, len)
+    let mut rkids: List[Node[K, V]] = List.new()
+    if n.kids.len() > 0 {
+        rkids = n.kids.slice(mid + 1, len + 1)
+        n.kids.truncate(mid + 1)
+    }
+    n.keys.truncate(mid + 1)
+    n.vals.truncate(mid + 1)
+    let mk = n.keys.pop().unwrap()
+    let mv = n.vals.pop().unwrap()
+    Split(mk, mv, Node(rk, rv, rkids))
+}
+
+fn insert_at[K: Ord, V](inout n: Node[K, V], k: K, v: V) -> Ins[K, V] {
+    let (i, found) = search(n, k)
+    if found { return Replaced(n.vals[i].replace(v)) }
+    if n.kids.len() == 0 {
+        n.keys.insert(i, k)
+        n.vals.insert(i, v)
+    } else {
+        match insert_at(inout n.kids[i], k, v) {
+            Split(mk, mv, right) => {
+                n.keys.insert(i, mk)
+                n.vals.insert(i, mv)
+                n.kids.insert(i + 1, right)
+            }
+            Replaced(old) => return Replaced(old)
+            Added => return Added
+        }
+    }
+    if n.keys.len() > MAX { return split(inout n) }
+    Added
+}
+
+/// Child `i` of `n` may have one entry too few after a removal below it: it takes an entry
+/// from a neighbour that can spare one (through the entry between them in `n`), or merges
+/// with a neighbour and that entry. `n` itself may then be one short, which its own parent
+/// repairs the same way.
+fn refill[K: Ord, V](inout n: Node[K, V], i: usize) {
+    if n.kids[i].keys.len() >= MIN { return }
+    if i > 0 && n.kids[i - 1].keys.len() > MIN {
+        // the left neighbour's last entry goes up, the entry between them comes down in front
+        let lk = n.kids[i - 1].keys.pop().unwrap()
+        let lv = n.kids[i - 1].vals.pop().unwrap()
+        let sk = n.keys[i - 1].replace(lk)
+        let sv = n.vals[i - 1].replace(lv)
+        n.kids[i].keys.insert(0, sk)
+        n.kids[i].vals.insert(0, sv)
+        if n.kids[i - 1].kids.len() > 0 {
+            let c = n.kids[i - 1].kids.pop().unwrap()
+            n.kids[i].kids.insert(0, c)
+        }
+        return
+    }
+    if i + 1 < n.kids.len() && n.kids[i + 1].keys.len() > MIN {
+        // the right neighbour's first entry goes up, the entry between them comes down behind
+        let rk = n.kids[i + 1].keys.remove(0)
+        let rv = n.kids[i + 1].vals.remove(0)
+        let sk = n.keys[i].replace(rk)
+        let sv = n.vals[i].replace(rv)
+        n.kids[i].keys.push(sk)
+        n.kids[i].vals.push(sv)
+        if n.kids[i + 1].kids.len() > 0 {
+            let c = n.kids[i + 1].kids.remove(0)
+            n.kids[i].kids.push(c)
+        }
+        return
+    }
+    // merge child `at` + 1 and the entry between them into child `at`
+    let mut at = i.copy()
+    if i > 0 { at = i - 1 }
+    let right = n.kids.remove(at + 1)
+    let sk = n.keys.remove(at)
+    let sv = n.vals.remove(at)
+    n.kids[at].keys.push(sk)
+    n.kids[at].vals.push(sv)
+    n.kids[at].keys.extend(right.keys)
+    n.kids[at].vals.extend(right.vals)
+    n.kids[at].kids.extend(right.kids)
+}
+
+/// Removes and returns the last entry of the subtree `n`.
+fn take_last[K: Ord, V](inout n: Node[K, V]) -> (K, V) {
+    if n.kids.len() == 0 {
+        let k = n.keys.pop().unwrap()
+        let v = n.vals.pop().unwrap()
+        return (k, v)
+    }
+    let last = n.kids.len() - 1
+    let e = take_last(inout n.kids[last])
+    refill(inout n, last)
+    e
+}
+
+/// Removes and returns the first entry of the subtree `n`.
+fn take_first[K: Ord, V](inout n: Node[K, V]) -> (K, V) {
+    if n.kids.len() == 0 {
+        let k = n.keys.remove(0)
+        let v = n.vals.remove(0)
+        return (k, v)
+    }
+    let e = take_first(inout n.kids[0])
+    refill(inout n, 0)
+    e
+}
+
+fn remove_at[K: Ord, V](inout n: Node[K, V], k: K) -> Option[V] {
+    let (i, found) = search(n, k)
+    if n.kids.len() == 0 {
+        if !found { return None }
+        n.keys.remove(i)
+        return Some(n.vals.remove(i))
+    }
+    if found {
+        // the entry before it in key order (the last of child i) takes its place
+        let (pk, pv) = take_last(inout n.kids[i])
+        n.keys[i] = pk
+        let old = n.vals[i].replace(pv)
+        refill(inout n, i)
+        return Some(old)
+    }
+    let r = remove_at(inout n.kids[i], k)
+    if r.is_some() { refill(inout n, i) }
+    r
+}
+
+fn first_of[K: Ord, V](n: Node[K, V]) -> (K, V) {
+    if n.kids.len() == 0 { return (n.keys[0], n.vals[0]) }
+    first_of(n.kids[0])
+}
+
+fn last_of[K: Ord, V](n: Node[K, V]) -> (K, V) {
+    let c = n.kids.len()
+    if c == 0 {
+        let e = n.keys.len() - 1
+        return (n.keys[e], n.vals[e])
+    }
+    last_of(n.kids[c - 1])
+}
+
+/// The first entry of the subtree whose key is not less than `k` (`above` false) or greater
+/// than `k` (`above` true).
+fn first_from[K: Ord, V](n: Node[K, V], k: K, above: bool) -> Option[(K, V)] {
+    let mut i = search(n, k).0
+    if above { i = search_above(n, k) }
+    if n.kids.len() > 0 {
+        let below = first_from(n.kids[i], k, above)
+        if below.is_some() { return below }
+    }
+    if i < n.keys.len() { return Some((n.keys[i], n.vals[i])) }
+    None
+}
+
+/// The last entry of the subtree whose key is less than `k` (`with` false) or not greater
+/// than `k` (`with` true).
+fn last_before[K: Ord, V](n: Node[K, V], k: K, with: bool) -> Option[(K, V)] {
+    // i: how many keys of n qualify
+    let mut i = search(n, k).0
+    if with { i = search_above(n, k) }
+    if n.kids.len() > 0 {
+        let below = last_before(n.kids[i], k, with)
+        if below.is_some() { return below }
+    }
+    if i > 0 { return Some((n.keys[i - 1], n.vals[i - 1])) }
+    None
+}
+
+/// Appends the entries of the subtree with `lo <= key < hi`, in order (a missing bound does
+/// not limit that side).
+fn collect[K: Ord, V](n: Node[K, V], lo: Option[K], hi: Option[K], inout out: List[(K, V)]) {
+    let mut a: usize = 0
+    let mut b = n.keys.len()
+    match lo {
+        Some(k) => { a = search(n, k).0 }
+        None => {}
+    }
+    match hi {
+        Some(k) => { b = search(n, k).0 }
+        None => {}
+    }
+    let inner = n.kids.len() > 0
+    // entries a..b are in range; so is some part of the children a..=b. Only the outermost
+    // two can cross a bound: the ones between are passed no bound, so the walk costs the
+    // height plus what it returns.
+    let mut i = a.copy()
+    while i < b {
+        if inner {
+            if i == a { collect(n.kids[i], lo, None, inout out) } else { collect(n.kids[i], None, None, inout out) }
+        }
+        out.push((n.keys[i], n.vals[i]))
+        i += 1
+    }
+    if inner && a <= b {
+        if a == b { collect(n.kids[b], lo, hi, inout out) } else { collect(n.kids[b], None, hi, inout out) }
+    }
+}
+
+fn collect_keys[K: Ord, V](n: Node[K, V], inout out: List[K]) {
+    let inner = n.kids.len() > 0
+    for i in 0..n.keys.len() {
+        if inner { collect_keys(n.kids[i], inout out) }
+        out.push(n.keys[i])
+    }
+    if inner { collect_keys(n.kids[n.keys.len()], inout out) }
+}
+
+fn collect_vals[K: Ord, V](n: Node[K, V], inout out: List[V]) {
+    let inner = n.kids.len() > 0
+    for i in 0..n.vals.len() {
+        if inner { collect_vals(n.kids[i], inout out) }
+        out.push(n.vals[i])
+    }
+    if inner { collect_vals(n.kids[n.vals.len()], inout out) }
+}
+
+impl[K: Ord, V] BTreeMap[K, V] {
+    fn len(self) -> usize { self.n }
+    fn is_empty(self) -> bool { self.n == 0 }
+
+    /// A copy of the value of `k`.
+    fn get(self, k: K) -> Option[V] { find(self.root, k) }
+
+    fn contains(self, k: K) -> bool { has(self.root, k) }
+
+    /// Adds the entry, or replaces the value of `k`: the value `k` had (`None` when the key
+    /// is new). The key already in the map stays when the value is replaced.
+    fn insert(inout self, k: K, v: V) -> Option[V] {
+        match insert_at(inout self.root, k, v) {
+            Replaced(old) => return Some(old)
+            Added => {}
+            Split(mk, mv, right) => {
+                // the tree grows by a level, at the root: every leaf is one deeper
+                let left = self.root.replace(leaf())
+                self.root.keys.push(mk)
+                self.root.vals.push(mv)
+                self.root.kids.push(left)
+                self.root.kids.push(right)
+            }
+        }
+        self.n += 1
+        None
+    }
+
+    /// Removes the entry of `k`: its value (`None` when there was none).
+    fn remove(inout self, k: K) -> Option[V] {
+        let r = remove_at(inout self.root, k)
+        if r.is_some() {
+            self.n -= 1
+            self.shrink()
+        }
+        r
+    }
+
+    // A root left without entries by a merge gives way to its only child.
+    fn shrink(inout self) {
+        if self.root.keys.len() == 0 && self.root.kids.len() > 0 {
+            let only = self.root.kids.pop().unwrap()
+            self.root = only
+        }
+    }
+
+    fn clear(inout self) {
+        self.root = leaf()
+        self.n = 0
+    }
+
+    /// The entry with the smallest key.
+    fn first(self) -> Option[(K, V)] {
+        if self.n == 0 { return None }
+        Some(first_of(self.root))
+    }
+
+    /// The entry with the largest key.
+    fn last(self) -> Option[(K, V)] {
+        if self.n == 0 { return None }
+        Some(last_of(self.root))
+    }
+
+    /// Removes and returns the entry with the smallest key.
+    fn pop_first(inout self) -> Option[(K, V)] {
+        if self.n == 0 { return None }
+        let e = take_first(inout self.root)
+        self.n -= 1
+        self.shrink()
+        Some(e)
+    }
+
+    /// Removes and returns the entry with the largest key.
+    fn pop_last(inout self) -> Option[(K, V)] {
+        if self.n == 0 { return None }
+        let e = take_last(inout self.root)
+        self.n -= 1
+        self.shrink()
+        Some(e)
+    }
+
+    /// The first entry with a key `>= k` (as `sort.lower_bound` on a sorted List).
+    fn lower_bound(self, k: K) -> Option[(K, V)] { first_from(self.root, k, false) }
+
+    /// The first entry with a key `> k` (as `sort.upper_bound`).
+    fn upper_bound(self, k: K) -> Option[(K, V)] { first_from(self.root, k, true) }
+
+    /// The last entry with a key `<= k`.
+    fn floor(self, k: K) -> Option[(K, V)] { last_before(self.root, k, true) }
+
+    /// The last entry with a key `< k`.
+    fn below(self, k: K) -> Option[(K, V)] { last_before(self.root, k, false) }
+
+    /// The entries with `lo <= key < hi`, in key order (none when `hi <= lo`).
+    fn range(self, lo: K, hi: K) -> List[(K, V)] {
+        let mut out: List[(K, V)] = List.new()
+        match lo.compare(hi) {
+            Less => collect(self.root, Some(lo), Some(hi), inout out)
+            Equal => {}
+            Greater => {}
+        }
+        out
+    }
+
+    /// The entries with `key >= lo`, in key order.
+    fn from(self, lo: K) -> List[(K, V)] {
+        let mut out: List[(K, V)] = List.new()
+        collect(self.root, Some(lo), None, inout out)
+        out
+    }
+
+    /// The entries with `key < hi`, in key order.
+    fn until(self, hi: K) -> List[(K, V)] {
+        let mut out: List[(K, V)] = List.new()
+        collect(self.root, None, Some(hi), inout out)
+        out
+    }
+
+    /// The keys in ascending order.
+    fn keys(self) -> List[K] {
+        let mut out: List[K] = List.new()
+        collect_keys(self.root, inout out)
+        out
+    }
+
+    /// The values in the order of their keys.
+    fn values(self) -> List[V] {
+        let mut out: List[V] = List.new()
+        collect_vals(self.root, inout out)
+        out
+    }
+
+    /// The entries in key order.
+    fn entries(self) -> List[(K, V)] {
+        let mut out: List[(K, V)] = List.new()
+        collect(self.root, None, None, inout out)
+        out
+    }
+
+    /// The entries in key order, one at a time: `for (k, v) in t.iter() { ... }`. It walks
+    /// the tree as it was when `iter` was called (later changes to the map don't show) and
+    /// builds no List: O(1) per entry on average, O(log n) memory.
+    fn iter(self) -> Entries[K, V] {
+        let mut it: Entries[K, V] = Entries(List.new())
+        it.descend(self.root)
+        it
+    }
+
+    /// The number of levels (0 for an empty map, 1 while the root is a leaf).
+    fn height(self) -> usize {
+        if self.n == 0 { return 0 }
+        height_of(self.root)
+    }
+
+    /// Checks the B-tree invariants, for tests: keys strictly ascending across the whole
+    /// tree, every node but the root with 7 to 15 entries, as many values as keys, one child
+    /// more than entries in every inner node, every leaf at the same depth, and `len()` equal
+    /// to the number of entries. `Err` says what is wrong.
+    fn check(self) -> Result[bool, String] {
+        let mut st: Audit[K] = Audit(None, 0, 0, String.from(""))
+        audit(self.root, 1, true, inout st)
+        if st.bad.len() > 0 { return Err(st.bad) }
+        if st.count != self.n { return Err(String.from("len() differs from the number of entries")) }
+        Ok(true)
+    }
+}
+
+fn height_of[K, V](n: Node[K, V]) -> usize {
+    if n.kids.len() == 0 { return 1 }
+    1 + height_of(n.kids[0])
+}
+
+/// `check`'s state: the last key seen, the depth of the first leaf (0 before one is seen),
+/// the entries counted, and the first fault found (empty when none).
+type Audit[K] = { prev: Option[K], leaf_depth: usize, count: usize, bad: String }
+
+fn fault[K](inout st: Audit[K], what: str) {
+    if st.bad.len() == 0 { st.bad = String.from(what) }
+}
+
+fn audit_key[K: Ord](inout st: Audit[K], k: K) {
+    let mut ok = true
+    match st.prev {
+        Some(p) => {
+            match p.compare(k) {
+                Less => {}
+                Equal => { ok = false }
+                Greater => { ok = false }
+            }
+        }
+        None => {}
+    }
+    if !ok { fault(inout st, "keys are not strictly ascending") }
+    st.prev = Some(k)
+    st.count += 1
+}
+
+fn audit[K: Ord, V](n: Node[K, V], depth: usize, is_root: bool, inout st: Audit[K]) {
+    let nk = n.keys.len()
+    if n.vals.len() != nk { fault(inout st, "a node has a different number of keys and values") }
+    if nk > MAX { fault(inout st, "a node has more than 15 entries") }
+    if !is_root && nk < MIN { fault(inout st, "a node other than the root has fewer than 7 entries") }
+    if n.kids.len() == 0 {
+        if st.leaf_depth == 0 { st.leaf_depth = depth }
+        if st.leaf_depth != depth { fault(inout st, "leaves are at different depths") }
+        for i in 0..nk { audit_key(inout st, n.keys[i]) }
+        return
+    }
+    if n.kids.len() != nk + 1 {
+        fault(inout st, "an inner node does not have one child more than entries")
+        return
+    }
+    for i in 0..nk {
+        audit(n.kids[i], depth + 1, false, inout st)
+        audit_key(inout st, n.keys[i])
+    }
+    audit(n.kids[nk], depth + 1, false, inout st)
+}
+
+/// Child `i` of `n`, as a value of its own (it shares the child's buffers; a `let` of the
+/// place would be a reference into `n`).
+fn kid[K, V](n: Node[K, V], i: usize) -> Node[K, V] { n.kids[i] }
+
+/// A position in a walk over a tree: a node and the index of its next entry.
+pub type Frame[K, V] = { node: Node[K, V], at: usize }
+
+/// The entries of a map in key order, one at a time (from `BTreeMap.iter`). The stack holds
+/// the nodes from the root to the next entry; they are shared with the map, not copied.
+pub type Entries[K, V] = { stack: List[Frame[K, V]] }
+
+impl[K: Ord, V] Entries[K, V] {
+    // Pushes `n` and the leftmost nodes below it.
+    fn descend(inout self, n: Node[K, V]) {
+        self.stack.push(Frame(n, 0))
+        let mut more = n.kids.len() > 0
+        while more {
+            let top = self.stack.len() - 1
+            let c = kid(self.stack[top].node, 0)
+            more = c.kids.len() > 0
+            self.stack.push(Frame(c, 0))
+        }
+    }
+}
+
+impl[K: Ord, V] Iter for Entries[K, V] {
+    fn next(inout self) -> Option[(K, V)] {
+        // drop the nodes that are used up
+        while self.stack.len() > 0 {
+            let top = self.stack.len() - 1
+            if self.stack[top].at < self.stack[top].node.keys.len() { break }
+            self.stack.pop()
+        }
+        if self.stack.len() == 0 { return None }
+        let top = self.stack.len() - 1
+        let i = self.stack[top].at
+        let e = (self.stack[top].node.keys[i], self.stack[top].node.vals[i])
+        self.stack[top].at = i + 1
+        if self.stack[top].node.kids.len() > 0 {
+            // the entries between this one and the node's next are below child i + 1
+            let c = kid(self.stack[top].node, i + 1)
+            self.descend(c)
+        }
+        Some(e)
+    }
+}
+
+/// `for (k, v) in t` gives the entries in key order. The loop runs on its own copy of the
+/// map and `next` takes the first entry out of it (`pop_first`), so the loop costs
+/// O(n log n) and copies the nodes it empties; `for (k, v) in t.iter()` is O(n) and copies
+/// none.
+impl[K: Ord, V] Iter for BTreeMap[K, V] {
+    fn next(inout self) -> Option[(K, V)] { self.pop_first() }
+}
+
+/// Two maps are equal when they hold equal keys with equal values (the shape of the trees,
+/// which depends on the order of the inserts and removes, does not count).
+impl[K: Ord, V: Eq] Eq for BTreeMap[K, V] {
+    fn eq(self, o: BTreeMap[K, V]) -> bool {
+        if self.n != o.n { return false }
+        let mut a = self.iter()
+        let mut b = o.iter()
+        while true {
+            match (a.next(), b.next()) {
+                (Some((ak, av)), Some((bk, bv))) => {
+                    match ak.compare(bk) {
+                        Equal => {}
+                        Less => return false
+                        Greater => return false
+                    }
+                    if av != bv { return false }
+                }
+                _ => break
+            }
+        }
+        true
+    }
+}
+
+/// Maps compare as their entries in key order do (entry by entry, the key first; a map that
+/// is a prefix of the other is less).
+impl[K: Ord, V: Ord] Ord for BTreeMap[K, V] {
+    fn compare(self, o: BTreeMap[K, V]) -> Ordering { self.entries().compare(o.entries()) }
+}
+
+/// The hash of the entries in key order, so equal maps hash alike whatever their shape.
+impl[K: Ord + Hash, V: Hash] Hash for BTreeMap[K, V] {
+    fn hash(self) -> u64 { self.entries().hash() }
+}
+
+/// Prints like a Map, in key order: `{"a": 1, "b": 2}`.
+impl[K: Ord + Show, V: Show] Show for BTreeMap[K, V] {
+    fn show(self, inout out: String) {
+        out.push_str("{{")
+        let mut it = self.iter()
+        let mut sep = false
+        while true {
+            match it.next() {
+                Some((k, v)) => {
+                    if sep { out.push_str(", ") }
+                    sep = true
+                    inner(k, inout out)
+                    out.push_str(": ")
+                    inner(v, inout out)
+                }
+                None => break
+            }
+        }
+        out.push_str("}}")
+    }
+}
+
+/// Appends `x` as it prints inside another value (text quoted and escaped): the text of the
+/// one-element array `[x]` without its brackets.
+fn inner[T: Show](x: T, inout out: String) {
+    let mut s = String.from("")
+    [x].show(inout s)
+    out.append(s.slice(1, s.len() - 1))
+}

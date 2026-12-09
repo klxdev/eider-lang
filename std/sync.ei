@@ -13,6 +13,11 @@
 //!   descriptor), so a hundred thousand tasks can wait on one each; a task that parks gives
 //!   its worker to another task (decision C836).
 //!
+//! And three built on channels the same way a Lock is (further down, each with its rules):
+//! - `RwLock[T]`: many readers at a time or one writer, writers first.
+//! - `Once`: a closure that runs once however many threads ask; `OnceCell[T]`: a value
+//!   computed once by the first caller.
+//!
 //! Blocking structures (std/chan, std/task) combine them the same way: a waiter puts its
 //! Parker in a list inside the Lock's state and parks; whoever changes the state wakes the
 //! Parkers in the list, under the lock. Two rules make that safe:
@@ -37,6 +42,7 @@
 //! changes go through `modify`.
 
 import core.os
+import std.atomic
 import std.time
 
 /// What a Lock's channel holds. `Poisoned` is declared first and has no payload: the runtime
@@ -235,4 +241,312 @@ pub fn without(ws: List[Parker], p: Parker) -> List[Parker] {
         if q.h != p.h { out.push(q) }
     }
     out
+}
+
+// ---- RwLock
+
+/// A value that many readers at a time, or one writer, hold. Copies of an RwLock share it.
+///
+/// Readers run at the same time because each works on a replica of its own. A value that
+/// two threads can reach at once does not exist in Eider (heap buffers are counted without
+/// atomics, so even reading one from two threads is a race: docs/compiler.md "C8.1"), so the
+/// RwLock keeps `readers()` equal replicas in a channel: `read` takes one out, runs its
+/// closure on it and puts it back; `write` waits until it has all of them, changes one in
+/// place and replaces the others with copies of it. What that costs:
+/// - a read copies nothing of the value (what its result shares with the value is copied,
+///   as for `Lock`), and at most `readers()` reads run at once; further readers wait;
+/// - a write copies the value `readers() - 1` times, and the RwLock holds that many extra
+///   copies. So an RwLock is for state that is read much more often than it is written and
+///   small enough to copy on a write, with reads that take long enough to be worth running
+///   side by side. For state that is written often, or large, or read in an instant, use a
+///   `Lock`: `rwlock_of(v, 1)` is one (a single replica, no copies).
+///
+/// Writers come first. Readers and writers pass a turnstile (a channel holding one token);
+/// a reader puts the token back at once, a writer keeps it from the moment it starts
+/// waiting for the replicas until it is done. So once a writer waits, no new reader starts:
+/// the writer goes on as soon as the reads that were already running end, however many
+/// readers keep arriving, and those readers then see its change. Among the threads waiting
+/// at the turnstile the channel wakes the one that waited longest, but a thread that arrives
+/// at that moment can take the token first: the order is close to arrival order, not strict.
+/// Waiting is a channel receive: a task that waits is parked and its worker runs other tasks.
+///
+/// A closure given to `read`, `write` or `update` must not use the same RwLock: it would
+/// wait for itself (a read inside a read does as soon as a writer waits between the two).
+///
+/// Traps. A trap in a `read` closure leaves the RwLock as it was (the closure cannot change
+/// its replica): `read` puts the replica back and traps again with the same text. A trap in
+/// a `write` or `update` closure that is contained (`Task.catch`, a pool job) poisons the
+/// RwLock, as it does a `Lock`: the value may be half changed, so every later use traps with
+/// a message until `reset(v)`.
+pub type RwLock[T] = { turn: Chan[bool], pool: Chan[Slot[T]], n: usize }
+
+/// An RwLock holding `v` for up to 4 readers at a time.
+pub fn rwlock[T: Copy](v: T) -> RwLock[T] { rwlock_of(v, 4) }
+
+/// An RwLock holding `v` for up to `readers` readers at a time (at least 1): it keeps that
+/// many replicas of the value.
+pub fn rwlock_of[T: Copy](v: T, readers: usize) -> RwLock[T] {
+    if readers == 0 { panic("sync.rwlock_of: needs at least one reader") }
+    let turn: Chan[bool] = Chan.new()
+    turn.send(true)
+    let pool: Chan[Slot[T]] = Chan.new()
+    for i in 0..readers { pool.send(Full(v.copy())) }
+    RwLock(turn, pool, readers)
+}
+
+const RW_POISONED: str = "sync.RwLock is poisoned: a trap ended a write closure that held its value (RwLock.reset(v) makes it usable again)"
+
+/// The next element of `ch`, with no other holder: the Option the receive made is dropped
+/// on return (bound in the caller, it would share the element, and sending the element back
+/// would copy it).
+fn receive[E](ch: Chan[E]) -> E { ch.recv().unwrap() }
+
+/// `read`'s step: `f(v)` under `catch`, so that a trap in `f` cannot take the replica with
+/// it. A function of its own: the closure shares `v` while it exists, and it is gone when
+/// this returns, so the replica that `read` sends back has one holder and nothing of it is
+/// copied ("No copies" in the module comment).
+fn caught[T, R](v: T, f: fn(T) -> R) -> Result[R, String] {
+    Task.catch(|| -> R { f(v) })
+}
+
+impl[T: Copy] RwLock[T] {
+    /// How many readers can hold the value at once (the number of replicas).
+    fn readers(self) -> usize { self.n }
+
+    // Waits while a writer waits or writes (it has the token), and lets the next one pass.
+    fn pass(self) {
+        let t = self.turn.recv().unwrap()
+        self.turn.send(t)
+    }
+
+    /// Runs `f` on the value with shared access and returns its result: other reads run at
+    /// the same time (up to `readers()`), no write does. `f` cannot change the value. See
+    /// the type's comment for the rules and for what a trap in `f` does.
+    fn read[R](self, f: fn(T) -> R) -> R {
+        self.pass()
+        let mut o = receive(self.pool)
+        let r: Result[R, String] = match o {
+            Full(v) => caught(v, f)
+            Poisoned => Err(String.from(RW_POISONED))
+        }
+        self.pool.send(grab(inout o))
+        match r {
+            Ok(x) => x
+            Err(why) => panic(why)
+        }
+    }
+
+    /// Runs `f` on the value itself with exclusive access and returns its result: `f`
+    /// changes the value in place, and no read and no other write runs meanwhile. Readers
+    /// that arrive while it waits or runs wait for it (writers come first).
+    fn write[R](self, f: fn(inout T) -> R) -> R {
+        // the token stays out until the end; the runtime gives it back if `f` traps
+        let t = self.turn.recv().unwrap()
+        os.guard_enter()
+        let mut o = receive(self.pool)
+        let mut ok = true
+        match o {
+            Poisoned => { ok = false }
+            Full(_) => {}
+        }
+        if !ok {
+            self.pool.send(Poisoned)
+            os.guard_leave()
+            self.turn.send(t)
+            panic(RW_POISONED)
+        }
+        // the other replicas: each comes back when its reader is done, and is out of date
+        // after this write
+        for i in 1..self.n {
+            let stale = receive(self.pool)
+        }
+        // every replica is out: a trap in `f` leaves the channel empty, and the runtime
+        // then puts `Poisoned` into it (as for a Lock)
+        os.guard_enter()
+        let r: Option[R] = match o {
+            Full(mut v) => Some(f(inout v))
+            Poisoned => None
+        }
+        os.guard_leave()
+        match o {
+            Full(v) => {
+                for i in 1..self.n { self.pool.send(Full(v.copy())) }
+            }
+            Poisoned => {}
+        }
+        self.pool.send(grab(inout o))
+        os.guard_leave()
+        self.turn.send(t)
+        r.unwrap()
+    }
+
+    /// Replaces the value with `f(value)`, with exclusive access like `write`.
+    fn update(self, f: fn(T) -> T) {
+        self.write(|inout v: T| -> () { v = f(v) })
+    }
+
+    /// A copy of the value (a read).
+    fn get(self) -> T { self.read(|v: T| -> T { v }) }
+
+    /// Replaces the value with `v` (a write).
+    fn set(self, v: T) {
+        self.write(|inout s: T| -> () { s = v })
+    }
+
+    /// Whether a trap in a write closure poisoned the RwLock (and `reset` has not made it
+    /// usable again). Waits for a writer like a read.
+    fn poisoned(self) -> bool {
+        self.pass()
+        let mut o = receive(self.pool)
+        let p = match o {
+            Poisoned => true
+            Full(_) => false
+        }
+        self.pool.send(grab(inout o))
+        p
+    }
+
+    /// Makes the RwLock hold `v` again, whether it was poisoned or not (the old value is
+    /// dropped). Waits for the readers and writers like a write.
+    fn reset(self, v: T) {
+        let t = self.turn.recv().unwrap()
+        let mut o = receive(self.pool)
+        let p = match o {
+            Poisoned => true
+            Full(_) => false
+        }
+        o = Poisoned
+        // a poisoned RwLock holds the one `Poisoned`, a sound one its replicas
+        if !p {
+            for i in 1..self.n {
+                let old = receive(self.pool)
+            }
+        }
+        for i in 0..self.n { self.pool.send(Full(v.copy())) }
+        self.turn.send(t)
+    }
+}
+
+// ---- Once
+
+/// The state of a Once. `Idle` is declared first: the runtime puts a zero-filled element
+/// (tag 0) into the channel when a contained trap ends the closure (as for `Slot`), and
+/// all-zero bytes are `Idle`.
+pub type OnceState = | Idle | Done
+
+/// Runs one closure once, however many threads ask. Copies of a Once share it.
+///
+/// The state is in a channel holding one element (as a Lock's value is): the caller that
+/// takes `Idle` out runs its closure while the others wait for the element (a channel
+/// receive, so a waiting task is parked), and puts `Done` back. `done` is 1 from then on,
+/// so later calls are one atomic load.
+pub type Once = { done: atomic.Atomic, st: Chan[OnceState] }
+
+pub fn once() -> Once {
+    let st: Chan[OnceState] = Chan.new()
+    st.send(Idle)
+    Once(atomic.new(0), st)
+}
+
+impl Once {
+    /// Runs `f` unless a `call_once` of this Once has run its closure to the end already.
+    /// When it returns, one closure has run, completely: a call that comes while another
+    /// call's closure runs waits for it and then does nothing. `f` must not call
+    /// `call_once` on the same Once (it would wait for itself).
+    ///
+    /// If `f` traps and the trap is contained (`Task.catch`, a pool job), nothing has run
+    /// once: the Once is as it was, and the next `call_once` (or one that was waiting) runs
+    /// its own closure.
+    fn call_once(self, f: fn()) {
+        if self.done.load(atomic.Acquire) == 1 { return }
+        let s = self.st.recv().unwrap()
+        let first = match s {
+            Idle => true
+            Done => false
+        }
+        if first {
+            os.guard_enter()
+            f()
+            os.guard_leave()
+            self.done.store(1, atomic.Release)
+        }
+        self.st.send(Done)
+    }
+
+    /// Whether a closure has run to the end.
+    fn is_done(self) -> bool { self.done.load(atomic.Acquire) == 1 }
+}
+
+/// What a OnceCell's channel holds. `Unset` is first, so the zero-filled element the
+/// runtime sends after a contained trap in an initializer is `Unset`.
+pub type CellState[T] = | Unset | Set(T)
+
+/// A value that is computed once, by the first caller that asks for it, and then only
+/// read. Copies of a OnceCell share it. Every caller gets a copy of the value (a value
+/// handed to another thread is its own, as with `Mutex.get`), and callers take turns to
+/// get it (the state is in a channel holding one element, as for `Once`).
+pub type OnceCell[T] = { st: Chan[CellState[T]] }
+
+pub fn once_cell[T]() -> OnceCell[T] {
+    let st: Chan[CellState[T]] = Chan.new()
+    st.send(Unset)
+    OnceCell(st)
+}
+
+// The state moved out of `s`, which is left `Unset` (as `grab` for a Slot).
+fn grab_cell[T](inout s: CellState[T]) -> CellState[T] {
+    let r = match s {
+        Set(v) => Set(v)
+        Unset => Unset
+    }
+    s = Unset
+    r
+}
+
+impl[T] OnceCell[T] {
+    /// The value; the first call computes it with `f`, and calls that come meanwhile wait
+    /// and get that value (their own `f` does not run). `f` must not use the same OnceCell.
+    /// If `f` traps and the trap is contained, the cell stays unset and the next call runs
+    /// its own `f`.
+    fn get_or_init(self, f: fn() -> T) -> T {
+        let mut s = receive(self.st)
+        let unset = match s {
+            Unset => true
+            Set(_) => false
+        }
+        if unset {
+            os.guard_enter()
+            s = Set(f())
+            os.guard_leave()
+        }
+        let r: Option[T] = match s {
+            Set(v) => Some(v)
+            Unset => None
+        }
+        self.st.send(grab_cell(inout s))
+        r.unwrap()
+    }
+
+    /// The value, when one is set.
+    fn get(self) -> Option[T] {
+        let mut s = receive(self.st)
+        let r: Option[T] = match s {
+            Set(v) => Some(v)
+            Unset => None
+        }
+        self.st.send(grab_cell(inout s))
+        r
+    }
+
+    /// Sets the value to `v` if none is set: true when it did.
+    fn set(self, v: T) -> bool {
+        let mut s = receive(self.st)
+        let unset = match s {
+            Unset => true
+            Set(_) => false
+        }
+        if unset { s = Set(v) }
+        self.st.send(grab_cell(inout s))
+        unset
+    }
 }

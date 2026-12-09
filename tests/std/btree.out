@@ -1,0 +1,164 @@
+true
+0
+None
+None
+None
+None
+None
+None
+0
+{}
+None
+None
+None
+Some(30)
+3
+Some(31)
+None
+true
+false
+{3: 31, 5: 50, 8: 80}
+[3, 5, 8]
+[31, 50, 80]
+[(3, 31), (5, 50), (8, 80)]
+Some((3, 31))
+Some((8, 80))
+Some(50)
+None
+2
+1
+Some((3, 31))
+Some((8, 80))
+true
+true
+{1: 10, 2: 22, 3: 30}
+0
+None
+3
+4340
+4
+4246
+4
+7608
+4
+24000
+4
+true
+0
+0
+true
+true
+true
+5000
+4
+4
+true
+Some((0, 0))
+Some((4999, 9998))
+5000
+true
+Some(14997)
+false
+true
+4
+0
+0
+0
+0
+0
+3000
+true
+Some(1234)
+true
+true
+true
+true
+true
+true
+[(20, 2), (30, 3), (40, 4)]
+[(20, 2), (30, 3)]
+[]
+[]
+[(0, 0)]
+[]
+[(70, 7), (80, 8), (90, 9)]
+[(0, 0), (10, 1)]
+Some((30, 3))
+Some((40, 4))
+Some((40, 4))
+None
+Some((30, 3))
+Some((20, 2))
+None
+Some((20, 2))
+None
+true
+true
+true
+true
+true
+true
+true
+("a", 1)
+("b", 2)
+("c", 3)
+Some(("a", 1))
+Some(("b", 2))
+Some(("c", 3))
+None
+None
+1000
+667
+Some("0")
+None
+Some("1")
+Some("changed")
+None
+Some("new")
+Some((-1, "first"))
+Some((1, "changed"))
+Ok(true)
+Ok(true)
+7!
+Some("7")
+Some("7")
+None
+Some("seven")
+None
+Ok(true)
+3
+3
+false
+true
+true
+Equal
+false
+Greater
+true
+true
+Equal
+false
+true
+{"a\"b": {1: 1, 2: 2}, "x": {1: 1}}
+Some(1)
+None
+Some(Job { name: "fig", prio: 3 })
+["apple", "fig", "kiwi", "pear"]
+Some(Job { name: "kiwi", prio: 4 })
+Some(("apple", Job { name: "apple", prio: 5 }))
+Some(("kiwi", Job { name: "kiwi", prio: 4 }))
+[("fig", Job { name: "fig", prio: 3 })]
+Some(Job { name: "fig", prio: 3 })
+{"apple": Job { name: "apple", prio: 5 }, "kiwi": Job { name: "kiwi", prio: 4 }, "pear": Job { name: "pear", prio: 4 }}
+0
+Ok(true)
+true
+5
+true
+true
+true
+0
+true
+true
+true
+exit 0

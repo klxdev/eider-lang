@@ -1,0 +1,430 @@
+// std/sync's RwLock, Once and OnceCell, with tasks.
+// RwLock: the operations; two readers inside their closures at the same moment (each waits
+// there for the other, so the test would hang if reads excluded each other); a writer that
+// waits for a running read, and a reader that arrives after it and so reads what it wrote
+// (writers come first); 16 readers and 4 writers on a record whose parts must always agree;
+// a large value read many times (quick only because a read copies nothing); a trap in a
+// read (the lock stays sound) and in a write (poisoned until reset), also for a reader that
+// was already waiting.
+// Once: 32 tasks call it at the same time, one closure runs, and every caller returns after
+// it has finished; a trapping closure does not count. OnceCell: every caller gets the one
+// value.
+// Every line printed is the same on every run: nothing depends on which task came first.
+
+import std.atomic
+import std.strings
+import std.sync
+import std.task
+import std.time
+
+type Pair = { a: i64, b: i64, log: List[i64] }
+
+fn sound(p: Pair) -> bool { p.a == p.b && p.log.len() as i64 == p.a }
+
+fn boom(n: i64) -> i64 {
+    let big: i64 = 9223372036854775807
+    big + n
+}
+
+// What a contained call ended with: the trap's text without its places (they name lines of
+// std/sync.ei too).
+fn kind(r: Result[i64, String]) -> String {
+    match r {
+        Ok(v) => {
+            let mut s = String.from("ok ")
+            s.append(String.from_int(v))
+            s
+        }
+        Err(e) => {
+            if strings.contains(e, "sync.RwLock is poisoned") { return String.from("poisoned") }
+            if strings.contains(e, "integer overflow in +") { return String.from("trap: integer overflow in +") }
+            e
+        }
+    }
+}
+
+// Returns once a writer of `l` has the turnstile's token, which it keeps while it waits for
+// the replicas and writes (the test looks inside the RwLock for this: there is no other way
+// to know that a writer has started to wait).
+fn writer_waits(l: sync.RwLock[Pair]) uses clock {
+    while true {
+        match l.turn.try_recv() {
+            Some(t) => {
+                l.turn.send(t)
+                time.sleep_ms(1)
+            }
+            None => return
+        }
+    }
+}
+
+fn operations() uses io {
+    let l = sync.rwlock(Pair(0, 0, List.new()))
+    print(l.readers())
+    print(l.read(|p: Pair| -> i64 { p.a + p.b }))
+    print(l.write(|inout p: Pair| -> usize {
+        p.a += 1
+        p.b += 1
+        p.log.push(7)
+        p.log.len()
+    }))
+    print(l.get())
+    l.update(|p: Pair| -> Pair { Pair(p.a + 1, p.b + 1, List[7, 8]) })
+    print(l.get())
+    // every replica has the change: more reads than there are replicas
+    let mut all = true
+    for i in 0..9 {
+        if !l.read(|p: Pair| -> bool { sound(p) && p.a == 2 }) { all = false }
+    }
+    print(all)
+    l.set(Pair(0, 0, List.new()))
+    print(l.get())
+    // a result that shares a part of the value, then changed: the value keeps its own
+    l.write(|inout p: Pair| -> () {
+        p.a = 1
+        p.b = 1
+        p.log.push(5)
+    })
+    let mut got = l.read(|p: Pair| -> List[i64] { p.log })
+    got.push(6)
+    print(got)
+    print(l.get().log)
+    // a copy of the handle is the same lock
+    let same = l
+    same.write(|inout p: Pair| -> () { p.a = 40 })
+    print(l.read(|p: Pair| -> i64 { p.a }))
+    // one replica: a plain lock
+    let one = sync.rwlock_of(String.from("x"), 1)
+    one.write(|inout s: String| -> () { s.push_str("y") })
+    print(one.readers())
+    print(one.get())
+}
+
+fn together() uses io, threads {
+    let l = sync.rwlock_of(Pair(3, 3, List[1, 2, 3]), 2)
+    let a_in: Chan[bool] = Chan.new()
+    let b_in: Chan[bool] = Chan.new()
+    let ta = spawn(|| -> i64 {
+        l.read(|p: Pair| -> i64 {
+            a_in.send(true)
+            b_in.recv()
+            p.a
+        })
+    })
+    let tb = spawn(|| -> i64 {
+        l.read(|p: Pair| -> i64 {
+            b_in.send(true)
+            a_in.recv()
+            p.b
+        })
+    })
+    print(ta.join() + tb.join())
+}
+
+fn writers_first() uses io, threads, clock {
+    let l = sync.rwlock_of(Pair(0, 0, List.new()), 2)
+    let order: sync.Lock[List[String]] = sync.lock(List.new())
+    let inside: Chan[bool] = Chan.new()
+    let leave: Chan[bool] = Chan.new()
+    // a read that stays inside until it is told to leave
+    let r1 = spawn(|| -> i64 {
+        l.read(|p: Pair| -> i64 {
+            inside.send(true)
+            leave.recv()
+            order.modify(|inout o: List[String]| -> () { o.push(String.from("the first read ends")) })
+            p.a
+        })
+    })
+    inside.recv()
+    // a writer: it has to wait for that read
+    let w = spawn(|| -> i64 {
+        l.write(|inout p: Pair| -> i64 {
+            order.modify(|inout o: List[String]| -> () { o.push(String.from("the write runs")) })
+            p.a += 1
+            p.b += 1
+            p.log.push(1)
+            p.a
+        })
+    })
+    writer_waits(l)
+    // a second reader comes while the writer waits. A replica is free, but the writer is
+    // first: this read runs after the write and sees its change.
+    let r2 = spawn(|| -> i64 {
+        l.read(|p: Pair| -> i64 {
+            order.modify(|inout o: List[String]| -> () { o.push(String.from("the second read runs")) })
+            p.a
+        })
+    })
+    time.sleep_ms(20)
+    print(order.get().len())
+    leave.send(true)
+    print(r1.join())
+    print(w.join())
+    print(r2.join())
+    for line in order.get() { print(line) }
+}
+
+fn invariant() uses io, threads {
+    let l = sync.rwlock(Pair(0, 0, List.new()))
+    let go: Chan[bool] = Chan.new()
+    let mut readers: List[Task[i64]] = List.new()
+    for i in 0..16 {
+        readers.push(spawn(|| -> i64 {
+            go.recv()
+            let mut bad: i64 = 0
+            let mut last: i64 = 0
+            for j in 0..1500 {
+                // -1 for a value whose parts disagree, else its count
+                let seen = l.read(|p: Pair| -> i64 {
+                    if !sound(p) { return -1 }
+                    p.a
+                })
+                // a read never sees less than an earlier read of the same task
+                if seen < last { bad += 1 }
+                last = seen
+            }
+            bad
+        }))
+    }
+    let mut writers: List[Task[i64]] = List.new()
+    for i in 0..4 {
+        writers.push(spawn(|| -> i64 {
+            go.recv()
+            let mut most: i64 = 0
+            for j in 0..250 {
+                most = l.write(|inout p: Pair| -> i64 {
+                    p.a += 1
+                    p.log.push(p.a)
+                    p.b += 1
+                    p.a
+                })
+            }
+            most
+        }))
+    }
+    go.close()
+    let mut bad: i64 = 0
+    for r in readers { bad += r.join() }
+    let mut most: i64 = 0
+    for w in writers {
+        let m = w.join()
+        if m > most { most = m }
+    }
+    print(bad)
+    print(most)
+    let fin = l.get()
+    print(fin.a)
+    print(sound(fin))
+    // the writes were one at a time: the log is 1, 2, 3, ...
+    let mut in_order = true
+    for i in 0..fin.log.len() {
+        if fin.log[i] != i as i64 + 1 { in_order = false }
+    }
+    print(in_order)
+}
+
+// 4000 reads of a million-element List from 4 tasks: copying it for each would be 32 GB
+fn large() uses io, threads {
+    let mut big: List[i64] = List.new()
+    for i in 0..1000000 { big.push(i as i64) }
+    let l = sync.rwlock_of(big, 2)
+    let mut ts: List[Task[i64]] = List.new()
+    for k in 0..4 {
+        ts.push(spawn(|| -> i64 {
+            let mut sum: i64 = 0
+            for i in 0..1000 { sum += l.read(|xs: List[i64]| -> i64 { xs[i as usize * 1000] }) }
+            sum
+        }))
+    }
+    let mut total: i64 = 0
+    for t in ts { total += t.join() }
+    print(total)
+    l.write(|inout xs: List[i64]| -> () { xs[0] = 5 })
+    print(l.read(|xs: List[i64]| -> i64 { xs[0] }) + l.read(|xs: List[i64]| -> i64 { xs[0] }) + l.read(|xs: List[i64]| -> i64 { xs[0] }))
+}
+
+fn traps() uses io, threads, clock {
+    let l = sync.rwlock_of(Pair(1, 1, List[1]), 2)
+    // in a read: the replica goes back, nothing is poisoned, and a write (which needs every
+    // replica) still gets them all
+    print(kind(task.catch(|| -> i64 { l.read(|p: Pair| -> i64 { boom(p.a) }) })))
+    print(kind(task.catch(|| -> i64 { l.read(|p: Pair| -> i64 { boom(p.a) }) })))
+    print(kind(task.catch(|| -> i64 { l.read(|p: Pair| -> i64 { boom(p.a) }) })))
+    print(l.poisoned())
+    print(l.write(|inout p: Pair| -> i64 {
+        p.a += 1
+        p.b += 1
+        p.log.push(2)
+        p.a
+    }))
+    print(l.get())
+    // in a write: poisoned, every use fails fast, reset recovers
+    print(kind(task.catch(|| -> i64 {
+        l.write(|inout p: Pair| -> i64 {
+            p.a += 1
+            boom(p.a)
+        })
+    })))
+    print(l.poisoned())
+    print(kind(task.catch(|| -> i64 { l.read(|p: Pair| -> i64 { p.a }) })))
+    print(kind(task.catch(|| -> i64 { l.write(|inout p: Pair| -> i64 { p.a }) })))
+    print(kind(task.catch(|| -> i64 { l.get().a })))
+    print(l.poisoned())
+    l.reset(Pair(7, 7, List[1, 2, 3, 4, 5, 6, 7]))
+    print(l.poisoned())
+    print(l.read(|p: Pair| -> bool { sound(p) }))
+    print(l.write(|inout p: Pair| -> i64 { p.a }))
+    // reset of a sound lock replaces every replica
+    l.reset(Pair(0, 0, List.new()))
+    let mut zero = true
+    for i in 0..5 {
+        if l.read(|p: Pair| -> i64 { p.a }) != 0 { zero = false }
+    }
+    print(zero)
+
+    // a reader and a writer that wait while the write that holds the lock traps
+    let w: sync.RwLock[Pair] = sync.rwlock(Pair(0, 0, List.new()))
+    let inside: Chan[bool] = Chan.new()
+    let leave: Chan[bool] = Chan.new()
+    let holder = task.spawn_caught(|| -> i64 {
+        w.write(|inout p: Pair| -> i64 {
+            inside.send(true)
+            leave.recv()
+            boom(1)
+        })
+    })
+    inside.recv()
+    let reader = task.spawn_caught(|| -> i64 { w.read(|p: Pair| -> i64 { p.a }) })
+    let writer = task.spawn_caught(|| -> i64 { w.write(|inout p: Pair| -> i64 { p.a }) })
+    time.sleep_ms(20)
+    leave.send(true)
+    print(kind(holder.join()))
+    print(kind(reader.join()))
+    print(kind(writer.join()))
+    print(w.poisoned())
+}
+
+fn onces() uses io, threads, clock {
+    let o = sync.once()
+    let runs = atomic.new(0)
+    let go: Chan[bool] = Chan.new()
+    print(o.is_done())
+    let mut ts: List[Task[i64]] = List.new()
+    for i in 0..32 {
+        ts.push(spawn(|| -> i64 {
+            go.recv()
+            o.call_once(|| -> () {
+                // long enough for the others to arrive while it runs
+                time.sleep_ms(30)
+                let was = runs.add(1, atomic.SeqCst)
+            })
+            // call_once returned: the closure has run to its end, here or in another task
+            runs.load(atomic.SeqCst)
+        }))
+    }
+    go.close()
+    let mut all_one = true
+    for t in ts {
+        if t.join() != 1 { all_one = false }
+    }
+    print(all_one)
+    print(runs.load(atomic.SeqCst))
+    print(o.is_done())
+    o.call_once(|| -> () { let was = runs.add(100, atomic.SeqCst) })
+    print(runs.load(atomic.SeqCst))
+
+    // a closure that traps has not run once: the next call runs its own
+    let t = sync.once()
+    let n = atomic.new(0)
+    print(kind(task.catch(|| -> i64 {
+        t.call_once(|| -> () { let x = boom(1) })
+        0
+    })))
+    print(t.is_done())
+    t.call_once(|| -> () { let was = n.add(1, atomic.SeqCst) })
+    t.call_once(|| -> () { let was = n.add(1, atomic.SeqCst) })
+    print(n.load(atomic.SeqCst))
+    print(t.is_done())
+    // also for a call that was waiting while the closure trapped
+    let u = sync.once()
+    let m = atomic.new(0)
+    let inside: Chan[bool] = Chan.new()
+    let leave: Chan[bool] = Chan.new()
+    let first = task.spawn_caught(|| -> i64 {
+        u.call_once(|| -> () {
+            inside.send(true)
+            leave.recv()
+            let x = boom(1)
+        })
+        0
+    })
+    inside.recv()
+    let second = spawn(|| -> i64 {
+        u.call_once(|| -> () { let was = m.add(1, atomic.SeqCst) })
+        m.load(atomic.SeqCst)
+    })
+    time.sleep_ms(20)
+    leave.send(true)
+    print(kind(first.join()))
+    print(second.join())
+    print(u.is_done())
+}
+
+fn cells() uses io, threads, clock {
+    let c: sync.OnceCell[String] = sync.once_cell()
+    print(c.get())
+    let inits = atomic.new(0)
+    let go: Chan[bool] = Chan.new()
+    let mut ts: List[Task[String]] = List.new()
+    for i in 0..32 {
+        ts.push(spawn(|| -> String {
+            go.recv()
+            c.get_or_init(|| -> String {
+                time.sleep_ms(30)
+                let was = inits.add(1, atomic.SeqCst)
+                let mut s = String.from("made by task ")
+                s.append(String.from_int(i as i64))
+                s
+            })
+        }))
+    }
+    go.close()
+    let mut got: List[String] = List.new()
+    for t in ts { got.push(t.join()) }
+    let mut alike = true
+    for g in got {
+        if g != got[0] { alike = false }
+    }
+    print(alike)
+    print(inits.load(atomic.SeqCst))
+    print(c.get() == Some(got[0]))
+    print(strings.contains(got[0], "made by task "))
+    print(c.set(String.from("late")))
+    print(c.get() == Some(got[0]))
+    // a caller's copy is its own
+    let mut mine = c.get().unwrap()
+    mine.push_str("!")
+    print(c.get() == Some(got[0]))
+
+    let d: sync.OnceCell[i64] = sync.once_cell()
+    print(d.set(4))
+    print(d.set(5))
+    print(d.get_or_init(|| -> i64 { 6 }))
+    // an initializer that traps leaves the cell unset
+    let e: sync.OnceCell[i64] = sync.once_cell()
+    print(kind(task.catch(|| -> i64 { e.get_or_init(|| -> i64 { boom(1) }) })))
+    print(e.get())
+    print(e.get_or_init(|| -> i64 { 9 }))
+    print(e.get())
+}
+
+fn main() uses io, threads, clock {
+    operations()
+    together()
+    writers_first()
+    invariant()
+    large()
+    traps()
+    onces()
+    cells()
+}

@@ -1,0 +1,533 @@
+// std/btree: BTreeMap against a model (the built-in Map plus a sort) under a fixed
+// pseudo-random sequence of inserts, removes and lookups, with the B-tree invariants
+// (`check`: ordering, node sizes, equal leaf depth, count) verified after every batch;
+// ascending, descending and repeated inserts; removals that borrow from both neighbours and
+// merge at every level, down to an empty tree; first/last, the bound lookups and ranges
+// against a sorted List; iteration; copies that stay independent; equality, order, hash and
+// printing that ignore the tree's shape; String keys and record values; and a larger tree
+// (200,000 entries) filled, read, walked and emptied.
+
+import std.btree
+import std.sort
+
+type Job = { name: String, prio: i32 }
+
+// a fixed xorshift sequence
+fn next(inout s: u64) -> u64 {
+    s ^= s << 13
+    s ^= s >> 7
+    s ^= s << 17
+    s
+}
+
+// The tree holds exactly the model's entries, in key order, and is a valid B-tree.
+fn same(t: btree.BTreeMap[i64, i64], m: Map[i64, i64]) -> bool uses io {
+    match t.check() {
+        Ok(_) => {}
+        Err(e) => {
+            print(e)
+            return false
+        }
+    }
+    if t.len() != m.len() { return false }
+    let ks = sort.sort(m.keys())
+    if t.keys() != ks { return false }
+    let es = t.entries()
+    let vs = t.values()
+    for i in 0..ks.len() {
+        let want = m.get(ks[i]).unwrap()
+        if es[i].0 != ks[i] || es[i].1 != want || vs[i] != want { return false }
+    }
+    true
+}
+
+fn valid(t: btree.BTreeMap[i64, i64]) -> bool uses io {
+    match t.check() {
+        Ok(_) => true
+        Err(e) => {
+            print(e)
+            false
+        }
+    }
+}
+
+fn basics() uses io {
+    let mut t: btree.BTreeMap[i64, i64] = btree.new()
+    print(t.is_empty())
+    print(t.len())
+    print(t.get(1))
+    print(t.first())
+    print(t.last())
+    print(t.remove(1))
+    print(t.pop_first())
+    print(t.pop_last())
+    print(t.height())
+    print(t)
+    print(t.insert(5, 50))
+    print(t.insert(3, 30))
+    print(t.insert(8, 80))
+    print(t.insert(3, 31))
+    print(t.len())
+    print(t.get(3))
+    print(t.get(4))
+    print(t.contains(8))
+    print(t.contains(9))
+    print(t)
+    print(t.keys())
+    print(t.values())
+    print(t.entries())
+    print(t.first())
+    print(t.last())
+    print(t.remove(5))
+    print(t.remove(5))
+    print(t.len())
+    print(t.height())
+    print(t.pop_first())
+    print(t.pop_last())
+    print(t.is_empty())
+    print(valid(t))
+    let mut pairs: List[(i64, i64)] = List.new()
+    for p in [(2, 20), (1, 10), (2, 22), (3, 30)] { pairs.push((p.0 as i64, p.1 as i64)) }
+    let f = btree.from_list(pairs)
+    print(f)
+    let mut c = f.copy()
+    c.clear()
+    print(c.len())
+    print(c.first())
+    print(f.len())
+}
+
+// several thousand operations against the model, checked after each batch
+fn model() uses io {
+    let mut seed: u64 = 88172645463325252
+    let mut t: btree.BTreeMap[i64, i64] = btree.new()
+    let mut m: Map[i64, i64] = Map.new()
+    let mut ok = true
+    let mut tallest: usize = 0
+    let mut ops = 0
+    for batch in 0..60 {
+        // the key space and the share of removes change, so the tree grows over several
+        // levels, shrinks back to nothing and grows again
+        let mut space: u64 = 30000
+        let mut removes: u64 = 3
+        if batch >= 20 && batch < 40 { removes = 8 }
+        if batch >= 30 && batch < 40 { space = 300 }
+        for i in 0..400 {
+            let k = (next(inout seed) % space) as i64
+            let op = next(inout seed) % 10
+            ops += 1
+            if op < removes {
+                let had = m.get(k)
+                m.remove(k)
+                if t.remove(k) != had { ok = false }
+            } else if op < 9 {
+                let v = (next(inout seed) % 1000000) as i64
+                let had = m.get(k)
+                m.insert(k, v)
+                if t.insert(k, v) != had { ok = false }
+            } else {
+                if t.get(k) != m.get(k) { ok = false }
+                if t.contains(k) != m.contains(k) { ok = false }
+            }
+        }
+        if !same(t, m) { ok = false }
+        if t.height() > tallest { tallest = t.height() }
+        if batch == 19 || batch == 39 || batch == 59 {
+            print(t.len())
+            print(t.height())
+        }
+    }
+    print(ops)
+    print(tallest)
+    print(ok)
+    // and down to nothing, checking after every 50 removals
+    let ks = m.keys()
+    let mut left = ks.len()
+    for i in 0..ks.len() {
+        if t.remove(ks[i]) != m.get(ks[i]) { ok = false }
+        m.remove(ks[i])
+        left -= 1
+        if left % 50 == 0 && !same(t, m) { ok = false }
+    }
+    print(t.len())
+    print(t.height())
+    print(ok)
+}
+
+// insertion orders that split at one edge only, and the same keys again
+fn orders() uses io {
+    let n: i64 = 5000
+    let mut up: btree.BTreeMap[i64, i64] = btree.new()
+    let mut ok = true
+    for i in 0..n {
+        if up.insert(i, i * 2).is_some() { ok = false }
+        if i % 500 == 0 && !valid(up) { ok = false }
+    }
+    let mut down: btree.BTreeMap[i64, i64] = btree.new()
+    let mut i = n.copy()
+    while i > 0 {
+        i -= 1
+        if down.insert(i, i * 2).is_some() { ok = false }
+        if i % 500 == 0 && !valid(down) { ok = false }
+    }
+    print(valid(up))
+    print(valid(down))
+    print(up.len())
+    print(up.height())
+    print(down.height())
+    print(up == down)
+    print(up.first())
+    print(down.last())
+    // every key again: each insert replaces, the old value comes back, nothing grows
+    for j in 0..n {
+        if up.insert(j, j * 3) != Some(j * 2) { ok = false }
+    }
+    print(up.len())
+    print(valid(up))
+    print(up.get(4999))
+    print(up == down)
+    print(ok)
+}
+
+// Removal patterns: from the front (a child borrows from its right neighbour, then
+// merges), from the back (left neighbour), from the middle outwards, and every second key
+// (entries of inner nodes are removed, so the entry before takes their place), each until
+// the tree is empty, checked after every removal.
+fn removals() uses io {
+    let n: i64 = 3000
+    let mut full: btree.BTreeMap[i64, i64] = btree.new()
+    for i in 0..n { full.insert(i, i) }
+    print(full.height())
+    let mut ok = true
+
+    let mut a = full.copy()
+    for i in 0..n {
+        if a.remove(i) != Some(i) { ok = false }
+        if !valid(a) { ok = false }
+        if i + 1 < n && a.first() != Some((i + 1, i + 1)) { ok = false }
+    }
+    print(a.len())
+
+    let mut b = full.copy()
+    let mut i = n.copy()
+    while i > 0 {
+        i -= 1
+        if b.remove(i) != Some(i) { ok = false }
+        if !valid(b) { ok = false }
+        if i > 0 && b.last() != Some((i - 1, i - 1)) { ok = false }
+    }
+    print(b.len())
+
+    let mut c = full.copy()
+    let mut lo = n / 2
+    let mut hi = n / 2
+    while lo > 0 || hi < n {
+        if lo > 0 {
+            lo -= 1
+            if c.remove(lo) != Some(lo) { ok = false }
+        }
+        if hi < n {
+            if c.remove(hi) != Some(hi) { ok = false }
+            hi += 1
+        }
+        if !valid(c) { ok = false }
+    }
+    print(c.len())
+
+    let mut d = full.copy()
+    let mut step: i64 = 2
+    while d.len() > 0 {
+        let ks = d.keys()
+        let mut j: usize = 0
+        while j < ks.len() {
+            if d.remove(ks[j]) != Some(ks[j]) { ok = false }
+            if !valid(d) { ok = false }
+            j += step as usize
+        }
+        step += 1
+    }
+    print(d.len())
+
+    // pop_first and pop_last from both ends
+    let mut e = full.copy()
+    let mut front: i64 = 0
+    let mut back = n - 1
+    while front < back {
+        if e.pop_first() != Some((front, front)) { ok = false }
+        if e.pop_last() != Some((back, back)) { ok = false }
+        if !valid(e) { ok = false }
+        front += 1
+        back -= 1
+    }
+    print(e.len())
+    // the copies never touched the original
+    print(full.len())
+    print(valid(full))
+    print(full.get(1234))
+    print(ok)
+}
+
+// first/last, the four bound lookups and ranges, against a sorted List of the keys
+fn ranges() uses io {
+    let mut seed: u64 = 2463534242
+    let mut t: btree.BTreeMap[i64, i64] = btree.new()
+    for i in 0..2000 {
+        let k = (next(inout seed) % 10000) as i64
+        t.insert(k, k * 10)
+    }
+    let ks = t.keys()
+    print(sort.is_sorted(ks))
+    print(ks.len() == t.len())
+    let mut ok = true
+    if t.first() != Some((ks[0], ks[0] * 10)) { ok = false }
+    if t.last() != Some((ks[ks.len() - 1], ks[ks.len() - 1] * 10)) { ok = false }
+    let mut q: i64 = -3
+    while q < 10004 {
+        let lb = sort.lower_bound(ks, q)
+        let ub = sort.upper_bound(ks, q)
+        let mut want_lb: Option[(i64, i64)] = None
+        if lb < ks.len() { want_lb = Some((ks[lb], ks[lb] * 10)) }
+        let mut want_ub: Option[(i64, i64)] = None
+        if ub < ks.len() { want_ub = Some((ks[ub], ks[ub] * 10)) }
+        let mut want_floor: Option[(i64, i64)] = None
+        if ub > 0 { want_floor = Some((ks[ub - 1], ks[ub - 1] * 10)) }
+        let mut want_below: Option[(i64, i64)] = None
+        if lb > 0 { want_below = Some((ks[lb - 1], ks[lb - 1] * 10)) }
+        if t.lower_bound(q) != want_lb { ok = false }
+        if t.upper_bound(q) != want_ub { ok = false }
+        if t.floor(q) != want_floor { ok = false }
+        if t.below(q) != want_below { ok = false }
+        q += 1
+    }
+    print(ok)
+    // ranges of every width, from one leaf's worth to the whole tree
+    let mut checked: usize = 0
+    for r in 0..3000 {
+        let a = (next(inout seed) % 10400) as i64 - 200
+        let mut w = (next(inout seed) % 600) as i64
+        if r % 10 == 0 { w = (next(inout seed) % 12000) as i64 }
+        let b = a + w
+        let got = t.range(a, b)
+        let from = sort.lower_bound(ks, a)
+        let to = sort.lower_bound(ks, b)
+        if got.len() != to - from { ok = false }
+        for i in 0..got.len() {
+            if got[i].0 != ks[from + i] || got[i].1 != ks[from + i] * 10 { ok = false }
+        }
+        if t.from(a).len() != ks.len() - from { ok = false }
+        if t.until(b).len() != to { ok = false }
+        checked += got.len()
+    }
+    print(checked > 100000)
+    print(ok)
+    let mut s: btree.BTreeMap[i64, i64] = btree.new()
+    for i in 0..10 { s.insert((i * 10) as i64, i as i64) }
+    print(s.range(20, 50))
+    print(s.range(15, 31))
+    print(s.range(50, 50))
+    print(s.range(60, 20))
+    print(s.range(-5, 1))
+    print(s.range(95, 200))
+    print(s.from(70))
+    print(s.until(20))
+    print(s.lower_bound(30))
+    print(s.lower_bound(31))
+    print(s.upper_bound(30))
+    print(s.upper_bound(90))
+    print(s.floor(30))
+    print(s.floor(29))
+    print(s.floor(-1))
+    print(s.below(30))
+    print(s.below(0))
+}
+
+fn iteration() uses io {
+    let mut t: btree.BTreeMap[i64, i64] = btree.new()
+    let mut seed: u64 = 362436069
+    for i in 0..3000 {
+        let k = (next(inout seed) % 100000) as i64
+        t.insert(k, k + 1)
+    }
+    let es = t.entries()
+    // the lazy walk
+    let mut walked: List[(i64, i64)] = List.new()
+    for (k, v) in t.iter() { walked.push((k, v)) }
+    print(walked == es)
+    // the map itself in a for loop; the loop's copy is used up, the map is not
+    let mut looped: List[(i64, i64)] = List.new()
+    for (k, v) in t { looped.push((k, v)) }
+    print(looped == es)
+    print(t.len() == es.len())
+    print(valid(t))
+    // a walk sees the tree as it was when it started
+    let mut seen: usize = 0
+    for (k, v) in t.iter() {
+        if seen < 100 { t.remove(k) }
+        t.insert(k + 1000000, v)
+        seen += 1
+    }
+    print(seen == es.len())
+    print(t.len() == 2 * es.len() - 100)
+    print(valid(t))
+    let mut small: btree.BTreeMap[str, i32] = btree.new()
+    small.insert("b", 2)
+    small.insert("a", 1)
+    small.insert("c", 3)
+    for (k, v) in small { print((k, v)) }
+    let mut it = small.iter()
+    print(it.next())
+    print(it.next())
+    print(it.next())
+    print(it.next())
+    print(it.next())
+}
+
+// A copy shares the nodes until one side is written; then each keeps its own entries.
+fn copies() uses io {
+    let mut a: btree.BTreeMap[i64, String] = btree.new()
+    let n: i64 = 1000
+    for i in 0..n { a.insert(i, String.from_int(i)) }
+    let mut b = a.copy()
+    let snapshot = a
+    for i in 0..n {
+        if i % 3 == 0 { b.remove(i) }
+        if i % 3 == 1 { b.insert(i, String.from("changed")) }
+    }
+    b.insert(5000, String.from("new"))
+    print(a.len())
+    print(b.len())
+    print(a.get(0))
+    print(b.get(0))
+    print(a.get(1))
+    print(b.get(1))
+    print(a.get(5000))
+    print(b.get(5000))
+    a.insert(-1, String.from("first"))
+    print(a.first())
+    print(b.first())
+    print(a.check())
+    print(b.check())
+    // a value read from the tree is the reader's own
+    let mut s = a.get(7).unwrap()
+    s.push_str("!")
+    print(s)
+    print(a.get(7))
+    // a tree passed on (to a function, into a List) and then changed
+    let mut held: List[btree.BTreeMap[i64, String]] = List.new()
+    held.push(a)
+    a.remove(7)
+    print(held[0].get(7))
+    print(a.get(7))
+    held[0].insert(7, String.from("seven"))
+    print(held[0].get(7))
+    print(a.get(7))
+    print(held[0].check())
+}
+
+// Equality, order, hash and text depend on the entries, not on how the tree was built.
+fn traits() uses io {
+    let mut a: btree.BTreeMap[i64, i64] = btree.new()
+    let mut b: btree.BTreeMap[i64, i64] = btree.new()
+    for i in 0..500 { a.insert(i as i64, i as i64) }
+    // b gets the same entries in another order, through a larger tree
+    let mut i: i64 = 2000
+    while i > 0 {
+        i -= 1
+        b.insert(i, i)
+    }
+    for j in 500..2000 { b.remove(j as i64) }
+    print(a.height())
+    print(b.height())
+    print(a.root.keys.len() == b.root.keys.len())
+    print(a == b)
+    print(a.hash() == b.hash())
+    print(a.compare(b))
+    b.insert(499, -1)
+    print(a == b)
+    print(a.compare(b))
+    print(a > b)
+    b.insert(499, 499)
+    print(a == b)
+    print(a.compare(b))
+    print(b < a)
+    print(a.hash() == b.hash())
+    // maps of maps, and a map as a key of the built-in Map
+    let mut outer: btree.BTreeMap[String, btree.BTreeMap[i64, i64]] = btree.new()
+    let mut one: btree.BTreeMap[i64, i64] = btree.new()
+    one.insert(1, 1)
+    outer.insert(String.from("x"), one)
+    one.insert(2, 2)
+    outer.insert(String.from("a\"b"), one)
+    print(outer)
+    let mut seen: Map[btree.BTreeMap[i64, i64], i32] = Map.new()
+    seen.insert(a, 1)
+    print(seen.get(b))
+    print(seen.get(one))
+
+    // String keys and record values
+    let mut jobs: btree.BTreeMap[String, Job] = btree.new()
+    for w in ["pear", "fig", "apple", "kiwi", "fig"] {
+        let old = jobs.insert(String.from(w), Job(String.from(w), w.len() as i32))
+        if old.is_some() { print(old) }
+    }
+    print(jobs.keys())
+    print(jobs.get(String.from("kiwi")))
+    print(jobs.first())
+    print(jobs.lower_bound(String.from("g")))
+    print(jobs.range(String.from("b"), String.from("kiwi")))
+    print(jobs.remove(String.from("fig")))
+    print(jobs)
+    let d: btree.BTreeMap[i32, i32] = btree.BTreeMap.default()
+    print(d.len())
+    print(d.check())
+}
+
+// A larger tree: 200,000 random inserts, then every key looked up, walked and removed.
+fn bulk() uses io {
+    let n: i64 = 200000
+    let mut seed: u64 = 1234567890123
+    let mut keys: List[i64] = List.new()
+    for i in 0..n { keys.push((next(inout seed) % 1000000000) as i64) }
+    let mut t: btree.BTreeMap[i64, i64] = btree.new()
+    let mut fresh: usize = 0
+    for k in keys {
+        if t.insert(k, k / 2).is_none() { fresh += 1 }
+    }
+    print(t.len() == fresh)
+    print(t.height())
+    print(valid(t))
+    let mut ok = true
+    for k in keys {
+        if t.get(k) != Some(k / 2) { ok = false }
+    }
+    let mut prev: i64 = -1
+    let mut walked: usize = 0
+    for (k, v) in t.iter() {
+        if k <= prev || v != k / 2 { ok = false }
+        prev = k
+        walked += 1
+    }
+    print(walked == fresh)
+    let snapshot = t.copy()
+    let mut gone: usize = 0
+    for k in keys {
+        if t.remove(k).is_some() { gone += 1 }
+    }
+    print(gone == fresh)
+    print(t.len())
+    print(snapshot.len() == fresh)
+    print(valid(snapshot))
+    print(ok)
+}
+
+fn main() uses io {
+    basics()
+    model()
+    orders()
+    removals()
+    ranges()
+    iteration()
+    copies()
+    traits()
+    bulk()
+}

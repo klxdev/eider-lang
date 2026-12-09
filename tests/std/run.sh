@@ -33,7 +33,7 @@ if [ "${EIDER_SANITIZERS:-1}" = 0 ]; then
   :
 elif ${CC:-cc} -fsanitize=thread -o "$T/probe" "$T/probe.c" 2>/dev/null && "$T/probe" >/dev/null 2>&1; then
   runs=${EIDER_TSAN_RUNS:-3}
-  for t in atomic sync chan chan_wake task task_trap lock_trap event service tasks cancel_fd; do
+  for t in atomic sync chan chan_wake task task_trap lock_trap rwlock event service tasks cancel_fd; do
     f=tests/std/$t.ei
     if ! EIDER_CACHE=off EIDER_CFLAGS="-fsanitize=thread -g" scripts/ei build "$f" -o "$T/$t" >"$T/log" 2>&1; then
       echo "FAIL $f (tsan): build"; cat "$T/log"; fail=1; continue

@@ -1,0 +1,75 @@
+4
+0
+1
+Pair { a: 1, b: 1, log: [7] }
+Pair { a: 2, b: 2, log: [7, 8] }
+true
+Pair { a: 0, b: 0, log: [] }
+[5, 6]
+[5]
+40
+1
+xy
+6
+0
+0
+1
+1
+the first read ends
+the write runs
+the second read runs
+0
+1000
+1000
+true
+true
+1998000000
+15
+trap: integer overflow in +
+trap: integer overflow in +
+trap: integer overflow in +
+false
+2
+Pair { a: 2, b: 2, log: [1, 2] }
+trap: integer overflow in +
+true
+poisoned
+poisoned
+poisoned
+true
+false
+true
+7
+true
+trap: integer overflow in +
+poisoned
+poisoned
+true
+false
+true
+1
+true
+1
+trap: integer overflow in +
+false
+1
+true
+trap: integer overflow in +
+1
+true
+None
+true
+1
+true
+true
+false
+true
+true
+true
+false
+4
+trap: integer overflow in +
+None
+9
+Some(9)
+exit 0
