@@ -1505,7 +1505,14 @@ pub fn deserialize_record[T, D: Deserializer](d: D, part: bool, inout outer: Lis
     let out = match rd {
         Ok(v) => v
         Err(first) => {
-            // a field could not be read: say everything that is wrong with the others too (#170)
+            // a field could not be read. In a record with `@[check(...)]` rules, say everything that
+            // is wrong with the others too (#170); a record with none reports that field alone, as
+            // it always has (programs and tests read these messages)
+            let mut checked = false
+            comptime for f in fields(T) {
+                comptime if has_attr[check](f) { checked = true }
+            }
+            if !checked { return Err(first) }
             let all: Result[T, Error] = record_errors(d, fmt, rule, first)
             return all
         }

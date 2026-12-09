@@ -4678,7 +4678,9 @@ them. A field that can't be read (a nested record with violations, a value of th
 missing member) does not hide its siblings (#170, 0.10.2): the record is not built, and
 `record_errors` reads each plain field again by itself, judges the ones that read and reports
 everything together, in field order (tests/run/serial_siblings.ei). A record that reads is not
-read twice; fields with a `with` adapter or `flatten` are not read again. A key that does not fit
+read twice; fields with a `with` adapter or `flatten` are not read again. Only a record with at
+least one `@[check(...)]` field does this: one with none reports the first field that failed, as
+before, so the messages of records without rules do not change in a patch release. A key that does not fit
 the field (`min` on a `String`, `format` on a number) and an unknown `format` are violations too, so
 the first read of the type shows the mistake. Writing is not checked.
 
