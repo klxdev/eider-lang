@@ -285,7 +285,11 @@ ENVS="EIDER_CFLAGS=-DEI_RT_COUNT_ALLOCS"; both "$p" build main.ei -o prog
 ENVS=
 # these change the build only on some machines (lld, clang 23) or for some programs: compared
 for e in "EIDER_LLVM_LTO=0" "EIDER_LLVM_FLOAT=hex" "EIDER_LLVM_FLOAT=f0x" "EIDER_SYSROOT=$work" "EIDER_CRYPTO=openssl" "EIDER_CACHE_MAX=1G"; do
-  ENVS=$e; both "$p" build args.ei -o prog; ck any "$e"
+  # a value the machine's clang refuses (f0x before clang 23) fails both builds alike, with a message
+  # that names each build's own temporary directory: the same exit code is then all there is to compare
+  ENVS=$e; both "$p" build args.ei -o prog
+  if [ "$(cat "$work/r.rc")" != 0 ] && same "$work/m.rc" "$work/r.rc"; then nok=$((nok + 2)); ENVS=; continue; fi
+  ck any "$e"
   both "$p" build args.ei -o prog; ck hit "$e, unchanged"
   ENVS=; both "$p" build args.ei -o prog; ck any "without ${e%%=*} again"
 done
