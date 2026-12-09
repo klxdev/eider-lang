@@ -4,10 +4,10 @@
 #   sh tests/crypto/run.sh [--san] [backend...]
 #
 # Backends (default: all of them): awslc, awslc-noasm (AWS-LC without assembly), awslc-aead,
-# openssl, libressl, boringssl. A backend that isn't available here is reported as `skip`
-# with the reason (scripts/crypto-build.sh --check); no backend is downloaded: fetch first with
-# scripts/fetch-awslc.sh, scripts/crypto-build.sh libressl, scripts/crypto-build.sh boringssl
-# or fetch-openssl-headers.
+# openssl, libressl, boringssl, awslc-fips (opt-in: AWS-LC's FIPS build). A backend that isn't
+# available here is reported as `skip` with the reason (scripts/crypto-build.sh --check); no
+# backend is downloaded: fetch first with scripts/fetch-awslc.sh, scripts/crypto-build.sh
+# libressl, boringssl or awslc-fips, or fetch-openssl-headers.
 # wycheproof.ei and cross.ei read JSON with eider-json, the pinned release in .vendor/json
 # (fetched on first use by scripts/vendor.sh); they are `skip` when it can't be fetched.
 # --san: also run the RFC vectors with the glue and the program under ASan+UBSan.
@@ -18,12 +18,17 @@
 # verifies in both directions). Then cross.ei: every pair of backends must
 # give byte-identical results for each deterministic operation both provide, and each one
 # verifies the others' fresh P-256 (random k) and Ed25519 signatures.
+# awslc-fips runs the same programs, and none is skipped or fails for being in FIPS mode: the
+# module refuses no algorithm, it records whether a call was an approved service. So after the
+# vectors fips-indicator.c asks the module about each operation of the ABI and the `ok` line
+# names those it does not count as approved (core/crypto/README.md "FIPS"); a status other
+# than the recorded one is a FAIL.
 # Output: `ok`, `FAIL` and `skip` lines; exit 1 on any failure.
 cd "$(dirname "$0")/../.." || exit 1
 EIDER_CACHE=off; export EIDER_CACHE
 san=0
 if [ "${1:-}" = --san ]; then san=1; shift; fi
-want=${*:-awslc awslc-noasm awslc-aead openssl libressl boringssl}
+want=${*:-awslc awslc-noasm awslc-aead openssl libressl boringssl awslc-fips}
 out=target/crypto/test
 mkdir -p "$out"
 fail=0
@@ -35,6 +40,7 @@ for b in $want; do
   case $b in
     libressl) name=LibreSSL ;;
     boringssl) name=BoringSSL ;;
+    awslc-fips) name=AWS-LC-FIPS ;;
     *) name= ;;
   esac
   if [ -n "$name" ] && [ ! -f "target/crypto/$b/libeider_crypto.a" ]; then
@@ -68,6 +74,16 @@ for b in $want; do
   if [ $json = no ]; then :
   elif scripts/ei-crypto --crypto "$b" run tests/crypto/cross.ei > "$out/$b.cross" 2>&1; then :; else
     echo "FAIL crypto cross emit ($b): see $out/$b.cross"; fail=1
+  fi
+  if [ "$b" = awslc-fips ]; then
+    # what the module's service indicator says about each operation (fips-indicator.c)
+    inc=$(ls -d target/crypto/awslc-fips-src/aws-lc-*/include 2>/dev/null | head -1)
+    if ${CC:-cc} -std=c11 -O2 -pthread -I core -I core/crypto -I "$inc" -o "$out/fips-indicator" tests/crypto/fips-indicator.c \
+         core/eider_core.c "target/crypto/$b/libeider_crypto.a" > "$out/$b.indicator" 2>&1 && "$out/fips-indicator" >> "$out/$b.indicator" 2>&1; then
+      echo "ok   crypto fips-indicator ($b): $(tail -1 "$out/$b.indicator" | sed 's/^[a-z-]*: //'): $(sed -n 's/^not-approved  //p' "$out/$b.indicator" | tr '\n' ';' | sed 's/;$//; s/;/; /g')"
+    else
+      echo "FAIL crypto fips-indicator ($b): see $out/$b.indicator"; grep FAIL "$out/$b.indicator" | head -5; fail=1
+    fi
   fi
   if [ $san = 1 ]; then
     for st in rfc pubkey; do

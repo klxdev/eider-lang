@@ -12,6 +12,7 @@ linked:
 | AWS-LC, EVP_AEAD path (`awslc-aead`) | the glue's BoringSSL path for ChaCha20-Poly1305, run on AWS-LC | tested |
 | **OpenSSL 3** (`openssl`) | the system's libcrypto, linked dynamically; headers from pkg-config, `$EIDER_OPENSSL_INCLUDE`, or `scripts/crypto-build.sh fetch-openssl-headers` | tested against the installed 3.5.8 (headers of 3.5.9 from Fedora's openssl-devel, fetched with `dnf download`, since openssl-devel isn't installed) |
 | LibreSSL (`libressl`) | 4.4.0, pinned, fetched and built into `target/` by `scripts/crypto-build.sh libressl` (its configure + make) | tested |
+| AWS-LC-FIPS (`awslc-fips`, opt-in) | AWS-LC-FIPS 3.1.0, the release its FIPS 140-3 security policy names, fetched and built into `target/` by `scripts/crypto-build.sh awslc-fips` with AWS-LC's own CMake build (CMake, Go, Perl, make, C and C++ compilers) | tested: all vectors, cross checks, ASan+UBSan, and the module's service indicator per operation. A build of the validated module's sources here is not a validated module: read "FIPS" below |
 | BoringSSL (`boringssl`) | release 0.20261208.0, pinned and hash-checked (`core/crypto/boringssl/PIN`), fetched and built into `target/` by `scripts/crypto-build.sh boringssl` with a C++17 compiler and `$CC` only (no CMake, Go, Ninja or Perl) | tested: all vectors, cross checks, ASan+UBSan ("BoringSSL" below). Not the default: Google states it has no API/ABI stability guarantees and isn't meant for general use; AWS-LC is its maintained, versioned, FIPS-capable fork (and the rustls default) |
 
 The rustls model (docs/research/rust.md, section 3): protocols (TLS 1.3, X.509) are written in
@@ -203,7 +204,7 @@ Decision C802.
 An installed toolchain has no `scripts/`: it ships AWS-LC's portable build for its target,
 `lib/crypto/awslc-noasm/libeider_crypto.a` with its `libs` file (decision C898), and the driver
 links that when there is no `scripts/crypto-build.sh` next to `core/`. There `awslc` and
-`awslc-noasm` name it; `openssl`, `libressl`, `boringssl`, `awslc-aead` and the sanitizer build
+`awslc-noasm` name it; `openssl`, `libressl`, `boringssl`, `awslc-fips`, `awslc-aead` and the sanitizer build
 (`EIDER_CRYPTO_SAN`) need an eider-lang checkout. The archive is built for the release's target
 with zig against musl and links into programs built with the host's libc.
 
@@ -273,10 +274,115 @@ at run time (AWS-LC's cpucap), so one build runs on any x86-64. aarch64 Linux us
 `sources/linux_aarch64.txt` (fetched too, not run here); every other platform builds the
 portable `awslc-noasm` configuration, which is what `awslc-noasm` tests.
 
-**FIPS.** The FIPS 140-3 validated module (AWS-LC-FIPS) needs CMake and Go for its
-integrity-check build and is not wired into these scripts: build it with AWS-LC's own CMake
-(`-DFIPS=1`) and point the `openssl` backend at it (`EIDER_OPENSSL_INCLUDE`,
-`EIDER_OPENSSL_LIB`), since the glue compiles against its headers unchanged; it stays opt-in.
+**FIPS.** The default build is not a FIPS build. The FIPS build is a separate, opt-in
+backend: "FIPS" below.
+
+## FIPS: AWS-LC-FIPS, opt-in
+
+`sh scripts/crypto-build.sh awslc-fips` builds the FIPS module of AWS-LC and links the glue
+against it; `--crypto awslc-fips` (or `EIDER_CRYPTO`, or `provider` in `eider.toml`) links a
+program with it. Nothing uses it unless asked: it is not the default, and no toolchain ships it.
+
+**What "FIPS" means here, and what it does not.** NIST validated a particular module: the
+"AWS-LC 3 Cryptographic Module (static)", FIPS 140-3 overall level 1, certificate
+[#5314](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5314).
+Its [security policy](https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp5314.pdf)
+is the authority; this text is not. The validation holds for:
+
+- the module version AWS-LC FIPS 3.1.0, built from the release archive the policy names
+  (section 11.1), with no file added, removed or changed, by the commands the policy gives;
+- the operating environments that were tested (policy, table 3): Amazon Linux 2023 on
+  Graviton4 (r8g.metal-24xl) and on Intel Xeon Platinum 8375C (c6i.metal). The policy says:
+  "CMVP makes no statement as to the correct operation of the module or the security strengths
+  of the generated keys when so ported if the specific operational environment is not listed
+  on the validation certificate";
+- use as the policy requires (its sections 2.7, 6 and 11): approved services only, and its
+  rules for keys and for AES-GCM nonces.
+
+The script reproduces the build. It does not make a program, a machine or a deployment FIPS
+compliant, and nothing in this repository claims that. In particular:
+
+- built anywhere but on a tested operating environment, the result is the validated module's
+  source code compiled the policy's way, not the validated module. That includes every run
+  recorded here (Fedora 44, gcc 16, x86-64);
+- the module is `bcm.o` inside libcrypto. The rest of libcrypto, the glue, `core/crypto.ei`,
+  `packages/crypto` and Eider itself are outside the module and are not validated;
+- whether a certificate is still active, and whether a system meets a requirement that says
+  "FIPS", is for the certificate's page and for a compliance specialist or an accredited lab.
+  AWS-LC's maintainers say the same of their own documentation
+  (`crypto/fipsmodule/FIPS.md` in the sources).
+
+**Provenance** (core/crypto/awslc-fips/PIN): github.com/aws/aws-lc tag `AWS-LC-FIPS-3.1.0`,
+commit `ae0cd62f49db4c32b77cb8ed080013bfb44ed90d`,
+`https://github.com/aws/aws-lc/archive/refs/tags/AWS-LC-FIPS-3.1.0.zip`, SHA-256
+`fe408fa438850786396faf79eba9ea4116c3802e60f3a95865f0dd2adb64c9f1`. The archive and the hash
+are the ones printed in the security policy; the script refuses any other bytes, and also
+checks the commit GitHub records in the zip. This is not the AWS-LC of the default backend
+(v5.12.0): the FIPS module is an older branch, pinned separately, and it moves only when a
+newer module has a certificate and a policy to pin from. `EIDER_AWSLC_FIPS_ZIP=<file>` uses a
+saved archive (122 MB; 400 MB unpacked and built, in `target/crypto/awslc-fips-src`).
+
+**The build** is AWS-LC's own, as the policy requires, not the plain-cc build of the default
+backend: `mkdir build; cd build; cmake -DFIPS=1 ..; make`. CMake drives it; Go and Perl are
+needed because the module is compiled to assembly, rewritten to be position-independent
+(`delocate`, a Go program) and given the hash that it checks over its own code when the
+program starts. So this backend needs **cmake, go, perl, make, a C and a C++ compiler, unzip**
+(and curl unless the archive is there), on x86-64 or aarch64 Linux; `--check` exits 2 and
+names the first one that is missing. After the build the script runs the policy's check,
+`tool/bssl isfips`, and stops unless it prints 1; `ec_crypto_provider` then reports
+`aws-lc: AWS-LC FIPS 3.1.0`, the version string the policy expects. Two things differ from
+the policy's commands:
+
+- `make` is run for the targets `crypto` (libcrypto.a, which contains `bcm.o`) and `bssl`
+  only. The policy's plain `make` also builds libssl and AWS-LC's tests and tools, which
+  nothing here links; with gcc 16 it stops in one of them (`util/fipstools/test_fips.c`,
+  `-Werror` and a warning newer than the release).
+- With glibc 2.43 and gcc 16 the release's `-Werror` build stops in `crypto/internal.h`
+  (`memchr` now keeps its argument's `const` in C23). The script compiles that one case as a
+  probe and, only when the compiler rejects it, adds `-Wno-error=discarded-qualifiers` to
+  `CFLAGS` and says so. No source file is touched. On a compiler that accepts the probe the
+  flags are the policy's.
+
+Measured in the Fedora 44 virtual machine (8 virtual AMD EPYC CPUs, gcc 16.2, go 1.26):
+25 s with 8 jobs with Go's build cache warm; `libcrypto.a` is 5.2 MB (text 3.27 MB);
+tests/crypto/rfc.ei builds to 3.1 MB, statically linked with the module, and the module's
+start-up check does not show in its run time (0.03 s for the whole program).
+
+**Tests** (`sh tests/crypto/run.sh --san`, in that virtual machine): rfc 110, cavp 1781,
+wycheproof 10987 (+324 skipped, the same as every backend), pubkey 461, openssl-diff 29, rfc
+and pubkey under ASan+UBSan, the cross checks against each of the other six backends
+(identical deterministic outputs, signatures verified both ways). **No test fails and none is skipped for
+being in FIPS mode**, because this module refuses nothing: an algorithm outside the
+validation runs exactly as in the default build, and the module only records, per call,
+whether what it did was an approved service (the service indicator, policy sections 2.4 and
+4.3). A program that must use approved services only has to ask the indicator or keep to
+them itself; the glue and `packages/crypto` do neither.
+
+So the runner adds one step for this backend instead of skipping anything:
+`tests/crypto/fips-indicator.c` makes each call of the ABI (twice: the first use of an
+algorithm runs its self-test, which moves the indicator by itself) and reads the indicator
+around the second. Its `ok` line lists the operations that are not approved, and a status
+that differs from the table below is a `FAIL`, so a new pin or a glue change that moves an
+operation is seen. What AWS-LC FIPS 3.1.0 answered:
+
+| Operation through the glue | Indicator | Why |
+|---|---|---|
+| SHA-256/384/512, SHA3-256/384/512; HMAC and HKDF (extract is HMAC, expand is `EVP_PKEY_HKDF`) with SHA-256/384/512 | approved | |
+| Ed25519 public key, sign, verify | approved | FIPS 186-5 EdDSA is in this module's validation |
+| ECDSA P-256 and P-384 sign and verify; ECDH P-256 and P-384 | approved | |
+| RSA 2048 PKCS#1 v1.5 and PSS, sign and verify | approved | |
+| `RAND_bytes` | approved | |
+| AES-128-GCM and AES-256-GCM, seal and open | **not approved** | the algorithm is validated, this way of calling it is not: the module counts AES-GCM as approved only where it makes or controls the nonce itself (its `EVP_AEAD` interfaces with internal or TLS nonces; SP 800-38D 8.2.2). The ABI takes the caller's 12-byte nonce and goes through `EVP_CIPHER` |
+| ChaCha20-Poly1305, X25519, BLAKE2b-256 | **not approved** | not FIPS-approved algorithms; the security policy does not list them |
+| P-256/P-384 public key from the scalar; private key from DER | not approved | arithmetic and parsing the module does not count as a service |
+
+The AES-GCM row matters most: every AEAD the package offers is outside the approved services
+when called through this glue, so a program on `awslc-fips` that encrypts with
+`packages/crypto` is not using an approved service for it. Changing that means a different
+AEAD interface (the module choosing the nonce); it is not done.
+
+**Not run:** aarch64 (the CMake FIPS build was not cross-built or run under emulation), a
+tested operating environment (no Amazon Linux 2023 machine), and AWS-LC's own test suite.
 
 ## BoringSSL
 
@@ -320,7 +426,7 @@ has no `EVP_chacha20_poly1305` cipher, and no BLAKE2b-512.
 
 **Tests** (in that virtual machine): rfc 110, cavp 1781, wycheproof 10987 (+324 skipped, the
 same as every backend), pubkey 461, openssl-diff 29, rfc and pubkey under ASan+UBSan, and the
-cross checks against each of the other five backends (identical deterministic outputs and
+cross checks against each of the other backends (identical deterministic outputs and
 signatures verified both ways). aarch64: the backend cross-built with zig (`CC="zig cc -target
 aarch64-linux-musl"`, `CXX="zig c++ -target aarch64-linux-musl"`, `AR="zig ar"`,
 `EIDER_CRYPTO_OUT`), rfc, cavp, wycheproof and pubkey built as static aarch64 programs and
@@ -331,8 +437,8 @@ script does it.
 
 `tests/crypto/run.sh [--san] [backend...]` (from `tests/packages.sh` for the default backend
 and from `scripts/verify.sh` for all of them, with `--san`; a backend that is not fetched or
-built is a `skip` line with the reason, and `openssl`, `libressl` and `boringssl` are optional:
-scripts/release.sh accepts their skips):
+built is a `skip` line with the reason, and `openssl`, `libressl`, `boringssl` and `awslc-fips`
+are optional: scripts/release.sh accepts their skips):
 
 | Program | Vectors | Checks per backend |
 |---|---|---|
@@ -341,6 +447,7 @@ scripts/release.sh accepts their skips):
 | `wycheproof.ei` | Wycheproof (C2SP, commit d17cc89): X25519, Ed25519, ECDSA P-256/SHA-256, ECDH P-256, AES-GCM, ChaCha20-Poly1305, HKDF-SHA-256/384, HMAC-SHA-256/384, RSA PKCS#1 v1.5 (`rsa_signature_{2048,3072,4096,8192}_sha{256,384,512}`: 8 files, each key built from its SPKI and from (n, e), which must agree), RSA-PSS (`rsa_pss_*`: 7 files + `rsa_pss_misc`, groups with SHA-1 or a different MGF1 hash skipped), ECDSA P-384 (`ecdsa_secp384r1_sha384`, `_sha512`, `_sha384_p1363`), ECDH P-384 (`ecdh_secp384r1_ecpoint`); valid must pass, invalid must fail, acceptable may go either way (counted; identical on every backend: X25519 223 of 254 accepted, the rest are all-zero shared secrets, which the glue refuses; every acceptable RSA and P-384 case is refused) | 10987 (+324 skipped: IV/tag sizes the package doesn't offer, SHA-1, MGF1 with another hash) |
 | `pubkey.ei` | RSA and EC keys and signatures made by the system `openssl` (`vectors/openssl_pubkey.rsp`, `gen-pubkey-fixtures.sh`: 7 keys incl. 1024-bit, e = 3 and P-384; 20 signatures: PKCS#1 v1.5 (Eider must reproduce openssl's bytes), PSS with salt 0, 20 and the hash length, ECDSA with three hashes on two curves), the key policy (2047/2048/8192/8193 bits, e = 1, 2, 3, 65537, 2^32+1, 2^33+1, even n, tiny n), key parsing from SPKI, PKCS#8, PKCS#1 and SEC1 (trailing bytes, truncation, wrong kinds), and per signature the negatives: altered message, signature or key, short, long, leading-zero, all-zero and above-the-modulus signatures, hash mismatch, PKCS#1 vs PSS, salt length off by one, wrong curve; signing every scheme (random salt and k), message sizes up to 100 kB, ECDH P-384 | 461 |
 | `openssl-diff.sh` | the system `openssl` command, both directions, fresh keys each run (RSA 2048/3072/4096/e = 3, P-256, P-384): it signs 21 combinations (PKCS#1 with 3 hashes, PSS with 5 salt and hash pairs, ECDSA with 3 hashes on 2 curves) and Eider verifies them; Eider signs the same and `openssl dgst -verify` checks; PKCS#1 signatures must be byte-identical; ECDH P-256/P-384 secrets compared with `openssl pkeyutl -derive` | 29 per backend (`skip` without an openssl command) |
+| `fips-indicator.c` | `awslc-fips` only: the module's service indicator around each operation of the ABI, against the recorded table ("FIPS" above) | 41 operations |
 | `cross.ei` | every pair of backends: byte-identical output for each deterministic operation both provide (hashes, HMAC, HKDF, AEAD seal, Ed25519 sign, X25519, P-256 public and ECDH over 7 message sizes: 147-154 outputs per pair), and each backend verifies the others' fresh P-256 (random k) and Ed25519 signatures | 24 per pair |
 
 The vectors are committed in `tests/crypto/vectors/` (`scripts/fetch-crypto-vectors.sh`
@@ -387,6 +494,7 @@ about 190-320 MB/s and 65-75 MB/s.
 | `eider_crypto.h`, `eider_crypto.c` | the ABI and the glue (the only C written for crypto) |
 | `awslc/PIN`, `awslc/files.sha256`, `awslc/sources/*.txt`, `awslc/cflags.sh` | the AWS-LC pin, per-file hashes, source lists, compile flags |
 | `boringssl/PIN` | the BoringSSL pin (tag, commit, tarball hash) |
+| `awslc-fips/PIN` | the AWS-LC-FIPS pin: the release, commit and archive hash of the security policy |
 | `../eider_core_ext.h` | the core buffers seen from C linked into the same program |
 | `../crypto.ei` | the Eider bindings |
 | `scripts/fetch-awslc.sh`, `scripts/crypto-build.sh`, `scripts/ei-crypto`, `scripts/crypto-bench.sh`, `scripts/fetch-crypto-vectors.sh` | fetch, build, run, benchmark, vectors |

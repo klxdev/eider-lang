@@ -1,0 +1,11 @@
+# The pinned AWS-LC-FIPS release scripts/crypto-build.sh awslc-fips fetches and builds (sh syntax).
+# It is the release named in the FIPS 140-3 security policy of the "AWS-LC 3 Cryptographic
+# Module (static)", certificate #5314:
+#   https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5314
+#   https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp5314.pdf
+# Section 11.1 of the policy gives the archive, its SHA-256 and the build commands; the hash
+# below is the policy's, and the zip (not GitHub's tar.gz) is what it names.
+TAG=AWS-LC-FIPS-3.1.0
+COMMIT=ae0cd62f49db4c32b77cb8ed080013bfb44ed90d
+# https://github.com/aws/aws-lc/archive/refs/tags/AWS-LC-FIPS-3.1.0.zip
+ZIP_SHA256=fe408fa438850786396faf79eba9ea4116c3802e60f3a95865f0dd2adb64c9f1

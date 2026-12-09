@@ -16,6 +16,12 @@
 #                       target/crypto/boringssl-src (or $EIDER_BORINGSSL_TARBALL) and compiled
 #                       with $CXX (a C++17 compiler, default c++) and $CC only: no CMake, Go,
 #                       Ninja or Perl
+#              awslc-fips: opt-in. The AWS-LC-FIPS release pinned in core/crypto/awslc-fips/PIN
+#                       (the one its FIPS 140-3 security policy names), fetched into
+#                       target/crypto/awslc-fips-src (or $EIDER_AWSLC_FIPS_ZIP) and built with
+#                       its own CMake build as the policy says: needs cmake, go, perl, make,
+#                       C and C++ compilers and unzip, on x86-64 or aarch64 Linux. Read
+#                       core/crypto/README.md "FIPS" for what this is and is not
 #              fetch-openssl-headers: put the openssl-devel headers matching the installed
 #                       libcrypto into target/crypto/openssl-devel (dnf download; no root)
 #   --san      compile the glue with -fsanitize=address,undefined (target/crypto/<backend>-san)
@@ -244,6 +250,77 @@ boringssl() {
   echo "$libs" > "$out/libs"
 }
 
+# ---------------------------------------------------------------- AWS-LC-FIPS (opt-in; fetched, pinned)
+# The build of the security policy (core/crypto/awslc-fips/PIN), section 11.1: the zip with
+# the policy's SHA-256, unpacked unchanged, then `mkdir build; cd build; cmake -DFIPS=1 ..;
+# make`. CMake, Go and Perl are that build's: it compiles the module (bcm.c) to assembly,
+# rewrites it to be position-independent (delocate, Go) and injects the integrity hash that
+# the module checks when the program starts. Two things differ from the policy's commands
+# (README "FIPS"): `make` builds only the targets crypto (libcrypto.a, which holds the module,
+# bcm.o) and bssl (for `bssl isfips`), not libssl and the tests; and a compiler that reports
+# what the release's -Werror build did not expect gets -Wno-error for exactly that warning.
+awslc_fips() {
+  . "$root/core/crypto/awslc-fips/PIN"
+  [ "$(uname -s)" = Linux ] || unavailable "AWS-LC's static FIPS build is for Linux only"
+  case $(uname -m) in x86_64|amd64|aarch64|arm64) ;; *) unavailable "AWS-LC's FIPS build is for x86-64 and aarch64 only" ;; esac
+  for t in cmake go perl make; do
+    command -v $t >/dev/null || unavailable "needs $t (AWS-LC-FIPS is built by its own CMake build, which needs CMake, Go, Perl and make)"
+  done
+  # the bssl tool, which reports whether the build is the FIPS one, is C++
+  # shellcheck disable=SC2086
+  set -- ${CXX:-c++}
+  command -v "$1" >/dev/null || unavailable "needs a C++ compiler ($1 not found; set CXX) for AWS-LC's bssl tool"
+  top=$root/target/crypto/awslc-fips-src
+  v=$top/aws-lc-$TAG
+  zip=${EIDER_AWSLC_FIPS_ZIP:-$root/target/crypto/fetch/$TAG.zip}
+  if [ "$(cat "$top/COMMIT" 2>/dev/null)" != "$COMMIT" ]; then
+    command -v unzip >/dev/null || unavailable "needs unzip (the security policy names the release's zip archive)"
+    [ -f "$zip" ] || command -v curl >/dev/null || unavailable "needs curl to fetch AWS-LC-FIPS (or EIDER_AWSLC_FIPS_ZIP=<file>)"
+  fi
+  [ $mode = check ] && return 0
+  if [ "$(cat "$top/COMMIT" 2>/dev/null)" != "$COMMIT" ]; then
+    mkdir -p "$root/target/crypto/fetch"
+    if [ ! -f "$zip" ]; then
+      curl -fsSL -o "$zip.part" "https://github.com/aws/aws-lc/archive/refs/tags/$TAG.zip"
+      mv "$zip.part" "$zip"
+    fi
+    got=$(sha256sum "$zip" | cut -d' ' -f1)
+    [ "$got" = "$ZIP_SHA256" ] || { echo "crypto-build: $zip has SHA-256 $got, the security policy (PIN) says $ZIP_SHA256" >&2; exit 1; }
+    # GitHub records the commit as the zip's comment, its last 40 bytes
+    c=$(tail -c 40 "$zip")
+    [ "$c" = "$COMMIT" ] || { echo "crypto-build: archive records commit '$c', PIN says $COMMIT" >&2; exit 1; }
+    rm -rf "$top"; mkdir -p "$top"
+    unzip -q "$zip" -d "$top"
+    [ -f "$v/CMakeLists.txt" ] || { echo "crypto-build: $zip has no aws-lc-$TAG directory" >&2; exit 1; }
+    echo "$COMMIT" > "$top/COMMIT"
+    echo "crypto-build: fetched $TAG ($COMMIT): $(du -sh "$v" | cut -f1) in target/crypto/awslc-fips-src" >&2
+  fi
+  mkdir -p "$out"
+  # glibc 2.43 declares memchr and its like so that C23 keeps the argument's const, which the
+  # release's -Werror build stops at (crypto/internal.h, OPENSSL_memchr). Asked of the compiler
+  # itself, so the tested platforms get the policy's flags unchanged.
+  extra=
+  printf '#include <string.h>\nvoid *f(const void *s);\nvoid *f(const void *s) { return memchr(s, 0, 1); }\n' > "$out/probe.c"
+  if ! $CC -Werror -c "$out/probe.c" -o "$out/probe.o" 2>/dev/null; then extra=-Wno-error=discarded-qualifiers; fi
+  rm -f "$out/probe.c" "$out/probe.o"
+  key=$( { echo "$COMMIT $extra"; $CC --version 2>/dev/null | head -1; } | cksum)
+  if [ ! -f "$v/build/crypto/libcrypto.a" ] || [ "$(cat "$top/key" 2>/dev/null)" != "$key" ]; then
+    start=$(date +%s)
+    rm -rf "$v/build"; mkdir "$v/build"
+    [ -z "$extra" ] || echo "crypto-build: $CC stops the release's -Werror build; adding $extra (not the security policy's exact build)" >&2
+    (cd "$v/build" && CFLAGS="${CFLAGS:-}${extra:+ $extra}" cmake -DFIPS=1 .. >"$top/build.log" 2>&1 &&
+      make -j"$jobs" crypto bssl >>"$top/build.log" 2>&1) ||
+      { grep -B2 -A6 'error' "$top/build.log" | tail -30 >&2; echo "crypto-build: AWS-LC-FIPS did not build (log: $top/build.log)" >&2; exit 1; }
+    # the policy's check of the build
+    isfips=$("$v/build/tool/bssl" isfips 2>&1) || true
+    [ "$isfips" = 1 ] || { echo "crypto-build: \`bssl isfips\` says '$isfips', not 1: this is not the FIPS build" >&2; exit 1; }
+    echo "$key" > "$top/key"
+    echo "crypto-build: $TAG built with its CMake build in $(($(date +%s) - start)) s with $jobs jobs; bssl isfips: 1" >&2
+  fi
+  glue "-I$v/include" "$v/build/crypto/libcrypto.a"
+  echo "-l eider_crypto" > "$out/libs"
+}
+
 # ---------------------------------------------------------------- the glue
 # $1 = include flags for libcrypto's headers; $2 = libcrypto: a static archive whose objects
 # go into libeider_crypto.a, or linker flags (shared library, linked by the program)
@@ -268,7 +345,8 @@ case $backend in
   libressl) step=libressl ;;
   fetch-openssl-headers) fetch_openssl_headers; exit 0 ;;
   boringssl) step=boringssl ;;
-  *) echo "crypto-build: unknown backend $backend (awslc, awslc-noasm, awslc-aead, openssl, libressl, boringssl)" >&2; exit 1 ;;
+  awslc-fips) step=awslc_fips ;;
+  *) echo "crypto-build: unknown backend $backend (awslc, awslc-noasm, awslc-aead, openssl, libressl, boringssl, awslc-fips)" >&2; exit 1 ;;
 esac
 if [ $mode = check ]; then $step; exit 0; fi
 if [ $mode = build ] || [ ! -f "$out/libeider_crypto.a" ] || [ "$root/core/crypto/eider_crypto.c" -nt "$out/libeider_crypto.a" ]; then

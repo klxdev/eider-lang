@@ -199,8 +199,9 @@ if [ "$1" = "--leg" ]; then
     # crypto: the vectors on every backend available here (and the RFC vectors under ASan+UBSan),
     # then the cross-backend checks. Each backend that isn't fetched or built is a skipped leg:
     # a plain checkout has none (sh scripts/fetch-awslc.sh fetches the default; core/crypto/README.md).
-    # The backends: awslc, awslc-noasm, awslc-aead, openssl, libressl, boringssl (tests/crypto/run.sh's
-    # list); openssl, libressl and boringssl are optional (scripts/release.sh accepts their skips).
+    # The backends: awslc, awslc-noasm, awslc-aead, openssl, libressl, boringssl, awslc-fips
+    # (tests/crypto/run.sh's list); openssl, libressl, boringssl and awslc-fips (AWS-LC's FIPS build,
+    # opt-in) are optional (scripts/release.sh accepts their skips).
     san=--san; [ $SCOPE = release ] && san=
     sh tests/crypto/run.sh $san > $S/crypto 2>&1; crc=$?
     while IFS= read -r l; do case $l in "skip "*) skip "${l#skip }" ;; esac; done < $S/crypto

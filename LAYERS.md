@@ -125,8 +125,10 @@ Building Eider must stay cheap to bootstrap and audit. The rule:
   no CMake, Go or Perl, so a crypto-using program still needs only a C compiler once the pinned
   sources are fetched (`scripts/fetch-awslc.sh`; they are fetched rather than committed: 23 MB). An installed toolchain ships the portable build, precompiled for its target (decision C898).
   OpenSSL 3 (system, dynamic), LibreSSL and BoringSSL (each a pinned release fetched and built
-  into target/; BoringSSL needs a C++ compiler) are optional backends. The FIPS build of AWS-LC (CMake
-  + Go) is opt-in. Only programs that import `core/crypto` link a backend, so the bootstrap
+  into target/; BoringSSL needs a C++ compiler) are optional backends. The FIPS build of AWS-LC
+  (`awslc-fips`: the release its security policy names, built by AWS-LC's own CMake build, which
+  needs CMake, Go and Perl) is opt-in; building it does not make a deployment FIPS compliant
+  (core/crypto/README.md "FIPS"). Only programs that import `core/crypto` link a backend, so the bootstrap
   and every other program are unchanged, and a plain checkout's verify.sh skips the crypto
   legs with the reason. Upstream vectors (RFCs, NIST CAVP, Wycheproof) gate every backend,
   and every pair of backends must agree byte for byte (tests/crypto/run.sh).
