@@ -219,7 +219,7 @@ static char fifo[300];
 static void *fifo_reader(void *arg) {
   set_path(fifo);
   int64_t fd = ec_fd_open(0, 0);
-  *(int64_t *)arg = fd;
+  __atomic_store_n((int64_t *)arg, fd, __ATOMIC_SEQ_CST);
   return NULL;
 }
 
@@ -282,7 +282,7 @@ static int scenario(const char *name) {
   ei_thread fr;
   ei_thread_start(&fr, fifo_reader, &rfd);
   ec_sleep_ns(50 * 1000 * 1000);
-  EQI(rfd, -2); /* still waiting for a writer */
+  EQI(__atomic_load_n(&rfd, __ATOMIC_SEQ_CST), -2); /* still waiting for a writer (read while the task may store) */
   int wfd = open(fifo, O_WRONLY);
   CHECK(wfd >= 0);
   ei_thread_join(&fr);
