@@ -98,9 +98,11 @@ built natively there and ran `tests/core` (including its TSan and ASan+UBSan run
 and the task tests with no failures. The full compiler suite and `tests/std/run.sh` were not run
 on arm64, and macOS is untested. These runs are not part of `scripts/verify.sh`.
 
-On non-x86-64 targets the task runtime uses `ucontext`, which musl does not have; per #226 a musl
-AArch64 program therefore runs its tasks as OS threads (not checked here). An AArch64 assembly
-context switch (shared with the macOS/ARM work, #179) would remove that.
+Tasks switch with a few instructions of assembly on x86-64 and on AArch64 (#179), so a musl
+program has tasks on both; before, AArch64 used `ucontext`, which musl does not have, and a musl
+AArch64 program ran its tasks as OS threads. `tests/core/run.sh` runs the task tests as a static
+x86-64 musl program, and builds them for AArch64 (glibc and musl), running them only where
+`qemu-aarch64` is installed or the machine is AArch64. On other architectures tasks need glibc.
 
 ## Testing
 

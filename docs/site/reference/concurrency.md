@@ -103,8 +103,8 @@ What the program still has to know:
 - `EIDER_TASK_MAX` (default 1,000,000) bounds the live tasks: `spawn` past it traps with
   `too many tasks`.
 - `EIDER_TASKS=threads` makes `spawn` start an OS thread, as before (for debugging, and the
-  only mode where the platform has no task support: tasks need Linux on x86-64, or Linux
-  with glibc).
+  only mode where the platform has no task support: tasks need Linux on x86-64 or AArch64
+  (with glibc or musl), or Linux with glibc on another architecture).
 
 ## `Task.catch(f)`: containing a trap
 

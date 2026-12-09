@@ -859,8 +859,11 @@ static bool thread_start_guarded(ei_thread *t) { return thread_start_sized(t, EI
 // it switches back to its worker's loop, which runs another task; whatever it waited for
 // readies it. Everything that waits in the library is built on those four operations.
 
+/* The context switch is assembly on x86-64 and AArch64 (any C library: musl has no ucontext
+   functions), ucontext on the other glibc targets, and with -DEI_TASK_UCONTEXT on glibc (the
+   tests run both). No switch: no tasks, spawn starts threads. */
 #if defined(EI_GUARDED_STACKS) && defined(__linux__)
-#if defined(__x86_64__) && !defined(EI_TASK_UCONTEXT)
+#if (defined(__x86_64__) || (defined(__aarch64__) && !defined(__ILP32__))) && !defined(EI_TASK_UCONTEXT)
 #define EI_TASKS 1
 #elif defined(__GLIBC__)
 #define EI_TASKS 1
@@ -1030,6 +1033,57 @@ __attribute__((noinline)) static void tls_task_set(ei_worker *w, ei_task *t) {
 
 #ifdef EI_TASK_UCONTEXT
 static void ctx_switch(ei_ctx *from, ei_ctx *to) { swapcontext(from, to); }
+#elif defined(__aarch64__)
+/* ei_ctx_switch(&save, new) as on x86-64 below, with the registers the AArch64 procedure call
+   standard has a callee keep: x19 to x28, the frame pointer x29, the link register x30 and the
+   low halves of v8 to v15 (d8 to d15), 160 bytes below the stack pointer, which stays a multiple
+   of 16. No system call: swapcontext saves and restores the signal mask at every switch, and a
+   task's mask is its worker's here, as on x86-64. `hint #34` is `bti c` (a no-op where branch
+   target identification is off or missing): the switch may be reached through a veneer. A new
+   task's frame returns into ei_ctx_boot, which calls x20(x19). */
+__asm__(".text\n"
+        ".balign 4\n"
+        ".globl ei_ctx_switch\n"
+        ".type ei_ctx_switch,%function\n"
+        "ei_ctx_switch:\n"
+        "  hint #34\n"
+        "  sub sp, sp, #160\n"
+        "  stp x19, x20, [sp, #0]\n"
+        "  stp x21, x22, [sp, #16]\n"
+        "  stp x23, x24, [sp, #32]\n"
+        "  stp x25, x26, [sp, #48]\n"
+        "  stp x27, x28, [sp, #64]\n"
+        "  stp x29, x30, [sp, #80]\n"
+        "  stp d8, d9, [sp, #96]\n"
+        "  stp d10, d11, [sp, #112]\n"
+        "  stp d12, d13, [sp, #128]\n"
+        "  stp d14, d15, [sp, #144]\n"
+        "  mov x9, sp\n"
+        "  str x9, [x0]\n"
+        "  mov sp, x1\n"
+        "  ldp x19, x20, [sp, #0]\n"
+        "  ldp x21, x22, [sp, #16]\n"
+        "  ldp x23, x24, [sp, #32]\n"
+        "  ldp x25, x26, [sp, #48]\n"
+        "  ldp x27, x28, [sp, #64]\n"
+        "  ldp x29, x30, [sp, #80]\n"
+        "  ldp d8, d9, [sp, #96]\n"
+        "  ldp d10, d11, [sp, #112]\n"
+        "  ldp d12, d13, [sp, #128]\n"
+        "  ldp d14, d15, [sp, #144]\n"
+        "  add sp, sp, #160\n"
+        "  ret\n"
+        ".size ei_ctx_switch,.-ei_ctx_switch\n"
+        ".globl ei_ctx_boot\n"
+        ".type ei_ctx_boot,%function\n"
+        "ei_ctx_boot:\n"
+        "  mov x0, x19\n"
+        "  blr x20\n"
+        "  brk #1\n"
+        ".size ei_ctx_boot,.-ei_ctx_boot\n");
+void ei_ctx_switch(void **save, void *to);
+void ei_ctx_boot(void);
+static void ctx_switch(ei_ctx *from, ei_ctx *to) { ei_ctx_switch(from, *to); }
 #else
 /* ei_ctx_switch(&save, new): push the callee-saved registers, save the stack pointer, load the
    other one, pop its registers, return into it. A new task's stack is set up so that the
@@ -1066,6 +1120,18 @@ static void ctx_make(ei_ctx *c, unsigned char *stack_lo, size_t len, ei_task *t)
   c->uc_stack.ss_size = len;
   c->uc_link = NULL;
   makecontext(c, (void (*)(void))task_main, 0);
+#elif defined(__aarch64__)
+  /* the 160 bytes ei_ctx_switch loads: x19 at 0 (the argument), x20 at 8 (the function), x29 at
+     80 (0: the end of the frame chain), x30 at 88 (where its `ret` goes) */
+  uintptr_t top = ((uintptr_t)stack_lo + len) & ~(uintptr_t)15;
+  EI_INV(top - 20 * sizeof(uintptr_t) >= (uintptr_t)stack_lo); /* I6: the first frame fits inside the stack */
+  uintptr_t *sp = (uintptr_t *)(top - 20 * sizeof(uintptr_t));
+  for (int i = 0; i < 20; i++) sp[i] = 0;
+  sp[0] = (uintptr_t)t;
+  sp[1] = (uintptr_t)task_main;
+  sp[11] = (uintptr_t)ei_ctx_boot;
+  *c = (void *)sp;
+  EI_INV((uintptr_t)sp >= (uintptr_t)stack_lo && (uintptr_t)sp < (uintptr_t)stack_lo + len); /* I6: the saved stack pointer is inside the mapping */
 #else
   uintptr_t top = ((uintptr_t)stack_lo + len) & ~(uintptr_t)15;
   EI_INV(top - 7 * sizeof(uintptr_t) >= (uintptr_t)stack_lo); /* I6: the first frame fits inside the stack */

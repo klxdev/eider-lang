@@ -146,24 +146,69 @@ core O2 -O2
 core dns-hook -O2 -DEI_CORE_TEST_HOOKS
 prof O2 -O2
 proftask O2 -O2
-proftask ucontext -O2 -DEI_TASK_UCONTEXT
+# the ucontext switch is glibc's (musl has no swapcontext): its legs run where the C library has it
+printf '#include <ucontext.h>\nint main(void) { ucontext_t a, b; getcontext(&b); if (0) swapcontext(&a, &b); return 0; }\n' > "$T/uc.c"
+if $CC -o "$T/uc" "$T/uc.c" >/dev/null 2>&1 && "$T/uc" >/dev/null 2>&1; then ucontext=1; else ucontext=0; echo "skip the ucontext legs: the C library has no swapcontext"; fi
+[ $ucontext = 1 ] && proftask ucontext -O2 -DEI_TASK_UCONTEXT
 uring O2 -O2
-uring ucontext -O2 -DEI_TASK_UCONTEXT
+[ $ucontext = 1 ] && uring ucontext -O2 -DEI_TASK_UCONTEXT
 # the stack of an ended task is discarded before it is published as free (decision C917): the hook widens the window;
 # the hooks build also counts slabs and wake-ups (#181: test_slabs, test_spawn_join_local)
 task hooks -O2 -DEI_RT_TEST_HOOKS
+# the default switch: assembly on x86-64 and AArch64, whatever the C library (#179)
 task O2 -O2
-task ucontext -O2 -DEI_TASK_UCONTEXT
+[ $ucontext = 1 ] && task ucontext -O2 -DEI_TASK_UCONTEXT
+# the same test for the other targets of the assembly switch, with zig's cross compiler when there is one:
+# x86-64 with musl runs here (a static binary); AArch64 (glibc and musl) runs under qemu-aarch64 if that is
+# installed and is only built otherwise. On an AArch64 or musl machine the legs above are the test.
+task_cross() {
+  tgt=$1; shift
+  if ! "$zig" cc -target "$tgt" $STRICT -O2 -o "$T/task_$tgt" tests/core/task_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
+    echo "FAIL task ($tgt): build"; cat "$T/log"; fail=1; return
+  fi
+  if ! "$zig" cc -target "$tgt" -O2 -S -I core -o "$T/rt_$tgt.s" core/eider_rt.c 2>"$T/log" || ! grep -q 'ei_ctx_switch' "$T/rt_$tgt.s" || grep -q 'swapcontext' "$T/rt_$tgt.s"; then
+    echo "FAIL task ($tgt): the runtime does not use the assembly switch"; fail=1; return
+  fi
+  if [ $# = 0 ]; then echo "ok   task ($tgt): built with the assembly switch, not run (no emulator: ${QEMU_AARCH64:-qemu-aarch64})"; return; fi
+  if "$@" "$T/task_$tgt" >"$T/out" 2>&1 && "$@" "$T/task_$tgt" threads >>"$T/out" 2>&1; then
+    echo "ok   task ($tgt): $(tail -2 "$T/out" | tr '\n' ' ')"
+  else
+    echo "FAIL task ($tgt)"; cat "$T/out"; fail=1
+  fi
+}
+zig=
+if [ -n "${ZIG:-}" ]; then zig=$ZIG
+elif command -v zig >/dev/null 2>&1 && zig version >/dev/null 2>&1; then zig=$(command -v zig)
+elif command -v mise >/dev/null 2>&1 && [ -x "$(mise where zig 2>/dev/null)/zig" ]; then zig=$(mise where zig)/zig
+fi
+if [ -z "$zig" ]; then
+  echo "skip task (cross: x86_64-linux-musl, aarch64-linux-gnu, aarch64-linux-musl): needs zig (ZIG, PATH, or mise)"
+else
+  [ "$(uname -m)" = x86_64 ] && task_cross x86_64-linux-musl env
+  qemu=${QEMU_AARCH64:-qemu-aarch64}
+  if [ "$(uname -m)" = aarch64 ]; then
+    task_cross aarch64-linux-musl env
+  elif command -v "$qemu" >/dev/null 2>&1; then
+    task_cross aarch64-linux-musl "$qemu"
+    # (the glibc build is dynamic: it runs where QEMU_LD_PREFIX names an AArch64 glibc)
+    if [ -n "${QEMU_LD_PREFIX:-}" ]; then task_cross aarch64-linux-gnu "$qemu"; else task_cross aarch64-linux-gnu; fi
+  else
+    task_cross aarch64-linux-musl
+    task_cross aarch64-linux-gnu
+  fi
+fi
 prof count-allocs -O0 -DEI_RT_COUNT_ALLOCS
 sanitizer ubsan-trap -fsanitize=undefined -fsanitize-trap=undefined
 sanitizer ubsan-trap,portable -fsanitize=undefined -fsanitize-trap=undefined -DEI_RT_PORTABLE
 sanitizer asan+ubsan -fsanitize=address,undefined -fno-sanitize-recover=undefined -DEI_RT_CHECK_INVARIANTS
 sanitizer tsan -fsanitize=thread
-# the task test with the ucontext switch (what AArch64 uses) under the sanitizers: it found a
-# thread-local used across a park in ec_poll_wait on x86-64 (#204)
+# the task test with the ucontext switch (what AArch64 used before its assembly switch, #179, and the
+# other glibc targets still do) under the sanitizers: it found a thread-local used across a park in
+# ec_poll_wait on x86-64 (#204)
 task_san() {
   name=$1; shift
   [ "${EIDER_SANITIZERS:-1}" = 0 ] && return
+  [ $ucontext = 1 ] || return
   printf '#include <setjmp.h>\nstatic jmp_buf j;\nstatic void jump(void) { longjmp(j, 1); }\nint main(void) { if (setjmp(j) == 0) jump(); return 0; }\n' > "$T/probe.c"
   if $CC "$@" -o "$T/probe" "$T/probe.c" -pthread >/dev/null 2>&1 && "$T/probe" >/dev/null 2>&1; then
     task "$name" -O1 -g "$@" -DEI_TASK_UCONTEXT -DEI_TEST_SANITIZED

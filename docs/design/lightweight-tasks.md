@@ -91,8 +91,10 @@ last wait. The record is heap memory the `Task[T]` handle owns; the stack is ret
 the function returns. The Task handle (`ei_h_head`, unchanged in the compiler) points to it.
 
 Context switch: 20 instructions of assembly on x86-64 (callee-saved registers and the stack
-pointer), `ucontext` on other glibc Linux targets, threads elsewhere and in WebAssembly (no
-change there). A task always switches to and from its worker's own scheduler context, never
+pointer) and the same on AArch64 since #179 (`x19` to `x30`, `d8` to `d15`, the stack pointer;
+it was `ucontext`, whose `swapcontext` makes a signal-mask system call at every switch and
+which musl does not have, so a musl AArch64 program ran its tasks as threads), `ucontext` on
+other glibc Linux targets, threads elsewhere and in WebAssembly (no change there). A task always switches to and from its worker's own scheduler context, never
 directly to another task (two switches per park, simple ownership rules).
 
 *Stacks in slabs (#181).* A stack used to be a mapping of its own: an `mmap`, an `mprotect` for
@@ -358,5 +360,6 @@ cost grew with the worker count (the spawner paid for waking sleepers), which #1
    The starvation guard's growth was already capped by `EIDER_WORKERS_MAX` (256); the cap is
    now tested (tests/core/task_test.c `test_worker_cap`) and in the user documentation.
    Workers the guard added are not ended when the blocking stops; they sleep.
-3. macOS/BSD: epoll is Linux; a kqueue reactor and aarch64 assembly are follow-ups; those
-   targets keep OS threads for now.
+3. macOS/BSD: epoll is Linux; a kqueue reactor is a follow-up, and those targets keep OS
+   threads for now. The AArch64 assembly switch is done for Linux (#179, glibc and musl); the
+   kqueue half of #179 is not (Apple and the BSDs are out of scope for now).
