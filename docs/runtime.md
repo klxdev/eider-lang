@@ -468,6 +468,36 @@ signal handler copies at most 128 frames 99 times a second per busy thread, and 
 wakes 50 times a second. A service that does I/O pays little; a compiler-like program of tiny
 calls pays most. `EIDER_PROF=off` leaves only the shadow stack.
 
+## Sandbox (opt-in, #84)
+
+`eiderc build|run --sandbox <file.ei>` (or `sandbox = true` under `[package]` in the entry
+package's `eider.toml`; `--no-sandbox` overrides it) makes the generated `main` confine the
+process to the capabilities the Eider `main` declares, before the runtime starts: a seccomp
+filter for system calls, and Landlock rules for the file system and TCP where `fs` or `net`
+is missing. Linux on x86-64 and AArch64; elsewhere the flag is accepted and nothing is
+applied. Without the flag nothing changes: the call is not emitted and `EIDER_SANDBOX` is not
+read. Not with `test`, `--lib`, `--wasm` or `--profile`.
+
+What the runtime needs is allowed whatever `main` declares: memory, threads (the Eider main
+thread, workers, the monitor), futex, epoll, signals, timers, reading and writing descriptors
+that are open, exit. So `io`, `clock` and `threads` are not enforced; `fs`, `net`, starting
+processes (`io`, `fs` and `net` together) and `sysadmin` are. A refused call ends the program
+with `eider: runtime error: sandbox: system call socket needs capability `net`, which `main`
+does not declare` and exit 101. Two things change for a sandboxed program that stays inside
+its capabilities:
+
+- io_uring is used only with both `fs` and `net` (a ring's operations pass no filter);
+  otherwise a task's file operations are the blocking calls, as with `EIDER_IO_URING=off`.
+- `no_new_privs` is set: a set-user-ID program started as a child runs without its extra
+  privileges.
+
+A program with unmanaged code outside core and std (`ffi` granted to a package, a linked C
+library), or one that can start children, is confined more coarsely.
+`EIDER_SANDBOX=off` turns the sandbox off at run time, `strict` refuses to start when the
+kernel lacks a layer (Landlock, mostly), `report` prints what was applied. The mapping, the
+kernel versions and what the sandbox does not protect against:
+docs/design/runtime-sandbox.md. Tests: tests/core/sandbox_test.c, tests/sandbox/run.sh.
+
 ## Design choices (for review)
 
 | Choice | Why | Alternatives |

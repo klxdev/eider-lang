@@ -200,6 +200,10 @@ version = "1.2.0"                      # minimum version (tag v1.2.0 or 1.2.0), 
 uses = ["net", "io"]
 ```
 
+`sandbox = true` under `[package]` builds the package's programs with the
+[runtime sandbox](capabilities.md#the-runtime-sandbox-opt-in), as `eiderc build --sandbox`
+does. It counts for the package of the entry file only.
+
 An import `P` or `P.path` is allowed when P is the importing file's own package or a direct
 dependency of it (`[deps.P]` in its `eider.toml`); otherwise it is E0809, whose help gives
 the `eider-pkg add` command (or `import P.<module>` when you named one of your own modules

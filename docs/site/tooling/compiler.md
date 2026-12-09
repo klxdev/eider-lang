@@ -100,6 +100,7 @@ fn main() uses io {
 | `-l <lib>` | `build`, `run`, `test` | link the C library `<lib>` (repeatable) |
 | `--release` | `run`, `test` | compile at `-O2` instead of `-O0` |
 | `-j <n>` | `build`, `run`, `test` | compile at most `n` units at once (default `$EIDER_JOBS`, else one per CPU the process may use) |
+| `--sandbox`, `--no-sandbox` | `build`, `run` | apply the [runtime sandbox](../reference/capabilities.md#the-runtime-sandbox-opt-in) when the program starts (Linux); `--no-sandbox` overrides `sandbox = true` in `eider.toml`. Not with `--lib`, `--wasm`, `--test` or `--profile` |
 | `--lib` | `check`, `emit-llvm`, `build`, `run` | treat the file as a library: no `main`, at least one `export fn` |
 | `--wasm` | `check`, `emit-header`, `build`, `run`, `emit-llvm` | treat the file as a WebAssembly module (implies `--lib`; exports take and return integers and `bool`; no threads) |
 | `--wasm-core` | `build`, `check`, `emit-llvm` | build the program as a WebAssembly core module (see `build --wasm-core`) |

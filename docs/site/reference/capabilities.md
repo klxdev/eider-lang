@@ -319,6 +319,34 @@ The cases are in `compiler/tests/pkgs` (`grants_ok`, `grants_fs`, `grants_chain`
 `tests/checks/fail/e0204_*`. Packages and `eider.toml` are described in
 [Modules and packages](modules.md).
 
+## The runtime sandbox (opt-in)
+
+The rule above is checked when a program is compiled, and it sees Eider code only. A program
+built with `--sandbox` also asks the operating system to hold it to the capabilities its
+`main` declares, so that a bug in C code it links cannot reach further:
+
+```text
+$ eiderc build --sandbox app.ei -o app
+$ ./app
+eider: runtime error: sandbox: system call socket needs capability `net`, which `main` does not declare
+```
+
+- Linux on x86-64 and AArch64 (seccomp, and Landlock where the kernel has it). On other
+  systems the flag is accepted and nothing is applied.
+- Enforced: `fs` (the file system), `net` (sockets), starting other programs (`io`, `fs` and
+  `net` together) and `sysadmin`. Not enforced: `io`, `clock` and `threads`, which the
+  runtime itself needs in every program.
+- A program with `ffi` code of its own, or one that can start other programs, is confined
+  more coarsely.
+- `sandbox = true` under `[package]` in `eider.toml` turns it on for the package's programs;
+  `--no-sandbox` overrides it. Not for `eiderc test`, libraries or WebAssembly.
+- At run time `EIDER_SANDBOX=off` turns it off, `EIDER_SANDBOX=strict` refuses to start when
+  the kernel cannot apply all of it, and `EIDER_SANDBOX=report` prints what was applied.
+
+It is a second check behind the compiler's, not a replacement, and it does not separate the
+parts of one program from each other. The exact mapping and the limits are in
+`docs/design/runtime-sandbox.md` of the compiler's repository.
+
 ## `eiderc caps`
 
 `eiderc caps <file.ei>` loads a program as `check` does and prints one JSON line per
