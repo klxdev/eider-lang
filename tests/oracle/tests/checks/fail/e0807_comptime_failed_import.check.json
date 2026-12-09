@@ -1,0 +1,1 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_failed_import.ei","line":13,"col":7},"message":"comptime evaluation of `T` failed: eider: runtime error: division by zero (tests/checks/fail/e0807_comptime_failed_import.ei:6)"}

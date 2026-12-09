@@ -1,0 +1,18 @@
+// expect: E0807 18:7
+// A comptime constant that reads a structured one whose evaluation failed fails with it and reports nothing:
+// the only diagnostic is the failed constant's, the last item here (0.10.2 crashed on `N`).
+type Table = { names: List[String], n: i32 }
+fn make(n: i32) -> Table {
+    if n > 0 { panic("bad table") }
+    Table(List.new(), 1)
+}
+fn size(t: Table) -> usize { t.names.len() }
+fn width() -> usize { size(T) + 1 }
+const N: usize = comptime size(T)
+const W: usize = comptime width()
+const COPY: Table = comptime T
+const PAIR: (Table, i32) = comptime (T, 2)
+const FIELD: i32 = comptime T.n + 1
+const TEXT: str = comptime "{T.n} names"
+fn main() uses io { print(N + W + COPY.names.len() + PAIR.1 as usize + FIELD as usize + TEXT.len()) }
+const T: Table = comptime make(1)

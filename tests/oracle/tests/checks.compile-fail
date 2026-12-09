@@ -164,6 +164,9 @@ compile-fail tests (tests/checks/fail)
   ok   e0805_generic_export.ei      E0805 at 2:11
   ok   e0806_wasm_str.ei            E0806 at 3:17
   ok   e0806_wasm_threads.ei        E0806 at 1:1
+  ok   e0807_comptime_failed_import.ei E0807 at 13:7
+  ok   e0807_comptime_failed_record.ei E0807 at 18:7
+  ok   e0807_comptime_failed_shapes.ei E0807 at 27:7
   ok   e0807_comptime_map.ei        E0807 at 8:7
   ok   e0807_comptime_trap.ei       E0807 at 4:7
   ok   e0807_embed_absolute.ei      E0807 at 2:25
@@ -241,5 +244,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-239 passed, 0 failed; error-code coverage 78/78
+242 passed, 0 failed; error-code coverage 78/78
 --- exit 0

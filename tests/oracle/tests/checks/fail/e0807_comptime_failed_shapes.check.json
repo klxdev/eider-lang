@@ -1,0 +1,2 @@
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_failed_shapes.ei","line":27,"col":7},"message":"comptime evaluation of `L` failed: eider: runtime error: bad list (tests/checks/fail/e0807_comptime_failed_shapes.ei:9)"}
+{"error":"E0807","span":{"file":"tests/checks/fail/e0807_comptime_failed_shapes.ei","line":28,"col":7},"message":"comptime evaluation of `O` failed: eider: runtime error: division by zero (tests/checks/fail/e0807_comptime_failed_shapes.ei:12)"}

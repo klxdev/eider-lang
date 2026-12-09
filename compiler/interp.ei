@@ -23,6 +23,8 @@
 // (comptime evaluation doesn't run Drop), threads, the clock, and externs other than the ones
 // above; a call depth beyond MAX_DEPTH is the runtime's stack overflow message, and more than
 // MAX_STEPS statements stop the evaluation.
+// A function that uses a comptime constant whose evaluation failed is not run either
+// (POISONED): the constant being evaluated fails with it, silently.
 
 import core.sys
 import std.bytes
@@ -66,7 +68,15 @@ type Cell = { v: Val, st: i64, q: List[Val], closed: bool }
 
 /// The interpreter's state: the cells, what `print` wrote, core/sys.ei's input and output
 /// buffers, the call depth and the statements run.
-pub type St = { heap: List[Cell], out: List[u8], inb: List[u8], outb: List[u8], depth: u32, steps: u64, deep: Map[u32, bool] }
+pub type St = {
+    heap: List[Cell], out: List[u8], inb: List[u8], outb: List[u8], depth: u32, steps: u64, deep: Map[u32, bool],
+    /// by IR function, whether it can be run (`runnable`): 0 not looked at yet, FN_OK, FN_FLOAT, FN_POISON
+    fnk: List[u8],
+}
+
+const FN_OK: u8 = 1
+const FN_FLOAT: u8 = 2
+const FN_POISON: u8 = 3
 
 /// A frame: the function, its locals, its module (for trap file names).
 type Fr = { f: u32, locals: List[Val], file: u32 }
@@ -86,12 +96,14 @@ pub type Trap = { msg: List[u8] }
 /// The result of a call: its value, and its parameters' final values (`inout` copy-out).
 type Called = { v: Val, params: List[Val] }
 
+const FLOATS: str = "use floating point (f32, f64); it evaluates integers, bool and str"
+
 const MAX_DEPTH: u32 = 1000
 const MAX_STEPS: u64 = 1000000000
 
 fn s(x: str) -> List[u8] { sys.lit(x) }
 
-pub fn new() -> St { St(List.new(), List.new(), List.new(), List.new(), 0, 0, Map.new()) }
+pub fn new() -> St { St(List.new(), List.new(), List.new(), List.new(), 0, 0, Map.new(), List.new()) }
 
 // ---- values
 
@@ -200,6 +212,15 @@ fn cannot(what: str) -> Trap {
     bytes.append(inout m, s(what))
     Trap(m)
 }
+
+/// What `run` answers when the evaluation would read a value of the error type: the evaluator of a
+/// constant keeps the comptime constants whose evaluation failed as constants of that type, which
+/// check silently, so its IR can hold the checker's stand-in for one (an integer 0 of the error type,
+/// whatever the constant's type was). Such a function is never run: consteval.ei fails the constant
+/// without a diagnostic of its own.
+pub const POISONED: str = "comptime evaluation reads a constant whose evaluation failed"
+
+fn poisoned() -> Trap { Trap(s(POISONED)) }
 
 // ---- integers (values are 64-bit two's complement, signed kinds sign-extended)
 
@@ -329,6 +350,28 @@ fn ncap(p: lower.P, f: u32) -> u32 {
     n
 }
 
+/// Whether function f can be run, judged by its locals' types once per evaluation: FN_POISON when it
+/// uses a failed constant (it then holds a local of the error type, see POISONED), FN_FLOAT when it has
+/// a float local (floats are not evaluated at compile time: an interpreter that computed them with
+/// integers would answer wrongly, docs/decisions.md C660), else FN_OK.
+fn runnable(p: lower.P, inout st: St, f: u32) -> u8 {
+    if st.fnk.len() == 0 {
+        for i in 0..p.ir.fns.len() { st.fnk.push(0) }
+    }
+    let known = st.fnk[f as usize]
+    if known != 0 { return known }
+    let fd = p.ir.fns[f as usize]
+    let mut k = FN_OK
+    for i in 0..fd.lcount {
+        if k == FN_OK && has_float(p, p.ir.locals[(fd.lstart + i) as usize].ty, 0) { k = FN_FLOAT }
+    }
+    for i in 0..fd.lcount {
+        if types.has_poison(p.t, p.ir.locals[(fd.lstart + i) as usize].ty) { k = FN_POISON }
+    }
+    st.fnk[f as usize] = k
+    k
+}
+
 /// Call function f with environment env (a closure's captures) and arguments args (moved
 /// into the callee's parameters).
 fn call(p: lower.P, inout st: St, f: u32, env: List[Val], inout args: List[Val]) -> Result[Called, Trap] {
@@ -342,11 +385,9 @@ fn call(p: lower.P, inout st: St, f: u32, env: List[Val], inout args: List[Val])
     if st.depth > MAX_DEPTH {
         return Err(Trap(s("eider: runtime error: stack overflow (program:0)")))
     }
-    for i in 0..fd.lcount {
-        // floats are not evaluated at compile time: an interpreter that computed them with
-        // integers would answer wrongly (docs/decisions.md C660)
-        if has_float(p, p.ir.locals[(fd.lstart + i) as usize].ty, 0) { return Err(cannot("use floating point (f32, f64); it evaluates integers, bool and str")) }
-    }
+    let fk = runnable(p, inout st, f)
+    if fk == FN_POISON { return Err(poisoned()) }
+    if fk == FN_FLOAT { return Err(cannot(FLOATS)) }
     for i in 0..fd.lcount { fr.locals.push(undef()) }
     let nc = env.len()
     for i in 0..nc { fr.locals[i] = env[i] }
@@ -375,13 +416,17 @@ fn local(p: lower.P, fr: Fr, l: u32) -> Val {
     v
 }
 
-fn op(p: lower.P, fr: Fr, id: u32) -> Val {
+fn op(p: lower.P, fr: Fr, id: u32) -> Result[Val, Trap] {
     let o = p.ir.ops[id as usize]
-    if o.kind == ir.O_INT { return vint(o.v) }
-    if o.kind == ir.O_BOOL { return vbool(o.v == 1) }
-    if o.kind == ir.O_STR { return vstr(p.ir.strs[o.a as usize]) }
-    if o.kind == ir.O_UNIT { return vunit() }
-    local(p, fr, o.a)
+    if o.kind == ir.O_INT {
+        // the checker's value of the error type (check.ei `poison_v`): a failed constant's
+        if tk(p, o.ty) == types.T_POISON { return Err(poisoned()) }
+        return Ok(vint(o.v))
+    }
+    if o.kind == ir.O_BOOL { return Ok(vbool(o.v == 1)) }
+    if o.kind == ir.O_STR { return Ok(vstr(p.ir.strs[o.a as usize])) }
+    if o.kind == ir.O_UNIT { return Ok(vunit()) }
+    Ok(local(p, fr, o.a))
 }
 
 /// Resolve place id to its root local, pushing the child indexes onto steps (bounds checked).
@@ -402,7 +447,7 @@ fn path(p: lower.P, fr: Fr, id: u32, inout steps: List[u32]) -> Result[u32, Trap
     } else if pl.kind == ir.P_DEREF {
         steps.push(0)
     } else {
-        let i = op(p, fr, pl.b).n
+        let i = op(p, fr, pl.b)?.n
         let base = at(local(p, fr, root), steps, 0)
         if i >= base.xs.len() as u64 { return Err(trap(p, fr, "index out of bounds", pl.line)) }
         steps.push(i as u32)
@@ -460,7 +505,7 @@ fn set_dst(inout fr: Fr, dst: u32, v: Val) {
 /// Argument a of a call or builtin: an operand, or (ARG_PLACE) the value of a place.
 fn arg(p: lower.P, fr: Fr, a: u32) -> Result[Val, Trap] {
     if a >= ir.ARG_PLACE { return read(p, fr, a - ir.ARG_PLACE) }
-    Ok(op(p, fr, a))
+    op(p, fr, a)
 }
 
 fn arg_ty(p: lower.P, a: u32) -> u32 {
@@ -480,7 +525,7 @@ fn stmt(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[Flow, Trap] {
     if st.steps > MAX_STEPS { return Err(cannot("run for more than 1000000000 IR statements")) }
     if k == ir.S_IF {
         let x = p.ir.stmts[id as usize]
-        if op(p, fr, x.a).n == 1 { return block(p, inout st, inout fr, x.b) }
+        if op(p, fr, x.a)?.n == 1 { return block(p, inout st, inout fr, x.b) }
         return block(p, inout st, inout fr, x.c)
     }
     if k == ir.S_LOOP { return loop_stmt(p, inout st, inout fr, id) }
@@ -493,7 +538,7 @@ fn stmt(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[Flow, Trap] {
     if k == ir.S_RETURN {
         let a = p.ir.stmts[id as usize].a
         if a == 0 { return Ok(Flow(F_RET, 0, vunit())) }
-        return Ok(Flow(F_RET, 0, op(p, fr, a - 1)))
+        return Ok(Flow(F_RET, 0, op(p, fr, a - 1)?))
     }
     simple(p, inout st, inout fr, id)?
     Ok(next())
@@ -528,7 +573,7 @@ fn call_stmt(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Tr
     let mut args: List[Val] = List.new()
     for i in 0..x.c {
         let a = barg(p, x, i)
-        if a >= ir.ARG_PLACE { args.push(undef()) } else { args.push(op(p, fr, a)) }
+        if a >= ir.ARG_PLACE { args.push(undef()) } else { args.push(op(p, fr, a)?) }
     }
     let mut locs: List[Loc] = List.new()
     for i in 0..x.c {
@@ -541,7 +586,7 @@ fn call_stmt(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Tr
     let mut f = x.a.copy()
     let mut env: List[Val] = List.new()
     if k == ir.S_CALLV {
-        let fv = op(p, fr, x.a)
+        let fv = op(p, fr, x.a)?
         if fv.n == NONE as u64 { return Err(cannot("call an unset fn value")) }
         f = fv.n as u32
         env = fv.xs
@@ -562,7 +607,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
     let x = p.ir.stmts[id as usize]
     let k = x.kind
     if k == ir.S_COPY || k == ir.S_CLONE {
-        let v = op(p, fr, x.a)
+        let v = op(p, fr, x.a)?
         set_dst(inout fr, x.dst, v)
         return Ok(true)
     }
@@ -572,7 +617,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_STORE {
-        let v = op(p, fr, x.b)
+        let v = op(p, fr, x.b)?
         write(p, inout fr, x.a, v)?
         return Ok(true)
     }
@@ -587,7 +632,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
     }
     if k == ir.S_NOTE { return Ok(true) }
     if k == ir.S_UNARY {
-        let v = op(p, fr, x.b)
+        let v = op(p, fr, x.b)?
         if x.a == ir.U_NOT {
             set_dst(inout fr, x.dst, vbool(v.n == 0))
             return Ok(true)
@@ -602,8 +647,8 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_BINARY {
-        let a = op(p, fr, x.b)
-        let b = op(p, fr, x.c)
+        let a = op(p, fr, x.b)?
+        let b = op(p, fr, x.c)?
         let o = x.a
         if o == ast.OP_EQ || o == ast.OP_NE {
             let e = eq(p, inout st, x.ty, a, b)?
@@ -621,7 +666,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_CAST {
-        let v = op(p, fr, x.a)
+        let v = op(p, fr, x.a)?
         let from = ikind(p, ir.op_ty(p.ir, x.a))
         let r = cast(p, fr, v.n, from, ikind(p, x.ty), x.line)?
         set_dst(inout fr, x.dst, vint(r))
@@ -635,18 +680,18 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
             return Err(Trap(m))
         }
         let mut xs: List[Val] = List.new()
-        for i in 0..x.c { xs.push(op(p, fr, barg(p, x, i))) }
+        for i in 0..x.c { xs.push(op(p, fr, barg(p, x, i))?) }
         set_dst(inout fr, x.dst, agg(xs))
         return Ok(true)
     }
     if k == ir.S_VARIANT {
         let mut xs: List[Val] = List.new()
-        for i in 0..x.c { xs.push(op(p, fr, barg(p, x, i))) }
+        for i in 0..x.c { xs.push(op(p, fr, barg(p, x, i))?) }
         set_dst(inout fr, x.dst, venum(x.a, xs))
         return Ok(true)
     }
     if k == ir.S_REPEAT {
-        let v = op(p, fr, x.a)
+        let v = op(p, fr, x.a)?
         let mut xs: List[Val] = List.new()
         for i in 0..x.b { xs.push(v) }
         set_dst(inout fr, x.dst, agg(xs))
@@ -658,7 +703,7 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_PRINT {
-        let v = op(p, fr, x.a)
+        let v = op(p, fr, x.a)?
         let mut o: List[u8] = List.new()
         show_into(p, inout st, x.ty, v, inout o, false)?
         bytes.append(inout st.out, o)
@@ -666,11 +711,11 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
         return Ok(true)
     }
     if k == ir.S_PANIC {
-        let m = op(p, fr, x.a)
+        let m = op(p, fr, x.a)?
         return Err(trapb(p, fr, m.b, x.line))
     }
     if k == ir.S_ASSERT {
-        let c = op(p, fr, x.a)
+        let c = op(p, fr, x.a)?
         if c.n == 1 { return Ok(true) }
         if x.b > 0 { return Err(trapb(p, fr, p.ir.strs[(x.b - 1) as usize], x.line)) }
         return Err(trap(p, fr, "assertion failed", x.line))
