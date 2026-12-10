@@ -33,6 +33,7 @@
   - [Statements](reference/statements.md)
   - [Patterns](reference/patterns.md)
   - [Memory model](reference/memory.md)
+  - [Ownership: the specification](reference/ownership.md)
   - [Traits and generics](reference/traits.md)
   - [Generators](reference/generators.md)
   - [Capabilities](reference/capabilities.md)

@@ -5,7 +5,9 @@ re-checked against 0.10.2. It says exactly what the checker accepts and what the
 accepted programs mean for values, places, references, `inout`, closures and drops, so that the claim of
 `memory-safety.md` can be checked against something sharper than the charter (`memory-model.md`). It does not
 replace the charter (the *why*) or `docs/compiler.md` (the *history*: C8.1, C8.6, C8.7, C8.53, C8.54, C8.107, C8.113,
-C8.115 and the decisions C763, C764, C900 to C902, C950); it states the result.
+C8.115 and the decisions C763, C764, C900 to C902, C950); it states the result. The normative form of these
+rules, re-checked against 0.10.5, is `docs/site/reference/ownership.md`; its section 7 lists what was found there
+(a reference noted as used before a later operand of the same expression, not fixed).
 
 How to read it:
 

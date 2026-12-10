@@ -20,6 +20,7 @@ shown.
 | [Statements](statements.md) | `let`, `let mut`, assignment, `while`, `while let`, `for`, labels, `return`, `assert` |
 | [Patterns](patterns.md) | every pattern form, `mut` bindings, exhaustiveness |
 | [Memory model](memory.md) | places and references, `inout`, the protection rule, copy-on-write, `.copy()`, `take`/`replace`, `Ref[T]`, drops |
+| [Ownership: the specification](ownership.md) | the rules for values, places, references, `inout`, closures, drops and threads, each with its error code and checked examples; known gaps |
 | [Traits and generics](traits.md) | user traits, generics and bounds, the operation traits, `From`, `Default`, the orphan rule |
 | [Capabilities](capabilities.md) | `uses`, propagation, `ffi` per package, grants |
 | [Concurrency](concurrency.md) | `spawn`, `Task`, `Mutex`, `Chan`, what can cross threads |

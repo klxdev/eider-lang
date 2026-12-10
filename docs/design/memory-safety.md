@@ -6,7 +6,8 @@ what a reviewer or an auditor checks it against. The neighbouring documents: `la
 mean, precisely: ownership, references, `inout`, closures, drops, #187), `soundness-argument.md` (the written argument
 that the reference and aliasing rules are sufficient, with what a reviewer should attack first, #188),
 `formal-model.md` (the Lean proofs), `c-core-audit.md` (the C core) and `soundness-policy.md` (how a violation is
-handled).
+handled). The rules as a numbered specification checked against 0.10.5, with doc-tested examples and the gaps found
+(one of them a soundness bug that is open), are in `docs/site/reference/ownership.md`.
 
 **Soundness bugs found by the written argument, fixed in 0.8.1.** Writing `soundness-argument.md` found two programs
 the checker accepted at 0.8.0 and earlier that used memory after it was freed (#250, CB1: `List.swap` was not noted as a
