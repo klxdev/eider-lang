@@ -1130,7 +1130,7 @@ pub fn llvm_f0x() -> bool uses io, fs, net {
 pub fn llvm_cc(min: u64) -> List[u8] uses io, fs, net { llvm_cc_of(clang_said(), min) }
 
 /// `llvm_cc` from what clang said.
-fn llvm_cc_of(said: Said, min: u64) -> List[u8] uses io, fs, net {
+fn llvm_cc_of(said: Said, min: u64) -> List[u8] uses io {
     let mut cc = s("clang")
     match env.get(s("EIDER_LLVM_CC")) {
         Some(x) => { if x.len() > 0 { cc = x } }
@@ -1371,7 +1371,7 @@ fn units_cmd(pl: Plan) -> List[u8] {
 /// when it is not there: every key but the LLVM units' is computed as `compile_llvm` computes
 /// it (the compilers as they are now, the flags, the C core's sources, the libraries), and the
 /// units' keys are the manifest's when the units would be compiled by the same command.
-fn cached_llvm(st: manifest.Stored, dir: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, tgt: List[u8], x: Cross, said: Said) -> List[u8] uses io, fs, net, clock {
+fn cached_llvm(st: manifest.Stored, dir: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, tgt: List[u8], x: Cross, said: Said) -> List[u8] uses io, fs, net {
     let cache = cache_dir()
     if cache.len() == 0 { return List.new() }
     let pl = plan_llvm(dir, release, libs, debug, prof, jobs, tgt, x, said)
@@ -1392,7 +1392,7 @@ fn cached_llvm(st: manifest.Stored, dir: List[u8], release: bool, libs: List[Lis
 /// Everything `compile_llvm` decides before it has the units (see `Plan`).
 /// `said`: what clang's `--version` printed when the caller asked already (`clang_said`), so
 /// that it is not asked twice more here; `not_asked()`: ask.
-fn plan_llvm(dir: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, tgt: List[u8], x: Cross, said: Said) -> Plan uses io, fs, net, clock {
+fn plan_llvm(dir: List[u8], release: bool, libs: List[List[u8]], debug: bool, prof: bool, jobs: u64, tgt: List[u8], x: Cross, said: Said) -> Plan uses io, fs, net {
     let core = fs.join(root(), s("core"))
     let mut cc = cc_argv(core, release, tgt, x)
     if debug { cc.push(s("-g")) }
@@ -1611,7 +1611,7 @@ pub fn run_cached(st: manifest.Stored, release: bool, libs: List[List[u8]], debu
 }
 
 /// Run the program `exe` (built in, or beside, the work directory `dir`, which is removed).
-fn run_exe(exe: List[u8], dir: List[u8], args: List[List[u8]], envs: List[List[u8]], cov: bool) -> Ran uses io, fs, net, clock {
+fn run_exe(exe: List[u8], dir: List[u8], args: List[List[u8]], envs: List[List[u8]], cov: bool) -> Ran uses io, fs, net {
     let mut argv: List[List[u8]] = List.new()
     let covfile = fs.join(dir, s("coverage.txt"))
     let mut envs2 = envs.copy()
