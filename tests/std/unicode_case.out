@@ -1,0 +1,123 @@
+SpecialCasing.txt: 103 unconditional lines, 16 conditional lines
+SpecialCasing.txt: 1111960 scalar values without an unconditional line
+Final_Sigma:
+  lower: ΟΔΟΣ -> οδος  [03BF 03B4 03BF 03C2]
+  lower: ΟΔΟΣ ΟΔΟΣ. -> οδος οδος.  [03BF 03B4 03BF 03C2 0020 03BF 03B4 03BF 03C2 002E]
+  lower: Σ -> σ  [03C3]
+  lower: ΣΑ -> σα  [03C3 03B1]
+  lower: ΑΣΑ -> ασα  [03B1 03C3 03B1]
+  lower: ΑΣΣ -> ασς  [03B1 03C3 03C2]
+  lower: ΣΣ -> σς  [03C3 03C2]
+  lower: AΣ -> aς  [0061 03C2]
+  lower: aΣb -> aσb  [0061 03C3 0062]
+  lower: Α Σ -> α σ  [03B1 0020 03C3]
+  lower: 1Σ -> 1σ  [0031 03C3]
+  lower: ΑΣ1 -> ας1  [03B1 03C2 0031]
+  lower: ΑΣ-Α -> ας-α  [03B1 03C2 002D 03B1]
+  lower: Α'Σ -> α'ς  [03B1 0027 03C2]
+  lower: Α.:'́­Σ -> α.:'́­ς  [03B1 002E 003A 0027 0301 00AD 03C2]
+  lower: 'Σ -> 'σ  [0027 03C3]
+  lower: 1'Σ -> 1'σ  [0031 0027 03C3]
+  lower: ΑΣ' -> ας'  [03B1 03C2 0027]
+  lower: ΑΣ'Α -> ασ'α  [03B1 03C3 0027 03B1]
+  lower: ΑΣ’.́­Α -> ασ’.́­α  [03B1 03C3 2019 002E 0301 00AD 03B1]
+  lower: ΑΣ́ -> ας́  [03B1 03C2 0301]
+  lower: ΑΣ́Β -> ασ́β  [03B1 03C3 0301 03B2]
+  lower: ΑΣ' Α -> ας' α  [03B1 03C2 0027 0020 03B1]
+  lower: ΑΣ'1 -> ας'1  [03B1 03C2 0027 0031]
+  lower: ʰΣ -> ʰς  [02B0 03C2]
+  lower: ΑΣʰ -> ασʰ  [03B1 03C3 02B0]
+  lower: ΑΣͅ -> ασͅ  [03B1 03C3 0345]
+  lower: ασ αςα -> ασ αςα  [03B1 03C3 0020 03B1 03C2 03B1]
+  upper: οδος -> ΟΔΟΣ  [039F 0394 039F 03A3]
+  title: ΟΔΟΣ ΣΟΣ -> Οδος Σος  [039F 03B4 03BF 03C2 0020 03A3 03BF 03C2]
+full mappings:
+  upper: straße -> STRASSE  [0053 0054 0052 0041 0053 0053 0045]
+  lower: STRASSE ẞ -> strasse ß  [0073 0074 0072 0061 0073 0073 0065 0020 00DF]
+  title: ß -> Ss  [0053 0073]
+  upper: ﬁn ﬃ ﬆ -> FIN FFI ST  [0046 0049 004E 0020 0046 0046 0049 0020 0053 0054]
+  title: ﬁn ﬃ -> Fin Ffi  [0046 0069 006E 0020 0046 0066 0069]
+  upper: ŉ -> ʼN  [02BC 004E]
+  upper: ǰ -> J̌  [004A 030C]
+  upper: ΐ -> Ϊ́  [0399 0308 0301]
+  upper: և -> ԵՒ  [0535 0552]
+  title: և -> Եւ  [0535 0582]
+  upper: ᾳ -> ΑΙ  [0391 0399]
+  title: ᾳ -> ᾼ  [1FBC]
+  upper: ᾼ -> ΑΙ  [0391 0399]
+  lower: ᾼ -> ᾳ  [1FB3]
+  upper: ᾀ -> ἈΙ  [1F08 0399]
+  upper: ᾷ -> Α͂Ι  [0391 0342 0399]
+  lower: İ -> i̇  [0069 0307]
+  upper: i̇ -> İ  [0049 0307]
+  simple upper: straße ﬁ -> STRAßE ﬁ  [0053 0054 0052 0041 00DF 0045 0020 FB01]
+  simple lower: ΟΔΟΣ İ -> οδοσ i  [03BF 03B4 03BF 03C3 0020 0069]
+  simple fold: Straße ẞ -> straße ß  [0073 0074 0072 0061 00DF 0065 0020 00DF]
+titlecase:
+  title: hello wORLD -> Hello World  [0048 0065 006C 006C 006F 0020 0057 006F 0072 006C 0064]
+  title:  ->   []
+  title: o'neill's can't -> O'neill's Can't  [004F 0027 006E 0065 0069 006C 006C 0027 0073 0020 0043 0061 006E 0027 0074]
+  title: ǆungla ǄUNGLA ǅungla -> ǅungla ǅungla ǅungla  [01C5 0075 006E 0067 006C 0061 0020 01C5 0075 006E 0067 006C 0061 0020 01C5 0075 006E 0067 006C 0061]
+  title: 123abc 3.14 x_y -> 123Abc 3.14 X_y  [0031 0032 0033 0041 0062 0063 0020 0033 002E 0031 0034 0020 0058 005F 0079]
+  title: ‘quoted’ (paren) ¿que? -> ‘Quoted’ (Paren) ¿Que?  [2018 0051 0075 006F 0074 0065 0064 2019 0020 0028 0050 0061 0072 0065 006E 0029 0020 00BF 0051 0075 0065 003F]
+  title: école étÉ -> École Été  [0045 0301 0063 006F 006C 0065 0020 00C9 0074 00E9]
+  title: ამბავი -> ამბავი  [10D0 10DB 10D1 10D0 10D5 10D8]
+  upper: ამბ -> ᲐᲛᲑ  [1C90 1C9B 1C91]
+  title: 中文 abc אב -> 中文 Abc אב  [4E2D 6587 0020 0041 0062 0063 0020 05D0 05D1]
+  title: ijs ĳs -> Ijs Ĳs  [0049 006A 0073 0020 0132 0073]
+  title: a
+b	c  d -> A
+B	C  D  [0041 000A 0042 0009 0043 0020 0020 0044]
+Turkish and Azerbaijani:
+  lower tr: I -> ı  [0131]
+  lower tr: İ -> i  [0069]
+  lower tr: İ -> i  [0069]
+  upper tr: i -> İ  [0130]
+  upper tr: ı -> I  [0049]
+  lower tr: ISTANBUL İZMİR DIYARBAKIR -> ıstanbul izmir dıyarbakır  [0131 0073 0074 0061 006E 0062 0075 006C 0020 0069 007A 006D 0069 0072 0020 0064 0131 0079 0061 0072 0062 0061 006B 0131 0072]
+  upper tr: istanbul izmir dıyarbakır -> İSTANBUL İZMİR DIYARBAKIR  [0130 0053 0054 0041 004E 0042 0055 004C 0020 0130 005A 004D 0130 0052 0020 0044 0049 0059 0041 0052 0042 0041 004B 0049 0052]
+  title tr: istanbul IZMIR ısık -> İstanbul Izmır Isık  [0130 0073 0074 0061 006E 0062 0075 006C 0020 0049 007A 006D 0131 0072 0020 0049 0073 0131 006B]
+  lower az: QIZIL İL -> qızıl il  [0071 0131 007A 0131 006C 0020 0069 006C]
+  upper az: ili qızıl -> İLİ QIZIL  [0130 004C 0130 0020 0051 0049 005A 0049 004C]
+  lower tr: Ị̇X Í̇ -> ịx ı́̇  [0069 0323 0078 0020 0131 0301 0307]
+  lower: ISTANBUL İZMİR -> istanbul i̇zmi̇r  [0069 0073 0074 0061 006E 0062 0075 006C 0020 0069 0307 007A 006D 0069 0307 0072]
+  upper: istanbul dıyarbakır -> ISTANBUL DIYARBAKIR  [0049 0053 0054 0041 004E 0042 0055 004C 0020 0044 0049 0059 0041 0052 0042 0041 004B 0049 0052]
+  lower: İ -> i̇  [0069 0307]
+  lower tr: ΟΣ I -> ος ı  [03BF 03C2 0020 0131]
+Lithuanian:
+  lower lt: Ì J́ Į̃ -> i̇̀ j̇́ į̇̃  [0069 0307 0300 0020 006A 0307 0301 0020 012F 0307 0303]
+  lower lt: Ì Í Ĩ -> i̇̀ i̇́ i̇̃  [0069 0307 0300 0020 0069 0307 0301 0020 0069 0307 0303]
+  lower lt: I J Į IJ -> i j į ij  [0069 0020 006A 0020 012F 0020 0069 006A]
+  lower lt: Į́ Ị -> į̇́ ị  [0069 0307 0328 0301 0020 0069 0323]
+  upper lt: i̇̀ j̇́ į̇̃ -> Ì J́ Į̃  [0049 0300 0020 004A 0301 0020 012E 0303]
+  upper lt: i̇ ȧ í̇ į̇ -> I Ȧ Í̇ Į  [0049 0020 0041 0307 0020 0049 0301 0307 0020 0049 0328]
+  title lt: i̇́x J́X -> İ́x J́x  [0049 0307 0301 0078 0020 004A 0301 0078]
+  upper lt: vilnius žalia ß -> VILNIUS ŽALIA SS  [0056 0049 004C 004E 0049 0055 0053 0020 017D 0041 004C 0049 0041 0020 0053 0053]
+  lower: Ì Ì -> ì ì  [0069 0300 0020 00EC]
+  upper: i̇̀ -> İ̀  [0049 0307 0300]
+CaseFolding.txt: 1453 C lines, 104 F lines, 31 S lines, 2 T lines
+CaseFolding.txt: 1110506 scalar values without a C or F line fold to themselves
+folding:
+  fold: Straße STRASSE ẞ -> strasse strasse ss  [0073 0074 0072 0061 0073 0073 0065 0020 0073 0074 0072 0061 0073 0073 0065 0020 0073 0073]
+  fold: ﬁn ﬃ ŉ İ -> fin ffi ʼn i̇  [0066 0069 006E 0020 0066 0066 0069 0020 02BC 006E 0020 0069 0307]
+  fold: ΟΔΟΣ οδος -> οδοσ οδοσ  [03BF 03B4 03BF 03C3 0020 03BF 03B4 03BF 03C3]
+  fold: ᾳ ᾼ ΑΙ -> αι αι αι  [03B1 03B9 0020 03B1 03B9 0020 03B1 03B9]
+  fold: I i ı -> i i ı  [0069 0020 0069 0020 0131]
+  fold: Ꭰ ꭰ -> Ꭰ Ꭰ  [13A0 0020 13A0]
+  fold: ǰ -> ǰ  [006A 030C]
+  is_nfc:
+[true, false]
+  eq_ignore_case_full:
+[true, true, true, true, false, false, false, false]
+  eq_ignore_case_canonical:
+[true, true, true, true, false]
+  eq_ignore_case:
+[false, true]
+ASCII: the full mappings and folding are the simple ones
+  title: The Quick brown FOX, it's 42: jumps_over the lazy dog. -> The Quick Brown Fox, It's 42: Jumps_over The Lazy Dog.  [0054 0068 0065 0020 0051 0075 0069 0063 006B 0020 0042 0072 006F 0077 006E 0020 0046 006F 0078 002C 0020 0049 0074 0027 0073 0020 0034 0032 003A 0020 004A 0075 006D 0070 0073 005F 006F 0076 0065 0072 0020 0054 0068 0065 0020 004C 0061 007A 0079 0020 0044 006F 0067 002E]
+Cased: 4578 (4578); Case_Ignorable: 2749 (2749); Soft_Dotted: 50 (50)
+cased: true true true true true false false false
+case-ignorable: true true true true true true false false false
+soft-dotted: true true true true true false false
+unicode_case: 10021169 checks ok
+exit 0

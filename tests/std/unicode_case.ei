@@ -1,0 +1,583 @@
+// std/unicode full case mapping and folding against the Unicode Character Database files
+// SpecialCasing.txt and CaseFolding.txt (Unicode 16.0.0, tests/std/unicode/, unmodified;
+// embedded at compile time, so the test reads no file).
+//
+//   - every unconditional line of SpecialCasing.txt, in all three columns, and every scalar
+//     value the file does not list: its full mapping is its simple mapping, and mapping twice
+//     is mapping once;
+//   - every conditional line of SpecialCasing.txt in a context that meets its condition and in
+//     ones that do not (the contexts are built here from Table 3-17 of the Unicode Standard);
+//   - Final_Sigma, Turkish and Azerbaijani, Lithuanian and titlecasing on examples, each with
+//     the result it must give;
+//   - every line of CaseFolding.txt: C and F are the full folding, C and S the simple one, T is
+//     not applied; a scalar value without a line folds to itself; folding twice is folding
+//     once;
+//   - ASCII: the full functions give what the simple ones give;
+//   - the simple functions: one code point for one, as before;
+//   - the totals of Cased, Case_Ignorable (DerivedCoreProperties.txt) and Soft_Dotted
+//     (PropList.txt), which scripts/gen-unicode.py checks code point by code point.
+
+import std.env
+import std.strings
+import std.unicode
+
+const SPECIAL: List[u8] = comptime embed("unicode/SpecialCasing.txt")
+const FOLDING: List[u8] = comptime embed("unicode/CaseFolding.txt")
+
+type Tally = { checks: usize, failed: usize }
+
+fn hex(cps: List[u32]) -> String {
+    let mut out = String.from("")
+    for cp in cps {
+        if out.len() > 0 { out.push_str(" ") }
+        out.append("{cp:04X}")
+    }
+    out
+}
+
+fn cps(s: String) -> String { hex(unicode.code_points(s)) }
+
+fn expect[W: strings.Text](inout t: Tally, what: W, got: String, want: String) uses io {
+    t.checks += 1
+    if got != want {
+        t.failed += 1
+        if t.failed <= 30 { print("FAIL {what.text()}: {cps(got)}, expected {cps(want)}") }
+    }
+}
+
+fn expect_true[W: strings.Text](inout t: Tally, what: W, ok: bool) uses io {
+    t.checks += 1
+    if !ok {
+        t.failed += 1
+        if t.failed <= 30 { print("FAIL {what.text()}") }
+    }
+}
+
+fn one(cp: u32) -> String {
+    let mut l: List[u32] = List.new()
+    l.push(cp)
+    unicode.from_code_points(l)
+}
+
+fn hex_digit(b: u8) -> u32 {
+    if b >= 48 && b <= 57 { return (b - 48) as u32 }
+    if b >= 65 && b <= 70 { return (b - 55) as u32 }
+    99
+}
+
+// The fields of data[a..b), separated by `;`, each without the spaces around it.
+fn fields(data: List[u8], a: usize, b: usize) -> List[String] {
+    let mut out: List[String] = List.new()
+    let mut cur: List[u8] = List.new()
+    let mut i = a.copy()
+    while i <= b {
+        if i == b || data[i] == 59 {
+            while cur.len() > 0 && cur[cur.len() - 1] == 32 { cur.pop() }
+            match String.from_bytes(cur) {
+                Ok(s) => out.push(s)
+                Err(_) => out.push(String.from("?"))
+            }
+            cur = List.new()
+        } else if !(data[i] == 32 && cur.len() == 0) {
+            cur.push(data[i])
+        }
+        i += 1
+    }
+    out
+}
+
+// The text of a field of code points in hex ("0069 0307"; "" is the empty text).
+fn mapping(field: String) -> String {
+    let mut out: List[u32] = List.new()
+    let mut cp: u32 = 0
+    let mut digits = false
+    let n = field.len()
+    let mut i: usize = 0
+    while i <= n {
+        let h = if i < n { hex_digit(field.byte(i)) } else { 99 }
+        if h < 16 {
+            cp = cp * 16 + h
+            digits = true
+        } else {
+            if digits { out.push(cp) }
+            cp = 0
+            digits = false
+        }
+        i += 1
+    }
+    unicode.from_code_points(out)
+}
+
+fn is(s: String, lit: str) -> bool { s == String.from(lit) }
+
+fn first_cp(s: String) -> u32 { unicode.code_points(s)[0] }
+
+// The lines of a UCD file as their fields, comments and empty lines left out.
+fn lines(data: List[u8]) -> List[List[String]] {
+    let mut out: List[List[String]] = List.new()
+    let n = data.len()
+    let mut a: usize = 0
+    while a < n {
+        let mut b = a.copy()
+        while b < n && data[b] != 10 { b += 1 }
+        let mut e = a.copy()
+        while e < b && data[e] != 35 { e += 1 }
+        while e > a && (data[e - 1] == 32 || data[e - 1] == 13) { e -= 1 }
+        if e > a { out.push(fields(data, a, e)) }
+        a = b + 1
+    }
+    out
+}
+
+fn language(cond: String) -> unicode.CaseLanguage {
+    if strings.starts_with(cond, "lt") { return unicode.Lithuanian }
+    if strings.starts_with(cond, "tr") { return unicode.Turkish }
+    if strings.starts_with(cond, "az") { return unicode.Azerbaijani }
+    unicode.Root
+}
+
+// One conditional line of SpecialCasing.txt: `c` with the mappings `lo`, `ti`, `up` under
+// `cond`. False for a condition this test does not know.
+fn conditional(inout t: Tally, c: String, lo: String, ti: String, up: String, cond: String) -> bool uses io {
+    let lang = language(cond)
+    let ctx = if cond.len() > 3 && cond.byte(2) == 32 { cond.slice(3, cond.len()) } else if cond.len() == 2 { String.from("") } else { cond }
+    let w = "{cps(c)} [{cond}]"
+    let other = if strings.starts_with(cond, "lt") { unicode.Turkish } else { unicode.Lithuanian }
+    if ctx.len() == 0 {
+        // the language alone: the line holds wherever `c` stands
+        expect(inout t, "{w} lower", unicode.to_lower_lang(c, lang), lo)
+        expect(inout t, "{w} upper", unicode.to_upper_lang(c, lang), up)
+        expect(inout t, "{w} title", unicode.to_title_lang(c, lang), ti)
+        expect(inout t, "{w} lower between letters", unicode.to_lower_lang("x{c}x", lang), "x{lo}x")
+        expect(inout t, "{w} upper between letters", unicode.to_upper_lang("X{c}X", lang), "X{up}X")
+        // and not for another language or for none
+        expect(inout t, "{w} lower, no language", unicode.to_lower_lang(c, unicode.Root), unicode.to_lower_full(c))
+        expect(inout t, "{w} upper, no language", unicode.to_upper_lang(c, unicode.Root), unicode.to_upper_full(c))
+        expect(inout t, "{w} lower, other language", unicode.to_lower_lang(c, other), unicode.to_lower_full(c))
+        expect(inout t, "{w} upper, other language", unicode.to_upper_lang(c, other), unicode.to_upper_full(c))
+        expect_true(inout t, "{w} differs from the mapping without a language", unicode.to_lower_full(c) != lo || unicode.to_upper_full(c) != up)
+    } else if is(ctx, "Final_Sigma") {
+        // after a cased letter (U+0391) and not before one
+        expect(inout t, "{w} lower", unicode.to_lower_full("\u{391}{c}"), "\u{3b1}{lo}")
+        expect(inout t, "{w} upper", unicode.to_upper_full("\u{391}{c}"), "\u{391}{up}")
+        // toTitlecase lowercases what follows the first cased letter of a word
+        expect(inout t, "{w} title", unicode.to_title_full("\u{391}{c}"), "\u{391}{lo}")
+        expect(inout t, "{w} lower in every language", unicode.to_lower_lang("\u{391}{c}", unicode.Lithuanian), "\u{3b1}{lo}")
+        expect(inout t, "{w} lower in every language", unicode.to_lower_lang("\u{391}{c}", unicode.Turkish), "\u{3b1}{lo}")
+        // not met: alone, before a cased letter, after a space
+        expect(inout t, "{w} alone", unicode.to_lower_full(c), unicode.to_lower(c))
+        expect(inout t, "{w} before a letter", unicode.to_lower_full("\u{391}{c}\u{391}"), unicode.to_lower("\u{391}{c}\u{391}"))
+        expect(inout t, "{w} after a space", unicode.to_lower_full(" {c}"), unicode.to_lower(" {c}"))
+        expect(inout t, "{w} title alone", unicode.to_title_full(c), ti)
+    } else if is(ctx, "After_Soft_Dotted") {
+        expect(inout t, "{w} lower", unicode.to_lower_lang("i{c}", lang), "i{lo}")
+        expect(inout t, "{w} upper", unicode.to_upper_lang("i{c}", lang), "I{up}")
+        expect(inout t, "{w} upper, U+012F", unicode.to_upper_lang("\u{12f}{c}", lang), "\u{12e}{up}")
+        // a mark that is not above (U+0323, class 220) may stand between
+        expect(inout t, "{w} upper past U+0323", unicode.to_upper_lang("j\u{323}{c}", lang), "J\u{323}{up}")
+        // `c` is never the first cased character of a word, so toTitlecase lowercases it
+        expect(inout t, "{w} title", unicode.to_title_lang("i{c}", lang), "I{lo}")
+        // not met: after a letter that is not soft-dotted, past a mark above, past a letter
+        expect(inout t, "{w} upper after a", unicode.to_upper_lang("a{c}", lang), "A{c}")
+        expect(inout t, "{w} upper past U+0301", unicode.to_upper_lang("i\u{301}{c}", lang), "I\u{301}{c}")
+        expect(inout t, "{w} upper past a letter", unicode.to_upper_lang("ia{c}", lang), "IA{c}")
+        expect(inout t, "{w} upper at the start", unicode.to_upper_lang(c, lang), c)
+        expect(inout t, "{w} upper, no language", unicode.to_upper_full("i{c}"), "I{c}")
+        expect(inout t, "{w} upper, other language", unicode.to_upper_lang("j{c}", other), "J{c}")
+    } else if is(ctx, "More_Above") {
+        let simple = unicode.to_lower(c)
+        expect(inout t, "{w} lower", unicode.to_lower_lang("{c}\u{301}", lang), "{lo}\u{301}")
+        expect(inout t, "{w} upper", unicode.to_upper_lang("{c}\u{301}", lang), "{up}\u{301}")
+        expect(inout t, "{w} title", unicode.to_title_lang("{c}\u{301}", lang), "{ti}\u{301}")
+        expect(inout t, "{w} lower past U+0323", unicode.to_lower_lang("{c}\u{323}\u{303}", lang), "{lo}\u{323}\u{303}")
+        // not met: alone, before a letter, before a mark that is not above, past a letter
+        expect(inout t, "{w} lower alone", unicode.to_lower_lang(c, lang), simple)
+        expect(inout t, "{w} lower before a letter", unicode.to_lower_lang("{c}a", lang), "{simple}a")
+        expect(inout t, "{w} lower before U+0323", unicode.to_lower_lang("{c}\u{323}", lang), "{simple}\u{323}")
+        expect(inout t, "{w} lower past a letter", unicode.to_lower_lang("{c}a\u{301}", lang), "{simple}a\u{301}")
+        expect(inout t, "{w} lower, no language", unicode.to_lower_full("{c}\u{301}"), "{simple}\u{301}")
+    } else if is(ctx, "After_I") {
+        expect(inout t, "{w} lower", unicode.to_lower_lang("I{c}", lang), "i{lo}")
+        expect(inout t, "{w} upper", unicode.to_upper_lang("I{c}", lang), "I{up}")
+        expect(inout t, "{w} lower past U+0323", unicode.to_lower_lang("I\u{323}{c}", lang), "i\u{323}{lo}")
+        // toTitlecase lowercases what follows the first cased letter
+        expect(inout t, "{w} title", unicode.to_title_lang("I{c}", lang), "I{lo}")
+        // not met: after another letter, past a mark above (where the I is not Before_Dot)
+        expect(inout t, "{w} lower after A", unicode.to_lower_lang("A{c}", lang), "a{c}")
+        expect(inout t, "{w} lower past U+0301", unicode.to_lower_lang("I\u{301}{c}", lang), "\u{131}\u{301}{c}")
+        expect(inout t, "{w} lower at the start", unicode.to_lower_lang(c, lang), c)
+        expect(inout t, "{w} lower, no language", unicode.to_lower_full("I{c}"), "i{c}")
+        // (in Lithuanian the I is before a mark above, so a dot is written after it)
+        expect(inout t, "{w} lower, other language", unicode.to_lower_lang("I{c}x", unicode.Lithuanian), "i\u{307}{c}x")
+    } else if is(ctx, "Not_Before_Dot") {
+        expect(inout t, "{w} lower", unicode.to_lower_lang(c, lang), lo)
+        expect(inout t, "{w} lower before a letter", unicode.to_lower_lang("{c}x", lang), "{lo}x")
+        expect(inout t, "{w} lower before U+0301", unicode.to_lower_lang("{c}\u{301}", lang), "{lo}\u{301}")
+        expect(inout t, "{w} upper", unicode.to_upper_lang(c, lang), up)
+        expect(inout t, "{w} title", unicode.to_title_lang(c, lang), ti)
+        // not met: before U+0307, also past a mark that is not above
+        let simple = unicode.to_lower(c)
+        expect(inout t, "{w} lower before U+0307", unicode.to_lower_lang("{c}\u{307}", lang), simple)
+        expect(inout t, "{w} lower before U+0323 U+0307", unicode.to_lower_lang("{c}\u{323}\u{307}", lang), "{simple}\u{323}")
+        expect(inout t, "{w} lower, no language", unicode.to_lower_full(c), simple)
+        expect(inout t, "{w} lower, other language", unicode.to_lower_lang(c, unicode.Lithuanian), simple)
+    } else {
+        print("SpecialCasing.txt: a condition this test does not know: {cond}")
+        return false
+    }
+    true
+}
+
+// An example: what `got` must be, shown with its code points.
+fn eg(inout t: Tally, what: str, input: str, got: String, want: str) uses io {
+    t.checks += 1
+    if got == String.from(want) {
+        print("  {what}: {input} -> {got}  [{cps(got)}]")
+    } else {
+        t.failed += 1
+        print("  FAIL {what}: {input} -> {got}  [{cps(got)}], expected {want}  [{cps(String.from(want))}]")
+    }
+}
+
+fn lower(inout t: Tally, input: str, want: str) uses io { eg(inout t, "lower", input, unicode.to_lower_full(input), want) }
+fn upper(inout t: Tally, input: str, want: str) uses io { eg(inout t, "upper", input, unicode.to_upper_full(input), want) }
+fn title(inout t: Tally, input: str, want: str) uses io { eg(inout t, "title", input, unicode.to_title_full(input), want) }
+fn fold(inout t: Tally, input: str, want: str) uses io { eg(inout t, "fold", input, unicode.fold_case_full(input), want) }
+
+fn main() uses io {
+    let mut t = Tally(0, 0)
+    let mut i: usize = 0
+
+    // ---- SpecialCasing.txt
+    let special = lines(SPECIAL)
+    let mut listed: List[bool] = List.new()
+    while i < 0x110000 {
+        listed.push(false)
+        i += 1
+    }
+    let mut plain: usize = 0
+    let mut conds: usize = 0
+    let mut unknown = false
+    // the code points of the lines for a language: left out of the sweep of that language
+    let mut lt_cps: List[u32] = List.new()
+    let mut tr_cps: List[u32] = List.new()
+    for f in special {
+        if f.len() < 5 {
+            print("SpecialCasing.txt: a line of {f.len()} fields")
+            unknown = true
+            continue
+        }
+        let c = mapping(f[0])
+        let cp = first_cp(c)
+        let lo = mapping(f[1])
+        let ti = mapping(f[2])
+        let up = mapping(f[3])
+        if f[4].len() > 0 {
+            conds += 1
+            if strings.starts_with(f[4], "lt") { lt_cps.push(cp) }
+            if strings.starts_with(f[4], "tr") || strings.starts_with(f[4], "az") { tr_cps.push(cp) }
+            if !conditional(inout t, c, lo, ti, up, f[4]) { unknown = true }
+            continue
+        }
+        plain += 1
+        listed[cp as usize] = true
+        let w = "U+{cp:04X}"
+        expect(inout t, "{w} lower", unicode.to_lower_full(c), lo)
+        expect(inout t, "{w} title", unicode.to_title_full(c), ti)
+        expect(inout t, "{w} upper", unicode.to_upper_full(c), up)
+        // inside a word, and with the language argument
+        expect(inout t, "{w} lower in a word", unicode.to_lower_full("x{c}x"), "x{lo}x")
+        expect(inout t, "{w} upper in a word", unicode.to_upper_full("x{c}x"), "X{up}X")
+        expect(inout t, "{w} title after a space", unicode.to_title_full("x {c}x"), "X {ti}x")
+        expect(inout t, "{w} upper, Root", unicode.to_upper_lang(c, unicode.Root), up)
+        expect(inout t, "{w} upper, Lithuanian", unicode.to_upper_lang(c, unicode.Lithuanian), up)
+        expect(inout t, "{w} upper, Turkish", unicode.to_upper_lang(c, unicode.Turkish), up)
+        expect(inout t, "{w} title, Azerbaijani", unicode.to_title_lang(c, unicode.Azerbaijani), ti)
+        // mapping the result again changes nothing
+        expect(inout t, "{w} upper twice", unicode.to_upper_full(up), up)
+        expect(inout t, "{w} lower twice", unicode.to_lower_full(lo), lo)
+        // the simple mappings are one code point, as before
+        expect(inout t, "{w} simple upper", unicode.to_upper(c), one(unicode.to_upper_cp(cp)))
+        expect(inout t, "{w} simple lower", unicode.to_lower(c), one(unicode.to_lower_cp(cp)))
+    }
+    print("SpecialCasing.txt: {plain} unconditional lines, {conds} conditional lines")
+
+    // every other scalar value: the full mapping is the simple one
+    let mut others: usize = 0
+    let mut cp: u32 = 1
+    while cp < 0x110000 {
+        if !listed[cp as usize] && (cp < 0xD800 || cp > 0xDFFF) {
+            others += 1
+            let c = one(cp)
+            let lo = unicode.to_lower_full(c)
+            let up = unicode.to_upper_full(c)
+            let ti = unicode.to_title_full(c)
+            let w = "U+{cp:04X}"
+            expect(inout t, "{w} lower is the simple mapping", lo, one(unicode.to_lower_cp(cp)))
+            expect(inout t, "{w} upper is the simple mapping", up, one(unicode.to_upper_cp(cp)))
+            // toTitlecase maps the first cased character and no other
+            expect(inout t, "{w} title is the simple mapping", ti, if unicode.is_cased(cp) { one(unicode.to_title_cp(cp)) } else { c })
+            if lo != c { expect(inout t, "{w} lower twice", unicode.to_lower_full(lo), lo) }
+            if up != c { expect(inout t, "{w} upper twice", unicode.to_upper_full(up), up) }
+            if !lt_cps.contains(cp) {
+                expect(inout t, "{w} lower, Lithuanian", unicode.to_lower_lang(c, unicode.Lithuanian), lo)
+                expect(inout t, "{w} upper, Lithuanian", unicode.to_upper_lang(c, unicode.Lithuanian), up)
+            }
+            if !tr_cps.contains(cp) {
+                expect(inout t, "{w} lower, Turkish", unicode.to_lower_lang(c, unicode.Turkish), lo)
+                expect(inout t, "{w} upper, Azerbaijani", unicode.to_upper_lang(c, unicode.Azerbaijani), up)
+            }
+        }
+        cp += 1
+    }
+    print("SpecialCasing.txt: {others} scalar values without an unconditional line")
+
+    // ---- Final_Sigma
+    print("Final_Sigma:")
+    lower(inout t, "\u{39f}\u{394}\u{39f}\u{3a3}", "\u{3bf}\u{3b4}\u{3bf}\u{3c2}")
+    lower(inout t, "\u{39f}\u{394}\u{39f}\u{3a3} \u{39f}\u{394}\u{39f}\u{3a3}.", "\u{3bf}\u{3b4}\u{3bf}\u{3c2} \u{3bf}\u{3b4}\u{3bf}\u{3c2}.")
+    lower(inout t, "\u{3a3}", "\u{3c3}")
+    lower(inout t, "\u{3a3}\u{391}", "\u{3c3}\u{3b1}")
+    lower(inout t, "\u{391}\u{3a3}\u{391}", "\u{3b1}\u{3c3}\u{3b1}")
+    lower(inout t, "\u{391}\u{3a3}\u{3a3}", "\u{3b1}\u{3c3}\u{3c2}")
+    lower(inout t, "\u{3a3}\u{3a3}", "\u{3c3}\u{3c2}")
+    lower(inout t, "A\u{3a3}", "a\u{3c2}")
+    lower(inout t, "a\u{3a3}b", "a\u{3c3}b")
+    // not after a letter: a space, a digit, the start
+    lower(inout t, "\u{391} \u{3a3}", "\u{3b1} \u{3c3}")
+    lower(inout t, "1\u{3a3}", "1\u{3c3}")
+    lower(inout t, "\u{391}\u{3a3}1", "\u{3b1}\u{3c2}1")
+    lower(inout t, "\u{391}\u{3a3}-\u{391}", "\u{3b1}\u{3c2}-\u{3b1}")
+    // case-ignorable characters are passed over, before and after: an apostrophe, a full
+    // stop, a colon, marks, a soft hyphen, U+2019
+    lower(inout t, "\u{391}'\u{3a3}", "\u{3b1}'\u{3c2}")
+    lower(inout t, "\u{391}.:'\u{301}\u{ad}\u{3a3}", "\u{3b1}.:'\u{301}\u{ad}\u{3c2}")
+    lower(inout t, "'\u{3a3}", "'\u{3c3}")
+    lower(inout t, "1'\u{3a3}", "1'\u{3c3}")
+    lower(inout t, "\u{391}\u{3a3}'", "\u{3b1}\u{3c2}'")
+    lower(inout t, "\u{391}\u{3a3}'\u{391}", "\u{3b1}\u{3c3}'\u{3b1}")
+    lower(inout t, "\u{391}\u{3a3}\u{2019}.\u{301}\u{ad}\u{391}", "\u{3b1}\u{3c3}\u{2019}.\u{301}\u{ad}\u{3b1}")
+    lower(inout t, "\u{391}\u{3a3}\u{301}", "\u{3b1}\u{3c2}\u{301}")
+    lower(inout t, "\u{391}\u{3a3}\u{301}\u{392}", "\u{3b1}\u{3c3}\u{301}\u{3b2}")
+    lower(inout t, "\u{391}\u{3a3}' \u{391}", "\u{3b1}\u{3c2}' \u{3b1}")
+    lower(inout t, "\u{391}\u{3a3}'1", "\u{3b1}\u{3c2}'1")
+    // a character that is cased and case-ignorable (U+02B0, U+0345) is a cased letter here
+    lower(inout t, "\u{2b0}\u{3a3}", "\u{2b0}\u{3c2}")
+    lower(inout t, "\u{391}\u{3a3}\u{2b0}", "\u{3b1}\u{3c3}\u{2b0}")
+    lower(inout t, "\u{391}\u{3a3}\u{345}", "\u{3b1}\u{3c3}\u{345}")
+    // the small sigmas are left alone, and uppercasing gives one capital for both
+    lower(inout t, "\u{3b1}\u{3c3} \u{3b1}\u{3c2}\u{3b1}", "\u{3b1}\u{3c3} \u{3b1}\u{3c2}\u{3b1}")
+    upper(inout t, "\u{3bf}\u{3b4}\u{3bf}\u{3c2}", "\u{39f}\u{394}\u{39f}\u{3a3}")
+    title(inout t, "\u{39f}\u{394}\u{39f}\u{3a3} \u{3a3}\u{39f}\u{3a3}", "\u{39f}\u{3b4}\u{3bf}\u{3c2} \u{3a3}\u{3bf}\u{3c2}")
+
+    // ---- the unconditional mappings in text
+    print("full mappings:")
+    upper(inout t, "stra\u{df}e", "STRASSE")
+    lower(inout t, "STRASSE \u{1e9e}", "strasse \u{df}")
+    title(inout t, "\u{df}", "Ss")
+    upper(inout t, "\u{fb01}n \u{fb03} \u{fb06}", "FIN FFI ST")
+    title(inout t, "\u{fb01}n \u{fb03}", "Fin Ffi")
+    upper(inout t, "\u{149}", "\u{2bc}N")
+    upper(inout t, "\u{1f0}", "J\u{30c}")
+    upper(inout t, "\u{390}", "\u{399}\u{308}\u{301}")
+    upper(inout t, "\u{587}", "\u{535}\u{552}")
+    title(inout t, "\u{587}", "\u{535}\u{582}")
+    // Greek with ypogegrammeni: the capital with prosgegrammeni is the titlecase form
+    upper(inout t, "\u{1fb3}", "\u{391}\u{399}")
+    title(inout t, "\u{1fb3}", "\u{1fbc}")
+    upper(inout t, "\u{1fbc}", "\u{391}\u{399}")
+    lower(inout t, "\u{1fbc}", "\u{1fb3}")
+    upper(inout t, "\u{1f80}", "\u{1f08}\u{399}")
+    upper(inout t, "\u{1fb7}", "\u{391}\u{342}\u{399}")
+    lower(inout t, "\u{130}", "i\u{307}")
+    upper(inout t, "i\u{307}", "I\u{307}")
+    // the simple functions still give one character for each
+    eg(inout t, "simple upper", "stra\u{df}e \u{fb01}", unicode.to_upper("stra\u{df}e \u{fb01}"), "STRA\u{df}E \u{fb01}")
+    eg(inout t, "simple lower", "\u{39f}\u{394}\u{39f}\u{3a3} \u{130}", unicode.to_lower("\u{39f}\u{394}\u{39f}\u{3a3} \u{130}"), "\u{3bf}\u{3b4}\u{3bf}\u{3c3} i")
+    eg(inout t, "simple fold", "Stra\u{df}e \u{1e9e}", unicode.fold_case("Stra\u{df}e \u{1e9e}"), "stra\u{df}e \u{df}")
+    expect_true(inout t, "the simple comparison", !unicode.eq_ignore_case("Stra\u{df}e", "STRASSE") && unicode.eq_ignore_case("\u{39f}\u{3a3}", "\u{3bf}\u{3c2}"))
+
+    // ---- titlecase: the first cased character of each UAX #29 segment
+    print("titlecase:")
+    title(inout t, "hello wORLD", "Hello World")
+    title(inout t, "", "")
+    title(inout t, "o'neill's can't", "O'neill's Can't")
+    title(inout t, "\u{1c6}ungla \u{1c4}UNGLA \u{1c5}ungla", "\u{1c5}ungla \u{1c5}ungla \u{1c5}ungla")
+    title(inout t, "123abc 3.14 x_y", "123Abc 3.14 X_y")
+    title(inout t, "\u{2018}quoted\u{2019} (paren) \u{bf}que?", "\u{2018}Quoted\u{2019} (Paren) \u{bf}Que?")
+    title(inout t, "e\u{301}cole \u{e9}t\u{c9}", "E\u{301}cole \u{c9}t\u{e9}")
+    title(inout t, "\u{10d0}\u{10db}\u{10d1}\u{10d0}\u{10d5}\u{10d8}", "\u{10d0}\u{10db}\u{10d1}\u{10d0}\u{10d5}\u{10d8}")
+    upper(inout t, "\u{10d0}\u{10db}\u{10d1}", "\u{1c90}\u{1c9b}\u{1c91}")
+    title(inout t, "\u{4e2d}\u{6587} abc \u{5d0}\u{5d1}", "\u{4e2d}\u{6587} Abc \u{5d0}\u{5d1}")
+    title(inout t, "ijs \u{133}s", "Ijs \u{132}s")
+    title(inout t, "a\nb\tc  d", "A\nB\tC  D")
+
+    // ---- Turkish and Azerbaijani
+    print("Turkish and Azerbaijani:")
+    let tr = unicode.Turkish
+    let az = unicode.Azerbaijani
+    eg(inout t, "lower tr", "I", unicode.to_lower_lang("I", tr), "\u{131}")
+    eg(inout t, "lower tr", "\u{130}", unicode.to_lower_lang("\u{130}", tr), "i")
+    eg(inout t, "lower tr", "I\u{307}", unicode.to_lower_lang("I\u{307}", tr), "i")
+    eg(inout t, "upper tr", "i", unicode.to_upper_lang("i", tr), "\u{130}")
+    eg(inout t, "upper tr", "\u{131}", unicode.to_upper_lang("\u{131}", tr), "I")
+    eg(inout t, "lower tr", "ISTANBUL \u{130}ZM\u{130}R DIYARBAKIR", unicode.to_lower_lang("ISTANBUL \u{130}ZM\u{130}R DIYARBAKIR", tr), "\u{131}stanbul izmir d\u{131}yarbak\u{131}r")
+    eg(inout t, "upper tr", "istanbul izmir d\u{131}yarbak\u{131}r", unicode.to_upper_lang("istanbul izmir d\u{131}yarbak\u{131}r", tr), "\u{130}STANBUL \u{130}ZM\u{130}R DIYARBAKIR")
+    eg(inout t, "title tr", "istanbul IZMIR \u{131}s\u{131}k", unicode.to_title_lang("istanbul IZMIR \u{131}s\u{131}k", tr), "\u{130}stanbul Izm\u{131}r Is\u{131}k")
+    eg(inout t, "lower az", "QIZIL \u{130}L", unicode.to_lower_lang("QIZIL \u{130}L", az), "q\u{131}z\u{131}l il")
+    eg(inout t, "upper az", "ili q\u{131}z\u{131}l", unicode.to_upper_lang("ili q\u{131}z\u{131}l", az), "\u{130}L\u{130} QIZIL")
+    eg(inout t, "lower tr", "I\u{323}\u{307}X I\u{301}\u{307}", unicode.to_lower_lang("I\u{323}\u{307}X I\u{301}\u{307}", tr), "i\u{323}x \u{131}\u{301}\u{307}")
+    // the same texts without a language
+    lower(inout t, "ISTANBUL \u{130}ZM\u{130}R", "istanbul i\u{307}zmi\u{307}r")
+    upper(inout t, "istanbul d\u{131}yarbak\u{131}r", "ISTANBUL DIYARBAKIR")
+    lower(inout t, "I\u{307}", "i\u{307}")
+    // final sigma is not a language's rule
+    eg(inout t, "lower tr", "\u{39f}\u{3a3} I", unicode.to_lower_lang("\u{39f}\u{3a3} I", tr), "\u{3bf}\u{3c2} \u{131}")
+
+    // ---- Lithuanian
+    print("Lithuanian:")
+    let lt = unicode.Lithuanian
+    eg(inout t, "lower lt", "I\u{300} J\u{301} \u{12e}\u{303}", unicode.to_lower_lang("I\u{300} J\u{301} \u{12e}\u{303}", lt), "i\u{307}\u{300} j\u{307}\u{301} \u{12f}\u{307}\u{303}")
+    eg(inout t, "lower lt", "\u{cc} \u{cd} \u{128}", unicode.to_lower_lang("\u{cc} \u{cd} \u{128}", lt), "i\u{307}\u{300} i\u{307}\u{301} i\u{307}\u{303}")
+    eg(inout t, "lower lt", "I J \u{12e} IJ", unicode.to_lower_lang("I J \u{12e} IJ", lt), "i j \u{12f} ij")
+    eg(inout t, "lower lt", "I\u{328}\u{301} I\u{323}", unicode.to_lower_lang("I\u{328}\u{301} I\u{323}", lt), "i\u{307}\u{328}\u{301} i\u{323}")
+    eg(inout t, "upper lt", "i\u{307}\u{300} j\u{307}\u{301} \u{12f}\u{307}\u{303}", unicode.to_upper_lang("i\u{307}\u{300} j\u{307}\u{301} \u{12f}\u{307}\u{303}", lt), "I\u{300} J\u{301} \u{12e}\u{303}")
+    eg(inout t, "upper lt", "i\u{307} a\u{307} i\u{301}\u{307} i\u{328}\u{307}", unicode.to_upper_lang("i\u{307} a\u{307} i\u{301}\u{307} i\u{328}\u{307}", lt), "I A\u{307} I\u{301}\u{307} I\u{328}")
+    eg(inout t, "title lt", "i\u{307}\u{301}x J\u{301}X", unicode.to_title_lang("i\u{307}\u{301}x J\u{301}X", lt), "I\u{307}\u{301}x J\u{301}x")
+    eg(inout t, "upper lt", "vilnius \u{17e}alia \u{df}", unicode.to_upper_lang("vilnius \u{17e}alia \u{df}", lt), "VILNIUS \u{17d}ALIA SS")
+    // the same texts without a language
+    lower(inout t, "I\u{300} \u{cc}", "i\u{300} \u{ec}")
+    upper(inout t, "i\u{307}\u{300}", "I\u{307}\u{300}")
+
+    // ---- CaseFolding.txt
+    let folding = lines(FOLDING)
+    let mut fold_listed: List[bool] = List.new()
+    i = 0
+    while i < 0x110000 {
+        fold_listed.push(false)
+        i += 1
+    }
+    let mut counts: List[usize] = List[0, 0, 0, 0]
+    for f in folding {
+        if f.len() < 3 || f[1].len() != 1 {
+            print("CaseFolding.txt: a line of {f.len()} fields")
+            unknown = true
+            continue
+        }
+        let c = mapping(f[0])
+        let cp = first_cp(c)
+        let m = mapping(f[2])
+        let w = "U+{cp:04X} {f[1]}"
+        if is(f[1], "C") || is(f[1], "F") {
+            let k: usize = if is(f[1], "C") { 0 } else { 1 }
+            counts[k] += 1
+            fold_listed[cp as usize] = true
+            expect(inout t, "{w} full folding", unicode.fold_case_full(c), m)
+            expect(inout t, "{w} full folding in text", unicode.fold_case_full("A{c}\u{3a3}{c}"), "a{m}\u{3c3}{m}")
+            expect(inout t, "{w} folding twice", unicode.fold_case_full(m), m)
+            expect_true(inout t, "{w} caseless match", unicode.eq_ignore_case_full(c, m) && unicode.eq_ignore_case_full("x{m}", "X{c}"))
+            expect_true(inout t, "{w} canonical caseless match", unicode.eq_ignore_case_canonical(c, m))
+            if is(f[1], "C") {
+                expect(inout t, "{w} simple folding", unicode.fold_case(c), m)
+                expect_true(inout t, "{w} simple comparison", unicode.fold_cp(cp) == first_cp(m) && unicode.eq_ignore_case(c, m))
+            } else {
+                expect_true(inout t, "{w} simple folding is one code point", unicode.code_points(unicode.fold_case(c)).len() == 1)
+            }
+        } else if is(f[1], "S") {
+            counts[2] += 1
+            expect(inout t, "{w} simple folding", unicode.fold_case(c), m)
+            expect_true(inout t, "{w} simple folding", unicode.fold_cp(cp) == first_cp(m))
+        } else if is(f[1], "T") {
+            // the Turkic lines are for a tailoring that is not provided
+            counts[3] += 1
+            expect_true(inout t, "{w} is not applied", unicode.fold_case_full(c) != m && unicode.fold_case(c) != m)
+        } else {
+            print("CaseFolding.txt: status {f[1]}")
+            unknown = true
+        }
+    }
+    print("CaseFolding.txt: {counts[0]} C lines, {counts[1]} F lines, {counts[2]} S lines, {counts[3]} T lines")
+    others = 0
+    cp = 1
+    while cp < 0x110000 {
+        if !fold_listed[cp as usize] && (cp < 0xD800 || cp > 0xDFFF) {
+            others += 1
+            let c = one(cp)
+            expect(inout t, "U+{cp:04X} folds to itself", unicode.fold_case_full(c), c)
+            expect_true(inout t, "U+{cp:04X} simple folding", unicode.fold_cp(cp) == cp)
+        }
+        cp += 1
+    }
+    print("CaseFolding.txt: {others} scalar values without a C or F line fold to themselves")
+
+    print("folding:")
+    fold(inout t, "Stra\u{df}e STRASSE \u{1e9e}", "strasse strasse ss")
+    fold(inout t, "\u{fb01}n \u{fb03} \u{149} \u{130}", "fin ffi \u{2bc}n i\u{307}")
+    fold(inout t, "\u{39f}\u{394}\u{39f}\u{3a3} \u{3bf}\u{3b4}\u{3bf}\u{3c2}", "\u{3bf}\u{3b4}\u{3bf}\u{3c3} \u{3bf}\u{3b4}\u{3bf}\u{3c3}")
+    fold(inout t, "\u{1fb3} \u{1fbc} \u{391}\u{399}", "\u{3b1}\u{3b9} \u{3b1}\u{3b9} \u{3b1}\u{3b9}")
+    fold(inout t, "I i \u{131}", "i i \u{131}")
+    fold(inout t, "\u{13a0} \u{ab70}", "\u{13a0} \u{13a0}")
+    // folding does not keep a text normalized: U+01F0 is NFC, its folding is not
+    fold(inout t, "\u{1f0}", "j\u{30c}")
+    print("  is_nfc:")
+    print(List[unicode.is_nfc("\u{1f0}"), unicode.is_nfc(unicode.fold_case_full("\u{1f0}"))])
+    print("  eq_ignore_case_full:")
+    print(List[unicode.eq_ignore_case_full("Stra\u{df}e", "STRASSE"), unicode.eq_ignore_case_full("\u{fb01}", "FI"), unicode.eq_ignore_case_full("\u{3a3}", "\u{3c2}"), unicode.eq_ignore_case_full("", ""), unicode.eq_ignore_case_full("a", "b"), unicode.eq_ignore_case_full("ss", "s"), unicode.eq_ignore_case_full("\u{c9}", "e\u{301}"), unicode.eq_ignore_case_full("I", "\u{131}")])
+    print("  eq_ignore_case_canonical:")
+    print(List[unicode.eq_ignore_case_canonical("\u{c9}", "e\u{301}"), unicode.eq_ignore_case_canonical("\u{1f0}", "J\u{30c}"), unicode.eq_ignore_case_canonical("Stra\u{df}e", "STRASSE"), unicode.eq_ignore_case_canonical("\u{1fb3}\u{301}", "\u{391}\u{301}\u{399}"), unicode.eq_ignore_case_canonical("a", "b")])
+    print("  eq_ignore_case:")
+    print(List[unicode.eq_ignore_case("Stra\u{df}e", "STRASSE"), unicode.eq_ignore_case("\u{3a3}", "\u{3c2}")])
+
+    // ---- ASCII: the full functions give what the simple ones give
+    let mut all: List[u32] = List.new()
+    cp = 1
+    while cp < 128 {
+        all.push(cp)
+        let c = one(cp)
+        expect(inout t, "ASCII {cp} upper", unicode.to_upper_full(c), unicode.to_upper(c))
+        expect(inout t, "ASCII {cp} lower", unicode.to_lower_full(c), unicode.to_lower(c))
+        expect(inout t, "ASCII {cp} fold", unicode.fold_case_full(c), unicode.fold_case(c))
+        expect(inout t, "ASCII {cp} title", unicode.to_title_full(c), unicode.to_upper(c))
+        expect(inout t, "ASCII {cp} upper, Lithuanian", unicode.to_upper_lang(c, unicode.Lithuanian), unicode.to_upper(c))
+        expect(inout t, "ASCII {cp} lower, Lithuanian", unicode.to_lower_lang(c, unicode.Lithuanian), unicode.to_lower(c))
+        if cp != 73 { expect(inout t, "ASCII {cp} lower, Turkish", unicode.to_lower_lang(c, unicode.Turkish), unicode.to_lower(c)) }
+        if cp != 105 { expect(inout t, "ASCII {cp} upper, Turkish", unicode.to_upper_lang(c, unicode.Turkish), unicode.to_upper(c)) }
+        cp += 1
+    }
+    let ascii = unicode.from_code_points(all)
+    expect(inout t, "ASCII upper", unicode.to_upper_full(ascii), unicode.to_upper(ascii))
+    expect(inout t, "ASCII lower", unicode.to_lower_full(ascii), unicode.to_lower(ascii))
+    expect(inout t, "ASCII fold", unicode.fold_case_full(ascii), unicode.fold_case(ascii))
+    expect(inout t, "ASCII upper, Lithuanian", unicode.to_upper_lang(ascii, unicode.Lithuanian), unicode.to_upper(ascii))
+    expect(inout t, "ASCII lower, Lithuanian", unicode.to_lower_lang(ascii, unicode.Lithuanian), unicode.to_lower(ascii))
+    expect_true(inout t, "ASCII comparison", unicode.eq_ignore_case_full(ascii, unicode.to_upper(ascii)) && unicode.eq_ignore_case_canonical(ascii, unicode.to_lower(ascii)))
+    let sentence = "The Quick brown FOX, it's 42: jumps_over the lazy dog."
+    expect(inout t, "a sentence, upper", unicode.to_upper_full(sentence), unicode.to_upper(sentence))
+    expect(inout t, "a sentence, lower", unicode.to_lower_full(sentence), unicode.to_lower(sentence))
+    expect(inout t, "a sentence, fold", unicode.fold_case_full(sentence), unicode.fold_case(sentence))
+    print("ASCII: the full mappings and folding are the simple ones")
+    title(inout t, "The Quick brown FOX, it's 42: jumps_over the lazy dog.", "The Quick Brown Fox, It's 42: Jumps_over The Lazy Dog.")
+
+    // ---- the properties: the totals of DerivedCoreProperties.txt and PropList.txt
+    let mut cased: usize = 0
+    let mut ignorable: usize = 0
+    let mut soft: usize = 0
+    cp = 0
+    while cp < 0x110000 {
+        if unicode.is_cased(cp) { cased += 1 }
+        if unicode.is_case_ignorable(cp) { ignorable += 1 }
+        if unicode.is_soft_dotted(cp) { soft += 1 }
+        cp += 1
+    }
+    print("Cased: {cased} (4578); Case_Ignorable: {ignorable} (2749); Soft_Dotted: {soft} (50)")
+    expect_true(inout t, "the totals of the properties", cased == 4578 && ignorable == 2749 && soft == 50)
+    print("cased: {unicode.is_cased(0x41)} {unicode.is_cased(0x1c5)} {unicode.is_cased(0x2b0)} {unicode.is_cased(0x345)} {unicode.is_cased(0x2160)} {unicode.is_cased(0x5d0)} {unicode.is_cased(0x31)} {unicode.is_cased(0x110000)}")
+    print("case-ignorable: {unicode.is_case_ignorable(0x27)} {unicode.is_case_ignorable(0x2e)} {unicode.is_case_ignorable(0x301)} {unicode.is_case_ignorable(0xad)} {unicode.is_case_ignorable(0x2019)} {unicode.is_case_ignorable(0x2b0)} {unicode.is_case_ignorable(0x41)} {unicode.is_case_ignorable(0x20)} {unicode.is_case_ignorable(0x2d)}")
+    print("soft-dotted: {unicode.is_soft_dotted(0x69)} {unicode.is_soft_dotted(0x6a)} {unicode.is_soft_dotted(0x12f)} {unicode.is_soft_dotted(0x456)} {unicode.is_soft_dotted(0x1d422)} {unicode.is_soft_dotted(0x49)} {unicode.is_soft_dotted(0x131)}")
+
+    if t.failed > 0 || unknown {
+        print("unicode_case: FAILED: {t.failed} of {t.checks} checks")
+        env.exit(1)
+    }
+    print("unicode_case: {t.checks} checks ok")
+}

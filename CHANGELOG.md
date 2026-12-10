@@ -46,6 +46,26 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   small one grows by about 17 KB (232 KB to 250 KB) and builds 0.05 to 0.1 s slower, with or
   without a `\p` in its patterns, because a pattern is compiled when the program runs.
   Compiling `\pL+` takes about 60 microseconds; matching it costs what `[A-Za-zÀ-ÿ]+` costs.
+- **`std/unicode`: full case mapping (#271).** New functions beside the simple ones, which give
+  what they gave: `to_upper_full`, `to_lower_full`, `to_title_full`, `fold_case_full` and
+  `eq_ignore_case_full` are the default case algorithms of the Unicode Standard (section 3.13)
+  with the data of SpecialCasing.txt and CaseFolding.txt for Unicode 16.0.0. One character can
+  become several (`ß` to `SS`, `ﬁ` to `FI`, `ŉ` to `ʼN`, `ᾳ` to `ΑΙ`), a `Σ` at the end of a word
+  lowercases to `ς` (Final_Sigma, with apostrophes, marks and the other case-ignorable
+  characters passed over), `to_title_full` capitalizes the first cased character of each
+  UAX #29 word segment and lowercases the rest, and the full folding makes `Straße`, `STRASSE`
+  and `straẞe` equal. `eq_ignore_case_canonical` also takes canonically equivalent texts as
+  equal. `to_upper_lang`, `to_lower_lang` and `to_title_lang` take a `CaseLanguage` (`Root`,
+  `Lithuanian`, `Turkish`, `Azerbaijani`) for the language lines of SpecialCasing.txt: the
+  Turkish and Azerbaijani dotted and dotless i (`I` to `ı`, `i` to `İ`), and the Lithuanian dot
+  kept under an accent. The language is always an argument; nothing reads the environment.
+  `is_cased`, `is_case_ignorable` and `is_soft_dotted` are the properties the rules use. Not
+  provided: the Turkic folding and language rules that are not in SpecialCasing.txt (Dutch
+  `IJ`, Greek uppercase without accents). The data is one more table of std/unicode_data.ei
+  (104 rows, 2.7 KB; `scripts/gen-unicode.py` now also reads SpecialCasing.txt). A small
+  program that imports std/unicode and calls none of this grows by 8.7 KB (341 KB to 350 KB;
+  without optimization 435 KB to 448 KB), and its build is within 0.05 s of what it was.
+  tests/std/unicode_case.ei checks every line of both files and every other scalar value.
 
 ## 0.10.4
 

@@ -10,7 +10,7 @@ tables of std/regex's `\\p` classes, from the Unicode Character Database.
 (https://www.unicode.org/Public/16.0.0/ucd/):
 
     UnicodeData.txt  DerivedCoreProperties.txt  DerivedNormalizationProps.txt
-    CompositionExclusions.txt  CaseFolding.txt  PropList.txt  Scripts.txt
+    CompositionExclusions.txt  CaseFolding.txt  SpecialCasing.txt  PropList.txt  Scripts.txt
     auxiliary/GraphemeBreakProperty.txt  auxiliary/WordBreakProperty.txt
     emoji/emoji-data.txt
 
@@ -198,10 +198,37 @@ def load(root):
     d["excl"] = set(int(f[0], 16) for f in ucd.lines("CompositionExclusions.txt"))
 
     fold = {}
+    fold_full = {}
+    fold_status = {}
     for f in ucd.lines("CaseFolding.txt"):
+        c = int(f[0], 16)
+        fold_status.setdefault(c, set()).add(f[1])
         if f[1] in ("C", "S"):
-            fold[int(f[0], 16)] = int(f[2], 16)
+            fold[c] = int(f[2], 16)
+        elif f[1] == "F":
+            fold_full[c] = [int(x, 16) for x in f[2].split()]
     d["fold"] = fold
+    d["fold_full"] = fold_full
+    d["fold_status"] = fold_status
+
+    # SpecialCasing.txt: code; lower; title; upper; (condition;)
+    special = {}
+    conditional = []
+    for f in ucd.lines("SpecialCasing.txt"):
+        c = int(f[0], 16)
+        maps = tuple(tuple(int(x, 16) for x in col.split()) for col in f[1:4])
+        cond = f[4] if len(f) > 4 else ""
+        if cond:
+            conditional.append((c, maps, cond))
+        else:
+            if c in special:
+                die("SpecialCasing.txt gives %X two unconditional mappings" % c)
+            special[c] = maps
+    d["special"] = special
+    d["conditional"] = conditional
+    d["cased"] = flagset("DerivedCoreProperties.txt", "Cased")
+    d["case_ignorable"] = flagset("DerivedCoreProperties.txt", "Case_Ignorable")
+    d["soft_dotted"] = flagset("PropList.txt", "Soft_Dotted")
 
     script = {}
     for lo, hi, f in ucd.props("Scripts.txt"):
@@ -604,7 +631,157 @@ def build(d):
         if eval(text, {"c": c}) != diff.get(c):
             die("internal: title leaf %s for %X" % (text, c))
     out.table("title_special", "Simple_Titlecase_Mapping of `c` where it differs from upper(c), else 0.", leaves, "0", kind="case")
+    full_case(d, out)
     return out
+
+
+# ---- full case mapping
+
+# The conditional mappings of SpecialCasing.txt. std/unicode.ei has them as code (`lower_into`,
+# `upper_into` and the context functions), so the file has to say exactly this.
+CONDITIONAL = [
+    (0x03A3, ((0x03C2,), (0x03A3,), (0x03A3,)), "Final_Sigma"),
+    (0x0307, ((0x0307,), (), ()), "lt After_Soft_Dotted"),
+    (0x0049, ((0x0069, 0x0307), (0x0049,), (0x0049,)), "lt More_Above"),
+    (0x004A, ((0x006A, 0x0307), (0x004A,), (0x004A,)), "lt More_Above"),
+    (0x012E, ((0x012F, 0x0307), (0x012E,), (0x012E,)), "lt More_Above"),
+    (0x00CC, ((0x0069, 0x0307, 0x0300), (0x00CC,), (0x00CC,)), "lt"),
+    (0x00CD, ((0x0069, 0x0307, 0x0301), (0x00CD,), (0x00CD,)), "lt"),
+    (0x0128, ((0x0069, 0x0307, 0x0303), (0x0128,), (0x0128,)), "lt"),
+    (0x0130, ((0x0069,), (0x0130,), (0x0130,)), "tr"),
+    (0x0130, ((0x0069,), (0x0130,), (0x0130,)), "az"),
+    (0x0307, ((), (0x0307,), (0x0307,)), "tr After_I"),
+    (0x0307, ((), (0x0307,), (0x0307,)), "az After_I"),
+    (0x0049, ((0x0131,), (0x0049,), (0x0049,)), "tr Not_Before_Dot"),
+    (0x0049, ((0x0131,), (0x0049,), (0x0049,)), "az Not_Before_Dot"),
+    (0x0069, ((0x0069,), (0x0130,), (0x0130,)), "tr"),
+    (0x0069, ((0x0069,), (0x0130,), (0x0130,)), "az"),
+]
+
+# a row of FULL_CASE: the code point, then three code points (0: none) for each of the columns
+FULL_COLUMNS = ["lower", "title", "upper", "fold"]
+FULL_ROW = 1 + 3 * len(FULL_COLUMNS)
+
+
+def full_case(d, out):
+    """The table of the full mappings (SpecialCasing.txt's unconditional ones and the F lines
+    of CaseFolding.txt), Soft_Dotted, and the checks of what std/unicode.ei does without a
+    table for full case mapping."""
+    def need(ok, what):
+        if not ok:
+            die("std/unicode.ei assumes that " + what + "; this data disagrees")
+
+    need(d["conditional"] == CONDITIONAL,
+         "the conditional mappings of SpecialCasing.txt are the sixteen it has as code (CONDITIONAL in this script)")
+    # the code reads the lowercase of I, J and I with ogonek from the simple mapping, and the
+    # combining classes that the contexts are about from norm_props
+    for c, lo in ((0x49, 0x69), (0x4A, 0x6A), (0x12E, 0x12F)):
+        need(d["lower"].get(c) == lo and c not in d["special"], "the lowercase of U+%04X is U+%04X" % (c, lo))
+    for c in (0x300, 0x301, 0x303, 0x307):
+        need(d["ccc"].get(c) == 230, "U+%04X has combining class 230" % c)
+    for c in (0x49, 0x69, 0x131, 0x3A3, 0x3C2, 0x307):
+        need(c not in d["special"] and c not in d["fold_full"], "U+%04X has no unconditional full mapping" % c)
+    need(0x130 in d["special"] and d["special"][0x130][0] == (0x69, 0x307), "U+0130 lowercases to U+0069 U+0307")
+
+    # Cased and Case_Ignorable are computed from tables that are there already (D135, D136)
+    lt, lm = GC.index("Lt"), GC.index("Lm")
+    ignorable_gc = set(GC.index(g) for g in ("Mn", "Me", "Cf", "Lm", "Sk"))
+    ignorable_wb = set(WB.index(w) for w in ("MidLetter", "MidNumLet", "Single_Quote"))
+    for c in range(MAX):
+        cased = c in d["isupper"] or c in d["islower"] or d["gc"][c] == lt
+        need(cased == (c in d["cased"]), "Cased is Uppercase, Lowercase or General_Category Lt (U+%04X)" % c)
+        ign = d["gc"][c] in ignorable_gc or d["wb"].get(c, 0) in ignorable_wb
+        need(ign == (c in d["case_ignorable"]),
+             "Case_Ignorable is General_Category Mn, Me, Cf, Lm or Sk, or Word_Break MidLetter, MidNumLet or "
+             "Single_Quote (U+%04X)" % c)
+    for c in range(128):
+        need((c in d["cased"]) == (0x41 <= c <= 0x5A or 0x61 <= c <= 0x7A), "the ASCII Cased characters are the letters")
+        need((c in d["case_ignorable"]) == (c in (0x27, 0x2E, 0x3A, 0x5E, 0x60)),
+             "the ASCII Case_Ignorable characters are ' . : ^ and `")
+        need((c in d["soft_dotted"]) == (c in (0x69, 0x6A)), "the ASCII Soft_Dotted characters are i and j")
+        need(c not in d["special"] and c not in d["fold_full"], "no ASCII character has a full mapping (U+%04X)" % c)
+
+    # full case folding is the F line of a code point, else its C line: no S without an F
+    for c, st in d["fold_status"].items():
+        need(st in ({"C"}, {"F", "S"}, {"F"}, {"T"}, {"C", "T"}, {"F", "T"}),
+             "a code point of CaseFolding.txt has a C line, or an F line with or without an S line (U+%04X)" % c)
+
+    rows = []
+    keys = sorted(set(d["special"]) | set(d["fold_full"]))
+    for c in keys:
+        cols = list(d["special"].get(c, ((), (), ()))) + [tuple(d["fold_full"].get(c, ()))]
+        if c in d["special"]:
+            for col in cols[:3]:
+                need(len(col) >= 1, "an unconditional mapping of SpecialCasing.txt is not empty (U+%04X)" % c)
+        row = [c]
+        for col in cols:
+            need(len(col) <= 3 and all(0 < x < 1 << 16 for x in col) and c < 1 << 16,
+                 "a full mapping is at most three code points of the Basic Multilingual Plane (U+%04X)" % c)
+            row.extend(list(col) + [0] * (3 - len(col)))
+        rows.append(row)
+    lines = [", ".join(hexs(x) for x in row) for row in rows]
+    out.stats.append(("full_case", len(rows)))
+    out.parts.append(FULL_CASE.replace("{first}", hexs(keys[0])).replace("{last}", hexs(keys[-1]))
+                     .replace("{count}", str(len(rows))).replace("{row}", str(FULL_ROW))
+                     .replace("{rows}", ",\n    ".join(lines)))
+
+    # Soft_Dotted: [0, start, end, start, end...], so a code point in a range has an odd index
+    cuts = [0]
+    for c in sorted(d["soft_dotted"]):
+        if cuts[-1] == c and len(cuts) > 1:
+            cuts[-1] = c + 1
+        else:
+            cuts.extend((c, c + 1))
+    out.stats.append(("soft_dotted", len(cuts) // 2))
+    out.parts.append(SOFT_DOTTED + int_list("SOFT_DOTTED_CUTS", "u32", cuts, True))
+
+
+FULL_CASE = """\
+// ---- full case mapping
+
+pub const FULL_LOWER: usize = 0
+pub const FULL_TITLE: usize = 1
+pub const FULL_UPPER: usize = 2
+pub const FULL_FOLD: usize = 3
+
+/// A full case mapping of `c`: `column` is FULL_LOWER, FULL_TITLE or FULL_UPPER for the
+/// unconditional mappings of SpecialCasing.txt, FULL_FOLD for the full case folding (the F
+/// lines of CaseFolding.txt). Up to three code points of 21 bits each, the first in the low
+/// bits; 0 when the file has no line for `c`, whose mapping is then the simple one (upper,
+/// lower, title_special, fold). The conditional mappings of SpecialCasing.txt (Final_Sigma,
+/// and the ones for Lithuanian, Turkish and Azerbaijani) are not here: std/unicode has them as
+/// code.
+pub fn full_case(c: u32, column: usize) -> u64 {
+    if c < {first} || c > {last} { return 0 }
+    let mut lo: usize = 0
+    let mut hi: usize = {count}
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let at = mid * {row}
+        let k = FULL_CASE[at] as u32
+        if k == c {
+            let m = at + 1 + column * 3
+            return (FULL_CASE[m] as u64) | ((FULL_CASE[m + 1] as u64) << 21) | ((FULL_CASE[m + 2] as u64) << 42)
+        }
+        if k < c { lo = mid + 1 } else { hi = mid }
+    }
+    0
+}
+
+// One row for each code point with a full mapping, in code point order: the code point, then
+// three places (0: unused) for each of lower, title, upper and fold; a column that is all 0 has
+// no line in its file.
+const FULL_CASE: List[u16] = comptime List[
+    {rows}
+]
+"""
+
+SOFT_DOTTED = """\
+/// The Soft_Dotted property (PropList.txt): the letters whose dot goes away under an accent
+/// above (i, j and their relatives).
+pub fn soft_dotted(c: u32) -> bool { seg(SOFT_DOTTED_CUTS, c) % 2 == 1 }
+
+"""
 
 
 HEADER = """\
@@ -621,9 +798,9 @@ HEADER = """\
 //!
 //! The data is derived from the Unicode Data Files (UnicodeData.txt,
 //! DerivedCoreProperties.txt, DerivedNormalizationProps.txt, CompositionExclusions.txt,
-//! CaseFolding.txt, PropList.txt, GraphemeBreakProperty.txt, WordBreakProperty.txt,
-//! emoji-data.txt), which are Copyright (c) 1991-2024 Unicode, Inc. and distributed under
-//! the Unicode License V3 (https://www.unicode.org/license.txt):
+//! CaseFolding.txt, SpecialCasing.txt, PropList.txt, GraphemeBreakProperty.txt,
+//! WordBreakProperty.txt, emoji-data.txt), which are Copyright (c) 1991-2024 Unicode, Inc.
+//! and distributed under the Unicode License V3 (https://www.unicode.org/license.txt):
 //!
 //!     Permission is hereby granted, free of charge, to any person obtaining a copy of data
 //!     files and any associated documentation (the "Data Files") or software and any
