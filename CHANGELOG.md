@@ -5,6 +5,25 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## 0.10.4
+
+### Compiler
+
+- **Reading out of a collection no longer copies where the copy can't be seen (#11).**
+  `match m.get(k) { Some(v) => ... }` and `if let Some(v) = m.get(k)` (the same with
+  `xs.get(i)` and `b.get()`) read the value inside the Map, List or Box when no guard, arm or
+  argument can write that variable. `b.get().name`, `xs.get(i).tags[j]`, `m.get(k).is_some()`
+  and other methods without arguments copy only the part they use. The variable of a `for`, the
+  bindings of a `for` pattern and the bindings of a pattern over a fresh value read their value
+  in the loop's snapshot or the temporary. No program changes meaning: where a write is possible
+  the copy is made as before, and `mut` bindings still own a copy. A `get` of a value that has a
+  `Drop` of its own anywhere in it (or holds a Task, Chan, Mutex, Ref, function or dyn value) is
+  always copied as before, so no `drop` runs earlier. On 300-byte records with five owned
+  fields: `match m.get(k)` about 130 ns to 19, `for x in xs` about 39 to 0, `for (k, v) in m`
+  about 155 to 70, `b.get().field` about 39 to 0. Not changed: `let v = m.get(k)`, a `get`
+  passed as an argument, `opt.unwrap()`. A Map indexed as a place (`m[k]`) and functions that
+  return a reference are designed for a later minor release (docs/design/projections.md).
+
 ## 0.10.3
 
 ### Standard library

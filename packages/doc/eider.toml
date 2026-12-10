@@ -1,6 +1,6 @@
 [package]
 name = "doc"
-version = "0.10.3"
+version = "0.10.4"
 eider = "0.10"
 main = "main.ei"
 description = "eider-doc: documentation sites from Markdown pages and `eiderc doc --json`, and doc tests"
