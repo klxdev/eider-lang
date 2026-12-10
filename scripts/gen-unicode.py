@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Writes std/unicode_data.ei, the property tables of std/unicode, from the Unicode
-Character Database.
+"""Writes std/unicode_data.ei, the property tables of std/unicode, and std/regex_data.ei, the
+tables of std/regex's `\\p` classes, from the Unicode Character Database.
 
     python3 scripts/gen-unicode.py <ucd-dir> [-o std/unicode_data.ei]
+
+(std/regex_data.ei is written next to the first file.)
 
 <ucd-dir> holds the files of one Unicode version laid out as on unicode.org
 (https://www.unicode.org/Public/16.0.0/ucd/):
 
     UnicodeData.txt  DerivedCoreProperties.txt  DerivedNormalizationProps.txt
-    CompositionExclusions.txt  CaseFolding.txt  PropList.txt
+    CompositionExclusions.txt  CaseFolding.txt  PropList.txt  Scripts.txt
     auxiliary/GraphemeBreakProperty.txt  auxiliary/WordBreakProperty.txt
     emoji/emoji-data.txt
 
@@ -27,6 +29,17 @@ in the module), so that a run of letters is one range. Until 0.10.5 a List const
 again at each use and the tables were functions, balanced trees of comparisons: 598 KB of
 source, about a second of optimized build time and 250 KB of code in a program that imported
 std/unicode.
+
+std/regex_data.ei is a module of its own, and smaller per range, because every program that
+uses std/regex has it, whether or not a pattern of its has a `\\p`: a build without
+optimization keeps the whole of a module it imports, and no build can tell what a pattern
+compiled at run time will name. A class is only ever read from one end to the other (to turn
+it into the ranges of a compiled pattern), so the two tables there, the general category and
+the script of every code point, are runs in code point order, a value byte and a length, with
+no index: 2 to 3 bytes a run instead of the 6 of a table that is searched (`regex_tables`).
+They and the names are one constant, a byte string (`render_regex`): a program's build pays a
+few milliseconds for each `comptime` constant of a module it imports, and reads a string of
+12,000 bytes faster than a list of as many numbers.
 """
 
 import os
@@ -189,6 +202,14 @@ def load(root):
         if f[1] in ("C", "S"):
             fold[int(f[0], 16)] = int(f[2], 16)
     d["fold"] = fold
+
+    script = {}
+    for lo, hi, f in ucd.props("Scripts.txt"):
+        for c in range(lo, hi + 1):
+            if c in script:
+                die("Scripts.txt gives %X two scripts" % c)
+            script[c] = f[0]
+    d["script"] = script
 
     if len(ucd.versions) != 1:
         die("the files are of more than one Unicode version: " + ", ".join(sorted(ucd.versions)))
@@ -677,6 +698,353 @@ fn seg_apply(e: u32, c: u32) -> u32 {
 """
 
 
+# ---- std/regex_data.ei
+
+# values of a run of the category table past the categories: Lu and Ll by turns, the first
+# code point of the run Lu (GC_LU_LL) or Ll (GC_LL_LU)
+GC_LU_LL, GC_LL_LU = 30, 31
+# the value of a code point with no script (Script=Unknown, which has no \p name)
+SCRIPT_NONE = 255
+
+
+def varint(n):
+    """n as 7-bit groups, the low ones first, each but the last with bit 7 set."""
+    out = []
+    while n >= 128:
+        out.append(128 | (n & 127))
+        n >>= 7
+    out.append(n)
+    return out
+
+
+def runs_of(values):
+    """[(value, length)] of a list with one value per code point."""
+    runs = []
+    start = 0
+    for c in range(1, len(values) + 1):
+        if c == len(values) or values[c] != values[start]:
+            runs.append((values[start], c - start))
+            start = c
+    return runs
+
+
+def category_runs(gc):
+    """The runs of the general category, with three or more code points that are Lu and Ll by
+    turns (Latin Extended, Cyrillic, Coptic...) as one run."""
+    lu, ll = GC.index("Lu"), GC.index("Ll")
+    runs = []
+    c = 0
+    while c < MAX:
+        e = c + 1
+        if gc[c] in (lu, ll):
+            while e < MAX and gc[e] in (lu, ll) and gc[e] != gc[e - 1]:
+                e += 1
+        if e - c >= 3:
+            runs.append((GC_LU_LL if gc[c] == lu else GC_LL_LU, e - c))
+        else:
+            e = c + 1
+            while e < MAX and gc[e] == gc[c]:
+                e += 1
+            runs.append((gc[c], e - c))
+        c = e
+    return runs
+
+
+def run_bytes(runs):
+    out = []
+    for v, n in runs:
+        out.append(v)
+        out.extend(varint(n))
+    return out
+
+
+def run_values(data, expand):
+    """What std/regex_data reads back from a table: the value of every code point."""
+    values = []
+    i = 0
+    while i < len(data):
+        v = data[i]
+        i += 1
+        n = 0
+        shift = 0
+        while True:
+            b = data[i]
+            i += 1
+            n |= (b & 127) << shift
+            shift += 7
+            if b < 128:
+                break
+        values.extend(expand(v, k) for k in range(n))
+    return values
+
+
+def regex_tables(d):
+    """(category runs, script names, script runs, name offsets), the runs as (value, length)
+    and checked, through their bytes, against the data they were made from."""
+    lu, ll = GC.index("Lu"), GC.index("Ll")
+    gc_runs = category_runs(d["gc"])
+    gc_data = run_bytes(gc_runs)
+
+    def gc_of(v, k):
+        if v == GC_LU_LL:
+            return lu if k % 2 == 0 else ll
+        if v == GC_LL_LU:
+            return ll if k % 2 == 0 else lu
+        return v
+    if run_values(gc_data, gc_of) != d["gc"]:
+        die("internal: the category runs do not give UnicodeData.txt's categories")
+
+    names = sorted(set(d["script"].values()))
+    if len(names) >= SCRIPT_NONE:
+        die("internal: %d scripts do not fit a byte" % len(names))
+    for n in names:
+        if not n.replace("_", "").isalnum() or not n.isascii():
+            die("script name %r" % n)
+        if n == "Any" or n in GC or (len(n) == 1 and any(g[0] == n for g in GC)):
+            die("the script %s has the name of another class" % n)
+    index = {n: i for i, n in enumerate(names)}
+    sc = [index[d["script"][c]] if c in d["script"] else SCRIPT_NONE for c in range(MAX)]
+    sc_runs = runs_of(sc)
+    if run_values(run_bytes(sc_runs), lambda v, k: v) != sc:
+        die("internal: the script runs do not give Scripts.txt's scripts")
+    offsets = []
+    at = 0
+    for n in names:
+        offsets.append(at)
+        at += len(n) + 1
+    return gc_runs, names, sc_runs, offsets
+
+
+def byte_string(data):
+    """A `b"..."` literal of the bytes."""
+    out = []
+    for x in data:
+        if x == 0x22 or x == 0x5C:
+            out.append("\\" + chr(x))
+        elif 32 <= x < 127:
+            out.append(chr(x))
+        else:
+            out.append("\\x%02x" % x)
+    return 'b"' + "".join(out) + '"'
+
+
+def wrap_words(words, width, indent):
+    lines = []
+    line = ""
+    for w in words:
+        if line and len(indent) + len(line) + 1 + len(w) > width:
+            lines.append(indent + line)
+            line = w
+        else:
+            line = line + " " + w if line else w
+    lines.append(indent + line)
+    return "\n".join(lines)
+
+
+def render_regex(d):
+    gc_runs, names, sc_runs, offsets = regex_tables(d)
+    gc_data = run_bytes(gc_runs)
+    sc_data = run_bytes(sc_runs)
+    categories = [ord(ch) for ch in "".join(g + " " for g in GC)]
+    scripts = [ord(ch) for ch in "".join(n + " " for n in names)]
+    starts = []
+    for at in offsets + [len(scripts)]:
+        if at >= 1 << 16:
+            die("internal: the script names do not fit two bytes of offset")
+        starts.extend((at & 255, at >> 8))
+    parts = (("CATEGORIES", categories), ("SCRIPTS", scripts), ("SCRIPT_STARTS", starts),
+             ("GC_RUNS", gc_data), ("SCRIPT_RUNS", sc_data))
+    data = []
+    places = []
+    for name, part in parts:
+        places.append("const %s: usize = %d\n" % (name, len(data)))
+        data.extend(part)
+    places.append("const END: usize = %d\n" % len(data))
+    text = REGEX_MODULE
+    for key, value in (
+            ("{header}", REGEX_HEADER + HEADER[HEADER.index("//!     Permission is hereby"):]),
+            ("{version}", d["version"]),
+            ("{categories}", " ".join(GC)),
+            ("{script_count}", str(len(names))),
+            ("{script_list}", wrap_words(names, 100, "//     ")),
+            ("{places}", "".join(places)),
+            ("{data}", byte_string(data))):
+        text = text.replace(key, value)
+    stats = [("regex categories", len(gc_runs), len(gc_data)), ("regex scripts", len(sc_runs), len(sc_data)),
+             ("regex names", len(GC) + len(names), len(categories) + len(scripts) + len(starts))]
+    return text, stats
+
+
+REGEX_HEADER = """\
+//! std/regex_data: the Unicode tables behind the `\\p` classes of std/regex.
+//! Unicode {version}.
+//!
+//! GENERATED by scripts/gen-unicode.py from the Unicode Character Database. Do not edit:
+//! change the script and run `python3 scripts/gen-unicode.py <ucd-dir>`.
+//!
+//! Two tables, the general category and the script of every code point, each as its runs in
+//! code point order: a byte for the value and the length of the run in 7-bit groups, the low
+//! ones first, each but the last with bit 7 set. They are static data (a `comptime` List
+//! constant is laid out in the program's read-only data and read in place) and are only read
+//! from one end to the other, when a pattern with a `\\p` is compiled; matching does not come
+//! here. Programs use std/regex; this module is its data and its encoding may change with it.
+//!
+//! The data is derived from the Unicode Data Files (UnicodeData.txt, Scripts.txt), which are
+//! Copyright (c) 1991-2024 Unicode, Inc. and distributed under the Unicode License V3
+//! (https://www.unicode.org/license.txt):
+//!
+"""
+
+REGEX_MODULE = """\
+{header}
+// ---- the data
+//
+// Everything is in one constant, DATA: the two tables and the names, one after the other. (One
+// constant because each `comptime` constant of a module costs every program that imports it
+// some build time, whatever its size, and a byte string because it is read faster than a list
+// of numbers.) Its parts, by where they start:
+//
+//   CATEGORIES     the general categories in the order of their values in GC_RUNS, each with a
+//                  space after it:
+//     {categories}
+//   SCRIPTS        the scripts of Scripts.txt, sorted, each with a space after it; the value of
+//                  a script in SCRIPT_RUNS is its place here:
+{script_list}
+//   SCRIPT_STARTS  where each name starts in SCRIPTS, and one entry more for the end: two bytes
+//                  each, the low one first
+//   GC_RUNS        the general category of every code point, as runs (the top of the file)
+//   SCRIPT_RUNS    the script of every code point, as runs; a code point with no script
+//                  (Script=Unknown) has the value 255
+
+{places}
+// Two more values of a run in GC_RUNS: Lu and Ll by turns, the first code point of the run
+// Lu (GC_LU_LL) or Ll (GC_LL_LU).
+const GC_LU: u32 = 1
+const GC_LL: u32 = 2
+const GC_LU_LL: u32 = 30
+const GC_LL_LU: u32 = 31
+
+/// How many scripts there are: `script` gives a number below this.
+pub const SCRIPT_COUNT: u32 = {script_count}
+
+// ---- names
+
+/// The general categories that `name[from..to]` names, as a set: bit k is the category at
+/// place k of "{categories}".
+/// A two-letter name is one category (`Lu`); a one-letter name is every assigned category
+/// that starts with it (`L`: Lu, Ll, Lt, Lm, Lo). 0 for a name that is none; `Cn` is none, and
+/// `C` does not hold it (RE2's names, which come from UnicodeData.txt).
+pub fn category_set(name: List[u8], from: usize, to: usize) -> u32 {
+    let n = to - from
+    if n != 1 && n != 2 { return 0 }
+    let mut set: u32 = 0
+    let mut k: u32 = 1
+    while k < 30 {
+        let at = CATEGORIES + (k as usize) * 3
+        if DATA[at] == name[from] && (n == 1 || DATA[at + 1] == name[from + 1]) {
+            set = set | ((1 as u32) << k)
+        }
+        k += 1
+    }
+    set
+}
+
+// where the name of the script `k` starts in DATA (k = SCRIPT_COUNT: where the last one ends)
+fn script_start(k: usize) -> usize {
+    let at = SCRIPT_STARTS + 2 * k
+    SCRIPTS + (DATA[at] as usize) + ((DATA[at + 1] as usize) << 8)
+}
+
+/// The script that `name[from..to]` names (`Greek`, `Old_Italic`: the names of Scripts.txt,
+/// exactly), a number below SCRIPT_COUNT.
+pub fn script(name: List[u8], from: usize, to: usize) -> Option[u32] {
+    let mut lo: usize = 0
+    let mut hi = SCRIPT_COUNT as usize
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        // the name against DATA[a..b], the script `mid` without its space
+        let a = script_start(mid)
+        let b = script_start(mid + 1) - 1
+        let mut i = from
+        let mut j = a
+        while i < to && j < b && name[i] == DATA[j] {
+            i += 1
+            j += 1
+        }
+        if i == to && j == b { return Some(mid as u32) }
+        if i == to || (j < b && name[i] < DATA[j]) { hi = mid } else { lo = mid + 1 }
+    }
+    None
+}
+
+// ---- ranges
+//
+// A range is the number std/regex keeps for one: the first code point in the high 32 bits and
+// the last in the low ones. The ranges of a class come in code point order; two of them can
+// touch (a run of Lu before a run of Ll, for `L`).
+
+fn range(lo: u32, hi: u32) -> u64 { ((lo as u64) << 32) | (hi as u64) }
+
+/// Adds to `out` the ranges of the code points whose general category is in `set` (a set of
+/// `category_set`). The surrogates are in Cs, as in UnicodeData.txt.
+pub fn category_ranges(set: u32, inout out: List[u64]) {
+    let lu = ((set >> GC_LU) & 1) == 1
+    let ll = ((set >> GC_LL) & 1) == 1
+    let mut i = GC_RUNS
+    let mut c: u32 = 0
+    while i < SCRIPT_RUNS {
+        let v = DATA[i] as u32
+        i += 1
+        let mut len: u32 = 0
+        let mut shift: u32 = 0
+        while true {
+            let b = DATA[i] as u32
+            i += 1
+            len = len | ((b & 127) << shift)
+            shift += 7
+            if b < 128 { break }
+        }
+        if v < GC_LU_LL {
+            if ((set >> v) & 1) == 1 { out.push(range(c, c + len - 1)) }
+        } else if lu && ll {
+            out.push(range(c, c + len - 1))
+        } else if lu || ll {
+            // every second code point, from the first one of the wanted case
+            let mut k = if lu == (v == GC_LU_LL) { c } else { c + 1 }
+            while k < c + len {
+                out.push(range(k, k))
+                k += 2
+            }
+        }
+        c += len
+    }
+}
+
+/// Adds to `out` the ranges of the code points of the script `s` (a number of `script`).
+pub fn script_ranges(s: u32, inout out: List[u64]) {
+    let mut i = SCRIPT_RUNS
+    let mut c: u32 = 0
+    while i < END {
+        let v = DATA[i] as u32
+        i += 1
+        let mut len: u32 = 0
+        let mut shift: u32 = 0
+        while true {
+            let b = DATA[i] as u32
+            i += 1
+            len = len | ((b & 127) << shift)
+            shift += 7
+            if b < 128 { break }
+        }
+        if v == s { out.push(range(c, c + len - 1)) }
+        c += len
+    }
+}
+
+const DATA: List[u8] = comptime {data}
+"""
+
+
 def consts(prefix, names, start=0):
     return "".join("pub const %s%s: u32 = %d\n" % (prefix, n.upper(), i + start) for i, n in enumerate(names))
 
@@ -718,7 +1086,8 @@ def main(argv):
         dest = argv[3]
     elif len(argv) != 2:
         die("usage: python3 scripts/gen-unicode.py <ucd-dir> [-o std/unicode_data.ei]")
-    text, stats = render(load(argv[1]))
+    d = load(argv[1])
+    text, stats = render(d)
     with open(dest, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     total = 0
@@ -726,6 +1095,13 @@ def main(argv):
         total += n
         sys.stderr.write("%-20s %6d ranges\n" % (name, n))
     sys.stderr.write("%-20s %6d ranges, %d bytes -> %s\n" % ("total", total, len(text.encode("utf-8")), os.path.normpath(dest)))
+    dest = os.path.join(os.path.dirname(dest), "regex_data.ei")
+    text, stats = render_regex(d)
+    with open(dest, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    for name, n, size in stats:
+        sys.stderr.write("%-20s %6d entries, %d bytes of table\n" % (name, n, size))
+    sys.stderr.write("%-20s %d bytes -> %s\n" % ("", len(text.encode("utf-8")), os.path.normpath(dest)))
 
 
 if __name__ == "__main__":

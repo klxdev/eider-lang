@@ -13,9 +13,10 @@
 //
 // Left out, as Go's regexp package leaves them out when it runs this file: patterns with
 // \C (one byte), and \B on a text that is not ASCII (RE2 sees a non-boundary inside a
-// multi-byte character; std/regex only looks between characters). Also left out: patterns
-// with Unicode classes (\p), which std/regex does not have. The counts of each are printed,
-// so a change in what is left out shows.
+// multi-byte character; std/regex only looks between characters). The counts of each are
+// printed, so a change in what is left out shows; so is the count of patterns refused for a
+// Unicode class (\p), which is 0 since std/regex has them: the file's 48 patterns with
+// \p{Greek}, \p{Nd}, \pN, \p{Any} and their negations are checked like the rest.
 
 import std.regex
 

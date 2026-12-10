@@ -1,0 +1,663 @@
+// std/regex's Unicode classes (\p{Greek}, \pL, \P{Nd}) against the Unicode Character
+// Database, Unicode 16.0.0.
+//
+// What a class must hold comes from two places, neither of them the tables the classes are
+// made of (std/regex_data): Scripts.txt (tests/std/unicode/, unmodified; embedded at compile
+// time, so the test reads no file), whose lines `0370..0373 ; Greek # L& [4] ...` give the
+// script of every code point that has one and, in the comment, its general category; and
+// std/unicode's `category` and property functions, for the general category of every code
+// point. The two are compared with each other first.
+//
+// Every class is then checked on every scalar value (`exact`): a class matches each code point
+// that should be in it, its negation matches none of them, and no code point is in a class of
+// the same kind that is not its own. The last is asked of a few bracket classes, not of each
+// pair: for each bit of a class's number, the classes that have the bit and those that do not
+// are two bracket classes, and a code point must be in none of the classes that differ from
+// its own in some bit. The surrogates cannot be in a text, so `\p{Cs}` matches nothing.
+// The counts printed are those of the expectations, not of the classes.
+//
+// After that: the forms (\pL, \p{L}, \P, \p{^L}), the ends of some ranges, classes in
+// brackets, `(?i)`, the names that are refused, and the limit.
+
+import std.regex
+import std.regex_data
+import std.strings
+import std.unicode
+import std.utf8
+
+const SCRIPTS: List[u8] = comptime embed("unicode/Scripts.txt")
+
+const MAX: u32 = 1114112
+const NONE: u8 = 255
+
+type T = { section: str, n: usize, failed: usize }
+
+fn ok[A: strings.Text](inout t: T, what: A, cond: bool) uses io {
+    t.n += 1
+    if cond { return }
+    t.failed += 1
+    print("FAIL {t.section}: {what.text()}")
+}
+
+fn section(inout t: T, name: str) uses io {
+    if t.n > 0 { print("{t.section}: {t.n} checks") }
+    t.section = name
+    t.n = 0
+}
+
+fn must(pattern: String) -> regex.Regex {
+    match regex.compile(pattern) {
+        Ok(re) => re
+        Err(e) => panic("{pattern}: {e}")
+    }
+}
+
+fn spans(ms: List[regex.Match]) -> String {
+    let mut s = String.from("")
+    for m in ms {
+        if s.len() > 0 { s.push_str(" ") }
+        s.append("{m.start}-{m.end}")
+    }
+    s
+}
+
+// every match of the pattern in the text, as byte offsets
+fn m(inout t: T, pattern: str, text: str, want: str) uses io {
+    t.n += 1
+    let got = match regex.compile(pattern) {
+        Ok(re) => spans(re.find_all(text))
+        Err(e) => "error: {e}"
+    }
+    if got == String.from(want) { return }
+    t.failed += 1
+    print("FAIL {t.section}: /{pattern}/ on \"{text}\": got {got}, want {want}")
+}
+
+// the pattern matches the one code point
+fn has(inout t: T, pattern: str, cp: u32, want: bool) uses io {
+    let mut whole = String.from("\\A(?:")
+    whole.push_str(pattern)
+    whole.push_str(")\\z")
+    let got = must(whole).is_match_bytes(utf8.encode(cp))
+    ok(inout t, "/{pattern}/ on U+{cp}: got {got}, want {want}", got == want)
+}
+
+fn bad(inout t: T, pattern: str, want: str) uses io {
+    t.n += 1
+    let got = match regex.compile(pattern) {
+        Ok(_) => String.from("compiled")
+        Err(e) => e.to_string()
+    }
+    if got == String.from(want) { return }
+    t.failed += 1
+    print("FAIL {t.section}: /{pattern}/: got {got}, want {want}")
+}
+
+fn times(piece: str, n: usize) -> String {
+    let mut s = String.from("")
+    for i in 0..n { s.push_str(piece) }
+    s
+}
+
+// ---- the expectations
+
+fn hex_digit(b: u8) -> u32 {
+    if b >= 48 && b <= 57 { return (b - 48) as u32 }
+    if b >= 65 && b <= 70 { return (b - 55) as u32 }
+    99
+}
+
+fn word(data: List[u8], a: usize, b: usize) -> String {
+    let mut s = String.from("")
+    let mut i = a.copy()
+    while i < b {
+        s.push_byte(data[i])
+        i += 1
+    }
+    s
+}
+
+fn index_of(names: List[String], name: String) -> Option[usize] {
+    for i in 0..names.len() {
+        if names[i] == name { return Some(i) }
+    }
+    None
+}
+
+const CATEGORIES: str = "Cn Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cs Co"
+
+fn category_names() -> List[String] {
+    let b = CATEGORIES.bytes()
+    let mut names: List[String] = List.new()
+    let mut i: usize = 0
+    while i < b.len() {
+        names.push(word(b, i, i + 2))
+        i += 3
+    }
+    names
+}
+
+// What Scripts.txt says: the scripts in the order of their first line, and for every code
+// point its script (a place in `names`) and its general category (a place in CATEGORIES),
+// NONE for a code point the file does not list. `L&` in a comment is Lu, Ll or Lt, written LC
+// here: 30.
+type Ucd = { names: List[String], script: List[u8], category: List[u8], lines: usize }
+
+fn read_scripts(data: List[u8]) -> Ucd {
+    let cats = category_names()
+    let mut names: List[String] = List.new()
+    let mut script: List[u8] = List.filled(NONE, MAX as usize)
+    let mut category: List[u8] = List.filled(NONE, MAX as usize)
+    let mut lines: usize = 0
+    let mut start: usize = 0
+    while start < data.len() {
+        let mut end = start.copy()
+        while end < data.len() && data[end] != 10 { end += 1 }
+        let mut i = start.copy()
+        start = end + 1
+        if i == end || hex_digit(data[i]) > 15 { continue }
+        let mut lo: u32 = 0
+        while hex_digit(data[i]) < 16 {
+            lo = lo * 16 + hex_digit(data[i])
+            i += 1
+        }
+        let mut hi = lo
+        if data[i] == 46 {
+            i += 2
+            hi = 0
+            while hex_digit(data[i]) < 16 {
+                hi = hi * 16 + hex_digit(data[i])
+                i += 1
+            }
+        }
+        while data[i] == 32 || data[i] == 59 { i += 1 }
+        let mut e = i.copy()
+        while data[e] != 32 { e += 1 }
+        let name = word(data, i, e)
+        let k = match index_of(names, name) {
+            Some(k) => k
+            None => {
+                names.push(name)
+                names.len() - 1
+            }
+        }
+        // ` # Lu`
+        i = e + 3
+        let gc = word(data, i, i + 2)
+        let g = match index_of(cats, gc) {
+            Some(g) => g
+            None => {
+                if gc != String.from("L&") { panic("Scripts.txt: category {gc}") }
+                30
+            }
+        }
+        let mut c = lo
+        while c <= hi {
+            if script[c as usize] != NONE { panic("Scripts.txt: {c} twice") }
+            script[c as usize] = k as u8
+            category[c as usize] = g as u8
+            c += 1
+        }
+        lines += 1
+    }
+    Ucd(names, script, category, lines)
+}
+
+// std/unicode's general category of every code point, as a place in CATEGORIES
+fn unicode_categories() -> List[u8] {
+    let cats = category_names()
+    let mut out: List[u8] = List.filled(0, MAX as usize)
+    let mut prev = unicode.category(0)
+    let mut k = index_of(cats, prev.to_string()).unwrap() as u8
+    let mut c: u32 = 0
+    while c < MAX {
+        let g = unicode.category(c)
+        if g != prev {
+            prev = g
+            k = index_of(cats, g.to_string()).unwrap() as u8
+        }
+        out[c as usize] = k
+        c += 1
+    }
+    out
+}
+
+// ---- every class of one kind, on every scalar value
+
+// `\p{a}\p{b}...` for the names whose number has (`set`) or has not the bit
+fn union(names: List[String], bit: usize, set: bool) -> String {
+    let mut s = String.from("")
+    for k in 0..names.len() {
+        if (((k >> bit) & 1) == 1) == set {
+            s.push_str("\\p{{")
+            s.append(names[k])
+            s.push_str("}}")
+        }
+    }
+    s
+}
+
+// value[c] is the class of `names` that the code point c is in, NONE for none: checks every
+// `\p{name}` against it and prints, per class, how many code points and ranges it has.
+fn exact(inout t: T, names: List[String], value: List[u8]) uses io {
+    // the scalar values of each class, and of none, as text; the counts are of all code points
+    let mut texts: List[List[u8]] = List.new()
+    let mut count: List[usize] = List.new()
+    let mut ranges: List[usize] = List.new()
+    for k in 0..names.len() + 1 {
+        texts.push(List.new())
+        count.push(0)
+        ranges.push(0)
+    }
+    let mut prev = NONE
+    let mut c: u32 = 0
+    while c < MAX {
+        let v = value[c as usize]
+        let k = if v == NONE { names.len() } else { v as usize }
+        if utf8.is_scalar(c) { utf8.push(inout texts[k], c) }
+        count[k] += 1
+        if v != prev || c == 0 { ranges[k] += 1 }
+        prev = v
+        c += 1
+    }
+    for k in 0..names.len() {
+        let name = names[k]
+        let all = must("\\A\\p{{{name}}}*\\z")
+        ok(inout t, "\\p{{{name}}} does not match all of its code points", all.is_match_bytes(texts[k]))
+        let not = must("\\P{{{name}}}")
+        ok(inout t, "\\P{{{name}}} matches one of its code points", !not.is_match_bytes(texts[k]))
+        print("  {name}: {count[k]} code points, {ranges[k]} ranges")
+    }
+    // no code point is in another class
+    let mut bit: usize = 0
+    while (names.len() - 1) >> bit > 0 {
+        for side in 0..2 {
+            let set = side == 1
+            let pattern = "[{union(names, bit, set)}]"
+            let re = must(pattern)
+            for k in 0..names.len() {
+                if (((k >> bit) & 1) == 1) != set {
+                    ok(inout t, "a code point of {names[k]} is in a class of {pattern}", !re.is_match_bytes(texts[k]))
+                }
+            }
+        }
+        bit += 1
+    }
+    // and the rest are in none
+    let mut every = String.from("")
+    for name in names { every.append("\\p{{{name}}}") }
+    let rest = texts[names.len()]
+    ok(inout t, "a code point of no class is in one", must("\\A[^{every}]*\\z").is_match_bytes(rest))
+    print("  none: {count[names.len()]} code points, {ranges[names.len()]} ranges")
+}
+
+fn database(inout t: T) uses io {
+    section(inout t, "Scripts.txt and std/unicode")
+    let ucd = read_scripts(SCRIPTS)
+    let cats = category_names()
+    let gc = unicode_categories()
+    ok(inout t, "the version of std/regex_data is std/unicode's", String.from(regex_data.VERSION) == String.from(unicode.VERSION))
+    let head = word(SCRIPTS, 0, 20)
+    ok(inout t, "Scripts.txt is of that version: {head}", head == "# Scripts-{regex_data.VERSION}.txt")
+    ok(inout t, "{ucd.names.len()} scripts in Scripts.txt, {regex_data.SCRIPT_COUNT} in std/regex_data", ucd.names.len() == regex_data.SCRIPT_COUNT as usize)
+    print("Scripts.txt: {ucd.lines} lines, {ucd.names.len()} scripts")
+    // the category in a comment of Scripts.txt is std/unicode's
+    let mut differ: usize = 0
+    let mut listed: usize = 0
+    let mut c: u32 = 0
+    while c < MAX {
+        let g = ucd.category[c as usize]
+        if g != NONE {
+            listed += 1
+            let u = gc[c as usize]
+            let same = if g == 30 { u >= 1 && u <= 3 } else { g == u }
+            if !same { differ += 1 }
+        }
+        c += 1
+    }
+    ok(inout t, "{differ} code points have another category in Scripts.txt than in std/unicode", differ == 0)
+    print("code points with a script: {listed}")
+
+    section(inout t, "general categories")
+    // Cn is no class
+    let mut names: List[String] = List.new()
+    for k in 1..cats.len() { names.push(cats[k]) }
+    let mut value: List[u8] = List.filled(NONE, MAX as usize)
+    c = 0
+    while c < MAX {
+        if gc[c as usize] != 0 { value[c as usize] = gc[c as usize] - 1 }
+        c += 1
+    }
+    exact(inout t, names, value)
+
+    section(inout t, "one-letter categories")
+    // from std/unicode's property functions where it has one
+    let mut majors: List[String] = List.new()
+    for name in List["L", "M", "N", "P", "S", "Z", "C"] { majors.push(String.from(name)) }
+    c = 0
+    while c < MAX {
+        let g = gc[c as usize]
+        let mut v = NONE
+        if unicode.is_letter(c) {
+            v = 0
+        } else if unicode.is_mark(c) {
+            v = 1
+        } else if unicode.is_numeric(c) {
+            v = 2
+        } else if unicode.is_punctuation(c) {
+            v = 3
+        } else if unicode.is_symbol(c) {
+            v = 4
+        } else if g >= 23 && g <= 25 {
+            v = 5
+        } else if g >= 26 {
+            v = 6
+        }
+        value[c as usize] = v
+        c += 1
+    }
+    exact(inout t, majors, value)
+    // \p{Nd} is is_digit
+    let mut digits: List[u8] = List.new()
+    let mut others: List[u8] = List.new()
+    c = 0
+    while c < MAX {
+        if utf8.is_scalar(c) {
+            if unicode.is_digit(c) { utf8.push(inout digits, c) } else { utf8.push(inout others, c) }
+        }
+        c += 1
+    }
+    ok(inout t, "a digit of unicode.is_digit is not in \\p{{Nd}}", must(String.from(r"\A\p{Nd}*\z")).is_match_bytes(digits))
+    ok(inout t, "a code point that is no digit is in \\p{{Nd}}", must(String.from(r"\A\P{Nd}*\z")).is_match_bytes(others))
+
+    section(inout t, "scripts")
+    // in the order of the names, which is the order of the report
+    let mut order: List[usize] = List.new()
+    for k in 0..ucd.names.len() { order.push(k) }
+    let mut i: usize = 1
+    while i < order.len() {
+        let mut j = i.copy()
+        while j > 0 && ucd.names[order[j]] < ucd.names[order[j - 1]] {
+            let x = order[j]
+            order[j] = order[j - 1]
+            order[j - 1] = x
+            j -= 1
+        }
+        i += 1
+    }
+    let mut place: List[u8] = List.filled(NONE, ucd.names.len())
+    let mut sorted: List[String] = List.new()
+    for k in 0..order.len() {
+        place[order[k]] = k as u8
+        sorted.push(ucd.names[order[k]])
+    }
+    c = 0
+    while c < MAX {
+        let s = ucd.script[c as usize]
+        value[c as usize] = if s == NONE { NONE } else { place[s as usize] }
+        c += 1
+    }
+    exact(inout t, sorted, value)
+}
+
+// ---- the forms and the edges
+
+fn forms(inout t: T) uses io {
+    section(inout t, "forms")
+    // "a1 αβ Ж, 中٣": a 0, 1 1, space 2, α 3-5, β 5-7, space 7, Ж 8-10, comma 10, space 11,
+    // 中 12-15, ٣ (ARABIC-INDIC DIGIT THREE) 15-17
+    let text = "a1 αβ Ж, 中٣"
+    m(inout t, r"\pL+", text, "0-1 3-7 8-10 12-15")
+    m(inout t, r"\p{L}+", text, "0-1 3-7 8-10 12-15")
+    m(inout t, r"\PL+", text, "1-3 7-8 10-12 15-17")
+    m(inout t, r"\P{L}+", text, "1-3 7-8 10-12 15-17")
+    m(inout t, r"\p{^L}+", text, "1-3 7-8 10-12 15-17")
+    m(inout t, r"\P{^L}+", text, "0-1 3-7 8-10 12-15")
+    m(inout t, r"\pN", text, "1-2 15-17")
+    m(inout t, r"\p{Nd}", text, "1-2 15-17")
+    m(inout t, r"\pZ", text, "2-3 7-8 11-12")
+    m(inout t, r"\p{Zs}", text, "2-3 7-8 11-12")
+    m(inout t, r"\pP", text, "10-11")
+    m(inout t, r"\p{Po}", text, "10-11")
+    m(inout t, r"\p{Lu}", text, "8-10")
+    m(inout t, r"\p{Ll}+", text, "0-1 3-7")
+    m(inout t, r"\p{Lo}", text, "12-15")
+    m(inout t, r"\p{Greek}+", text, "3-7")
+    m(inout t, r"\p{Cyrillic}", text, "8-10")
+    m(inout t, r"\p{Han}", text, "12-15")
+    m(inout t, r"\p{Arabic}", text, "15-17")
+    m(inout t, r"\p{Latin}", text, "0-1")
+    m(inout t, r"\p{Common}+", text, "1-3 7-8 10-12")
+    m(inout t, r"\p{Any}+", text, "0-17")
+    m(inout t, r"\P{Any}", text, "")
+    m(inout t, r"\p{^Any}", text, "")
+    m(inout t, r"\P{^Any}+", text, "0-17")
+    m(inout t, r"\p{Any}", "\n", "0-1")
+    // a class is an operand like any other
+    m(inout t, r"\pL{2}", text, "3-7")
+    m(inout t, r"\pL+?", text, "0-1 3-5 5-7 8-10 12-15")
+    m(inout t, r"(\p{Greek})(\p{Greek})", text, "3-7")
+    m(inout t, r"\p{Greek}|\p{Han}", text, "3-5 5-7 12-15")
+    m(inout t, r"^\pL\pN\pZ", text, "0-3")
+    m(inout t, r"\pN$", text, "15-17")
+    m(inout t, r"\PL\b\pL", "1a", "")
+    m(inout t, r"\p{Greek}\b", "αb α", "0-2")
+    // in the _bytes forms invalid UTF-8 is U+FFFD, which is So and Common
+    let re = must(String.from(r"\p{So}\p{Common}\P{L}"))
+    let mut raw: List[u8] = List.new()
+    for b in List[97, 255, 254, 253, 98] { raw.push(b as u8) }
+    ok(inout t, "invalid bytes as U+FFFD", re.find_bytes(raw, 0) == Some(regex.Match(1, 4)))
+
+    section(inout t, "edges of ranges")
+    // Greek: 0370..0373, not 0374 (Common), 0375..0377, not 0378 (not assigned)
+    has(inout t, r"\p{Greek}", 879, false)
+    has(inout t, r"\p{Inherited}", 879, true)
+    has(inout t, r"\p{Greek}", 880, true)
+    has(inout t, r"\p{Greek}", 883, true)
+    has(inout t, r"\p{Greek}", 884, false)
+    has(inout t, r"\p{Common}", 884, true)
+    has(inout t, r"\p{Greek}", 885, true)
+    has(inout t, r"\p{Greek}", 887, true)
+    has(inout t, r"\p{Greek}", 888, false)
+    has(inout t, r"\P{Greek}", 888, true)
+    // the Coptic letters in the Greek block: 03E2..03EF
+    has(inout t, r"\p{Greek}", 993, true)
+    has(inout t, r"\p{Greek}", 994, false)
+    has(inout t, r"\p{Coptic}", 994, true)
+    has(inout t, r"\p{Coptic}", 1007, true)
+    has(inout t, r"\p{Greek}", 1008, true)
+    // the first and the last code point
+    has(inout t, r"\p{Cc}", 0, true)
+    has(inout t, r"\p{Common}", 0, true)
+    has(inout t, r"\pC", 0, true)
+    has(inout t, r"\PL", 0, true)
+    has(inout t, r"\p{Co}", 1114109, true)
+    has(inout t, r"\p{Co}", 1114110, false)
+    has(inout t, r"\pC", 1114111, false)
+    has(inout t, r"\PC", 1114111, true)
+    has(inout t, r"\P{Co}", 1114111, true)
+    has(inout t, r"\p{Any}", 1114111, true)
+    // around the surrogates: D7FF is not assigned, E000 is the first of the private use
+    has(inout t, r"\p{Cs}", 55295, false)
+    has(inout t, r"\PC", 55295, true)
+    has(inout t, r"\p{Co}", 57344, true)
+    has(inout t, r"\p{Cs}", 57344, false)
+    has(inout t, r"\pC", 57344, true)
+    // Lu and Ll by turns (0100..0137), then two Ll (0137, 0138), then Lu
+    has(inout t, r"\p{Lu}", 256, true)
+    has(inout t, r"\p{Ll}", 256, false)
+    has(inout t, r"\p{Lu}", 257, false)
+    has(inout t, r"\p{Ll}", 257, true)
+    has(inout t, r"\pL", 257, true)
+    has(inout t, r"\p{Lu}", 310, true)
+    has(inout t, r"\p{Ll}", 311, true)
+    has(inout t, r"\p{Ll}", 312, true)
+    has(inout t, r"\p{Lu}", 312, false)
+    has(inout t, r"\p{Lu}", 313, true)
+    has(inout t, r"\p{Ll}", 313, false)
+    // Lt between Lu and Ll: 01C4, 01C5, 01C6
+    has(inout t, r"\p{Lu}", 452, true)
+    has(inout t, r"\p{Lt}", 453, true)
+    has(inout t, r"\p{Lu}", 453, false)
+    has(inout t, r"\p{Ll}", 454, true)
+    // a long range: Han 4E00..9FFF, and the end of the CJK extension B (2A6DF)
+    has(inout t, r"\p{Han}", 19967, false)
+    has(inout t, r"\p{Han}", 19968, true)
+    has(inout t, r"\p{Han}", 40959, true)
+    has(inout t, r"\p{Han}", 40960, false)
+    has(inout t, r"\p{Yi}", 40960, true)
+    has(inout t, r"\p{Lo}", 173791, true)
+    has(inout t, r"\p{Lo}", 173792, false)
+    has(inout t, r"\p{Han}", 173791, true)
+    has(inout t, r"\p{Han}", 173792, false)
+    // scripts new in Unicode 16.0.0
+    has(inout t, r"\p{Garay}", 68928, true)
+    has(inout t, r"\p{Todhri}", 67008, true)
+    has(inout t, r"\p{Tulu_Tigalari}", 70528, true)
+    has(inout t, r"\p{Sunuwar}", 72640, true)
+    has(inout t, r"\p{Gurung_Khema}", 90368, true)
+    has(inout t, r"\p{Kirat_Rai}", 93504, true)
+    has(inout t, r"\p{Ol_Onal}", 124368, true)
+
+    section(inout t, "in brackets")
+    let mixed = "a_1 αβ-Ж, 中٣"
+    // a 0, _ 1, 1 2, space 3, α 4-6, β 6-8, - 8, Ж 9-11, comma 11, space 12, 中 13-16, ٣ 16-18
+    m(inout t, r"[\p{L}\d_]+", mixed, "0-3 4-8 9-11 13-16")
+    m(inout t, r"[\pL\pN_]+", mixed, "0-3 4-8 9-11 13-18")
+    m(inout t, r"[^\p{Greek}]+", mixed, "0-4 8-18")
+    m(inout t, r"[^\pL\pN]+", mixed, "1-2 3-4 8-9 11-13")
+    m(inout t, r"[\P{L}]+", mixed, "1-4 8-9 11-13 16-18")
+    m(inout t, r"[^\P{L}]+", mixed, "0-1 4-8 9-11 13-16")
+    m(inout t, r"[\p{^L}]+", mixed, "1-4 8-9 11-13 16-18")
+    m(inout t, r"[\P{L}\p{L}]+", mixed, "0-18")
+    m(inout t, r"[^\P{L}\p{L}]", mixed, "")
+    m(inout t, r"[\p{Greek}\p{Cyrillic}-]+", mixed, "4-11")
+    m(inout t, r"[\p{Greek}-\p{Cyrillic}]+", mixed, "4-11")
+    m(inout t, r"[a-c\p{Han}x-z]+", mixed, "0-1 13-16")
+    m(inout t, r"[\p{Nd}[:alpha:]]+", mixed, "0-1 2-3 16-18")
+    m(inout t, r"[\x{370}-\x{3FF}\P{Any}]+", mixed, "4-8")
+    m(inout t, r"[]\pL]+", "]a]", "0-3")
+    m(inout t, r"[^]\pL]+", "]a] 1", "3-5")
+    // a class next to itself, in and out of brackets
+    m(inout t, r"\pL\pL[\pL][\pL]", "abcd e", "0-4")
+
+    section(inout t, "ignoring case")
+    // (?i) adds the other case of the ASCII letters of a class and no other letter's
+    m(inout t, r"(?i)\p{Lu}+", "abC ΑΒγ", "0-3 4-8")
+    m(inout t, r"\p{Lu}+", "abC ΑΒγ", "2-3 4-8")
+    m(inout t, r"(?i)\p{Ll}+", "abC ΑΒγ", "0-3 8-10")
+    m(inout t, r"(?i)[\p{Lu}]+", "abC ΑΒγ", "0-3 4-8")
+    // and the negation is of that: no ASCII letter is left in it
+    m(inout t, r"(?i)\P{Lu}+", "abC ΑΒγ", "3-4 8-10")
+    m(inout t, r"(?i)[\P{Lu}]+", "abC ΑΒγ", "3-4 8-10")
+    m(inout t, r"(?i)\p{^Lu}+", "abC ΑΒγ", "3-4 8-10")
+    m(inout t, r"(?i)[^\p{Lu}]+", "abC ΑΒγ", "3-4 8-10")
+    m(inout t, r"(?i)\p{Greek}+", "abC ΑΒγ", "4-10")
+    m(inout t, r"(?i:\p{Lu})\p{Lu}", "aBcd", "0-2")
+    m(inout t, r"\p{Lu}(?i)\p{Lu}", "aBcd", "1-3")
+    // the names keep their case under (?i)
+    bad(inout t, r"(?i)\p{greek}", "invalid or unknown Unicode class name at offset 4")
+}
+
+fn refused(inout t: T) uses io {
+    section(inout t, "refused")
+    // RE2's names: the one- and two-letter categories, the scripts and Any, spelled exactly
+    bad(inout t, r"\p{Foo}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"ab\p{Foo}", "invalid or unknown Unicode class name at offset 2")
+    bad(inout t, r"\pX", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\PX", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{greek}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{GREEK}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Gree}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Greeks}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Greek }", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{ Greek}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Old Italic}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{OldItalic}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Grek}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{IsGreek}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Script=Greek}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{sc=Greek}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Letter}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Uppercase_Letter}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{l}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{LU}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{lu}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{LC}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{L&}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Cn}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Lx}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Luu}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Unknown}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Zzzz}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{any}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Alphabetic}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{White_Space}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{ASCII}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{^}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p^", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{^^L}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Ж}", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\pЖ", "invalid or unknown Unicode class name at offset 0")
+    // only one letter without braces: `\pLu` is `\pL` and then `u`
+    m(inout t, r"\pLu", "au Lu", "0-2 3-5")
+    bad(inout t, r"\pGreek", "invalid or unknown Unicode class name at offset 0")
+    // not closed, or nothing after it
+    bad(inout t, r"\p", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"a\P", "invalid or unknown Unicode class name at offset 1")
+    bad(inout t, r"\p{", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"\p{Greek", "invalid or unknown Unicode class name at offset 0")
+    bad(inout t, r"x\p{Greek)", "invalid or unknown Unicode class name at offset 1")
+    bad(inout t, r"[\p{Greek]", "invalid or unknown Unicode class name at offset 1")
+    bad(inout t, r"[\p", "invalid or unknown Unicode class name at offset 1")
+    bad(inout t, r"[a\p{Foo}]", "invalid or unknown Unicode class name at offset 2")
+    bad(inout t, r"[\pL", "missing ] at offset 0")
+    // a class is not an end of a range
+    bad(inout t, r"[a-\pL]", "invalid character class range at offset 3")
+    bad(inout t, r"[a-\p{Greek}]", "invalid character class range at offset 3")
+    bad(inout t, r"[a-\PL]", "invalid character class range at offset 3")
+    // \Q...\E and an escaped backslash keep the letters
+    m(inout t, r"\Q\pL\E", r"a\pL", "1-4")
+    m(inout t, r"\\pL", r"a\pL", "1-4")
+
+    section(inout t, "limits")
+    // a class written many times outside brackets is one class of the program
+    let many = must(times(r"\pL", 3000))
+    ok(inout t, "3000 times \\pL", many.is_match(times("é", 3000)) && !many.is_match(times("é", 2999)))
+    let counted = must(String.from(r"(?:\pL\p{Greek}?){1000}"))
+    ok(inout t, "(?:\\pL\\p{{Greek}}?){{1000}}", counted.is_match(times("aα", 1000)))
+    // classes in brackets are kept each: 677 ranges for [\pL], 1,000,000 for the pattern,
+    // so the 1478th is one too many
+    let some = must(times(r"[\pL]", 200))
+    ok(inout t, "200 times [\\pL]", some.is_match(times("é", 200)) && !some.is_match(times("é", 199)))
+    match regex.compile(times(r"[\pL]", 1500)) {
+        Ok(_) => ok(inout t, "1500 times [\\pL] compiled", false)
+        Err(e) => ok(inout t, "1500 times [\\pL]: {e}", e.kind == regex.TooLarge && e.at == 1477 * 5)
+    }
+    // small classes do not come near it
+    ok(inout t, "5000 times [\\p{{Zl}}]", regex.compile(times(r"[\p{Zl}]", 5000)).is_ok())
+    // the program's size is the limit it was
+    ok(inout t, "99 times \\pL{{1000}}", regex.compile(times(r"\pL{1000}", 99)).is_ok())
+    match regex.compile(times(r"\pL{1000}", 100)) {
+        Ok(_) => ok(inout t, "100 times \\pL{{1000}} compiled", false)
+        Err(e) => ok(inout t, "100 times \\pL{{1000}}: {e}", e.kind == regex.TooLarge)
+    }
+
+    section(inout t, "linear time")
+    // nested repetitions of a class on a text that does not match
+    let text = times("é", 20000)
+    ok(inout t, "(\\pL*)*\\pN", !must(String.from(r"(\pL*)*\pN")).is_match(text))
+    ok(inout t, "(\\pL|\\p{{Latin}})+$ with a digit at the end", !must(String.from(r"^(\pL|\p{Latin})+$")).is_match("{text}1"))
+    ok(inout t, "(\\p{{Ll}}+)+\\z", must(String.from(r"(\p{Ll}+)+\z")).is_match(text))
+}
+
+fn main() uses io {
+    let mut t = T("", 0, 0)
+    database(inout t)
+    forms(inout t)
+    refused(inout t)
+    section(inout t, "")
+    print("failed: {t.failed}")
+    if t.failed > 0 { panic("std/regex: failed checks") }
+}

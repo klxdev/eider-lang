@@ -39,6 +39,8 @@
 //! | `[abc]` `[a-z]` `[^a-z]` | a class, a range, a negated class; `]` first and `-` first or last are literal |
 //! | `\d` `\w` `\s` `\D` `\W` `\S` | `[0-9]`, `[0-9A-Za-z_]`, `[\t\n\f\r ]` and their negations, also inside `[...]` |
 //! | `[[:alpha:]]` `[[:^alpha:]]` | the POSIX classes, ASCII only: alnum, alpha, ascii, blank, cntrl, digit, graph, lower, print, punct, space, upper, word, xdigit |
+//! | `\pL` `\p{L}` `\p{Lu}` `\p{Greek}` `\p{Any}` | a Unicode class: a general category, a script, or any character; also inside `[...]` (`[\p{L}\d_]`, `[^\p{Greek}]`) |
+//! | `\PL` `\P{Greek}` `\p{^Greek}` | a Unicode class negated: every character not in it |
 //! | `\a \f \n \r \t \v` `\123` `\x7F` `\x{10FFFF}` | escapes: control characters, octal (one to three digits; a lone `\1`..`\9` is refused), hexadecimal |
 //! | `\Q...\E` | the text between them, literally |
 //! | `xy` `x\|y` | x then y; x or else y |
@@ -50,12 +52,28 @@
 //! | `\b` `\B` | at, not at, a boundary between `\w` and not `\w` (ASCII) |
 //! | `(?i)` `(?m)` `(?s)` `(?U)` `(?i-s)` `(?i:x)` | flags, for the rest of the group or for `x`: ignore case, multi-line `^` and `$`, `.` matches `\n`, swap greedy and non-greedy |
 //!
+//! **Unicode classes** (Unicode 16.0.0; the names are RE2's, spelled exactly, capitals
+//! included). A general category by its two letters, or all those that start with one
+//! letter: `L` (`Lu` `Ll` `Lt` `Lm` `Lo`), `M` (`Mn` `Mc` `Me`), `N` (`Nd` `Nl` `No`), `P`
+//! (`Pc` `Pd` `Ps` `Pe` `Pi` `Pf` `Po`), `S` (`Sm` `Sc` `Sk` `So`), `Z` (`Zs` `Zl` `Zp`),
+//! `C` (`Cc` `Cf` `Cs` `Co`). A script by its name in the Unicode Character Database, with
+//! `_` between words: `Latin`, `Greek`, `Cyrillic`, `Han`, `Hiragana`, `Old_Italic`, and
+//! `Common` and `Inherited`; all 170 scripts of Scripts.txt. `Any` is every character. One
+//! letter needs no braces (`\pL`, `\PN`); `\pLu` is `\pL` and then `u`. As in RE2 there are no
+//! long names or aliases (`Letter`, `Grek`), no `Script=` or `Is` prefix, no binary
+//! properties (`Alphabetic`), and no class of the characters that are not assigned: `\p{C}`
+//! does not hold them and `Cn`, `LC` and `Unknown` are not names (`[^\pL\pM\pN\pP\pS\pZ\pC]`
+//! is the unassigned ones). A name that is none, or a `\p{` without its `}`, is an error.
+//! A class costs its table when the pattern is compiled, not when it matches: `\pL` is 677
+//! ranges of the compiled pattern, found by a binary search like any range of a class.
+//!
 //! **Not supported**, each refused by `compile` with an error that says so:
 //! backreferences (`\1`, `(?P=name)`), which cannot be matched in linear time, and
-//! lookaround (`(?=x)`, `(?!x)`, `(?<=x)`, `(?<!x)`), both refused by RE2 too; Unicode
-//! classes (`\pL`, `\p{Greek}`); `\C` (one byte); `\Z`, `\G`, `\X`; comments `(?#...)`.
-//! `(?i)` folds the ASCII letters only (`(?i)é` does not match `É`; RE2 folds all of
-//! Unicode), and `\w`, `\d`, `\s` and `\b` are ASCII, as in RE2.
+//! lookaround (`(?=x)`, `(?!x)`, `(?<=x)`, `(?<!x)`), both refused by RE2 too; `\C` (one
+//! byte); `\Z`, `\G`, `\X`; comments `(?#...)`.
+//! `(?i)` folds the ASCII letters only (`(?i)é` does not match `É`, and `(?i)\p{Lu}` is
+//! `\p{Lu}` and `a` to `z`; RE2 folds all of Unicode), and `\w`, `\d`, `\s` and `\b` are
+//! ASCII, as in RE2.
 //!
 //! **Limits**, so that compiling and matching stay bounded for a pattern from outside:
 //! a repetition count is at most 1000, and so is the product of the counts of nested
@@ -64,9 +82,12 @@
 //! `[a-z]{1000}[a-z]{1000}...` is refused at the hundredth); a pattern has at most 1000
 //! groups, and its instructions times its capture slots (two per group, and two for the
 //! whole match) is at most 4,000,000. The size is checked while parsing, before anything of
-//! that size is built.
+//! that size is built. The bracket classes that have a Unicode class in them hold at most
+//! 1,000,000 ranges between them (`[\pL\d]` is 678; a `\pL` outside brackets is kept once
+//! however often it is written).
 
 import std.error
+import std.regex_data
 import std.sort
 import std.strings
 import std.utf8
@@ -118,7 +139,7 @@ impl Show for Error {
             DuplicateGroupName => out.push_str("duplicate group name")
             Backreference => out.push_str("backreferences are not supported")
             Lookaround => out.push_str("lookahead and lookbehind are not supported")
-            UnicodeClass => out.push_str("Unicode classes (\\p) are not supported")
+            UnicodeClass => out.push_str("invalid or unknown Unicode class name")
             AnyByte => out.push_str("\\C is not supported")
             TooDeep => out.push_str("groups nested too deep")
             TooLarge => out.push_str("pattern too large")
@@ -159,6 +180,11 @@ const MAX_GROUPS: usize = 1000
 
 // the `max` of an open repetition `x{n,}`
 const INF: usize = 1000000
+
+// The most ranges that the classes with a `\p` in them may have between them: 8 MB of a
+// compiled pattern. `\pL` is 677 ranges and a class written more than once outside `[...]` is
+// kept once, so only a pattern with hundreds of different large bracket classes comes here.
+const MAX_UNICODE_RANGES: usize = 1000000
 
 // the "character" at the end of the text: above every scalar value
 const EOF: u32 = 1114112
@@ -309,6 +335,14 @@ type Parser = {
     names: List[String],
     // no `:]` from here to the end of the pattern (so that looking for one is done once)
     no_posix_end: bool,
+    // The Unicode classes met so far, so that each is read from the tables once: ukeys[i] is
+    // which class (`unicode_class`), uranges[i] its ranges, and unodes[i] its class once it
+    // stood outside `[...]` (INF before).
+    ukeys: List[u64],
+    uranges: List[List[u64]],
+    unodes: List[usize],
+    // the ranges of the classes with a Unicode class in them (MAX_UNICODE_RANGES)
+    ucount: usize,
 }
 
 // what `(` led to: a node, or (for `(?i)`) new flags for the rest of the group
@@ -649,6 +683,7 @@ impl Parser {
         if b == 114 { return Ok(13) }
         if b == 116 { return Ok(9) }
         if b == 118 { return Ok(11) }
+        // \p and \P are classes (`unicode_class`); only one that is not asked for comes here
         if b == 112 || b == 80 { return fail(UnicodeClass, at) }
         if b == 67 { return fail(AnyByte, at) }
         // punctuation stands for itself
@@ -673,10 +708,85 @@ impl Parser {
         if self.src[self.pos] == 92 {
             let at = self.pos
             self.pos += 1
-            if is_perl_class(byte_at(self.src, self.pos)) { return fail(BadClassRange, at) }
+            let e = byte_at(self.src, self.pos)
+            if is_perl_class(e) || e == 112 || e == 80 { return fail(BadClassRange, at) }
             return self.escape(at)
         }
         Ok(self.char())
+    }
+
+    // `\p{Name}`, `\pN`, `\P{Name}`, `\PN` and `\p{^Name}`, RE2's forms; `pos` is on the
+    // backslash. Gives the place of the class in `ukeys`; its ranges there are sorted, with
+    // the other case of its ASCII letters under `(?i)`, and negated after that when the form
+    // says so (as RE2 does: `(?i)\P{Lu}` has no ASCII letter at all). A name is `Any`, a
+    // general category of one or two letters or a script (std/regex_data), exactly as spelled
+    // there.
+    fn unicode_class(inout self, flags: u32) -> Result[usize, Error] {
+        let at = self.pos
+        let n = self.src.len()
+        let mut negated = self.src[at + 1] == 80
+        let mut s = at + 2
+        if s >= n { return fail(UnicodeClass, at) }
+        let mut e = s + 1
+        let mut next = e
+        if self.src[s] == 123 {
+            s += 1
+            e = s
+            while e < n && self.src[e] != 125 { e += 1 }
+            if e >= n { return fail(UnicodeClass, at) }
+            next = e + 1
+        } else if self.src[s] >= 128 {
+            // one character, whatever it is: no name is outside ASCII
+            return fail(UnicodeClass, at)
+        }
+        if s < e && self.src[s] == 94 {
+            negated = !negated
+            s += 1
+        }
+        // which class: 0 for Any, a set of categories (below 2^30), or 2^30 + a script; then
+        // one bit for the negation and one for the case
+        let mut id: u64 = 0
+        let set = regex_data.category_set(self.src, s, e)
+        if set != 0 {
+            id = set as u64
+        } else if !(e - s == 3 && self.src[s] == 65 && self.src[s + 1] == 110 && self.src[s + 2] == 121) {
+            match regex_data.script(self.src, s, e) {
+                Some(k) => { id = 1073741824 + (k as u64) }
+                None => return fail(UnicodeClass, at)
+            }
+        }
+        let fold = (flags & F_FOLD) != 0
+        let mut key = id << 2
+        if negated { key = key | 2 }
+        if fold { key = key | 1 }
+        self.pos = next
+        let mut i: usize = 0
+        while i < self.ukeys.len() {
+            if self.ukeys[i] == key { return Ok(i) }
+            i += 1
+        }
+        let mut rs: List[u64] = List.new()
+        if id == 0 {
+            rs.push(range(0, MAX_RUNE))
+        } else if id < 1073741824 {
+            regex_data.category_ranges(set, inout rs)
+        } else {
+            regex_data.script_ranges((id - 1073741824) as u32, inout rs)
+        }
+        if fold { fold_ascii(inout rs) }
+        rs = normalize(rs)
+        if negated { rs = negate(rs) }
+        self.ukeys.push(key)
+        self.uranges.push(rs)
+        self.unodes.push(INF)
+        Ok(self.ukeys.len() - 1)
+    }
+
+    // counts the ranges of the class `k`, which has a Unicode class in it
+    fn unicode_cost(inout self, k: usize, at: usize) -> Result[(), Error] {
+        self.ucount += self.classes.start[k + 1] - self.classes.start[k]
+        if self.ucount > MAX_UNICODE_RANGES { return fail(TooLarge, at) }
+        Ok(())
     }
 
     // registers a class of the ranges `rs` and gives its node
@@ -720,6 +830,7 @@ impl Parser {
         }
         let mut rs: List[u64] = List.new()
         let mut first = true
+        let mut unicode = false
         while true {
             if self.pos >= n { return fail(MissingBracket, at) }
             let b = self.src[self.pos]
@@ -759,6 +870,13 @@ impl Parser {
                 self.pos += 2
                 continue
             }
+            // \p{Greek} and the like
+            if b == 92 && (byte_at(self.src, self.pos + 1) == 112 || byte_at(self.src, self.pos + 1) == 80) {
+                let u = self.unicode_class(flags)?
+                rs.extend(self.uranges[u])
+                unicode = true
+                continue
+            }
             let lo_at = self.pos
             let lo = self.class_char()?
             let mut hi = lo
@@ -769,7 +887,9 @@ impl Parser {
             }
             rs.push(range(lo, hi))
         }
-        self.class_node(rs, negated, flags, at)
+        let node = self.class_node(rs, negated, flags, at)?
+        if unicode { self.unicode_cost(self.nodes[node].a, at)? }
+        Ok(node)
     }
 
     // `(...)` in all its forms; `pos` is on the `(`
@@ -889,6 +1009,16 @@ impl Parser {
                 let mut rs: List[u64] = List.new()
                 add_perl_class(inout rs, e)
                 return self.class_node(rs, false, 0, at)
+            }
+            if e == 112 || e == 80 {
+                // the same class again is the same class of the program
+                let u = self.unicode_class(flags)?
+                if self.unodes[u] != INF { return self.leaf(NClass, self.unodes[u], at) }
+                let rs = self.uranges[u].copy()
+                let node = self.class_node(rs, false, 0, at)?
+                self.unodes[u] = self.nodes[node].a
+                self.unicode_cost(self.nodes[node].a, at)?
+                return Ok(node)
             }
             self.pos += 1
             let c = self.escape(at)?
@@ -1134,7 +1264,7 @@ pub fn compile[A: strings.Text](pattern: A) -> Result[Regex, Error] {
     names.push(String.from(""))
     let mut start: List[usize] = List.new()
     start.push(0)
-    let mut p = Parser(source.bytes(), 0, 0, List.new(), List.new(), Classes(List.new(), List.new(), start, List.new(), List.new()), names, false)
+    let mut p = Parser(source.bytes(), 0, 0, List.new(), List.new(), Classes(List.new(), List.new(), start, List.new(), List.new()), names, false, List.new(), List.new(), List.new(), 0)
     let root = p.alternation(0)?
     if p.pos < p.src.len() { return fail(UnexpectedParen, p.pos) }
     // the whole match is group 0: save 0, the pattern, save 1, match

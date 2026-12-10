@@ -29,6 +29,23 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   Every function gives the same result for every argument. For a small program that uses the
   module, clang's time on the tables at `-O2` falls from 1.1 s to 0.04 s, a build with a warm
   cache from 1.6 s to 0.65 s, and the binary from 444 KB to 351 KB.
+- **`std/regex`: Unicode classes (#38).** `\p{L}`, `\p{Lu}`, `\p{Greek}` and the other general
+  categories and scripts of Unicode 16.0.0 are part of the syntax, with RE2's forms and RE2's
+  names: `\pL` for a one-letter name, `\P{Greek}` and `\p{^Greek}` for every other character,
+  `\p{Any}`, and all of them inside a bracket class (`[\p{L}\d_]+`, `[^\p{Greek}]`). The names
+  are the one- and two-letter categories (`L`, `Lu`, `Nd`, `Zs`...) and the 170 script names of
+  the Unicode Character Database (`Latin`, `Han`, `Old_Italic`, `Common`...), spelled exactly;
+  as in RE2 there are no long names (`Letter`), no aliases and no `Cn`. Until now every `\p`
+  was a compile error; a name that is none still is ("invalid or unknown Unicode class name",
+  the same `UnicodeClass` kind, whose text has changed). No pattern that compiled before
+  matches differently, and matching is linear as before: a class is ranges of the compiled
+  pattern, searched like any other. `(?i)` still folds the ASCII letters only, so
+  `(?i)\p{Lu}` is the upper-case letters and `a` to `z`. The tables are a new generated module,
+  std/regex_data.ei (11.8 KB of read-only data, written by `scripts/gen-unicode.py` from
+  UnicodeData.txt and Scripts.txt), which every program that uses std/regex now carries: a
+  small one grows by about 17 KB (232 KB to 250 KB) and builds 0.05 to 0.1 s slower, with or
+  without a `\p` in its patterns, because a pattern is compiled when the program runs.
+  Compiling `\pL+` takes about 60 microseconds; matching it costs what `[A-Za-zÀ-ÿ]+` costs.
 
 ## 0.10.4
 
