@@ -252,7 +252,8 @@ void *ei_buf_grow(void *d, uint64_t n, uint64_t size) {
 }
 
 void ei_buf_free(void *d) {
-  if (d) ei_free(ei_buf_h(d));
+  /* (a static buffer is never freed: ei_buf_dec is never true for one, and this is the second lock) */
+  if (d && ei_buf_h(d)->n != EI_BUF_STATIC) ei_free(ei_buf_h(d));
 }
 
 static uint8_t ffi_canary(uint64_t i) { return (uint8_t)(0xA5u ^ (i * 29u)); }

@@ -5165,8 +5165,54 @@ fn ct_fits(c: C, ty: u32, blob: List[u8], inout pos: usize, depth: u32) -> bool 
     true
 }
 
+/// Whether the value packed at blob[pos..] (of type ty: `ct_fits` said so), or with `top` the non-empty
+/// List there, can be static data that is read in place (ir.B_LIST_STATIC; docs/compiler.md "C8.120"):
+/// every part is an integer, a bool, (), text without a NUL (str or String), a tuple, an array, an
+/// enum value, a record without `Drop`, or a List of such. pos moves past the value when it can.
+fn ct_static(c: C, ty: u32, blob: List[u8], inout pos: usize, top: bool) -> bool {
+    let k = blob[pos] as u32
+    pos += 1
+    if k == 4 { return !top }
+    let a = ct_u64(blob, inout pos)
+    if k == 1 || k == 2 { return !top }
+    if k == 3 {
+        for i in 0..(a as usize) {
+            if blob[pos + i] == 0 { return false }
+        }
+        pos += a as usize
+        return !top
+    }
+    let n = ct_u64(blob, inout pos) as usize
+    let t = types.get(c.t, ty)
+    let mut tys: List[u32] = List.new()
+    if k == 7 {
+        if top && n == 0 { return false }
+        for i in 0..n { tys.push(t.a) }
+    } else if top {
+        return false
+    } else if t.kind == types.T_ENUM || t.kind == types.T_TUPLE || (t.kind == types.T_ARRAY && t.b > 0) || (t.kind == types.T_RECORD && !has_drop(c, ty) && !is_gen_ty(c, ty)) {
+        tys = ct_parts(c, ty, k, a as u32).tys
+        if tys.len() != n { return false }
+    } else {
+        return false
+    }
+    for x in tys {
+        if !ct_static(c, x, blob, inout pos, false) { return false }
+    }
+    true
+}
+
 /// Build the packed value at `pos` of `blob`, which `ct_fits` accepted for type ty: the operand holding it.
 fn ct_build(inout c: C, ty: u32, blob: List[u8], inout pos: usize, line: u32) -> u32 {
+    if blob[pos] == 7 {
+        // a List that can be a static table is one, and is not built ("C8.120")
+        let mut end = pos
+        if ct_static(c, ty, blob, inout end, true) {
+            let so = ir.op_str(inout c.ir, bytes.slice(blob, pos, end))
+            pos = end
+            return builtin_op(inout c, ir.B_LIST_STATIC, one(so), ty, line)
+        }
+    }
     let k = blob[pos] as u32
     pos += 1
     let t = types.get(c.t, ty)
@@ -8583,6 +8629,9 @@ fn ident_value(inout c: C, n: ast.Node, k: u64, exp: u32) -> Result[V, diag.Diag
             // a structured comptime constant ("C8.100"): a new value at each use
             let blob = c.ir.strs[c.ir.ops[cd.op as usize].a as usize].copy()
             let mut pos: usize = 0
+            // (a constant that is a static table as a whole: every use names the one packed value)
+            if ct_static(c, cd.ty, blob, inout pos, true) { return Ok(v_of(cd.ty, builtin_op(inout c, ir.B_LIST_STATIC, one(cd.op), cd.ty, n.line))) }
+            pos = 0
             return Ok(v_of(cd.ty, ct_build(inout c, cd.ty, blob, inout pos, n.line)))
         }
         if cd.ty != types.STR && c.ir.ops[cd.op as usize].kind == ir.O_STR {

@@ -148,6 +148,10 @@ type E = {
     /// --sandbox (docs/design/runtime-sandbox.md): 0 no; 1 the generated `main` applies the runtime
     /// sandbox; 2 the same, and the program has unmanaged code outside core
     sandbox: u32,
+    /// static tables (B_LIST_STATIC, "C8.120"): the constants made (`@.q<n>`), by the hash of the
+    /// packed value and the type, and for each the string index * 2^32 + type it was made from
+    stat: Map[u64, u32],
+    stof: List[u64],
 }
 
 // ---- text
@@ -2963,6 +2967,25 @@ fn builtin(inout e: E, p: lower.P, s: ir.Stmt) {
         stmt_text(inout e, lit("call void @ei_trace_reset()"))
         return
     }
+    if b == ir.B_LIST_STATIC {
+        // a static table: the constant's buffer, its length, and a capacity of the same
+        let x = p.ir.ops[barg(p, s, 0) as usize]
+        let mut pos: usize = 9
+        let n = st_u64(p.ir.strs[x.a as usize], inout pos)
+        let bd_ = bdst(inout e, p, s)
+        if n == 0 {
+            zero(inout e, p, s.ty, bd_)
+            return
+        }
+        let g = static_list(inout e, p, s.ty, x.a)
+        let mut d = lit("getelementptr inbounds (i8, ptr ")
+        bytes.append(inout d, g)
+        bytes.append(inout d, lit(", i64 16)"))
+        store_field_ptr(inout e, p, s.ty, bd_, 0, d)
+        store_field_i64(inout e, p, s.ty, bd_, 1, bytes.from_u64(n))
+        store_field_i64(inout e, p, s.ty, bd_, 2, bytes.from_u64(n))
+        return
+    }
     if b == ir.B_BYTES_LIT {
         // the embedded file's bytes: the string-table constant and its own length (not strlen:
         // the bytes may hold NULs), through the same glue as `str.bytes()`
@@ -4544,19 +4567,27 @@ fn not_null(inout e: E, v: List[u8]) -> List[u8] { val(inout e, catb(lit("icmp n
 
 fn buf_hdr(inout e: E, d: List[u8]) -> List[u8] { val(inout e, catb(lit("getelementptr inbounds i8, ptr "), cat(d, ", i64 -16"))) }
 
-/// ei_buf_inc(d)
-fn buf_inc(inout e: E, d: List[u8]) {
+/// ei_buf_inc(d). `st`: the buffer may be a static one (a List's: "C8.120"), whose count, all
+/// ones (eider_rt.h EI_BUF_STATIC), is never written: one more would be zero.
+fn buf_inc(inout e: E, d: List[u8], st: bool) {
     let _h2 = not_null(inout e, d)
     let j = if_then(inout e, _h2)
     let h = buf_hdr(inout e, d)
     let n = load_i64(inout e, h)
     let m = val(inout e, catb(lit("add i64 "), cat(n, ", 1")))
+    let mut j2: u32 = 0
+    if st {
+        let live = val(inout e, catb(lit("icmp ne i64 "), cat(m, ", 0")))
+        j2 = if_then(inout e, live)
+    }
     store_i64(inout e, m, h)
+    if st { if_end(inout e, j2) }
     if_end(inout e, j)
 }
 
-/// ei_buf_dec(d): one holder fewer; an i1, true when that was the last (false for null).
-fn buf_dec(inout e: E, p: lower.P, d: List[u8]) -> List[u8] {
+/// ei_buf_dec(d): one holder fewer; an i1, true when that was the last (false for null, and with
+/// `st` for a static buffer, which is left alone: one fewer than all ones is negative).
+fn buf_dec(inout e: E, p: lower.P, d: List[u8], st: bool) -> List[u8] {
     let r = temp(inout e, p, types.BOOL)
     stmt_text(inout e, catb(lit("store i8 0, ptr "), r))
     let _h3 = not_null(inout e, d)
@@ -4564,9 +4595,15 @@ fn buf_dec(inout e: E, p: lower.P, d: List[u8]) -> List[u8] {
     let h = buf_hdr(inout e, d)
     let n = load_i64(inout e, h)
     let m = val(inout e, catb(lit("sub i64 "), cat(n, ", 1")))
+    let mut j2: u32 = 0
+    if st {
+        let live = val(inout e, catb(lit("icmp sge i64 "), cat(m, ", 0")))
+        j2 = if_then(inout e, live)
+    }
     store_i64(inout e, m, h)
     let z = val(inout e, catb(lit("icmp eq i64 "), cat(m, ", 0")))
     store(inout e, p, types.BOOL, z, r)
+    if st { if_end(inout e, j2) }
     if_end(inout e, j)
     load(inout e, p, types.BOOL, r)
 }
@@ -4630,6 +4667,208 @@ fn msgb(inout e: E, s: List[u8]) -> List[u8] {
     bytes.append(inout e.gl, lit(" x i8] "))
     c_string(inout e.gl, s)
     e.gl.push(10)
+    name
+}
+
+// ---- static tables (B_LIST_STATIC; docs/compiler.md "C8.120"): a List whose value is known when the
+// program is built, laid out as the bytes it would have in memory, in one private constant. The
+// constant is a chain of shared buffers (eider_rt.h): each has the 16-byte header, with the count
+// EI_BUF_STATIC, then its elements with the layout llvm_abi.ei gives their type (little-endian: every
+// target is). The first buffer is the List's own; the buffers of the Lists and Strings inside it and
+// the text of each `str` follow, and a pointer to one is its address inside the same constant.
+
+fn st_u64(blob: List[u8], inout pos: usize) -> u64 {
+    let mut v: u64 = 0
+    for i in 0..8 { v = v + ((blob[pos + (i as usize)] as u64) << ((i * 8) as u64)) }
+    pos += 8
+    v
+}
+
+/// The n low bytes of v at img[at..], little-endian.
+fn st_put(inout img: List[u8], at: u64, v: u64, n: u64) {
+    for i in 0..n { img[(at + i) as usize] = ((v >> (i * 8)) & 255) as u8 }
+}
+
+/// A static buffer of n zero bytes at the end of img (16-aligned, after its header): the offset of
+/// its data.
+fn st_buf(inout img: List[u8], n: u64) -> u64 {
+    while img.len() % 16 != 0 { img.push(0) }
+    // the count: EI_BUF_STATIC, all ones
+    for i in 0..8 { img.push(255) }
+    for i in 0..8 { img.push(0) }
+    let at = img.len() as u64
+    for i in 0..n { img.push(0) }
+    at
+}
+
+/// Writes the value packed at blob[pos..] (consteval.ei `pack`), of type ty, at img[at..] (zeroed, of
+/// ty's size); what it points to is added at the end of img, and `fix` maps the offset of each pointer
+/// to the offset it points to.
+fn st_val(inout e: E, p: lower.P, ty: u32, blob: List[u8], inout pos: usize, inout img: List[u8], inout fix: Map[u64, u64], at: u64) {
+    let k = blob[pos] as u32
+    pos += 1
+    // ()
+    if k == 4 { return }
+    let t = types.get(p.t, ty)
+    let a = st_u64(blob, inout pos)
+    if k == 1 || k == 2 {
+        let sz = size(inout e, p, ty)
+        st_put(inout img, at, a, sz)
+        return
+    }
+    if k == 3 {
+        // text: a String's buffer (NUL-terminated, as every String's), or a str's bytes
+        let mut d = img.len() as u64
+        if t.kind == types.T_STRING {
+            d = st_buf(inout img, a + 1)
+            st_put(inout img, at + 8, a, 8)
+            st_put(inout img, at + 16, a, 8)
+        } else {
+            for i in 0..(a + 1) { img.push(0) }
+        }
+        for i in 0..a { img[(d + i) as usize] = blob[pos + (i as usize)] }
+        pos += a as usize
+        fix.insert(at, d)
+        return
+    }
+    let n = st_u64(blob, inout pos)
+    if k == 7 {
+        // an empty List has no buffer
+        if n == 0 { return }
+        let es = size(inout e, p, t.a)
+        let d = st_buf(inout img, n * es)
+        st_put(inout img, at + 8, n, 8)
+        st_put(inout img, at + 16, n, 8)
+        fix.insert(at, d)
+        for i in 0..n { st_val(inout e, p, t.a, blob, inout pos, inout img, inout fix, d + i * es) }
+        return
+    }
+    if t.kind == types.T_ARRAY {
+        let es = size(inout e, p, t.a)
+        for i in 0..n { st_val(inout e, p, t.a, blob, inout pos, inout img, inout fix, at + i * es) }
+        return
+    }
+    let mut base = at
+    let mut v: u32 = NONE
+    if k == 6 {
+        // the tag, then the variant's fields in the union
+        st_put(inout img, at, a, 4)
+        if n == 0 { return }
+        let ua = abi.union_of(inout e.lay, p, ty)[1]
+        base = at + (4 + ua - 1) / ua * ua
+        v = a as u32
+    }
+    let ms = abi.parts(p, ty, v)
+    for i in 0..n {
+        let off = abi.offset_of(inout e.lay, p, ms, i as u32)
+        st_val(inout e, p, ms[i as usize], blob, inout pos, inout img, inout fix, base + off)
+    }
+}
+
+/// `[n x i8] c"..."` of img[a..b) (every byte that is not plain ASCII as `\XX`).
+fn st_bytes(inout out: List[u8], img: List[u8], a: u64, b: u64) {
+    out.push(91)
+    wd(inout out, b - a)
+    bytes.append(inout out, lit(" x i8] c\""))
+    let hx = lit("0123456789ABCDEF")
+    for i in a..b {
+        let c = img[i as usize]
+        if c >= 32 && c < 127 && c != 34 && c != 92 {
+            out.push(c)
+        } else {
+            out.push(92)
+            out.push(hx[(c / 16) as usize])
+            out.push(hx[(c % 16) as usize])
+        }
+    }
+    out.push(34)
+}
+
+/// The constant of the static List of type ty packed in string-table entry si (`@.q<n>`; the List's
+/// elements start 16 bytes in): one per packed value and type, made on first use.
+fn static_list(inout e: E, p: lower.P, ty: u32, si: u32) -> List[u8] {
+    let key = (si as u64) * 4294967296 + (ty as u64)
+    let hk = (h64(p.ir.strs[si as usize]) *% 1099511628211) ^ (ty as u64)
+    match e.stat.get(hk) {
+        Some(i) => {
+            // the same value of the same type (each use of a constant that holds a table packs it again)
+            let was = e.stof[i as usize].copy()
+            if was == key || (was % 4294967296 == (ty as u64) && bytes.eq(p.ir.strs[(was / 4294967296) as usize], p.ir.strs[si as usize])) {
+                return num("@.q", i as u64)
+            }
+        }
+        None => {}
+    }
+    let i = e.stof.len() as u32
+    e.stof.push(key)
+    // (were two values ever to share a hash, the first keeps the entry and the others are made per use)
+    if !e.stat.contains(hk) { e.stat.insert(hk, i) }
+    let name = num("@.q", i as u64)
+    // the List value itself (24 bytes) is laid out first, to find its buffer, and then left out
+    let mut img: List[u8] = List.new()
+    for j in 0..32 { img.push(0) }
+    let mut fix: Map[u64, u64] = Map.new()
+    let mut pos: usize = 0
+    st_val(inout e, p, ty, p.ir.strs[si as usize], inout pos, inout img, inout fix, 0)
+    let start: u64 = 32
+    let end = img.len() as u64
+    let pw = e.lay.ptr.copy()
+    let mut tys: List[u8] = List.new()
+    let mut vals: List[u8] = List.new()
+    let mut parts: u32 = 0
+    let mut run = start
+    if fix.len() > 1 {
+        let mut o = start
+        while o + pw <= end {
+            // (every pointer is at a multiple of its size from the start: the buffers are 16-aligned)
+            match fix.get(o) {
+                Some(tg) => {
+                    if o > run {
+                        if parts > 0 {
+                            bytes.append(inout tys, lit(", "))
+                            bytes.append(inout vals, lit(", "))
+                        }
+                        st_bytes(inout vals, img, run, o)
+                        tys.push(91)
+                        wd(inout tys, o - run)
+                        bytes.append(inout tys, lit(" x i8]"))
+                        parts += 1
+                    }
+                    if parts > 0 {
+                        bytes.append(inout tys, lit(", "))
+                        bytes.append(inout vals, lit(", "))
+                    }
+                    bytes.append(inout tys, lit("ptr"))
+                    bytes.append(inout vals, lit("ptr getelementptr inbounds (i8, ptr "))
+                    bytes.append(inout vals, name)
+                    bytes.append(inout vals, lit(", i64 "))
+                    wd(inout vals, tg - start)
+                    vals.push(41)
+                    parts += 1
+                    o += pw
+                    run = o
+                }
+                None => { o += pw }
+            }
+        }
+    }
+    if end > run {
+        if parts > 0 {
+            bytes.append(inout tys, lit(", "))
+            bytes.append(inout vals, lit(", "))
+        }
+        st_bytes(inout vals, img, run, end)
+        tys.push(91)
+        wd(inout tys, end - run)
+        bytes.append(inout tys, lit(" x i8]"))
+        parts += 1
+    }
+    bytes.append(inout e.gl, name)
+    bytes.append(inout e.gl, lit(" = private unnamed_addr constant <\x7b "))
+    bytes.append(inout e.gl, tys)
+    bytes.append(inout e.gl, lit(" \x7d> <\x7b "))
+    bytes.append(inout e.gl, vals)
+    bytes.append(inout e.gl, lit(" \x7d>, align 16\n"))
     name
 }
 
@@ -4808,7 +5047,7 @@ fn g_drop(inout e: E, p: lower.P, ty: u32) {
         call_user(inout e, p, lower.custom_fn(p, lower.TR_DROP, ty), args1(x), none)
         if_end(inout e, j1)
         let q2 = load_ptr_field(inout e, p, ty, x, 0)
-        let _h9 = buf_dec(inout e, p, q2)
+        let _h9 = buf_dec(inout e, p, q2, false)
         let j2 = if_then(inout e, _h9)
         for i in 0..d.len {
             let ft = types.field(p.t, d.start, i).ty
@@ -4859,7 +5098,7 @@ fn g_drop(inout e: E, p: lower.P, ty: u32) {
     } else if k == types.T_LIST {
         // the last holder of the shared buffer drops the elements, once
         let d = load_ptr_field(inout e, p, ty, x, 0)
-        let _h15 = buf_dec(inout e, p, d)
+        let _h15 = buf_dec(inout e, p, d, true)
         let j = if_then(inout e, _h15)
         if owns(inout e, p, t.a) {
             let n = load_i64_field(inout e, p, ty, x, 1)
@@ -4876,7 +5115,7 @@ fn g_drop(inout e: E, p: lower.P, ty: u32) {
     } else if k == types.T_MAP {
         // the count is on the slot states `s`; k and v go with it
         let s = load_ptr_field(inout e, p, ty, x, 2)
-        let _h17 = buf_dec(inout e, p, s)
+        let _h17 = buf_dec(inout e, p, s, false)
         let j = if_then(inout e, _h17)
         let kp = load_ptr_field(inout e, p, ty, x, 0)
         let vp = load_ptr_field(inout e, p, ty, x, 1)
@@ -4906,7 +5145,7 @@ fn g_drop(inout e: E, p: lower.P, ty: u32) {
         }
     } else if k == types.T_BOX || k == types.T_REF {
         let q = load_ptr_field(inout e, p, ty, x, 0)
-        let _h22 = buf_dec(inout e, p, q)
+        let _h22 = buf_dec(inout e, p, q, false)
         let j = if_then(inout e, _h22)
         if k == types.T_BOX {
             drop_at(inout e, p, t.a, q)
@@ -4940,7 +5179,7 @@ fn g_clone(inout e: E, p: lower.P, ty: u32) {
     let k = t.kind
     if k == types.T_RECORD && lower.shared_rec(p, ty) {
         let _h25 = load_ptr_field(inout e, p, ty, r, 0)
-        buf_inc(inout e, _h25)
+        buf_inc(inout e, _h25, false)
     } else if k == types.T_RECORD || k == types.T_TUPLE {
         let ms = abi.parts(p, ty, NONE)
         for i in 0..ms.len() {
@@ -4981,10 +5220,10 @@ fn g_clone(inout e: E, p: lower.P, ty: u32) {
     } else if k == types.T_LIST || k == types.T_BOX || k == types.T_REF {
         // copy-on-write: the copy shares the buffer
         let _h30 = load_ptr_field(inout e, p, ty, r, 0)
-        buf_inc(inout e, _h30)
+        buf_inc(inout e, _h30, k == types.T_LIST)
     } else if k == types.T_MAP {
         let _h31 = load_ptr_field(inout e, p, ty, r, 2)
-        buf_inc(inout e, _h31)
+        buf_inc(inout e, _h31, false)
     } else if k == types.T_FN || k == types.T_DYN {
         let c = load_ptr_field(inout e, p, ty, x, 3)
         let _h32 = not_null(inout e, c)
@@ -5226,7 +5465,7 @@ fn g_uniq(inout e: E, p: lower.P, ty: u32) {
             }
         }
         // one holder fewer of the shared buffer (never the last)
-        buf_dec(inout e, p, b0)
+        buf_dec(inout e, p, b0, false)
         memcpy(inout e, p, ty, x, n)
         gfn_end(inout e, p, gf)
         return
@@ -7291,7 +7530,7 @@ pub fn program(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[L
 pub fn program_prof(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32, what: u32, version: List[u8], fx: bool, sandbox: u32) -> Result[Out, List[u8]] {
     let wasm = arch == abi.WASM32
     let names = lower.c_names(p)?
-    let mut e = E(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), abi.new_lay(p, arch), List.new(), names.tys, names.fns, List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), 0, 0, 0, false, List.new(), 0, 0, 0, List.new(), List.new(), false, abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new(), debug, false, List.new(), List.new(), List.new(), 4, 0, 0, Map.new(), Map.new(), paths, dir, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), what, version, false, List.new(), 0, fx, List.new(), sandbox)
+    let mut e = E(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), abi.new_lay(p, arch), List.new(), names.tys, names.fns, List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), 0, 0, 0, false, List.new(), 0, 0, 0, List.new(), List.new(), false, abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new(), debug, false, List.new(), List.new(), List.new(), 4, 0, 0, Map.new(), Map.new(), paths, dir, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), what, version, false, List.new(), 0, fx, List.new(), sandbox, Map.new(),List.new())
     let nosig = abi.Sig(abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new())
     for f in 0..p.ir.fns.len() {
         e.isigs.push(nosig.copy())

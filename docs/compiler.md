@@ -6242,6 +6242,7 @@ the last build (they are asked). What is assumed: that nothing changes a file be
 check and the use of the cached program, which is the full build's own assumption between its
 read and its link; and SHA-256.
 
+<<<<<<< HEAD
 ## C8.119: values read in place (#11)
 
 The last criterion of #11 ("std accessors can return a reference"), as far as it can go without
@@ -6343,3 +6344,121 @@ s9_drop_closes_a_descriptor.ei (the order of drops of 0.10.3), s9_get_in_the_ind
 s9_names_declared_in_an_arm.ei, tests/safety/diff/gen4.ei (with element types whose `Drop`
 logs), compiler/tests/ir/lend.ei (`nested_part`: the clone of the part is there; `with_drop`:
 every clone of 0.10.3 is there).
+=======
+## C8.120: static tables (#272)
+
+Decision C975. A `comptime` constant whose value is a List of plain data is laid out in the
+program's read-only data when the program is built, and a use reads it in place: no code builds
+it, nothing is allocated, and its count is never written. Code: check.ei (`ct_static`, and its
+two callers `ct_build` and `ident_value`), ir.ei (`B_LIST_STATIC`), llvm.ei (`static_list`,
+`st_val`, the two count helpers `buf_inc` and `buf_dec`), interp.ei (`unpack`), core/eider_rt.h
+(`EI_BUF_STATIC`, `ei_buf_inc`, `ei_buf_dec`), core/eider_rt.c and core/wasm/eider_rt.c
+(`ei_buf_free`). Tests: compiler/tests/run/static_table.ei, compiler/tests/wasm/tables.ei,
+tests/std/unicode*.ei (std/unicode_data.ei is tables since this change).
+
+**Which values.** Nothing is new in the language: the constant is C8.100's, `const X: T =
+comptime expr`, and so is the packed value the evaluator leaves. `ct_static` reads that value
+against the type and says whether a non-empty List in it can be static: every part is an
+integer, a bool, `()`, text without a NUL byte (a `str` or a `String`), a tuple, an array, an
+enum value, a record without `Drop`, or a List of such. So `List[u32]`, `List[Range]` for a
+record of integers, `List[(str, List[u16])]` and a List of enum values with String payloads all
+are; a part that is a `Box` (or any type the list above does not name) makes the List that
+holds it an ordinary one, built at each use as before. The rule is applied wherever `ct_build`
+meets a List, so a record constant with a List field has a static field and a List of Boxes
+of Lists has static inner Lists. An empty List has no buffer and is `List.new()` as before; a
+String or a record that is not inside a List is built as before (`B_STR_FROM`, `S_RECORD`).
+A constant that is a static List as a whole is `B_LIST_STATIC` of the constant's own packed
+operand at every use; a List inside a constant is `B_LIST_STATIC` of its slice of the bytes.
+
+**The layout** (llvm.ei). One private constant `@.q<n>` per packed value and type (the backend
+keeps them by the hash of the bytes and compares on a hit, so the uses of one constant, each of
+which packs a slice again, share one). It is the bytes the value would have in memory, as a
+chain of shared buffers: each is the 16-byte header and then its elements, with llvm_abi.ei's
+size, alignment and field offsets for the target (the tag and the union of an enum, the
+padding of a record, 4-byte pointers on wasm32; little-endian, as every target is). The List's
+own buffer is first; the buffers of the Lists and Strings inside it follow, 16-aligned, and
+the text of each `str`, NUL-terminated. A pointer is its target's address inside the same
+constant (`getelementptr inbounds (i8, ptr @.q<n>, i64 <offset>)`), so the constant names
+nothing else and llvm_units.ei copies it into a unit like any private constant; runs of bytes
+between pointers are `[n x i8] c"..."`, which clang reads faster than typed fields. A table
+with no pointer is one such string. The value of `B_LIST_STATIC` is `{ @.q<n> + 16, n, n }`:
+three stores. A constant used from several units is in each of them, as an embedded file is
+(C8.87); the uses of a table are best kept in one module, behind functions.
+
+**The count.** A static buffer's header holds `EI_BUF_STATIC`, a count of all ones (2^64 - 1),
+and the places that change a count leave that value alone: `ei_buf_inc` and `ei_buf_dec` in
+eider_rt.h for the C core, and `buf_inc` and `buf_dec` in llvm.ei for the inline IR, when
+their `st` argument says the buffer may be static. That is the clone and the drop glue of a
+List only: a Map or a Box is never static, and a String inside a table, whose buffer is static
+too, is copied and dropped by the core (`ei_share_String`, `ei_drop_String`, `ei_str_unique`),
+which uses the two eider_rt.h helpers. The inline test is on the value they compute anyway: the clone stores `n + 1` unless it is 0, the
+drop stores `n - 1` unless it is negative (`icmp sge`), so each is one compare and a branch.
+Nothing else writes a header (`ei_buf_alloc` makes one, `ei_buf_grow` moves one that has a
+single holder). So:
+
+- A copy of a static List is the same three words and no write; a drop is no write, and never
+  "the last": the elements are never dropped and the buffer is never freed. `ei_buf_free`
+  refuses a static buffer as a second lock.
+- `ei_buf_shared` is true for it (the count is above one) and `buf_single` false, without a
+  change to either: every place that writes through a buffer asks one of the two first, as it
+  must for a buffer with a second holder, so a change to a copy (`push`, `x[i] = v`, a field
+  of an element, `push_str` on a String inside) copies first. `uniq_` allocates `cap`
+  elements, clones each (a String or List inside a static element is a static buffer itself:
+  its clone is the same pointer, no count) and "lets go" of the old buffer, which is a no-op.
+  The copy is an ordinary buffer from then on.
+- The argument is: a static buffer behaves as a buffer one holder of which never lets go, and
+  the generated code and the core are already correct for that; the only code that is new is
+  the code that must not write the count.
+- Threads. Counts are not atomic because a buffer is reachable from one thread at a time
+  (core/RUNTIME.md). A static buffer is reachable from all of them and that is sound because
+  nobody writes it: the header and the data are in a `constant`, which the linker places in a
+  read-only segment (a write would fault, not race). `own_` (before a value crosses to another
+  thread) is `uniq_` at every level, so a static List that is *sent* (captured by a `spawn`
+  closure from a local, `Chan.send`, `Mutex.new`) is copied like any shared buffer; a task
+  that names the constant reads it in place.
+- `ei_buf_count` (tests) is 2^64 - 1 for one. `-DEI_RT_COUNT_ALLOCS` never sees it (it was never
+  allocated), and the profiler's `mem` events neither.
+
+**What does not change.** The typed IR of a program without such a constant is the same, and
+so are the recorded `.ir` dumps; its LLVM IR differs only in the test in `buf_inc` and `buf_dec`,
+in every program that copies or drops a List. A program's output is
+the same in every case: the list has the same elements, `len`, and (being shared) is copied
+before a change exactly where a list with another holder would be; its `cap` is its `len`
+(0.10.3 built it by pushes, so the capacity was the growth sequence's; no program can observe
+a List's capacity). What a program can observe is time and memory: a use no longer allocates.
+The comptime interpreter (`B_LIST_STATIC` in interp.ei) unpacks the value into an ordinary list,
+so another comptime constant reads a table as before.
+
+**Cost of the test** on programs without tables: the compiler itself (the 0.10.3
+source, built by the compiler before and after) has 2,663,822 and 2,719,406 bytes of text, 2.1%
+more, all of it in List clone and drop glue; its run time (`emit-llvm` of itself, medians of
+repeated runs) did not move outside the noise. An earlier form that tested every shared buffer
+(String, Map, Box) and used the top bit cost 61 KB and bought nothing.
+
+**std/unicode_data.ei** was 598 KB of generated functions (balanced trees of comparisons, cut
+into chunks reached through function values so that clang's -O2 would take them one at a time);
+scripts/gen-unicode.py now writes each table as its sorted ranges: a `List[u32]` of the code
+points where a range starts and a List of the values (`u8`, `u16`, `u32`, `u64` or `str` as
+the values need), found by one binary search (`seg`). A range of a case mapping holds an
+operation and operand (`seg_apply`: a constant, `c + a`, `c - a`, or one of four forms for runs
+where every second code point maps to its neighbour), as the trees' leaves did. The public
+functions and their results are the same for every argument: tests/std/unicode.ei,
+unicode_norm.ei and unicode_break.ei pass unchanged, and every lookup of the new module was
+compared with the old one's (all eleven functions for every `c` below 0x120000 and at the ends
+of `u32`; `composition` for every pair some code point decomposes to and its neighbours, and
+20 million other pairs). Measured on
+x86-64 with clang, for a small program that calls each kind of lookup, built by this compiler
+with the old data and with the new: the module's unit is 2,697,827 and 418,793 bytes of IR and
+takes clang 1140 ms and 41 ms at -O2 (162 and 23 ms at `--no-opt`); a whole build with the C
+core's objects cached takes 1629 and 651 ms (median; 522 and 483 ms at `--no-opt`); the binary
+is 444,272 and 350,792 bytes (627,568 and 439,520 at `--no-opt`). The front end pays about
+90 ms for evaluating and packing the 23 tables on each build that is not served from the
+cache. The source is 597,946 and 295,843 bytes. A compiler older than this change would
+compile the new module to code that rebuilds a table at every lookup; std is released with
+its compiler, so no such pair exists.
+
+Not done: an embedded file (`comptime embed`, C8.87) is still copied at each use, though the
+count would now allow a static `List[u8]`; a constant is still not a `match` pattern; a List
+literal as a plain constant initializer (`const X: List[u32] = List[1, 2]` without `comptime`)
+is still E0504. One table shared by several units (above) wants a hidden symbol in one of them.
+>>>>>>> daf6891c (Static tables: a comptime constant List of plain data is read-only data, read in place (#272))

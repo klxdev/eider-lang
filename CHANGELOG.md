@@ -5,6 +5,31 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## 0.10.5
+
+### Compiler
+
+- **A constant List of plain data is a table in the program, read in place (#272).** A
+  `comptime` constant whose value is a List of integers, bools, text, tuples, arrays, enum
+  values, records without `Drop`, or Lists of these (`const PRIMES: List[u32] = comptime
+  sieve(1000)`, a `List[Range]`, a `List[(str, List[u16])]`) was built again at every use:
+  allocated, filled, and freed. It is now laid out in the program's read-only data when the
+  program is built, and a use reads it there: no allocation, no copy, no reference count, and
+  indexing and `len` cost what they cost on any List. Nothing changes in the language or in
+  what a program prints. The table is an ordinary `List[T]`: it can be passed, stored in
+  records, and read from several tasks, and a copy that is changed is copied at that moment,
+  as a List with a second holder always was. Lists with a `Box`, a `Map` or a record with
+  `Drop` inside, and constants that are a String or a record outside a List, are built at
+  each use as before. See docs/site/reference/comptime.md, "Structured values".
+
+### Standard library
+
+- **`std/unicode` builds faster and is smaller (#272).** Its tables were generated functions,
+  trees of comparisons; they are constant Lists of sorted ranges now, found by a binary search.
+  Every function gives the same result for every argument. For a small program that uses the
+  module, clang's time on the tables at `-O2` falls from 1.1 s to 0.04 s, a build with a warm
+  cache from 1.6 s to 0.65 s, and the binary from 444 KB to 351 KB.
+
 ## 0.10.4
 
 ### Compiler

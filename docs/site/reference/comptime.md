@@ -131,10 +131,18 @@ fn main() uses io {
 users has 2 columns; the last is email
 ```
 
-- **Each use is a new value.** The constant itself owns no memory. Writing `USERS` builds the
-  value there (its Strings and Lists are allocated then), and the program owns the result:
-  changing it never changes the constant or the next use. Read it once into a `let` when it
-  is used many times, as with an embedded file.
+- **Each use is a new value.** Writing `USERS` gives the program a value of its own:
+  changing it never changes the constant or the next use. A record or a String is built
+  there (its memory is allocated then), so read it once into a `let` when it is used many
+  times, as with an embedded file.
+- **A List of plain data is a table.** A constant List whose elements are integers, bools,
+  text (`str` or `String` without a NUL byte), tuples, arrays, enum values, records without
+  `Drop`, or Lists of these is laid out in the program's data when it is built. A use reads
+  it in place: nothing is allocated or copied, `TABLE[i]` and `TABLE.len()` cost what they
+  cost on any List, and the table can be passed to functions, stored and read from several
+  tasks. It is still a value: a copy that is changed (`let mut t = TABLE` and then
+  `t.push(x)`) is copied at that moment, as any List with a second holder is. A List with a
+  `Box`, a `Map` or a record with `Drop` in its elements is built at each use, as before.
 - **Another comptime constant can read it** (`WIDTH` above) in any order, so a schema is
   parsed once however many constants are derived from it.
 - **Not a pattern.** A structured constant can't be a `match` pattern (E0401); compare with

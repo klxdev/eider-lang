@@ -359,13 +359,18 @@ void ei_map_seed(uint64_t *key);
 #define EI_MAP_DET_K1 UINT64_C(0xfedcba9876543210)
 
 static inline ei_buf_hdr *ei_buf_h(void *d) { return (ei_buf_hdr *)d - 1; }
-/* Another holder (NULL is a no-op). */
+/* The count of a static buffer (a constant table in the program's read-only data; docs/compiler.md
+   "C8.120"): all ones. Such a buffer has no holders to count: ei_buf_inc and ei_buf_dec leave it
+   alone (they never write the header, so it is read from any thread), it is always shared (so a
+   change copies it first, as for any buffer with another holder) and never freed. */
+#define EI_BUF_STATIC UINT64_MAX
+/* Another holder (NULL and a static buffer are no-ops). */
 static inline void ei_buf_inc(void *d) {
-  if (d) ei_buf_h(d)->n++;
+  if (d && ei_buf_h(d)->n != EI_BUF_STATIC) ei_buf_h(d)->n++;
 }
 /* One holder fewer; true when that was the last one (the caller drops the contents and
-   calls ei_buf_free). NULL: false. */
-static inline bool ei_buf_dec(void *d) { return d && --ei_buf_h(d)->n == 0; }
+   calls ei_buf_free). NULL and a static buffer: false. */
+static inline bool ei_buf_dec(void *d) { return d && ei_buf_h(d)->n != EI_BUF_STATIC && --ei_buf_h(d)->n == 0; }
 /* Whether d has more than one holder (so it must be copied before a change). */
 static inline bool ei_buf_shared(const void *d) { return d && ((const ei_buf_hdr *)d - 1)->n > 1; }
 /* d's count (tests). */

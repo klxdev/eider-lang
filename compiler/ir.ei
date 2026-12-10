@@ -328,6 +328,13 @@ pub const B_MUTEX_MODIFY: u32 = 67
 /// B_RANGE_TRY(x, lo, hi) -> Option[R] (x, lo, hi of R's base type; "C8.109"): Some(x) when
 /// lo <= x <= hi, else None.
 pub const B_RANGE_TRY: u32 = 68
+/// B_LIST_STATIC(x) -> List[T]: the List whose packed value (consteval.ei `pack`: a K_LIST and its
+/// elements) is the string-table entry of the O_STR operand x, as a static table: the backend lays the
+/// elements out in the program's read-only data behind a buffer header whose count says "static"
+/// (never counted, never freed, copied before a change), and the value is that buffer, its length and
+/// a capacity of the same. Every part is an integer, a bool, (), text (str or String), a record, tuple,
+/// array or enum without `Drop`, or a List of such (check.ei `ct_static`; docs/compiler.md "C8.120")
+pub const B_LIST_STATIC: u32 = 69
 
 pub fn builtin_name(b: u32) -> str {
     match b {
@@ -398,6 +405,7 @@ pub fn builtin_name(b: u32) -> str {
         64 => "test_skip_now"
         65 => "trace_add"
         66 => "trace_reset"
+        69 => "list_static"
         _ => "builtin"
     }
 }

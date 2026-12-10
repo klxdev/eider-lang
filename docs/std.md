@@ -192,8 +192,8 @@ into extended grapheme clusters; `words` gives the words and `word_segments` /
 language rules); `category(cp)` and `is_alphabetic(cp)`, `is_numeric(cp)`,
 `is_whitespace(cp)`... are the properties. The tables (std/unicode_data.ei) are generated:
 `python3 scripts/gen-unicode.py <ucd-dir>` rewrites the file byte for byte from the UCD files
-of one version; they are functions (trees of comparisons), because a constant can't hold a
-table that is read in place. The module passes all of NormalizationTest.txt,
+of one version; each is a `comptime` constant List of sorted ranges, read in place by a binary
+search (docs/compiler.md "C8.120"). The module passes all of NormalizationTest.txt,
 GraphemeBreakTest.txt and WordBreakTest.txt (tests/std/unicode_norm.ei,
 tests/std/unicode_break.ei; the files are in tests/std/unicode/). Locale-dependent
 formatting is not here: it needs CLDR. The data is © Unicode, Inc., under the Unicode

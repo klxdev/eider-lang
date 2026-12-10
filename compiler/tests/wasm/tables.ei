@@ -1,0 +1,65 @@
+// Static tables in a WebAssembly module (#272, "C8.120"): comptime List constants are in the module's
+// data segment with wasm32's layout (4-byte pointers inside the elements, 8-byte lengths), read in
+// place, and copied before a change like any shared buffer.
+type Range = { lo: u32, hi: u32, name: str, tag: String }
+type Shape = | Dot | Line(len: u32) | Poly(sides: List[u16], label: String)
+
+const PRIMES: List[u32] = comptime List[2, 3, 5, 7, 11, 4294967291]
+const RANGES: List[Range] = comptime List[Range(1, 2, "one", String.from("uno")), Range(40, 500, "forty", String.from("cuarenta"))]
+const SHAPES: List[Shape] = comptime List[Dot, Line(9), Poly(List[3, 4, 65535], String.from("p"))]
+const WIDE: List[i64] = comptime List[-9223372036854775807, 7]
+
+export fn sum() -> i64 {
+    let mut s: i64 = 0
+    for x in PRIMES { s += x as i64 }
+    s
+}
+
+export fn at(i: i64) -> i64 { PRIMES[i as usize] as i64 }
+
+export fn find(x: i64) -> i64 {
+    for r in RANGES {
+        if (r.lo as i64) <= x && x <= (r.hi as i64) { return (r.name.len() * 100 + r.tag.len()) as i64 }
+    }
+    -1
+}
+
+export fn shapes() -> i64 {
+    let mut t: i64 = 0
+    for s in SHAPES {
+        match s {
+            Dot => { t += 1 }
+            Line(n) => { t += (n as i64) * 10 }
+            Poly(sides, label) => { t += (sides[2] as i64) * 1000 + (sides.len() + label.len()) as i64 * 100 }
+        }
+    }
+    t
+}
+
+export fn wide() -> i64 { WIDE[0] + WIDE[1] }
+
+/// A copy that is changed, and the constant after it: lengths * 1000 + first elements.
+export fn grown() -> i64 {
+    let mut t = PRIMES
+    t.push(50)
+    t[0] = 11
+    (t.len() * 1000 + PRIMES.len() * 100) as i64 + (t[0] + PRIMES[0]) as i64
+}
+
+/// The same for a String and a List inside an element.
+export fn inner() -> i64 {
+    let mut rs = RANGES
+    rs[1].tag.push_str("!")
+    let mut ss = SHAPES
+    let mut n: i64 = 0
+    match ss[2] {
+        Poly(sides, label) => {
+            let mut mine = sides.copy()
+            mine.push(1)
+            n = (mine.len() * 10 + sides.len()) as i64
+        }
+        _ => {}
+    }
+    ss.pop()
+    n * 10000 + (rs[1].tag.len() * 100 + RANGES[1].tag.len() * 10 + ss.len() + SHAPES.len()) as i64
+}

@@ -777,6 +777,30 @@ fn simple(p: lower.P, inout st: St, inout fr: Fr, id: u32) -> Result[bool, Trap]
 
 /// A builtin (ir.ei, "Builtins"), by group: each group is a function of its own, so the
 /// native frame of a call made from a builtin (a closure, a user impl) stays small.
+/// The value packed at blob[pos..] (consteval.ei `pack`'s bytes: the kind, then 8 bytes for an integer
+/// or bool, the length and bytes of text, and for an aggregate, enum value or List its variant, the
+/// number of parts and the parts); pos moves past it.
+fn unpack(blob: List[u8], inout pos: usize) -> Val {
+    let k = blob[pos] as u32
+    pos += 1
+    if k == K_UNIT { return vunit() }
+    let mut n: u64 = 0
+    for i in 0..8 { n = n + ((blob[pos + (i as usize)] as u64) << ((i * 8) as u64)) }
+    pos += 8
+    if k == K_INT || k == K_BOOL { return mk(k, n) }
+    if k == K_STR {
+        let t = bytes.slice(blob, pos, pos + (n as usize))
+        pos += n as usize
+        return vstr(t)
+    }
+    let mut cnt: u64 = 0
+    for i in 0..8 { cnt = cnt + ((blob[pos + (i as usize)] as u64) << ((i * 8) as u64)) }
+    pos += 8
+    let mut xs: List[Val] = List.new()
+    for i in 0..cnt { xs.push(unpack(blob, inout pos)) }
+    Val(k, n, List.new(), xs)
+}
+
 fn builtin(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Trap] {
     let b = x.a
     // comptime keeps no error trace
@@ -791,6 +815,12 @@ fn builtin(p: lower.P, inout st: St, inout fr: Fr, x: ir.Stmt) -> Result[Val, Tr
         let hi = arg(p, fr, barg(p, x, 2))?
         if fold.lt(wide(v.n, k), wide(lo.n, k)) || fold.gt(wide(v.n, k), wide(hi.n, k)) { return Ok(none_of(p, x.ty)) }
         return Ok(some_of(p, x.ty, v))
+    }
+    if b == ir.B_LIST_STATIC {
+        // a static table ("C8.120"): here an ordinary list, from the packed value
+        let t = arg(p, fr, barg(p, x, 0))?
+        let mut pos: usize = 0
+        return Ok(unpack(t.b, inout pos))
     }
     if (b >= ir.B_SPAWN && b <= ir.B_CHAN_CLOSE) || b == ir.B_MUTEX_MODIFY { return cell_op(p, inout st, inout fr, x) }
     if b == ir.B_MAP_GET || b == ir.B_MAP_CONTAINS || b == ir.B_MAP_INSERT || b == ir.B_MAP_REMOVE || (b >= ir.B_MAP_KEYS && b <= ir.B_MAP_ENTRIES) { return map_op(p, inout st, inout fr, x) }

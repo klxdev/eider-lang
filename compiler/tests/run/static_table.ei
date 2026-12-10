@@ -1,0 +1,172 @@
+// Static tables (#272, "C8.120"): a comptime constant List whose parts are integers, bools, text,
+// records, tuples, arrays, enum values and Lists of those is laid out in the program's read-only
+// data and read in place. It is still a List value: a copy that is changed is the program's own (the
+// constant and every other use stay as they were), it is passed to functions, stored in records,
+// Lists and Maps, returned, compared, and sent to other tasks. A constant with a part that cannot be
+// static (a Box) is built at each use as before. The output is what 0.10.3 printed for the same
+// program, where every use built the list.
+type Range = { lo: u32, hi: u32, class: u8, wide: bool }
+type Kind = | Plain | Num(v: i64) | Named(name: String, alias: str, codes: List[u16])
+type Row = { id: i16, pair: (u8, u64), dims: [i32; 3], kind: Kind, tags: List[String] }
+type Holder = { name: String, table: List[u32], rows: List[Row] }
+
+const PRIMES: List[u32] = comptime List[2, 3, 5, 7, 11, 13, 4294967291]
+const BYTES: List[u8] = comptime List[0, 1, 127, 128, 255]
+const WIDE: List[i64] = comptime List[-9223372036854775807 - 1, -1, 0, 9223372036854775807]
+const FLAGS: List[bool] = comptime List[true, false, true]
+const RANGES: List[Range] = comptime List[Range(0, 9, 1, false), Range(10, 99, 2, true), Range(100, 4000000000, 3, false)]
+const ROWS: List[Row] = comptime rows()
+const NAMES: List[str] = comptime List["alpha", "", "gamma"]
+const WORDS: List[String] = comptime List[String.from("one"), String.from(""), String.from("thr\u{e9}e")]
+const GRID: List[List[u8]] = comptime List[List[1, 2, 3], List.new(), List[4]]
+const EMPTY: List[u32] = comptime List.new()
+const MIXED: (u32, List[Range], Option[List[u8]]) = comptime (7, List[Range(1, 2, 3, true)], Some(List[9, 8]))
+const BOXED: List[Box[i32]] = comptime List[Box.new(4), Box.new(5)]
+const COUNT: usize = comptime PRIMES.len() + ROWS.len() + GRID[0].len()
+
+fn rows() -> List[Row] {
+    let mut out: List[Row] = List.new()
+    out.push(Row(-1, (255, 18446744073709551615), [1, -2, 3], Plain, List.new()))
+    out.push(Row(2, (0, 1), [0, 0, 0], Num(-42), List[String.from("x")]))
+    let mut codes: List[u16] = List.new()
+    codes.push(65535)
+    codes.push(7)
+    out.push(Row(32767, (9, 10), [2147483647, -2147483647 - 1, 5], Named(String.from("third"), "3rd", codes), List[String.from("a"), String.from("bc")]))
+    out
+}
+
+fn sum(l: List[u32]) -> u64 {
+    let mut s: u64 = 0
+    for x in l { s = s + (x as u64) }
+    s
+}
+
+fn find(l: List[Range], x: u32) -> u8 {
+    let mut lo: usize = 0
+    let mut hi = l.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if x < l[mid].lo { hi = mid } else if x > l[mid].hi { lo = mid + 1 } else { return l[mid].class }
+    }
+    0
+}
+
+fn grow(inout l: List[u32]) {
+    l.push(17)
+    l[0] = 1
+}
+
+fn kept(l: List[u32]) -> Holder { Holder(String.from("kept"), l, ROWS) }
+
+fn table() -> List[u32] { PRIMES }
+
+fn show(k: Kind) -> String {
+    match k {
+        Plain => String.from("plain")
+        Num(v) => "num({v})"
+        Named(n, a, c) => "named({n}, {a}, {c.len()}:{c[0]})"
+    }
+}
+
+fn row(r: Row) -> String { "{r.id} ({r.pair.0}, {r.pair.1}) [{r.dims[0]}, {r.dims[1]}, {r.dims[2]}] {show(r.kind)} {r.tags.len()}" }
+
+fn main() uses io, threads {
+    // read in place
+    print("{PRIMES.len()} {PRIMES[0]} {PRIMES[6]} {sum(PRIMES)} {COUNT}")
+    print("{BYTES[2]} {BYTES[3]} {BYTES[4]} {WIDE[0]} {WIDE[1]} {WIDE[3]} {FLAGS[0]} {FLAGS[1]}")
+    for r in RANGES { print("{r.lo}..{r.hi} {r.class} {r.wide}") }
+    print("{find(RANGES, 5)} {find(RANGES, 50)} {find(RANGES, 3999999999)} {find(RANGES, 4000000001)}")
+    for r in ROWS { print(row(r)) }
+    for t in ROWS[2].tags { print(t) }
+    for n in NAMES { print("[{n}] {n.len()}") }
+    for w in WORDS { print("[{w}] {w.len()}") }
+    print("{GRID.len()} {GRID[0][2]} {GRID[1].len()} {GRID[2][0]} {EMPTY.len()} {EMPTY.is_empty()}")
+    print("{MIXED.0} {MIXED.1[0].hi} {MIXED.2.unwrap()[1]} {BOXED.len()}")
+    print("{PRIMES == table()} {PRIMES.contains(11)} {PRIMES.contains(12)} {WORDS[2] == WORDS[2]} {GRID == GRID}")
+
+    // a copy that is changed is the program's own
+    let mut mine = PRIMES
+    mine.push(1)
+    mine[1] = 300
+    print("{mine.len()} {mine[1]} {mine[7]} {PRIMES.len()} {PRIMES[1]}")
+    mine.insert(0, 9)
+    mine.remove(1)
+    mine.truncate(2)
+    print("{mine.len()} {mine[0]} {mine[1]} {PRIMES[0]} {PRIMES[1]}")
+    mine.clear()
+    print("{mine.len()} {PRIMES.len()}")
+    let mut again = PRIMES
+    grow(inout again)
+    print("{again.len()} {again[0]} {again[7]} {PRIMES.len()} {PRIMES[0]}")
+    let mut popped = PRIMES
+    print("{popped.pop().unwrap()} {popped.len()} {PRIMES.len()}")
+    let same = PRIMES
+    let mut other = same.copy()
+    other[0] = 99
+    print("{same[0]} {other[0]} {PRIMES[0]}")
+
+    // the parts of a copy too: a String and a List inside a row
+    let mut rows = ROWS
+    rows[2].tags[1].push_str("!")
+    rows[2].tags.push(String.from("new"))
+    rows[1].dims[0] = 77
+    rows[0].kind = Num(1)
+    match rows[2].kind {
+        Named(n, a, c) => {
+            let mut n2 = n.copy()
+            n2.push_str("?")
+            let mut c2 = c.copy()
+            c2[0] = 1
+            print("{n2} {n} {c2[0]} {c[0]} {a}")
+        }
+        _ => {}
+    }
+    print("{rows[2].tags[1]} {rows[2].tags.len()} {rows[1].dims[0]} {show(rows[0].kind)}")
+    print("{ROWS[2].tags[1]} {ROWS[2].tags.len()} {ROWS[1].dims[0]} {show(ROWS[0].kind)}")
+    let mut words = WORDS
+    words[0].push_str("!!")
+    words[1] = String.from("two")
+    print("{words[0]} {words[1]} {WORDS[0]} [{WORDS[1]}]")
+    let mut grid = GRID
+    grid[0][0] = 200
+    grid[1].push(6)
+    print("{grid[0][0]} {grid[1].len()} {GRID[0][0]} {GRID[1].len()}")
+    let mut mixed = MIXED
+    mixed.1[0].lo = 500
+    print("{mixed.1[0].lo} {MIXED.1[0].lo}")
+    let mut boxed = BOXED
+    boxed.push(Box.new(6))
+    print("{boxed.len()} {BOXED.len()}")
+
+    // stored in records, Lists and Maps; returned
+    let mut h = kept(PRIMES)
+    h.table.push(0)
+    h.rows.pop()
+    print("{h.name} {h.table.len()} {h.rows.len()} {PRIMES.len()} {ROWS.len()}")
+    let mut both: List[List[u32]] = List.new()
+    both.push(PRIMES)
+    both.push(table())
+    both[0][0] = 1000
+    print("{both[0][0]} {both[1][0]} {PRIMES[0]}")
+    let mut m: Map[i32, List[u32]] = Map.deterministic()
+    m.insert(1, PRIMES)
+    m.insert(2, PRIMES)
+    print("{m.get(1).unwrap().len()} {sum(m.get(2).unwrap())}")
+
+    // in other tasks: the constant itself, a copy that was captured, one that was sent
+    let t1 = spawn(|| -> u64 sum(PRIMES) + (ROWS[2].tags[1].len() as u64))
+    let local = PRIMES
+    let t2 = spawn(|| -> u64 {
+        let mut l = local.copy()
+        l.push(5)
+        sum(l) + (l.len() as u64)
+    })
+    let c: Chan[List[Row]] = Chan.new()
+    let t3 = spawn(|| -> i64 {
+        let mut got = c.recv().unwrap()
+        got[1].tags[0].push_str("y")
+        (got.len() + got[1].tags[0].len()) as i64
+    })
+    c.send(ROWS)
+    print("{t1.join()} {t2.join()} {t3.join()} {local.len()} {ROWS[1].tags[0]}")
+}

@@ -17,21 +17,21 @@ the version in the module comes from the files' own headers. The script checks t
 against what std/unicode computes instead of looking up (Hangul syllables, the composition
 exclusions) and stops if they disagree.
 
-Why the tables are code. An Eider constant is an integer, a bool or a str; a str constant's
-length is found by scanning it, and an array or List constant is built again at each use. So
-a table here is a function: a balanced tree of `if c < BOUND` over the sorted ranges, with
-the value (or a small expression of `c`) at each leaf. A lookup is about log2(ranges)
-comparisons and reads no memory. A big tree is cut into chunks of CHUNK leaves, each a
-function of its own that is reached through a function value: the optimizer then compiles
-the chunks one at a time instead of merging them into one function, which takes clang's -O2
-tens of seconds for a function of ten thousand branches.
+Why the tables are data. A `comptime` constant that is a List of integers, of text or of
+records of those is a static table (docs/compiler.md, "C8.120"): its elements are laid out in
+the program's read-only data when it is built, and a use reads them in place. So a table here
+is its sorted ranges: one List of the code points where a range starts and one of the values,
+and a lookup is a binary search, about log2(ranges) steps. A range of a case mapping holds an
+operation instead of a value (a constant, or a small expression of the code point: `seg_apply`
+in the module), so that a run of letters is one range. Until 0.10.5 a List constant was built
+again at each use and the tables were functions, balanced trees of comparisons: 598 KB of
+source, about a second of optimized build time and 250 KB of code in a program that imported
+std/unicode.
 """
 
 import os
 import sys
 
-CHUNK = 256          # leaves per chunk function
-SPLIT_ABOVE = 384    # trees with more leaves than this are chunked
 HANGUL_BASE = 0xAC00
 HANGUL_END = 0xD7A3
 MAX = 0x110000
@@ -223,16 +223,45 @@ def segments(values, default):
     return segs
 
 
-def tree(segs, lo, hi, leaf):
-    if hi - lo == 1:
-        return leaf(lo)
-    mid = (lo + hi) // 2
-    cond = "if c < " + hexs(segs[mid][0])
-    a = tree(segs, lo, mid, leaf)
-    b = tree(segs, mid, hi, leaf)
-    if hi - lo <= 4:
-        return "%s { %s } else { %s }" % (cond, a, b)
-    return "%s {\n%s\n} else {\n%s\n}" % (cond, a, b)
+# what a range of a case mapping or of a one-code-point decomposition holds: the operation in
+# the low 3 bits (OPS: an expression of `c`, with `a` the bits above), std/unicode_data's seg_apply
+OPS = ["a", "c + a", "c - a", "c | 1", "c + (c & 1)", "c - (c & 1)", "(c - 1) + (c & 1)"]
+
+
+def op_of(text):
+    """(operation, a) for a leaf text of run_leaves: a constant, `c`, `c + K`, `c - K`, or one
+    of the every-second-code-point forms."""
+    if text == "c":
+        return 1, 0
+    if text in OPS[3:]:
+        return OPS.index(text), 0
+    for k, sign in ((1, "c + 0x"), (2, "c - 0x")):
+        if text.startswith(sign):
+            return k, int(text[len(sign):], 16)
+    return 0, int(text, 0)
+
+
+def op_eval(k, a, c):
+    return eval(OPS[k], {"a": a, "c": c})
+
+
+def span(a, b, k):
+    """The code points of the range [a, b) at which an entry of operation k is compared with
+    its leaf: a constant's first; of an expression every one, or of a long range (the ones
+    that map to themselves) the first and last thousand, since every operation is `c` plus a
+    constant for each parity."""
+    if k == 0:
+        return (a,)
+    if b - a <= 2000:
+        return range(a, b)
+    return list(range(a, a + 1000)) + list(range(b - 1000, b))
+
+
+def int_list(name, ty, nums, hexa, per=12):
+    """A static table of integers."""
+    fmt = hexs if hexa else str
+    rows = [", ".join(fmt(n) for n in nums[i:i + per]) for i in range(0, len(nums), per)]
+    return "const %s: List[%s] = comptime List[\n    %s\n]\n" % (name, ty, ",\n    ".join(rows))
 
 
 class Out:
@@ -240,28 +269,70 @@ class Out:
         self.parts = []
         self.stats = []
 
-    def table(self, name, doc, values, default, ret="u32", arg="u32", pub=True):
+    def table(self, name, doc, values, default, ret="u32", arg="u32", kind="value"):
+        """One lookup function and its tables. values: {key: leaf text}, `default` the text of
+        every other key. kind: "value" (each leaf is an integer), "text" (a string literal),
+        "case" (a leaf of run_leaves: an operation on `c`), "decomposition" (an integer, or
+        `(leaf) as u64` with or without the DECOMP_COMPAT bit)."""
         segs = segments(values, default)
         self.stats.append((name, len(segs)))
-        vis = "pub " if pub else ""
-        sig = "fn %s(c: %s) -> %s" % (name, arg, ret)
+        up = name.upper()
         text = "".join("/// " + line + "\n" if line else "///\n" for line in doc.split("\n"))
-        if len(segs) <= SPLIT_ABOVE:
-            body = tree(segs, 0, len(segs), lambda i: segs[i][1])
-            self.parts.append("%s%s%s {\n%s\n}\n" % (text, vis, sig, body))
-            return
-        chunks = [(i, min(i + CHUNK, len(segs))) for i in range(0, len(segs), CHUNK)]
-        fns = []
-        for n, (a, b) in enumerate(chunks):
-            body = tree(segs, a, b, lambda i: segs[i][1])
-            fns.append("fn %s_%d(c: %s) -> %s {\n%s\n}\n" % (name, n, arg, ret, body))
-        tops = [(segs[a][0], "%s_%d" % (name, n)) for n, (a, b) in enumerate(chunks)]
-        pick = tree(tops, 0, len(tops), lambda i: tops[i][1])
-        self.parts.append(
-            "%s%s%s {\n    let f = %s_pick(c)\n    f(c)\n}\n\n"
-            "// the chunk of %s's tree that holds `c`\n"
-            "fn %s_pick(c: %s) -> fn(%s) -> %s {\n%s\n}\n\n%s"
-            % (text, vis, sig, name, name, name, arg, arg, ret, pick, "\n".join(fns)))
+        find = "seg" if arg == "u32" else "seg64"
+        starts = int_list(up + "_STARTS", arg, [a for a, _ in segs], True)
+        ends = [b for b, _ in segs[1:]] + [MAX if arg == "u32" else segs[-1][0] + 1]
+        if kind == "value":
+            nums = [int(t, 0) for _, t in segs]
+            vt = "u8" if max(nums) < 1 << 8 else "u16" if max(nums) < 1 << 16 else "u32"
+            if vt == ret:
+                body = "%s_VALUES[%s(%s_STARTS, c)]" % (up, find, up)
+            else:
+                body = "%s_VALUES[%s(%s_STARTS, c)] as %s" % (up, find, up, ret)
+            tables = starts + "\n" + int_list(up + "_VALUES", vt, nums, False, 16)
+        elif kind == "text":
+            rows = ["    " + t for _, t in segs]
+            body = "%s_VALUES[%s(%s_STARTS, c)]" % (up, find, up)
+            tables = starts + "\nconst %s_VALUES: List[str] = comptime List[\n%s\n]\n" % (up, ",\n".join(rows))
+        elif kind == "case":
+            ops = []
+            for (a, t), b in zip(segs, ends):
+                k, x = op_of(t)
+                if x >= 1 << 21:
+                    die("internal: %s: operand %X of range %X" % (name, x, a))
+                # the entry gives what the leaf gives, for every code point of a range with an
+                # expression (a constant's range: its first)
+                for c in span(a, b, k):
+                    if op_eval(k, x, c) != eval(t, {"c": c}):
+                        die("internal: %s: range %X: operation %d does not give `%s`" % (name, a, k, t))
+                ops.append(x << 3 | k)
+            body = "seg_apply(%s_OPS[%s(%s_STARTS, c)], c)" % (up, find, up)
+            tables = starts + "\n" + int_list(up + "_OPS", "u32", ops, True)
+        else:
+            ks = []
+            vs = []
+            for (a, t), b in zip(segs, ends):
+                compat = 0
+                if t.startswith("0x8000000000000000 | ("):
+                    compat = COMPAT
+                    t = t[len("0x8000000000000000 | ("):-1]
+                if t.endswith(" as u64"):
+                    k, x = op_of(t[1:-len(") as u64")])
+                    if x >= 1 << 21:
+                        die("internal: %s: operand %X of range %X" % (name, x, a))
+                    for c in span(a, b, k):
+                        if op_eval(k, x, c) != eval(t[:-len(" as u64")], {"c": c}):
+                            die("internal: %s: range %X: operation %d does not give `%s`" % (name, a, k, t))
+                else:
+                    k, x = 0, int(t, 0)
+                ks.append(k)
+                vs.append(compat | x)
+            body = ("let i = %s(%s_STARTS, c)\n    let k = %s_KINDS[i]\n    let v = %s_VALUES[i]\n"
+                    "    if k == 0 { return v }\n"
+                    "    (v & DECOMP_COMPAT) | (seg_apply((((v & DECOMP_MASK) as u32) << 3) | (k as u32), c) as u64)"
+                    % (find, up, up, up))
+            tables = (starts + "\n" + int_list(up + "_KINDS", "u8", ks, False, 32) + "\n"
+                      + int_list(up + "_VALUES", "u64", vs, True, 6))
+        self.parts.append("%spub fn %s(c: %s) -> %s {\n    %s\n}\n\n%s" % (text, name, arg, ret, body, tables))
 
 
 def run_leaves(mapping, single):
@@ -471,9 +542,9 @@ def build(d):
               "syllables are not here: they decompose by arithmetic). Up to three code points of\n"
               "21 bits each, the first in the low bits; DECOMP_COMPAT (bit 63) marks a\n"
               "compatibility mapping. DECOMP_COMPAT alone: the mapping has more than three code\n"
-              "points and is long_decomposition(c).", dec, "0", ret="u64")
+              "points and is long_decomposition(c).", dec, "0", ret="u64", kind="decomposition")
     out.table("long_decomposition", "The compatibility mappings of more than three code points, as text; \"\" for any\n"
-              "other `c`.", long_dec, '""', ret="str")
+              "other `c`.", long_dec, '""', ret="str", kind="text")
 
     # composition: primary composites
     full = set()
@@ -504,28 +575,28 @@ def build(d):
                             ("fold", "fold", "Simple_Case_Folding (CaseFolding.txt, statuses C and S)")):
         leaves = run_leaves(d[key], ident)
         check_run_leaves(d[key], leaves, ident)
-        out.table(name, "%s of `c` (`c` itself when it has none)." % what, leaves, "c")
+        out.table(name, "%s of `c` (`c` itself when it has none)." % what, leaves, "c", kind="case")
     diff = dict((c, t) for c, t in d["title"].items() if t != d["upper"].get(c, c))
     diff.update((c, c) for c in d["upper"] if c not in d["title"])
     leaves = run_leaves(diff, ident)
     for c, text in leaves.items():
         if eval(text, {"c": c}) != diff.get(c):
             die("internal: title leaf %s for %X" % (text, c))
-    out.table("title_special", "Simple_Titlecase_Mapping of `c` where it differs from upper(c), else 0.", leaves, "0")
+    out.table("title_special", "Simple_Titlecase_Mapping of `c` where it differs from upper(c), else 0.", leaves, "0", kind="case")
     return out
 
 
 HEADER = """\
-//! std/unicode_data: the Unicode Character Database tables behind std/unicode, as functions.
+//! std/unicode_data: the Unicode Character Database tables behind std/unicode.
 //! Unicode {version}.
 //!
 //! GENERATED by scripts/gen-unicode.py from the Unicode Character Database. Do not edit:
 //! change the script and run `python3 scripts/gen-unicode.py <ucd-dir>`.
 //!
-//! Each table is a balanced tree of comparisons over the sorted code point ranges, so a
-//! lookup is about log2(ranges) comparisons and touches no memory (the script says why the
-//! tables are code and not data). Programs use std/unicode; this module is its data and its
-//! encoding may change with it.
+//! Each table is its sorted code point ranges as static data (a `comptime` List constant is laid
+//! out in the program's read-only data and read in place): the code points where a range starts
+//! and the value of each range, found by binary search, about log2(ranges) steps. Programs use
+//! std/unicode; this module is its data and its encoding may change with it.
 //!
 //! The data is derived from the Unicode Data Files (UnicodeData.txt,
 //! DerivedCoreProperties.txt, DerivedNormalizationProps.txt, CompositionExclusions.txt,
@@ -562,6 +633,50 @@ pub const VERSION: str = "{version}"
 """
 
 
+LOOKUP = """\
+// ---- lookup
+
+/// The index of the range that holds `c`: the last entry of `starts` that is not above it
+/// (`starts` is sorted and begins with 0).
+fn seg(starts: List[u32], c: u32) -> usize {
+    let mut lo: usize = 0
+    let mut hi = starts.len()
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if c < starts[mid] { hi = mid } else { lo = mid }
+    }
+    lo
+}
+
+/// `seg` for the pairs of `composition`.
+fn seg64(starts: List[u64], c: u64) -> usize {
+    let mut lo: usize = 0
+    let mut hi = starts.len()
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if c < starts[mid] { hi = mid } else { lo = mid }
+    }
+    lo
+}
+
+/// What the entry `e` of a range of a case mapping gives for the code point `c` of that range.
+/// The operation is in bits 0 to 2 and its operand `a` above: 0 is `a` itself, 1 `c + a`,
+/// 2 `c - a`; the others are for runs where every second code point maps to its neighbour:
+/// 3 `c | 1`, 4 `c + (c & 1)`, 5 `c - (c & 1)`, 6 `(c - 1) + (c & 1)`.
+fn seg_apply(e: u32, c: u32) -> u32 {
+    let a = e >> 3
+    let k = e & 7
+    if k == 0 { return a }
+    if k == 1 { return c + a }
+    if k == 2 { return c - a }
+    if k == 3 { return c | 1 }
+    if k == 4 { return c + (c & 1) }
+    if k == 5 { return c - (c & 1) }
+    (c - 1) + (c & 1)
+}
+"""
+
+
 def consts(prefix, names, start=0):
     return "".join("pub const %s%s: u32 = %d\n" % (prefix, n.upper(), i + start) for i, n in enumerate(names))
 
@@ -588,6 +703,7 @@ def render(d):
                  % (NFD_NO, NFKD_NO, NFC_NO, NFC_MAYBE, NFKC_NO, NFKC_MAYBE))
     parts.append("// ---- decomposition()\n\npub const DECOMP_COMPAT: u64 = 0x8000000000000000\n"
                  "pub const DECOMP_MASK: u64 = 0x1FFFFF\n")
+    parts.append(LOOKUP)
     parts.append("// ---- the tables\n")
     parts.extend(out.parts)
     return "\n".join(parts), out.stats
@@ -608,8 +724,8 @@ def main(argv):
     total = 0
     for name, n in stats:
         total += n
-        sys.stderr.write("%-20s %6d leaves\n" % (name, n))
-    sys.stderr.write("%-20s %6d leaves, %d bytes -> %s\n" % ("total", total, len(text.encode("utf-8")), os.path.normpath(dest)))
+        sys.stderr.write("%-20s %6d ranges\n" % (name, n))
+    sys.stderr.write("%-20s %6d ranges, %d bytes -> %s\n" % ("total", total, len(text.encode("utf-8")), os.path.normpath(dest)))
 
 
 if __name__ == "__main__":
