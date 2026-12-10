@@ -1,0 +1,18 @@
+an alias with the name of another variable: 1 1007 3 2
+a copy declared in the arm: 1 1007 3 2
+8
+a new variable with the Map's name: 1 1007 3 2
+8
+a binding with the Map's name: 1 1007 3 2
+an alias of an alias, in blocks: 1 1007 3 2
+a mut binding of a pattern over the record: 1 1007 3 2
+a mut binding of a let pattern: 1 1007 3 2
+an alias of a field of an alias: 1 1007 3 2
+a closure parameter with the Map's name, given another Map: 1 1007 3 2
+8
+1
+2
+loop variables with the Map's name: 1 1007 3 2
+8
+an alias of the element: 1 1007 3 2
+1007!

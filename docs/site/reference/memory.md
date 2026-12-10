@@ -533,7 +533,12 @@ A value that comes out of a collection is a value of its own: `m.get(k)`, `xs.ge
 `b.get()`, the variable of a `for`, the bindings of a pattern over a fresh value. Where the
 compiler can see that nothing writes the collection while that value is used, it does not
 make the copy (not even the count of copy-on-write): the value is read where it is. A
-program can't tell the difference except by its speed. The forms read in place:
+program can't tell the difference except by its speed, because a `get` is read in place only
+when dropping its value does nothing but free memory. A value that has a `Drop` of its own
+anywhere in it (a field, a payload, an element), or that holds a `Task`, a `Chan`, a
+`Mutex`, a `Ref`, a function or a `dyn` value, is always copied by `get` as before, and the
+copy lives to the end of the block as before: its `drop` runs when it always did. The forms
+read in place:
 
 | Form | Read in place when |
 |---|---|

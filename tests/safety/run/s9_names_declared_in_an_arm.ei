@@ -1,0 +1,139 @@
+// S9 (values read in place, docs/design/projections.md): the arms of a matched `get` are looked through for
+// writes before their own names are declared. A name an arm declares is either a new variable (writing it writes
+// nothing of the Map) or a mutable alias of the Map, and making such an alias already counts as a write; a name
+// that shadows the Map's is taken for the Map. Each case prints what the binding holds after the writes.
+type Rec = { id: i64, name: String, tags: List[i64] }
+type St = { m: Map[i64, Rec], n: i64 }
+fn mk(i: i64) -> Rec { Rec(i, String.from_int(i * 1000 + 7), List[i, i * 2, i * 3]) }
+fn show(what: str, r: Rec) uses io { print("{what}: {r.id} {r.name} {r.tags.len()} {r.tags[1]}") }
+fn fill() -> Map[i64, Rec] {
+    let mut m: Map[i64, Rec] = Map.new()
+    for i in 0..8 { m.insert(i as i64, mk(i as i64)) }
+    m
+}
+fn churn(inout m: Map[i64, Rec]) {
+    m.remove(1)
+    for i in 0..64 { m.insert(100 + i as i64, mk(0)) }
+}
+fn main() uses io {
+    let mut m = fill()
+    let mut other = fill()
+    match m.get(1) {
+        Some(v) => {
+            let mut other = m
+            churn(inout other)
+            show("an alias with the name of another variable", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let mut q = m.copy()
+            churn(inout q)
+            show("a copy declared in the arm", v)
+            print(m.len())
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let mut m = fill()
+            churn(inout m)
+            show("a new variable with the Map's name", v)
+        }
+        None => {}
+    }
+    print(m.len())
+    m = fill()
+    match m.get(1) {
+        Some(m) => {
+            churn(inout other)
+            show("a binding with the Map's name", m)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            {
+                let mut a = m
+                {
+                    let mut b = a
+                    churn(inout b)
+                }
+            }
+            show("an alias of an alias, in blocks", v)
+        }
+        None => {}
+    }
+    let mut st = St(fill(), 0)
+    match st.m.get(1) {
+        Some(v) => {
+            match st {
+                St(mut mm, _) => churn(inout mm)
+            }
+            show("a mut binding of a pattern over the record", v)
+        }
+        None => {}
+    }
+    st = St(fill(), 0)
+    match st.m.get(1) {
+        Some(v) => {
+            let St(mut mm, _) = st
+            churn(inout mm)
+            show("a mut binding of a let pattern", v)
+        }
+        None => {}
+    }
+    st = St(fill(), 0)
+    match st.m.get(1) {
+        Some(v) => {
+            let mut s2 = st
+            let mut inner = s2.m
+            churn(inout inner)
+            show("an alias of a field of an alias", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let f = |inout m: Map[i64, Rec]| -> i64 {
+                churn(inout m)
+                0
+            }
+            let z = f(inout other)
+            show("a closure parameter with the Map's name, given another Map", v)
+            print(m.len())
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            for m in List[1, 2] { print(m) }
+            let mut ms = List[fill()]
+            for i in 0..1 {
+                let mut m = ms[i as usize]
+                churn(inout m)
+            }
+            show("loop variables with the Map's name", v)
+        }
+        None => {}
+    }
+    print(m.len())
+    let mut xs = List[mk(1), mk(2)]
+    match xs.get(0) {
+        v => {
+            let mut first = xs[0]
+            first.name.push_str("!")
+            first.tags.clear()
+            first.tags.push(4)
+            first.tags.push(5)
+            show("an alias of the element", v)
+        }
+    }
+    print(xs[0].name)
+}

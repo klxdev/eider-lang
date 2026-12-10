@@ -71,6 +71,48 @@ fn loops(xs: List[Rec], m: Map[i64, Rec]) -> i64 {
     t + b.id
 }
 
+// a `get` in the index of a part of a `get`: both are read in place, and the part is cloned
+fn nested(xs: List[Rec]) -> String {
+    xs.get(0).name.slice(0, xs.get(1).tags[xs.get(2).tags.len() - 1] as usize)
+}
+
+fn nested_part(xs: List[Rec], ys: List[List[String]]) -> String {
+    ys.get(0)[xs.get(1).tags[0] as usize]
+}
+
+// kept: a value whose drop can be observed (its own `Drop`, or one inside it, or a handle) is copied as before,
+// and the copy lives to the end of the block
+type Res = { id: i64 }
+impl Drop for Res {
+    fn drop(inout self) {}
+}
+type Holder = { r: Option[Res], n: i64 }
+type Cell = { c: Ref[i64], n: i64 }
+
+fn with_drop(m: Map[i64, Res], hs: List[Holder], b: Box[Cell]) -> i64 {
+    let mut t: i64 = 0
+    match m.get(1) {
+        Some(v) => { t += v.id }
+        None => {}
+    }
+    if m.get(2).is_some() { t += 1 }
+    match hs.get(0) {
+        h => { t += h.n }
+    }
+    t + hs.get(0).n + b.get().n
+}
+
+// the bindings of a temporary read it in place whatever its type: the temporary is the holder
+fn drop_bindings(hs: List[Holder]) -> i64 {
+    let mut t: i64 = 0
+    for h in hs { t += h.n }
+    match Holder(Some(Res(1)), 2) {
+        Holder(Some(r), n) => { t += r.id + n }
+        _ => {}
+    }
+    t
+}
+
 fn main() uses io {
     let mut m: Map[i64, Rec] = Map.new()
     m.insert(1, mk(1))
@@ -78,4 +120,10 @@ fn main() uses io {
     let b = Box.new(mk(6))
     print(matched(m, 1) + matched_mut(b) + parts(b, xs) + receivers(b, m) + kept(b) + loops(xs, m))
     print(matched_then_written(inout m, 1))
+    print(nested(List[mk(100), mk(2), mk(3)]))
+    print(nested_part(List[mk(1), mk(0)], List[List[String.from("a")]]))
+    let mut dm: Map[i64, Res] = Map.new()
+    dm.insert(1, Res(5))
+    let hs = List[Holder(None, 3)]
+    print(with_drop(dm, hs, Box.new(Cell(Ref.new(1), 4))) + drop_bindings(hs))
 }

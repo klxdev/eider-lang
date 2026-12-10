@@ -1,0 +1,187 @@
+// S9 (values read in place, docs/design/projections.md): a value whose drop can be observed is never read in
+// place. The copy `get` returns is a temporary of the enclosing block and keeps the value alive to the end of
+// that block: a later `remove`, assignment or `set` in the block does not run its `drop` yet. This records when
+// each `drop` runs (the output is 0.10.3's), for a matched `get`, a part of a `get` and a method on a `get`, with
+// the type that has the `Drop` at the top and inside an Option, a List, a tuple, an enum, a Box and a generic
+// record, on early exits, and under a contained trap.
+type D = { id: i64, log: Ref[List[i64]] }
+impl Drop for D {
+    fn drop(inout self) {
+        let n = self.id
+        self.log.update(|inout xs| xs.push(n))
+    }
+}
+impl D {
+    fn me(self) -> i64 { self.id }
+}
+type W = { d: D, n: i64, name: String }
+type Wrap[T] = { inner: T, tag: i64 }
+type E = | Has(D) | Not(i64)
+type Deep = { o: Option[D], l: List[D], t: (i64, D), e: E, b: Box[D], w: Wrap[D], n: i64 }
+
+// what was dropped since the last call
+fn seen(lg: Ref[List[i64]]) -> String {
+    let s = "{lg.get()}"
+    lg.set(List.new())
+    s
+}
+
+fn deep(lg: Ref[List[i64]], i: i64) -> Deep {
+    Deep(Some(D(i + 1, lg)), List[D(i + 2, lg)], (0, D(i + 3, lg)), Has(D(i + 4, lg)), Box.new(D(i + 5, lg)), Wrap(D(i + 6, lg), 0), i)
+}
+
+fn fill(lg: Ref[List[i64]], base: i64) -> Map[i64, D] {
+    let mut m: Map[i64, D] = Map.deterministic()
+    for i in 0..4 { m.insert(i as i64, D(base + i as i64, lg)) }
+    m
+}
+
+// the block of a function: the copy lives to its end, on every way out
+fn early(lg: Ref[List[i64]], how: i64) -> i64 uses io {
+    let mut m = fill(lg, 100 * how)
+    match m.get(1) {
+        Some(v) => {
+            if how == 1 {
+                m.remove(1)
+                print("  early {how}: removed in the arm: {seen(lg)}")
+                return v.id
+            }
+        }
+        None => {}
+    }
+    m.remove(1)
+    print("  early {how}: removed after the match: {seen(lg)}")
+    if how == 2 { return 2 }
+    for i in 0..3 {
+        if m.get(2).is_some() {
+            m.remove(2)
+            print("  early {how}: removed in the loop: {seen(lg)}")
+            if how == 3 { break }
+            if how == 4 { continue }
+        }
+        print("  early {how}: end of iteration {i}: {seen(lg)}")
+    }
+    print("  early {how}: after the loop: {seen(lg)}")
+    let n = m.get(3).unwrap().me()
+    m = Map.new()
+    print("  early {how}: after m = Map.new(): {seen(lg)}")
+    n
+}
+
+fn question(lg: Ref[List[i64]], k: i64) -> Option[i64] uses io {
+    let mut m = fill(lg, 700)
+    let v = m.get(k)?
+    m.remove(k)
+    print("  question: removed: {seen(lg)}")
+    let w = m.get(k + 10)?
+    Some(v.id + w.id)
+}
+
+fn trapped(lg: Ref[List[i64]]) -> i64 {
+    let mut xs: List[D] = List[D(801, lg), D(802, lg)]
+    match xs.get(0) {
+        v => {
+            xs = List.new()
+            return v.id + xs.get(5).id
+        }
+    }
+}
+
+fn main() uses io, threads {
+    let lg: Ref[List[i64]] = Ref.new(List.new())
+    let mut dm = fill(lg, 10)
+    let mut ds: List[D] = List[D(20, lg), D(21, lg), D(22, lg)]
+    let mut b: Box[W] = Box.new(W(D(30, lg), 1, String.from("w")))
+    // a matched get, then the entry is removed after the match
+    match dm.get(1) {
+        Some(v) => print(v.id)
+        None => {}
+    }
+    dm.remove(1)
+    print("after remove(1): {seen(lg)}")
+    if let Some(v) = dm.get(0) { print(v.id) }
+    dm.remove(0)
+    print("after remove(0): {seen(lg)}")
+    // a method without arguments on a get
+    print(dm.get(2).is_some())
+    dm.remove(2)
+    print("after remove(2): {seen(lg)}")
+    print(dm.get(3).unwrap().me())
+    dm.remove(3)
+    print("after remove(3): {seen(lg)}")
+    // a List element
+    match ds.get(0) {
+        v => print(v.id)
+    }
+    print(ds.get(1).me())
+    print(ds.get(2).id)
+    ds = List.new()
+    print("after ds = List.new(): {seen(lg)}")
+    // a field of a Box get
+    print(b.get().n)
+    print(b.get().name.len())
+    print(b.get().d.me())
+    b.set(W(D(31, lg), 2, String.from("x")))
+    print("after b.set: {seen(lg)}")
+    {
+        // an inner block: the copies end with it
+        let mut inner = fill(lg, 40)
+        match inner.get(1) {
+            Some(v) => print(v.id)
+            None => {}
+        }
+        print(inner.get(2).is_some())
+        inner.remove(1)
+        inner.remove(2)
+        print("in the inner block: {seen(lg)}")
+    }
+    print("after the inner block: {seen(lg)}")
+    // the Drop is inside the value
+    let mut dd: List[Deep] = List[deep(lg, 50), deep(lg, 60)]
+    let mut bd: Box[Deep] = Box.new(deep(lg, 70))
+    match dd.get(0) {
+        v => print(v.n)
+    }
+    print(dd.get(1).n)
+    print(dd.get(1).o.is_some())
+    print(dd.get(1).l.len())
+    print(bd.get().n)
+    print(bd.get().t.0)
+    dd = List.new()
+    print("after dd = List.new(): {seen(lg)}")
+    bd.set(deep(lg, 80))
+    print("after bd.set: {seen(lg)}")
+    let mut od: Map[i64, Option[D]] = Map.new()
+    od.insert(1, Some(D(90, lg)))
+    let mut ld: Map[i64, List[D]] = Map.new()
+    ld.insert(1, List[D(91, lg)])
+    let mut wd: Map[i64, Wrap[(i64, E)]] = Map.new()
+    wd.insert(1, Wrap((0, Has(D(92, lg))), 5))
+    match od.get(1) {
+        Some(o) => print(o.is_some())
+        None => {}
+    }
+    print(ld.get(1).is_some())
+    if let Some(w) = wd.get(1) { print(w.tag) }
+    od.remove(1)
+    ld.remove(1)
+    wd.remove(1)
+    print("after three removes: {seen(lg)}")
+    // early exits
+    for how in 1..6 {
+        print("early {how} = {early(lg, how as i64)}")
+        print("after early {how}: {seen(lg)}")
+    }
+    match question(lg, 1) {
+        Some(n) => print(n)
+        None => print("none")
+    }
+    print("after question: {seen(lg)}")
+    // a contained trap: what the trapped function held is not dropped
+    match Task.catch(|| -> i64 trapped(lg)) {
+        Ok(n) => print(n)
+        Err(m) => print(m)
+    }
+    print("after the trap: {seen(lg)}")
+    print("end of main")
+}

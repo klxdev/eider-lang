@@ -1,0 +1,178 @@
+// S9 (values read in place, docs/design/projections.md): a read-only binding of a temporary (a fresh scrutinee,
+// the initializer of a `let` pattern, the snapshot of a `for`, a Map's entries, an iterator's item) reads its
+// value in the temporary. The temporary was always the last holder, so a `drop` of the value's own runs where
+// it ran in 0.10.3 (whose output this is): after the arm, at the end of the block, at the end of the loop or of
+// the iteration, on every way out, and not at all under a contained trap.
+type D = { id: i64, log: Ref[List[i64]] }
+impl Drop for D {
+    fn drop(inout self) {
+        let n = self.id
+        self.log.update(|inout xs| xs.push(n))
+    }
+}
+type It = { lg: Ref[List[i64]], i: i64, base: i64 }
+impl Iter for It {
+    fn next(inout self) -> Option[D] {
+        if self.i >= 3 { return None }
+        self.i += 1
+        Some(D(self.base + self.i, self.lg))
+    }
+}
+
+// what was dropped since the last call
+fn seen(lg: Ref[List[i64]]) -> String {
+    let s = "{lg.get()}"
+    lg.set(List.new())
+    s
+}
+fn mk(lg: Ref[List[i64]], i: i64) -> D { D(i, lg) }
+fn some(lg: Ref[List[i64]], i: i64) -> Option[D] { if i > 0 { Some(D(i, lg)) } else { None } }
+fn two(lg: Ref[List[i64]], i: i64) -> (D, D) { (D(i, lg), D(i + 1, lg)) }
+fn list(lg: Ref[List[i64]], i: i64) -> List[D] { List[D(i, lg), D(i + 1, lg), D(i + 2, lg)] }
+fn map(lg: Ref[List[i64]], i: i64) -> Map[i64, D] {
+    let mut m: Map[i64, D] = Map.deterministic()
+    for k in 0..3 { m.insert(k as i64, D(i + k as i64, lg)) }
+    m
+}
+
+fn matched(lg: Ref[List[i64]], how: i64) -> i64 uses io {
+    let first = mk(lg, 100 * how)
+    match some(lg, 100 * how + 1) {
+        Some(v) => {
+            let inner = mk(lg, 100 * how + 2)
+            print("  matched {how}: in the arm: {seen(lg)}")
+            if how == 1 { return v.id }
+        }
+        None => {}
+    }
+    print("  matched {how}: after the match: {seen(lg)}")
+    if let Some(v) = some(lg, 100 * how + 3) {
+        if how == 2 { return v.id + first.id }
+    }
+    print("  matched {how}: after the if let: {seen(lg)}")
+    let (a, b) = two(lg, 100 * how + 4)
+    let last = mk(lg, 100 * how + 6)
+    print("  matched {how}: after the let: {seen(lg)}")
+    if how == 3 { return a.id + b.id }
+    {
+        let (c, mut d) = two(lg, 100 * how + 7)
+        d.id += 50
+        print("  matched {how}: in a block: {seen(lg)} {c.id}")
+    }
+    print("  matched {how}: after the block: {seen(lg)}")
+    last.id
+}
+
+fn looped(lg: Ref[List[i64]], how: i64) -> i64 uses io {
+    let mut xs = list(lg, 100 * how)
+    let mut t: i64 = 0
+    for x in xs {
+        if x.id % 100 == 0 {
+            xs = List.new()
+            print("  looped {how}: the List is replaced: {seen(lg)}")
+        }
+        let body = mk(lg, x.id + 10)
+        t += x.id
+        if how == 1 && x.id % 100 == 1 { break }
+        if how == 2 && x.id % 100 == 1 { continue }
+        if how == 3 && x.id % 100 == 1 { return t }
+        print("  looped {how}: end of the body of {x.id}: {seen(lg)}")
+    }
+    print("  looped {how}: after the loop: {seen(lg)}")
+    let mut m = map(lg, 100 * how + 20)
+    for (k, v) in m {
+        if k == 0 {
+            m = Map.new()
+            print("  looped {how}: the Map is replaced: {seen(lg)}")
+        }
+        t += v.id
+        if how == 4 && k == 1 { break }
+        print("  looped {how}: end of the body of {v.id}: {seen(lg)}")
+    }
+    print("  looped {how}: after the Map loop: {seen(lg)}")
+    let m2 = map(lg, 100 * how + 30)
+    for v in m2.values() {
+        t += v.id
+        print("  looped {how}: a value {v.id}: {seen(lg)}")
+    }
+    print("  looped {how}: after the values loop: {seen(lg)}")
+    for d in It(lg, 0, 100 * how + 40) {
+        let body = mk(lg, d.id + 5)
+        t += d.id
+        if how == 5 && d.id % 100 == 42 { break }
+        print("  looped {how}: an item {d.id}: {seen(lg)}")
+    }
+    print("  looped {how}: after the iterator loop: {seen(lg)}")
+    let mut it = It(lg, 0, 100 * how + 50)
+    while let Some(d) = it.next() {
+        t += d.id
+        print("  looped {how}: a while-let item {d.id}: {seen(lg)}")
+    }
+    print("  looped {how}: after the while let: {seen(lg)}")
+    for (i, (a, b)) in List[(1, two(lg, 100 * how + 60)), (2, two(lg, 100 * how + 62))] {
+        t += i as i64 + a.id + b.id
+        print("  looped {how}: a pair {a.id} {b.id}: {seen(lg)}")
+    }
+    print("  looped {how}: after the pairs loop: {seen(lg)}")
+    t
+}
+
+fn question(lg: Ref[List[i64]], i: i64) -> Option[i64] uses io {
+    let (a, b) = two(lg, 900)
+    match some(lg, 902) {
+        Some(v) => {
+            let w = some(lg, i)?
+            print("  question: {v.id} {w.id}: {seen(lg)}")
+        }
+        None => {}
+    }
+    print("  question: after the match: {seen(lg)}")
+    Some(a.id + b.id)
+}
+
+fn trapped(lg: Ref[List[i64]], how: i64) -> i64 {
+    let xs: List[i64] = List.new()
+    if how == 1 {
+        match some(lg, 951) {
+            Some(v) => { return v.id + xs.get(3) }
+            None => {}
+        }
+    }
+    if how == 2 {
+        for x in list(lg, 960) { if x.id == 961 { return xs.get(3) } }
+    }
+    let (a, b) = two(lg, 970)
+    a.id + b.id + xs.get(3)
+}
+
+fn main() uses io, threads {
+    let lg: Ref[List[i64]] = Ref.new(List.new())
+    for how in 1..5 {
+        print("matched {how} = {matched(lg, how as i64)}")
+        print("after matched {how}: {seen(lg)}")
+    }
+    for how in 1..7 {
+        print("looped {how} = {looped(lg, how as i64)}")
+        print("after looped {how}: {seen(lg)}")
+    }
+    for i in 0..2 {
+        match question(lg, i as i64 * 903) {
+            Some(n) => print(n)
+            None => print("none")
+        }
+        print("after question: {seen(lg)}")
+    }
+    for how in 1..4 {
+        match Task.catch(|| -> i64 trapped(lg, how as i64)) {
+            Ok(n) => print(n)
+            Err(m) => print(m)
+        }
+        print("after trapped {how}: {seen(lg)}")
+    }
+    // a match on a fresh value in the middle of a block of main
+    match two(lg, 990) {
+        (a, b) => print(a.id + b.id)
+    }
+    print("after the last match: {seen(lg)}")
+    print("end of main")
+}

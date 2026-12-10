@@ -1176,18 +1176,107 @@ fn is_fresh(c: C, o: u32) -> bool {
     c.fresh.contains(ir.op_local_id(c.ir, o))
 }
 
+/// The key of temporary l of the IR function being built in `Refs.lent`.
+fn lent_key(c: C, l: u32) -> u64 { (c.ir.cur as u64) * 4294967296 + l as u64 }
+
 /// Whether operand o is the result of a `get` that was lent ("C8.119"): read where it is, it owns nothing.
-fn is_lent(c: C, o: u32) -> bool { c.rf.lent != NONE && c.rf.lent_f == c.ir.cur && ir.op_is_local(c.ir, o) && ir.op_local_id(c.ir, o) == c.rf.lent }
+/// That is a fact about the temporary for as long as its function is built, whatever is checked in between.
+fn is_lent(c: C, o: u32) -> bool {
+    c.rf.lent.len() > 0 && ir.op_is_local(c.ir, o) && c.rf.lent.contains(lent_key(c, ir.op_local_id(c.ir, o)))
+}
+
+/// What `lend_arm` replaced, for `lend_end`.
+type LendSave = { lend: u32, lend_f: u32, took: bool }
+
+/// Allow the builtin `get` whose receiver is node lb, in the function being built, to lend its result while
+/// what follows is checked. The state it replaces comes back with `lend_end`, so an expression checked in
+/// between (an index, an argument, a closure body) that arms a `get` of its own changes nothing of what this
+/// one knows. With lb NONE nothing is armed and nothing changes: the `get` being checked may itself be the
+/// one an enclosing expression armed.
+fn lend_arm(inout c: C, lb: u32) -> LendSave {
+    let s = LendSave(c.rf.lend, c.rf.lend_f, c.rf.took)
+    if lb == NONE { return s }
+    c.rf.lend = lb
+    c.rf.lend_f = c.ir.cur
+    c.rf.took = false
+    s
+}
+
+/// End what `lend_arm(lb)` began: whether the `get` it armed lent its result (false with lb NONE).
+fn lend_end(inout c: C, lb: u32, s: LendSave) -> bool {
+    if lb == NONE { return false }
+    let took = c.rf.took
+    c.rf.lend = s.lend
+    c.rf.lend_f = s.lend_f
+    c.rf.took = s.took
+    took
+}
+
+/// Whether dropping a value of type ty can run code that a program can observe: a record with its own
+/// `Drop` anywhere in it, or a part whose drop this does not look into (a handle: closing a channel,
+/// a task, a Ref or a Mutex and what they hold; a function value and its captures; a `dyn` value; a
+/// generator; a type that is not known). Text, numbers, Lists, Maps, Boxes, Options, tuples, arrays,
+/// records and enums made of those only free memory. A value whose drop can be observed is never read
+/// in place ("C8.119"): the copy `get` made kept it alive to the end of the block, and still does.
+fn drop_seen(c: C, ty: u32) -> bool {
+    let mut seen: Map[u32, bool] = Map.new()
+    drop_seen_in(c, ty, inout seen)
+}
+
+fn drop_seen_in(c: C, ty: u32, inout seen: Map[u32, bool]) -> bool {
+    if ty == NONE || poisoned(c, ty) { return true }
+    // (a type met again through a List or a Box: decided by its other parts)
+    if seen.contains(ty) { return false }
+    let t = types.get(c.t, ty)
+    let k = t.kind
+    if k == types.T_INT || k == types.T_FLOAT || k == types.T_BOOL || k == types.T_STR || k == types.T_UNIT || k == types.T_STRING { return false }
+    if k == types.T_LIST || k == types.T_BOX || k == types.T_ARRAY {
+        seen.insert(ty, true)
+        return drop_seen_in(c, t.a, inout seen)
+    }
+    if k == types.T_MAP {
+        seen.insert(ty, true)
+        return drop_seen_in(c, t.a, inout seen) || drop_seen_in(c, t.b, inout seen)
+    }
+    if k == types.T_TUPLE {
+        seen.insert(ty, true)
+        for x in types.elems(c.t, ty) {
+            if drop_seen_in(c, x, inout seen) { return true }
+        }
+        return false
+    }
+    if k != types.T_ENUM && k != types.T_RECORD { return true }
+    if has_drop(c, ty) || custom(c, TR_DROP, ty) || is_gen_ty(c, ty) { return true }
+    seen.insert(ty, true)
+    let d = c.t.defs[t.a as usize]
+    if d.is_enum {
+        for i in 0..d.len {
+            let v = types.variant(c.t, d, i)
+            for j in 0..v.flen {
+                if drop_seen_in(c, types.field(c.t, v.fstart, j).ty, inout seen) { return true }
+            }
+        }
+        return false
+    }
+    for j in 0..d.len {
+        if drop_seen_in(c, types.field(c.t, d.start, j).ty, inout seen) { return true }
+    }
+    false
+}
 
 /// The result `o` of the builtin `get` call n (of a Map, a List or a Box), read from the receiver without a
-/// count: a copy that owns its value, or, when `lend_scrutinee` allowed this call to lend, `o` itself.
+/// count: a copy that owns its value, or `o` itself when this call was armed to lend (`lend_arm`: by
+/// `compile_match`, `part_read` or `method_call_w`, for this node of this function) and dropping the value
+/// cannot be observed (`drop_seen`). A call is asked once: armed or not, it is not armed afterwards.
 fn get_result(inout c: C, n: ast.Node, o: u32, ty: u32) -> V {
     if !owns(c, ty) { return v_of(ty, o) }
-    if c.rf.lend != NONE && c.rf.lend == n.a && n.kind == ast.EMethod && ir.op_is_local(c.ir, o) {
+    if c.rf.lend != NONE && c.rf.lend == n.a && c.rf.lend_f == c.ir.cur && n.kind == ast.EMethod {
         c.rf.lend = NONE
-        c.rf.lent = ir.op_local_id(c.ir, o)
-        c.rf.lent_f = c.ir.cur
-        return v_of(ty, o)
+        if ir.op_is_local(c.ir, o) && !drop_seen(c, ty) {
+            c.rf.lent.insert(lent_key(c, ir.op_local_id(c.ir, o)), true)
+            c.rf.took = true
+            return v_of(ty, o)
+        }
     }
     v_of(ty, emit_val(inout c, ir.S_CLONE, o, 0, 0, ty, ty, n.line))
 }
@@ -1346,14 +1435,16 @@ type Refs = {
     shroots: Map[u32, List[u32]],
     /// the share the last `take` noted, NONE if it noted none
     last_share: u32,
-    /// the receiver node of the `get` call whose result may be lent (`lend_scrutinee`, `lend_chain`), NONE: none;
-    /// and the temporary (of IR function `lent_f`) that holds a result so lent, which owns nothing ("C8.119")
+    /// the receiver node of the `get` call that may lend its result (`lend_arm`), NONE: none, in IR function
+    /// `lend_f`; whether it did (`took`); and the temporaries that hold a lent result, which own nothing
+    /// (`lent_key`: the function and the temporary) ("C8.119")
     lend: u32,
-    lent: u32,
-    lent_f: u32,
+    lend_f: u32,
+    took: bool,
+    lent: Map[u64, bool],
 }
 
-fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new(), List.new(), Map.new(), NONE, NONE, NONE, NONE) }
+fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new(), List.new(), Map.new(), NONE, NONE, NONE, false, Map.new()) }
 
 fn ref_note(inout c: C, kind: u32, i: u32) { ir.emit(inout c.ir, ir.S_NOTE, 0, kind, i, 0, 0, 0) }
 
@@ -6058,6 +6149,9 @@ fn begin_body(inout c: C, m: u32, ret: u32, caps: List[u32], line: u32, col: u32
     c.scopes = List.new()
     c.marks = List.new()
     c.rf.any = true
+    // (no `get` is armed to lend across two bodies, "C8.119")
+    c.rf.lend = NONE
+    c.rf.took = false
     push_scope(inout c)
 }
 
@@ -7406,19 +7500,12 @@ fn compile_match(inout c: C, m: ast.Node, dest: Dest, exp: u32) -> Result[u32, d
         sv = value_arg(inout c, m.a, sn, NONE)?
     } else {
         // (a `get` whose result no arm can free is read where it is, not copied: `lend_scrutinee`)
-        c.rf.lend = lend_scrutinee(c, m)
-        c.rf.lent = NONE
+        let lb = lend_scrutinee(c, m)
+        let ls = lend_arm(inout c, lb)
         let r = expr(inout c, m.a, NONE)
-        c.rf.lend = NONE
-        match r {
-            Ok(x) => { sv = x }
-            Err(d) => {
-                c.rf.lent = NONE
-                return Err(d)
-            }
-        }
-        lent = is_lent(c, sv.op)
-        c.rf.lent = NONE
+        let took = lend_end(inout c, lb, ls)
+        sv = r?
+        lent = took && is_lent(c, sv.op)
     }
     // a syntax error inside: an arm may have been skipped, so the match isn't judged
     c.pat_bad = resolve.syntax_in(c.p, c.am, m.line, m.end_line)
@@ -8148,8 +8235,8 @@ fn place_may_write(c: C, e: u32, root: u32) -> bool {
 // `match m.get(k) { Some(v) => ... }` (and `if let`, and `get` of a List or a Box) copied the value twice: `get`
 // returns a copy, and `v` owned a copy of its payload. The value is read where it is instead, and `v` reads it
 // there, when nothing that runs while a binding is in scope can write the variable the receiver is in: then no
-// code can free, move or replace what was read. Otherwise the copy is made as before, so every program means
-// what it did.
+// code can free, move or replace what was read, and when the drop of the copy left out only frees memory
+// (`drop_seen`). Otherwise the copy is made as before, so every program means what it did.
 
 /// The receiver node of match m's scrutinee when that is a builtin `get` of a Map, a List or a Box held in a
 /// variable of this scope (a plain place `x`, `x.f`, `x[i]`, not through a reference), and neither its
@@ -8185,6 +8272,9 @@ fn lend_get(c: C, e: u32) -> u32 {
     let tk = types.kind(c.t, t)
     if tk != types.T_MAP && tk != types.T_LIST && tk != types.T_BOX { return NONE }
     if !builtin_method(c, tk, sn.b) || sym_index(c.w.hm, sn.b) != M_GET { return NONE }
+    // (a value whose drop can be observed keeps the copy, which holds it to the end of the block)
+    let el = if tk == types.T_MAP { types.get(c.t, t).b } else { types.get(c.t, t).a }
+    if drop_seen(c, el) { return NONE }
     if lend_args(c, sn, root) { return NONE }
     root
 }
@@ -8215,14 +8305,9 @@ fn part_read(inout c: C, e: u32, n: ast.Node, line: u32) -> Result[V, diag.Diag]
         if pv.op != NONE { return Ok(v_of(pv.ty, pv.op)) }
         return Ok(v_of(pv.ty, read(inout c, pv.place, pv.ty, line)))
     }
-    // (a `get` further out may be waiting to lend: its own turn comes after this expression)
-    let outer = c.rf.lend
-    c.rf.lend = lb
-    c.rf.lent = NONE
+    let ls = lend_arm(inout c, lb)
     let r = place_expr(inout c, e)
-    c.rf.lend = outer
-    let lent = c.rf.lent != NONE
-    c.rf.lent = NONE
+    let lent = lend_end(inout c, lb, ls)
     let pv = r?
     if pv.op != NONE { return Ok(v_of(pv.ty, pv.op)) }
     let o = read(inout c, pv.place, pv.ty, line)
@@ -10301,16 +10386,9 @@ fn method_call_w(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, diag
     // that read and the call, and the method cannot write the variable: it has no argument to reach it through,
     // and a receiver that is no place cannot be `inout self` (E0303)
     let lb = if n.d == 0 && want == 0 { lend_chain(c, n.a) } else { NONE }
-    let outer = c.rf.lend
-    if lb != NONE {
-        c.rf.lend = lb
-        c.rf.lent = NONE
-    }
+    let ls = lend_arm(inout c, lb)
     let r = method_call_in(inout c, n, exp, want)
-    if lb != NONE {
-        c.rf.lend = outer
-        c.rf.lent = NONE
-    }
+    lend_end(inout c, lb, ls)
     note_unnamed(inout c, n)
     // type arguments that no callee took: `x.len[T]()` ("C8.83")
     let mut unused = false

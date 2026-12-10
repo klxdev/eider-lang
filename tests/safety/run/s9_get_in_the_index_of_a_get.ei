@@ -1,0 +1,92 @@
+// S9 (values read in place, docs/design/projections.md): a `get` in the index of a part of another `get`
+// (`xs.get(0).kids[xs.get(1).idx[0]]`). Both are read in place, and the part the outer one gives is a copy of its
+// own whatever the inner one did: a later operand, argument or arm that empties the List does not reach it.
+type Node = { name: String, kids: List[String], idx: List[usize] }
+type H = { s: String, n: usize }
+fn mkn(i: usize) -> Node {
+    let mut kids: List[String] = List.new()
+    for j in 0..4 { kids.push(String.from_int((i * 100) as i64 + j as i64 + 1000000)) }
+    let mut idx: List[usize] = List.new()
+    idx.push(2)
+    Node(String.from_int(i as i64 + 5000000), kids, idx)
+}
+fn fill() -> List[Node] {
+    let mut xs: List[Node] = List.new()
+    for i in 0..8 { xs.push(mkn(i as usize)) }
+    xs
+}
+fn churn() {
+    let mut junk: List[String] = List.new()
+    for i in 0..300 { junk.push(String.from_int(i as i64 * 31 + 7000000)) }
+}
+fn wipe(inout xs: List[Node]) -> usize {
+    xs = List.new()
+    churn()
+    0
+}
+fn wipes(inout xs: List[Node]) -> String {
+    xs = List.new()
+    churn()
+    String.from("w")
+}
+fn pair(a: String, n: usize) -> String { "{a}/{n}" }
+impl String2 for String {
+    fn with(self, n: usize) -> String { "{self}+{n}" }
+}
+trait String2 { fn with(self, n: usize) -> String }
+fn main() uses io {
+    let mut xs = fill()
+    let mut out: List[String] = List.new()
+    out.push(String.from("o"))
+    xs = fill()
+    print(pair(xs.get(0).kids[xs.get(1).idx[0]], wipe(inout xs)))
+    xs = fill()
+    let t = (xs.get(0).kids[xs.get(1).idx[0]], wipe(inout xs))
+    print(t.0)
+    xs = fill()
+    print(xs.get(0).kids[xs.get(1).idx[0]] == wipes(inout xs))
+    xs = fill()
+    let h = H(xs.get(0).kids[xs.get(1).idx[0]], wipe(inout xs))
+    print(h.s)
+    xs = fill()
+    print("{xs.get(0).kids[xs.get(1).idx[0]]} {wipe(inout xs)}")
+    xs = fill()
+    let mut mm: Map[String, usize] = Map.new()
+    mm.insert(xs.get(0).kids[xs.get(1).idx[0]], wipe(inout xs))
+    print(mm.keys())
+    xs = fill()
+    print(xs.get(0).kids[xs.get(1).idx[0]].with(wipe(inout xs)))
+    xs = fill()
+    let l = List[xs.get(0).kids[xs.get(1).idx[0]], wipes(inout xs)]
+    print(l)
+    xs = fill()
+    let a = [xs.get(0).kids[xs.get(1).idx[0]], wipes(inout xs)]
+    print(a[0])
+    xs = fill()
+    match xs.get(0).kids[xs.get(1).idx[0]] {
+        s => {
+            wipe(inout xs)
+            print(s)
+        }
+    }
+    xs = fill()
+    print(xs.get(0).kids[xs.get(1).idx[0]] < wipes(inout xs))
+    // three deep, a method on the part, a closure in the index, and the part kept across a write
+    xs = fill()
+    print(xs.get(0).kids[xs.get(1).idx[xs.get(2).idx[0] - 2]])
+    print(xs.get(0).kids[xs.get(1).idx[0]].len())
+    print(xs.get(0).kids[xs.get(1).idx.map(|i| -> usize i + 1)[0]])
+    let kept = xs.get(3).kids[xs.get(1).idx[0]]
+    let name = xs.get(xs.get(1).idx[0]).name
+    xs = List.new()
+    churn()
+    print("{kept} {name}")
+    let mut bx: Box[Node] = Box.new(mkn(7))
+    let mut by: Box[Node] = Box.new(mkn(6))
+    let part = bx.get().kids[by.get().idx[0]]
+    let n = bx.get().kids[by.get().idx[0]].len()
+    bx.set(mkn(1))
+    by.set(mkn(2))
+    churn()
+    print("{part} {n}")
+}

@@ -5,6 +5,9 @@
 // came from in every way (insert, remove, assignment, `inout`, a mutable alias, a guard, a key or an index that
 // writes) or that leaves it alone, so both sides are taken; a binding that saw a write, or freed memory, gives
 // another checksum than the compile-time interpreter, whose values are never shared.
+// One function in four works on values with their own `Drop` that logs: such a value is never read in place
+// (the copy `get` makes keeps it alive to the end of the block), and main checks that every value made was
+// dropped exactly once ("BAD DROPS"); the order of the drops is in the sum, to compare two compilers.
 //   gen4.ei SEED COUNT [sum]   (sum: main also prints the sum of the results, to compare two compilers)
 import std.env
 import std.bytes
@@ -250,6 +253,117 @@ fn stmt(inout r: Rng, d: u64, n: u64, inout out: List[String]) {
     }
 }
 
+/// a statement that writes the Map, the List or the Box of values with a `Drop` (which: 0, 1, 2)
+fn dwrite(inout r: Rng, which: u64, n: u64, inout out: List[String]) {
+    let p = pad(n)
+    let e = expr(inout r, 2)
+    let k = key(inout r)
+    let w = pick(inout r, 4)
+    if which == 0 {
+        if w == 0 { out.push("{p}dm.insert({k}, mkd(lg, {e}))") }
+        else if w == 1 { out.push("{p}dm.remove({k})") }
+        else if w == 2 { out.push("{p}dm = filld(lg, {e})") }
+        else { out.push("{p}if (({e}) & 1) == 0 {{ dm.remove({k}) }}") }
+    } else if which == 1 {
+        if w == 0 { out.push("{p}if dx.len() < 8 {{ dx.push(mkd(lg, {e})) }}") }
+        else if w == 1 { out.push("{p}dx[0] = mkd(lg, {e})") }
+        else if w == 2 { out.push("{p}dx = oned(lg, {e})") }
+        else { out.push("{p}dx.swap(0, dx.len() - 1)") }
+    } else {
+        if w < 2 { out.push("{p}db.set(mkd(lg, {e}))") }
+        else { out.push("{p}db = Box.new(mkd(lg, {e}))") }
+    }
+    // (a mark in the log: what was dropped before this point and what after)
+    out.push("{p}mark(lg, {pick(inout r, 9)})")
+}
+
+/// a statement of a function over values with a `Drop`: every form that reads a value out of a collection,
+/// followed or not by a write of the collection, in the arm, after it, or in an inner block
+fn dstmt(inout r: Rng, d: u64, n: u64, inout out: List[String]) {
+    let p = pad(n)
+    let c = pick(inout r, 16)
+    let u = next(inout r) % 100000000
+    let k = key(inout r)
+    let e = expr(inout r, 2)
+    if c == 0 {
+        out.push("{p}match dm.get({k}) {{")
+        out.push("{p}    Some(v{u}) => {{")
+        out.push("{p}        acc = acc +% sumd(v{u})")
+        if pick(inout r, 2) == 0 { dwrite(inout r, pick(inout r, 3), n + 2, inout out) }
+        out.push("{p}        acc = acc +% v{u}.id")
+        if pick(inout r, 4) == 0 { out.push("{p}        if (acc & 3) == 0 {{ return acc }}") }
+        out.push("{p}    }}")
+        out.push("{p}    None => {{ acc = acc +% 1 }}")
+        out.push("{p}}}")
+    } else if c == 1 {
+        out.push("{p}if let Some(v{u}) = dm.get({k}) {{ acc = acc +% sumd(v{u}) }}")
+    } else if c == 2 {
+        out.push("{p}match dx.get(0) {{")
+        out.push("{p}    v{u} => {{")
+        out.push("{p}        acc = acc +% sumd(v{u})")
+        if pick(inout r, 2) == 0 { dwrite(inout r, pick(inout r, 3), n + 2, inout out) }
+        out.push("{p}        acc = acc +% v{u}.id")
+        out.push("{p}    }}")
+        out.push("{p}}}")
+    } else if c == 3 {
+        out.push("{p}match db.get() {{")
+        out.push("{p}    v{u} => {{")
+        if pick(inout r, 2) == 0 { dwrite(inout r, 2, n + 2, inout out) }
+        out.push("{p}        acc = acc +% sumd(v{u})")
+        out.push("{p}    }}")
+        out.push("{p}}}")
+    } else if c == 4 {
+        out.push("{p}acc = acc +% db.get().id +% db.get().r.a +% dx.get(dx.len() - 1).id +% (dx.get(0).r.s.len() as i64)")
+    } else if c == 5 {
+        out.push("{p}if dm.get({k}).is_some() {{ acc = acc +% dm.get({k}).unwrap().me() +% db.get().me() +% dx.get(0).me() }}")
+    } else if c == 6 {
+        out.push("{p}for x{u} in dx {{")
+        out.push("{p}    acc = acc +% sumd(x{u})")
+        if pick(inout r, 2) == 0 { dwrite(inout r, pick(inout r, 3), n + 1, inout out) }
+        if pick(inout r, 3) == 0 { out.push("{p}    if (acc & 1) == 0 {{ break }}") }
+        if pick(inout r, 3) == 0 { out.push("{p}    if (acc & 2) == 0 {{ continue }}") }
+        out.push("{p}    acc = acc *% 3 +% x{u}.id")
+        out.push("{p}}}")
+    } else if c == 7 {
+        out.push("{p}for (k{u}, v{u}) in dm {{")
+        out.push("{p}    acc = acc +% sumd(v{u})")
+        if pick(inout r, 2) == 0 { dwrite(inout r, pick(inout r, 3), n + 1, inout out) }
+        out.push("{p}    if k{u} > 100 {{ break }}")
+        out.push("{p}}}")
+    } else if c == 8 {
+        out.push("{p}for v{u} in dm.values() {{ acc = acc +% v{u}.id }}")
+    } else if c == 9 {
+        // a fresh value: its bindings read the temporary
+        out.push("{p}match mkod(lg, {e}) {{")
+        out.push("{p}    Some(v{u}) => {{")
+        out.push("{p}        acc = acc +% sumd(v{u})")
+        if pick(inout r, 2) == 0 { dwrite(inout r, pick(inout r, 3), n + 2, inout out) }
+        if pick(inout r, 4) == 0 { out.push("{p}        if (acc & 3) == 1 {{ return acc }}") }
+        out.push("{p}    }}")
+        out.push("{p}    None => {{}}")
+        out.push("{p}}}")
+    } else if c == 10 {
+        out.push("{p}let (a{u}, b{u}) = (mkd(lg, {e}), dx.get(0))")
+        out.push("{p}acc = acc +% a{u}.id +% b{u}.id")
+    } else if c == 11 {
+        out.push("{p}for d{u} in DIt(lg, 0) {{")
+        out.push("{p}    acc = acc +% sumd(d{u})")
+        if pick(inout r, 2) == 0 { out.push("{p}    if (acc & 1) == 0 {{ break }}") }
+        out.push("{p}    mark(lg, 7)")
+        out.push("{p}}}")
+    } else if c == 12 && d < 2 {
+        out.push("{p}for _ in 0..2 {{")
+        dstmt(inout r, d + 1, n + 1, inout out)
+        dstmt(inout r, d + 1, n + 1, inout out)
+        out.push("{p}    mark(lg, 8)")
+        out.push("{p}}}")
+    } else if c == 13 {
+        out.push("{p}acc = acc +% two(dm.get({k}).is_some(), db.get().id) +% (dx.get(0).r.l.len() as i64)")
+    } else {
+        dwrite(inout r, pick(inout r, 3), n, inout out)
+    }
+}
+
 fn main() uses io {
     let argv = env.args()
     let mut r = Rng(1)
@@ -317,7 +431,90 @@ fn main() uses io {
     print("    b = Box.new(mkr(v))")
     print("    v & 3")
     print("}}")
+    // values with a `Drop` that logs: when each is dropped is part of what a program does
+    print("type D = {{ id: i64, log: Ref[List[i64]], r: R }}")
+    print("impl Drop for D {{")
+    print("    fn drop(inout self) {{")
+    print("        let n = self.id")
+    print("        self.log.update(|inout xs| xs.push(n))")
+    print("    }}")
+    print("}}")
+    print("impl D {{")
+    print("    fn me(self) -> i64 {{ self.id }}")
+    print("}}")
+    print("type DIt = {{ lg: Ref[List[i64]], i: i64 }}")
+    print("impl Iter for DIt {{")
+    print("    fn next(inout self) -> Option[D] {{")
+    print("        if self.i >= 3 {{ return None }}")
+    print("        self.i += 1")
+    print("        Some(mkd(self.lg, 500 +% self.i))")
+    print("    }}")
+    print("}}")
+    // (log[0] counts the values made; a value's id is its number, so each must be dropped once)
+    print("fn mkd(lg: Ref[List[i64]], v: i64) -> D {{")
+    print("    let n = lg.read(|l| l[0]) + 1")
+    print("    lg.update(|inout l| {{ l[0] = n }})")
+    print("    D(n, lg, mkr(v))")
+    print("}}")
+    print("fn mkod(lg: Ref[List[i64]], v: i64) -> Option[D] {{ if (v & 1) == 0 {{ Some(mkd(lg, v)) }} else {{ None }} }}")
+    print("fn mark(lg: Ref[List[i64]], v: i64) {{ lg.update(|inout l| l.push(0 - v - 1)) }}")
+    print("fn sumd(d: D) -> i64 {{ sum(d.r) +% d.id }}")
+    print("fn two(b: bool, v: i64) -> i64 {{ if b {{ v }} else {{ 0 - v }} }}")
+    print("fn filld(lg: Ref[List[i64]], v: i64) -> Map[i64, D] {{")
+    print("    let mut m: Map[i64, D] = Map.deterministic()")
+    print("    for i in 0..5 {{ m.insert(i as i64, mkd(lg, (i as i64) +% v)) }}")
+    print("    m")
+    print("}}")
+    print("fn oned(lg: Ref[List[i64]], v: i64) -> List[D] {{")
+    print("    let mut xs: List[D] = List.new()")
+    print("    xs.push(mkd(lg, v))")
+    print("    xs.push(mkd(lg, v +% 1))")
+    print("    xs")
+    print("}}")
+    // the log of one call: every value made was dropped exactly once (BAD otherwise), and the order of the
+    // drops and the marks as a number (a compiler that drops at another point gives another)
+    print("fn logsum(lg: Ref[List[i64]]) -> i64 {{")
+    print("    let l = lg.get()")
+    print("    let made = l[0]")
+    print("    let mut t: i64 = made")
+    print("    let mut n: i64 = 0")
+    print("    let mut ids: i64 = 0")
+    print("    let mut sq: i64 = 0")
+    print("    for i in 1..l.len() {{")
+    print("        t = t *% 1000003 +% l[i]")
+    print("        if l[i] > 0 {{")
+    print("            n += 1")
+    print("            ids = ids +% l[i]")
+    print("            sq = sq +% l[i] *% l[i]")
+    print("        }}")
+    print("    }}")
+    print("    if n != made || ids != made *% (made +% 1) / 2 || sq != made *% (made +% 1) *% (2 *% made +% 1) / 6 {{ return -1 }}")
+    print("    lg.set(List[0])")
+    print("    t & 4611686018427387903")
+    print("}}")
     let mut main_body: List[String] = List.new()
+    // one function in four works on values with a `Drop`; those run only compiled (a Ref is no comptime value)
+    for k in 0..count / 4 {
+        let mut body: List[String] = List.new()
+        let n = 3 + pick(inout r, 6)
+        for _ in 0..n { dstmt(inout r, 0, 1, inout body) }
+        print("fn g{k}(lg: Ref[List[i64]], x: i64, y: i64) -> i64 {{")
+        print("    let mut acc: i64 = 0")
+        print("    let xs = one(x)")
+        print("    let mut dm = filld(lg, x)")
+        print("    let mut dx = oned(lg, y)")
+        print("    let mut db: Box[D] = Box.new(mkd(lg, x ^ y))")
+        for l in body { print(l) }
+        print("    mark(lg, 9)")
+        print("    acc +% (dm.len() as i64) +% (dx.len() as i64) +% db.get().id")
+        print("}}")
+        let a1 = pick(inout r, 100)
+        let a2 = pick(inout r, 100)
+        main_body.push("    total = total *% 31 +% g{k}(lg, {a1}, {a2})")
+        main_body.push("    let d{k} = logsum(lg)")
+        main_body.push("    if d{k} < 0 {{ print(\"BAD DROPS g{k}\") }}")
+        main_body.push("    total = total *% 31 +% d{k}")
+    }
     for k in 0..count {
         let mut body: List[String] = List.new()
         let n = 2 + pick(inout r, 6)
@@ -344,6 +541,7 @@ fn main() uses io {
     }
     print("fn main() uses io {{")
     print("    let mut total: i64 = 0")
+    print("    let lg: Ref[List[i64]] = Ref.new(List[0])")
     for l in main_body { print(l) }
     if with_sum { print("    print(total)") }
     print("    print(\"done\")")

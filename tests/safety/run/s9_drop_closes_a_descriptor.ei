@@ -1,0 +1,23 @@
+// S9 (values read in place, docs/design/projections.md): std's `fd.Owned` closes its descriptor in `drop`. The copy a
+// matched `get` returns keeps the descriptor open to the end of the block, as in 0.10.3: the raw number taken in
+// the arm can still be written after the entry is removed.
+import std.fd
+fn main() uses io {
+    let p = match fd.pipe() {
+        Ok(x) => x
+        Err(e) => { print(e)
+            return }
+    }
+    let mut conns: Map[i64, fd.Owned] = Map.new()
+    conns.insert(1, fd.own(p.w))
+    let mut raw: i32 = -1
+    match conns.get(1) {
+        Some(f) => { raw = f.raw() }
+        None => {}
+    }
+    conns.remove(1)
+    match fd.write(raw, b"hi") {
+        Ok(n) => print("wrote {n} bytes after the entry was removed")
+        Err(e) => print("write failed after the entry was removed: {e}")
+    }
+}

@@ -6248,7 +6248,9 @@ The last criterion of #11 ("std accessors can return a reference"), as far as it
 a new form of the language. The design, the measurements and the argument are in
 docs/design/projections.md; this is what check.ei does. Nothing here changes what a program
 means, accepts a program that was rejected or rejects one that was accepted: only `clone` and
-`drop` statements disappear from the IR.
+`drop` statements disappear from the IR, and only where the `drop` that disappears could do
+nothing but free memory (`drop_seen`, below). A `get` of a value with a user `Drop` anywhere
+in it has the IR of 0.10.3.
 
 A **lent** value is read where it is (an `S_READ`, bitwise), is not registered in a frame, and is
 never dropped. Whoever holds the memory keeps holding it for as long as the lent value is used.
@@ -6290,11 +6292,31 @@ often (a shadowing name, a user method that only reads): the cost is the copy 0.
 no `N_DEF`, no protection (E0308), and no `S_ADDR`. The protection rule rejects a write while a
 reference is used; here a possible write means the copy is made, so nothing is rejected.
 
-**`Refs.lend`, `Refs.lent`, `Refs.lent_f`.** `lend` names one receiver node and is cleared by the
-`get` that takes it, so a `get` inside the arguments or further out is not lent by mistake
-(`part_read` saves and restores the outer one). `lent` names the temporary of the current IR
-function (`lent_f`) and is cleared as soon as the scrutinee, the part or the receiver has been
-read.
+**When the drop can be seen** (`drop_seen`). The clone `get` makes is registered by `expr`'s
+`mk_fresh` in the enclosing block's frame, so in 0.10.3 it holds the value to the end of that
+block; a lent `get` holds nothing, and the last holder could go earlier (a `remove` in the same
+block). Where that drop frees memory nothing can tell; where it runs code the order of effects
+would change. `drop_seen(ty)` is asked in `lend_get` (so the scan is not even run) and again in
+`get_result` (the rule itself, whatever armed it): true for a record or an enum with a `Drop`
+impl (`has_drop`, `custom(TR_DROP)`) or a generator type, for any kind it does not look into
+(`T_TASK`, `T_CHAN`, `T_MUTEX`, `T_REF`, `T_FN`, `T_DYN`, `T_PARAM`, a poisoned or missing
+type), and for a List, a Map, a Box, an array, a tuple, a record or an enum one of whose parts
+is; types are instances by then, so a generic argument is looked at as the field it became. A
+type met again on the way down (a recursive record) is decided by its other parts. Rule A is
+not conditioned: its holder is a registered temporary that is dropped where it was, after the
+binding, so the binding's copy never was the last holder.
+
+**`Refs.lend`, `Refs.lend_f`, `Refs.took`, `Refs.lent`.** `lend` is the receiver node of the one
+`get` allowed to lend, in IR function `lend_f`; the `get` that matches both clears it, lent or
+not. The three consumers arm it with `lend_arm` and end with `lend_end`, which puts back what
+was armed before and says whether *their* `get` lent (`took`): a `get` in an index, an argument
+or a closure body checked in between arms and ends its own and leaves the outer state as it
+found it. `lent` is a set of (IR function, temporary): once a result is lent that is true of
+the temporary for good (`is_lent`), so `mk_fresh` (in `expr`, and anywhere else) never
+registers it and `part_read` always copies a part that owns out of it, whatever was checked
+after the `get`. `begin_body` disarms, so nothing is armed across two function bodies; a
+closure body or an instance checked while something is armed is another IR function and does
+not match `lend_f`.
 
 **Measured** (docs/design/projections.md has the table; records of about 300 bytes, five owned
 fields, ns per access): `match m.get(k)` 166 to 19, `if let Some(v) = m.get(k)` 171 to 20,
@@ -6316,4 +6338,8 @@ tests/safety/run/s9_matched_get_then_write.ei, s9_matched_get_then_write_in_an_e
 s9_binding_reads_a_temporary.ei,
 s9_field_of_a_get.ei, s9_method_on_a_get.ei, s9_get_under_ref_and_mutex.ei,
 s9_value_read_in_place_crosses_to_a_thread.ei, s9_defer_writes_after_a_value_read_in_place.ei
-(outputs recorded with 0.10.3), tests/safety/diff/gen4.ei, compiler/tests/ir/lend.ei.
+(outputs recorded with 0.10.3), s9_drop_time_of_a_get.ei, s9_drop_time_of_a_binding.ei,
+s9_drop_closes_a_descriptor.ei (the order of drops of 0.10.3), s9_get_in_the_index_of_a_get.ei,
+s9_names_declared_in_an_arm.ei, tests/safety/diff/gen4.ei (with element types whose `Drop`
+logs), compiler/tests/ir/lend.ei (`nested_part`: the clone of the part is there; `with_drop`:
+every clone of 0.10.3 is there).

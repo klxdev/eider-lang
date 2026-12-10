@@ -70,8 +70,11 @@ reference into the Map names. Making `m.get(k)` itself a place is not possible: 
 m.get(k) { Some(v) => ... }`, `b.get().name`, `m.get(k).is_some()`: the result of `get` is
 used inside one expression or one `match` and nothing else can name it. If nothing that runs
 meanwhile can write the collection, the copy can be left out with no change of meaning; if
-something can, the copy is made as before. No new syntax, no new error, no program changes
-meaning.
+something can, the copy is made as before. No new syntax, no new error. For no program to
+change meaning one more condition is needed: the copy `get` makes also keeps the value alive
+to the end of the block, so leaving it out would let a `drop` run earlier (after a `remove`
+in the same block, say). So the copy is left out only for types whose drop does nothing but
+free memory; a value with a `Drop` of its own anywhere in it is copied exactly as before.
 
 **3. A restricted `ref` return.** `fn unwrap(self) -> ref T`: a function whose result is a
 part of one parameter, so that a call is a place expression rooted at its argument. It is the
@@ -80,7 +83,8 @@ a rule for the body, a calling convention, and the protection rule across calls.
 
 **Chosen: shape 2 now, shape 1 and then shape 3 in a minor release.** Shape 2 removes the
 copies that the measurements show to matter (a matched `get`, a part of a `get`, the loops)
-and can't make a program mean something else, which is the bar for a patch release. Shapes 1
+and, with the condition on `Drop` above, can't make a program mean something else, which is
+the bar for a patch release. Shapes 1
 and 3 add to the language (docs/site/tooling/compatibility.md: a patch release holds fixes and
 may add to std and the tools), and both need the protection rule to reject programs, which
 only new forms may do.
@@ -113,6 +117,40 @@ as any receiver is (a read-only reference). What the method returns is a value o
 Not lent: a `mut` binding (it owns a copy: it will be written); any of this inside a generator
 (its locals live between two `next`s as values that own what they hold); the loop variable
 over an array (it is read from the loop's own storage).
+
+### When a `drop` can be seen (rules B, C and D)
+
+The copy `get` returns is a temporary of the enclosing block: in 0.10.3 it holds the value
+until that block ends, whatever happens to the collection meanwhile. For most types nobody can
+tell. For a type with its own `Drop` a program can:
+
+```eider
+{
+    print(m.get(1).unwrap().id)   // 0.10.3: the copy of the entry lives to the end of the block
+    m.remove(1)                   // so its `drop` does not run here,
+    print("after remove")
+}                                 // but here
+```
+
+With the value read in place nothing would hold it after the `remove`, and `drop` (which may
+close a descriptor, as `fd.Owned` does) would run one statement earlier. So rules B, C and D
+apply only when dropping the result of the `get` cannot run code a program observes
+(`drop_seen` in check.ei, asked of the result type of the `get` after instantiation). It can
+be observed when the type, or anything it holds (fields, payloads of an enum, the elements of
+a List, a Map, a Box, an array, a tuple, the arguments of a generic type), is a record or an
+enum with a `Drop` impl (std's `fd.Owned`, `fs.Lock`, `atomic.Cell`, `profile.Restore`,
+`task.Owner` are such types), a generator, or anything the check does not look into: a
+`Task`, a `Chan`, a `Mutex`, a `Ref`, a function value (its captures), a `dyn` value, a type
+parameter, a type that is not known. Only numbers, booleans, text, and Lists, Maps, Boxes,
+Options, tuples, arrays, records and enums made of these are read in place. For every other
+type the `get` makes its copy, registers it in the same frame and drops it at the same point
+as 0.10.3: the IR is the same statement for statement (compiler/tests/ir/lend.ei, `with_drop`).
+
+Rule A needs no such condition. Its holder is the temporary itself, which the frame drops
+where it always did; the binding that no longer owns a copy was dropped before the temporary,
+so it never was the last holder, and no `drop` moves (tests/safety/run/s9_drop_time_of_a_binding.ei
+compares the order of every `drop` with 0.10.3, across `break`, `continue`, `return`, `?` and
+a trap caught by `Task.catch`).
 
 ### What "can write the variable" means (rule B)
 
@@ -164,7 +202,9 @@ had to change: the new part is only the claim that the holder stays as it is. Ea
 | The value escapes the arm: returned, pushed, stored, captured, sent | every escape of a value that is not a registered temporary copies it (`take`), lent or not: `Some(v) => v` clones (tests/safety/run/s9_binding_reads_a_temporary, s9_method_on_a_get) |
 | The method of rule D writes the collection | it has no argument to reach it through, its receiver is not a place (no `inout self`), and a handle it holds is the `Ref` and `Mutex` cases |
 | A trap in the arm, caught by `Task.catch` | a lent value is not in any frame: nothing is dropped twice (the test of `Ref` and `Mutex` leaks as 0.10.3 does, less) |
-| A type with its own `Drop` | `drop` runs when the last holder goes; the lent value never was a holder that outlived the temporary or the collection, so `drop` runs once, at the same point (s9_binding_reads_a_temporary) |
+| A type with its own `Drop` (anywhere in the value) | a `get` of it is never lent: the copy is made and dropped where 0.10.3 does, so `drop` runs at the same statement, in the same order (tests/safety/run/s9_drop_time_of_a_get, s9_drop_closes_a_descriptor). A binding of a temporary (rule A) never was the last holder (s9_drop_time_of_a_binding) |
+| A `get` inside the index, the argument or a closure of another lent `get`: `xs.get(0).kids[xs.get(1).idx[0]]` | whether a result is lent is a fact recorded for its temporary (`Refs.lent`), not a flag an inner expression can clear, and arming is saved and restored around each use (`lend_arm`, `lend_end`): the outer part is still copied out (s9_get_in_the_index_of_a_get; compiler/tests/ir/lend.ei, `nested_part`) |
+| A name declared inside an arm shadows the collection or aliases it | the scan resolves names before the arm declares its own: a name it can't tell from the collection counts as the collection, and making an alias counts as a write, so the answer can only be "copy" too often (s9_names_declared_in_an_arm) |
 | A generator suspended while a binding is lent | nothing is lent in a generator |
 
 What rule B does not rely on: the protection rule. A lent `get` raises no E0308 and adds no
@@ -262,7 +302,15 @@ variadic `print`) than were audited.
   s9_get_under_ref_and_mutex.ei, s9_value_read_in_place_crosses_to_a_thread.ei,
   s9_defer_writes_after_a_value_read_in_place.ei: outputs recorded with 0.10.3, equal under 0.10.4, no
   allocation left (`-DEI_RT_COUNT_ALLOCS`) and freed memory overwritten (`MALLOC_PERTURB_`).
+- tests/safety/run/s9_drop_time_of_a_get.ei, s9_drop_time_of_a_binding.ei,
+  s9_drop_closes_a_descriptor.ei: types with a `Drop` that logs (alone, and inside an Option, a
+  List, a tuple, an enum, a Box, a generic record), every rule, early exits and a caught trap;
+  the log of drops, in order, is the one 0.10.3 prints.
+- tests/safety/run/s9_get_in_the_index_of_a_get.ei, s9_names_declared_in_an_arm.ei: a `get`
+  nested in the index, the argument or a closure of another; names declared in an arm.
 - tests/safety/diff/gen4.ei: generated functions that bind out of a Map, a List and a Box and
   then write them or not, evaluated by the compile-time interpreter (whose values are never
   shared) and by the compiled code; the same programs under 0.10.3 and 0.10.4 give one sum.
+  A quarter of the functions use an element type whose `Drop` logs: each value must be dropped
+  exactly once, and the order of the drops is part of the sum.
 - compiler/tests/ir/lend.ei: the IR of each form, lent and kept.

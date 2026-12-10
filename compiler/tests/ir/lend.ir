@@ -344,6 +344,227 @@ fn loops -> i64
     return %51
   }
 
+fn nested -> String
+  %0 param xs: List[Rec]
+  %1 temp: List[Rec]
+  %2 temp: Rec
+  %3 temp: Rec
+  %4 temp: String
+  %5 temp: List[Rec]
+  %6 temp: Rec
+  %7 temp: List[Rec]
+  %8 temp: Rec
+  %9 temp: List[i64]
+  %10 temp: usize
+  %11 temp: usize
+  %12 temp: i64
+  %13 temp: usize
+  %14 temp: String
+  {
+    %1 = read %0
+    %2 = read %1[0usize]@76
+    %3 = clone %2
+    %4 = read %3.1
+    %5 = read %0
+    %6 = read %5[1usize]@76
+    %7 = read %0
+    %8 = read %7[2usize]@76
+    %9 = read %8.2
+    %10 = len(%9)
+    %11 = %10 - 1usize  @76
+    %12 = read %6.2[%11]@76
+    %13 = %12 as usize  @76
+    %14 = slice(%4, 0usize, %13)  @76
+    drop %3: Rec
+    return %14
+  }
+
+fn nested_part -> String
+  %0 param xs: List[Rec]
+  %1 param ys: List[List[String]]
+  %2 temp: List[List[String]]
+  %3 temp: List[String]
+  %4 temp: List[Rec]
+  %5 temp: Rec
+  %6 temp: i64
+  %7 temp: usize
+  %8 temp: String
+  %9 temp: String
+  {
+    %2 = read %1
+    %3 = read %2[0usize]@80
+    %4 = read %0
+    %5 = read %4[1usize]@80
+    %6 = read %5.2[0usize]@80
+    %7 = %6 as usize  @80
+    %8 = read %3[%7]@80
+    %9 = clone %8
+    return %9
+  }
+
+fn with_drop -> i64
+  %0 param m: Map[i64, Res]
+  %1 param hs: List[Holder]
+  %2 param b: Box[Cell]
+  %3 var t: i64
+  %4 temp: Map[i64, Res]
+  %5 temp: Option[Res]
+  %6 temp: Option[Res]
+  %7 temp: bool
+  %8 let v: Res
+  %9 temp: i64
+  %10 temp: i64
+  %11 temp: i64
+  %12 temp: Map[i64, Res]
+  %13 temp: Option[Res]
+  %14 temp: Option[Res]
+  %15 temp: bool
+  %16 temp: i64
+  %17 temp: i64
+  %18 temp: List[Holder]
+  %19 temp: Holder
+  %20 temp: Holder
+  %21 let h: Holder
+  %22 temp: i64
+  %23 temp: i64
+  %24 temp: i64
+  %25 temp: i64
+  %26 temp: List[Holder]
+  %27 temp: Holder
+  %28 temp: Holder
+  %29 temp: i64
+  %30 temp: i64
+  %31 temp: Box[Cell]
+  %32 temp: Cell
+  %33 temp: Cell
+  %34 temp: i64
+  %35 temp: i64
+  {
+    %3 = 0i64
+    %4 = read %0
+    %5 = map_get(%4, 1i64)
+    %6 = clone %5
+    %7 = tag %6 is <0>
+    if %7 {
+      %8 = read %6.<0>.0
+      %9 = read %8.0
+      %10 = read %3
+      %11 = %10 + %9  @95
+      store %3 = %11
+    } else {
+    }
+    %12 = read %0
+    %13 = map_get(%12, 2i64)
+    %14 = clone %13
+    %15 = call Option[Res].is_some(%14)
+    if %15 {
+      %16 = read %3
+      %17 = %16 + 1i64  @98
+      store %3 = %17
+    } else {
+    }
+    %18 = read %1
+    %19 = read %18[0usize]@99
+    %20 = clone %19
+    %21 = read %20
+    %22 = read %21.1
+    %23 = read %3
+    %24 = %23 + %22  @100
+    store %3 = %24
+    %25 = read %3
+    %26 = read %1
+    %27 = read %26[0usize]@102
+    %28 = clone %27
+    %29 = read %28.1
+    %30 = %25 + %29  @102
+    %31 = read %2
+    %32 = read *%31
+    %33 = clone %32
+    %34 = read %33.1
+    %35 = %30 + %34  @102
+    drop %33: Cell
+    drop %28: Holder
+    drop %20: Holder
+    drop %14: Option[Res]
+    drop %6: Option[Res]
+    return %35
+  }
+
+fn drop_bindings -> i64
+  %0 param hs: List[Holder]
+  %1 var t: i64
+  %2 temp: List[Holder]
+  %3 temp: List[Holder]
+  %4 temp: List[Holder]
+  %5 temp: usize
+  %6 temp: usize
+  %7 temp: List[Holder]
+  %8 temp: usize
+  %9 temp: bool
+  %10 let h: Holder
+  %11 temp: i64
+  %12 temp: i64
+  %13 temp: i64
+  %14 temp: usize
+  %15 temp: usize
+  %16 temp: Res
+  %17 temp: Option[Res]
+  %18 temp: Holder
+  %19 temp: bool
+  %20 let r: Res
+  %21 let n: i64
+  %22 temp: i64
+  %23 temp: i64
+  %24 temp: i64
+  %25 temp: i64
+  %26 temp: i64
+  %27 temp: i64
+  {
+    %1 = 0i64
+    %2 = read %0
+    %3 = clone %2
+    %4 = %3
+    %5 = 0usize
+    loop {
+      %6 = read %5
+      %7 = read %4
+      %8 = len(%7)
+      %9 = %6 < %8
+      if %9 {
+      } else {
+        break
+      }
+      %10 = read %4[%6]@108
+      %11 = read %10.1
+      %12 = read %1
+      %13 = %12 + %11  @108
+      store %1 = %13
+    } step {
+      %14 = read %5
+      %15 = %14 +% 1usize
+      store %5 = %15
+    }
+    %16 = Res(1i64)
+    %17 = Option[Res].<0>(%16)
+    %18 = Holder(%17, 2i64)
+    %19 = tag %18.0 is <0>
+    if %19 {
+      %20 = read %18.0.<0>.0
+      %21 = read %18.1
+      %22 = read %20.0
+      %23 = read %21
+      %24 = %22 + %23  @110
+      %25 = read %1
+      %26 = %25 + %24  @110
+      store %1 = %26
+    } else {
+    }
+    %27 = read %1
+    drop %18: Holder
+    drop %4: List[Holder]
+    return %27
+  }
+
 fn main -> () uses io
   %0 temp: Map[i64, Rec]
   %1 var m: Map[i64, Rec]
@@ -375,6 +596,34 @@ fn main -> () uses io
   %27 temp: i64
   %28 temp: i64
   %29 temp: i64
+  %30 temp: Rec
+  %31 temp: Rec
+  %32 temp: Rec
+  %33 temp: List[Rec]
+  %34 temp: String
+  %35 temp: Rec
+  %36 temp: Rec
+  %37 temp: List[Rec]
+  %38 temp: String
+  %39 temp: List[String]
+  %40 temp: List[List[String]]
+  %41 temp: String
+  %42 temp: Map[i64, Res]
+  %43 var dm: Map[i64, Res]
+  %44 temp: Res
+  %45 temp: Option[Res]
+  %46 temp: Holder
+  %47 temp: List[Holder]
+  %48 let hs: List[Holder]
+  %49 temp: Map[i64, Res]
+  %50 temp: List[Holder]
+  %51 temp: Ref[i64]
+  %52 temp: Cell
+  %53 temp: Box[Cell]
+  %54 temp: i64
+  %55 temp: List[Holder]
+  %56 temp: i64
+  %57 temp: i64
   {
     %0 = map_new()
     %1 = %0
@@ -391,25 +640,73 @@ fn main -> () uses io
     %10 = call matched(%9, 1i64)
     %11 = read %8
     %12 = call matched_mut(%11)
-    %13 = %10 + %12  @79
+    %13 = %10 + %12  @121
     %14 = read %8
     %15 = read %5
     %16 = call parts(%14, %15)
-    %17 = %13 + %16  @79
+    %17 = %13 + %16  @121
     %18 = read %8
     %19 = read %1
     %20 = call receivers(%18, %19)
-    %21 = %17 + %20  @79
+    %21 = %17 + %20  @121
     %22 = read %8
     %23 = call kept(%22)
-    %24 = %21 + %23  @79
+    %24 = %21 + %23  @121
     %25 = read %5
     %26 = read %1
     %27 = call loops(%25, %26)
-    %28 = %24 + %27  @79
+    %28 = %24 + %27  @121
     print %28
     %29 = call matched_then_written(inout %1, 1i64)
     print %29
+    %30 = call mk(100i64)
+    %31 = call mk(2i64)
+    %32 = call mk(3i64)
+    %33 = list_new()
+    push(inout %33, %30)
+    push(inout %33, %31)
+    push(inout %33, %32)
+    %34 = call nested(%33)
+    print %34
+    %35 = call mk(1i64)
+    %36 = call mk(0i64)
+    %37 = list_new()
+    push(inout %37, %35)
+    push(inout %37, %36)
+    %38 = string_from("a")
+    %39 = list_new()
+    push(inout %39, %38)
+    %40 = list_new()
+    push(inout %40, %39)
+    %41 = call nested_part(%37, %40)
+    print %41
+    %42 = map_new()
+    %43 = %42
+    %44 = Res(5i64)
+    insert(inout %43, 1i64, %44)
+    %45 = Option[Res].<1>()
+    %46 = Holder(%45, 3i64)
+    %47 = list_new()
+    push(inout %47, %46)
+    %48 = %47
+    %49 = read %43
+    %50 = read %48
+    %51 = ref_new(1i64)
+    %52 = Cell(%51, 4i64)
+    %53 = box_new(%52)
+    %54 = call with_drop(%49, %50, %53)
+    %55 = read %48
+    %56 = call drop_bindings(%55)
+    %57 = %54 + %56  @128
+    print %57
+    drop %53: Box[Cell]
+    drop %48: List[Holder]
+    drop %43: Map[i64, Res]
+    drop %41: String
+    drop %40: List[List[String]]
+    drop %37: List[Rec]
+    drop %34: String
+    drop %33: List[Rec]
     drop %8: Box[Rec]
     drop %5: List[Rec]
     drop %1: Map[i64, Rec]
@@ -427,6 +724,23 @@ fn Rec.total -> i64
     %3 = sum(%2)  @7
     %4 = %1 + %3  @7
     return %4
+  }
+
+fn Res.drop -> ()
+  %0 inout self: Res
+  {
+  }
+
+fn Option[Res].is_some -> bool
+  %0 param self: Option[Res]
+  %1 temp: bool
+  {
+    %1 = tag %0 is <0>
+    if %1 {
+      return true
+    } else {
+      return false
+    }
   }
 
 fn Option[Rec].is_some -> bool

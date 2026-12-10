@@ -1,0 +1,67 @@
+11
+after remove(1): []
+10
+after remove(0): []
+true
+after remove(2): []
+13
+after remove(3): []
+20
+21
+22
+after ds = List.new(): []
+1
+1
+30
+after b.set: []
+41
+true
+in the inner block: []
+after the inner block: [42, 41, 40, 43]
+50
+60
+true
+1
+70
+0
+after dd = List.new(): []
+after bd.set: []
+true
+true
+5
+after three removes: []
+  early 1: removed in the arm: []
+early 1 = 101
+after early 1: [101, 100, 102, 103]
+  early 2: removed after the match: []
+early 2 = 2
+after early 2: [201, 200, 202, 203]
+  early 3: removed after the match: []
+  early 3: removed in the loop: []
+  early 3: after the loop: [302]
+  early 3: after m = Map.new(): [300]
+early 3 = 303
+after early 3: [303, 301]
+  early 4: removed after the match: []
+  early 4: removed in the loop: []
+  early 4: end of iteration 1: [402]
+  early 4: end of iteration 2: []
+  early 4: after the loop: []
+  early 4: after m = Map.new(): [400]
+early 4 = 403
+after early 4: [403, 401]
+  early 5: removed after the match: []
+  early 5: removed in the loop: []
+  early 5: end of iteration 0: []
+  early 5: end of iteration 1: [502]
+  early 5: end of iteration 2: []
+  early 5: after the loop: []
+  early 5: after m = Map.new(): [500]
+early 5 = 503
+after early 5: [503, 501]
+  question: removed: []
+none
+after question: [701, 700, 702, 703]
+index out of bounds (tests/safety/run/s9_drop_time_of_a_get.ei:85)
+after the trap: [802]
+end of main
