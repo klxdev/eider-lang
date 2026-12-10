@@ -6242,7 +6242,6 @@ the last build (they are asked). What is assumed: that nothing changes a file be
 check and the use of the cached program, which is the full build's own assumption between its
 read and its link; and SHA-256.
 
-<<<<<<< HEAD
 ## C8.119: values read in place (#11)
 
 The last criterion of #11 ("std accessors can return a reference"), as far as it can go without
@@ -6344,7 +6343,6 @@ s9_drop_closes_a_descriptor.ei (the order of drops of 0.10.3), s9_get_in_the_ind
 s9_names_declared_in_an_arm.ei, tests/safety/diff/gen4.ei (with element types whose `Drop`
 logs), compiler/tests/ir/lend.ei (`nested_part`: the clone of the part is there; `with_drop`:
 every clone of 0.10.3 is there).
-=======
 ## C8.120: static tables (#272)
 
 Decision C975. A `comptime` constant whose value is a List of plain data is laid out in the
@@ -6363,7 +6361,10 @@ integer, a bool, `()`, text without a NUL byte (a `str` or a `String`), a tuple,
 enum value, a record without `Drop`, or a List of such. So `List[u32]`, `List[Range]` for a
 record of integers, `List[(str, List[u16])]` and a List of enum values with String payloads all
 are; a part that is a `Box` (or any type the list above does not name) makes the List that
-holds it an ordinary one, built at each use as before. The rule is applied wherever `ct_build`
+holds it an ordinary one, built at each use as before. The test is on the value, not on the
+type: a `List[Option[Box[T]]]` whose elements are all `None`, or a List of an enum with a Map
+variant that holds only payload-free variants, has nothing but plain parts and is static (a
+copy that later gains a Box or a Map is an ordinary List by then). The rule is applied wherever `ct_build`
 meets a List, so a record constant with a List field has a static field and a List of Boxes
 of Lists has static inner Lists. An empty List has no buffer and is `List.new()` as before; a
 String or a record that is not inside a List is built as before (`B_STR_FROM`, `S_RECORD`).
@@ -6461,4 +6462,3 @@ Not done: an embedded file (`comptime embed`, C8.87) is still copied at each use
 count would now allow a static `List[u8]`; a constant is still not a `match` pattern; a List
 literal as a plain constant initializer (`const X: List[u32] = List[1, 2]` without `comptime`)
 is still E0504. One table shared by several units (above) wants a hidden symbol in one of them.
->>>>>>> daf6891c (Static tables: a comptime constant List of plain data is read-only data, read in place (#272))

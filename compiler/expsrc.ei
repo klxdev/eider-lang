@@ -386,6 +386,8 @@ fn rhs(inout st: St, x: ir.Stmt) -> Rhs {
     if k == ir.S_NOWMS { return effect(s("now_ms()")) }
     if k == ir.S_BUILTIN {
         let xs = args(inout st, x.b, x.c)
+        // a static table (docs/compiler.md "C8.120"): its type, not the packed bytes of its value
+        if x.a == ir.B_LIST_STATIC { return compound(cat(cat(s("<table "), ty_text(st, x.ty)), s(">"))) }
         if builtin_is_static(x.a) { return effect(call_text(static_name(st, x.a, x.ty), xs)) }
         let name = s(ir.builtin_name(x.a))
         if xs.len() == 0 { return effect(call_text(name, xs)) }

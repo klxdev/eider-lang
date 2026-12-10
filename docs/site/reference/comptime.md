@@ -142,7 +142,8 @@ users has 2 columns; the last is email
   cost on any List, and the table can be passed to functions, stored and read from several
   tasks. It is still a value: a copy that is changed (`let mut t = TABLE` and then
   `t.push(x)`) is copied at that moment, as any List with a second holder is. A List with a
-  `Box`, a `Map` or a record with `Drop` in its elements is built at each use, as before.
+  `Box`, a `Map` or a record with `Drop` in its elements is built at each use, as before (what counts is the value: a list of
+  `Option[Box[T]]` that holds only `None` is a table).
 - **Another comptime constant can read it** (`WIDTH` above) in any order, so a schema is
   parsed once however many constants are derived from it.
 - **Not a pattern.** A structured constant can't be a `match` pattern (E0401); compare with
