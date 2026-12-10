@@ -1,0 +1,20 @@
+an alias made before: 1 1007 3 2
+in an interpolated string: 1 1007 3 2
+in an index: 1 1007 3 2
+2
+in a condition: 1 1007 3 2
+in a range: 1 1007 3 2
+in a while condition: 1 1007 3 2
+in an assert: 1 1007 3 2
+in a tuple and an array: 1 1007 3 2
+in a nested scrutinee: 1 1007 3 2
+3
+a closure value with inout: 1 1007 3 2
+in a block expression: 1 1007 3 2
+in a unary and a cast: 1 1007 3 2
+swap, truncate, element assignment: 1 1007 3 2
+a write of a part of the element: 1 1007 3 2
+a loop over it that writes it: 1 1007 3 2
+the List the Map is in: 1 1007 3 2
+the index variable: 1 1007 3 2
+another element of the List: 1 1007 3 2

@@ -6312,7 +6312,8 @@ return values), `m[k]`. docs/design/projections.md, "For a minor release".
 
 Tests: tests/safety/fail/s9_* (19: writes through a lent binding or a `get`),
 tests/safety/pass/s9_a_matched_get_survives_a_write.ei, s9_a_loop_variable_survives_a_write.ei,
-tests/safety/run/s9_matched_get_then_write.ei, s9_binding_reads_a_temporary.ei,
+tests/safety/run/s9_matched_get_then_write.ei, s9_matched_get_then_write_in_an_expression.ei,
+s9_binding_reads_a_temporary.ei,
 s9_field_of_a_get.ei, s9_method_on_a_get.ei, s9_get_under_ref_and_mutex.ei,
 s9_value_read_in_place_crosses_to_a_thread.ei, s9_defer_writes_after_a_value_read_in_place.ei
 (outputs recorded with 0.10.3), tests/safety/diff/gen4.ei, compiler/tests/ir/lend.ei.

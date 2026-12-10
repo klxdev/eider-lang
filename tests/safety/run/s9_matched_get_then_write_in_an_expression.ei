@@ -1,0 +1,177 @@
+// S9 (values read in place, docs/design/projections.md): more places a write can hide in an arm (an interpolated
+// string, an index, a condition, a range, an assert, a tuple, a nested scrutinee, a closure value, a block, an
+// alias made before the match, the List the Map is an element of): each makes the binding own a copy.
+type Rec = { id: i64, name: String, tags: List[i64] }
+fn mk(i: i64) -> Rec { Rec(i, String.from_int(i * 1000 + 7), List[i, i * 2, i * 3]) }
+fn show(what: str, r: Rec) uses io { print("{what}: {r.id} {r.name} {r.tags.len()} {r.tags[1]}") }
+fn fill() -> Map[i64, Rec] {
+    let mut m: Map[i64, Rec] = Map.new()
+    for i in 0..8 { m.insert(i as i64, mk(i as i64)) }
+    m
+}
+fn kill(inout m: Map[i64, Rec], k: i64) -> bool {
+    m.remove(k)
+    for i in 0..64 { m.insert(100 + i as i64, mk(0)) }
+    true
+}
+fn kidx(inout m: Map[i64, Rec]) -> usize {
+    m = Map.new()
+    1
+}
+fn main() uses io {
+    let mut m = fill()
+    let mut al = m
+    match m.get(1) {
+        Some(v) => {
+            al.remove(1)
+            for i in 0..64 { al.insert(200 + i as i64, mk(0)) }
+            show("an alias made before", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let s = "{kill(inout m, 1)}"
+            show("in an interpolated string", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let t = v.tags[kidx(inout m)]
+            show("in an index", v)
+            print(t)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            if v.id == 1 && kill(inout m, 1) { show("in a condition", v) }
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            for i in 0..kidx(inout m) { show("in a range", v) }
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            while kill(inout m, 1) {
+                show("in a while condition", v)
+                break
+            }
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            assert kill(inout m, 1)
+            show("in an assert", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let t = (kill(inout m, 1), [kidx(inout m), 2])
+            show("in a tuple and an array", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let w = match kidx(inout m) {
+                1 => v.tags
+                _ => List.new()
+            }
+            show("in a nested scrutinee", v)
+            print(w.len())
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let f = |inout mm: Map[i64, Rec]| -> i64 {
+                mm = Map.new()
+                0
+            }
+            let z = f(inout m)
+            show("a closure value with inout", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let q = { kill(inout m, 1) }
+            show("in a block expression", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(1) {
+        Some(v) => {
+            let n = -(kidx(inout m) as i64) as i64
+            show("in a unary and a cast", v)
+        }
+        None => {}
+    }
+    let mut xs = List[mk(1), mk(2), mk(3)]
+    match xs.get(0) {
+        v => {
+            xs.swap(0, 2)
+            xs.truncate(1)
+            xs[0] = mk(9)
+            show("swap, truncate, element assignment", v)
+        }
+    }
+    xs = List[mk(1), mk(2), mk(3)]
+    match xs.get(0) {
+        v => {
+            xs[0].name.push_str("!")
+            xs[0].tags.clear()
+            xs[0].tags.push(5)
+            xs[0].tags.push(6)
+            show("a write of a part of the element", v)
+        }
+    }
+    xs = List[mk(1), mk(2), mk(3)]
+    match xs.get(0) {
+        v => {
+            for x in xs { xs.clear() }
+            xs.push(mk(4))
+            show("a loop over it that writes it", v)
+        }
+    }
+    let mut ms = List[fill(), fill()]
+    match ms[0].get(1) {
+        Some(v) => {
+            ms.pop()
+            ms[0] = Map.new()
+            ms.clear()
+            show("the List the Map is in", v)
+        }
+        None => {}
+    }
+    ms = List[fill(), fill()]
+    let mut i: usize = 0
+    match ms[i].get(1) {
+        Some(v) => {
+            i = 1
+            show("the index variable", v)
+            ms[i].remove(1)
+            show("another element of the List", v)
+        }
+        None => {}
+    }
+}
