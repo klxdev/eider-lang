@@ -312,7 +312,10 @@ static void test_spawn_thread(void) {
     ei_thread_destroy(&rd[i]);
   }
   EQI(sum, N);
-  EQI(count_dir("/proc/self/task"), before); /* joined: the threads are gone */
+  /* joined: the threads are gone. Under an emulator (qemu-aarch64) the host thread of a joined thread can
+     still be listed for a moment after the join returns (#278), so the count is given a second to settle. */
+  for (int w = 0; w < 100 && count_dir("/proc/self/task") != before; w++) usleep(10000);
+  EQI(count_dir("/proc/self/task"), before);
   close(fds[0]);
   close(fds[1]);
 }
