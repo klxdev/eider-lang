@@ -1,0 +1,36 @@
+// A value matched out of `get` is a value of its own: the Map, the List or the Box it came from may be written,
+// emptied or replaced while the binding is used (the compiler reads it in place only when no such write can
+// happen: docs/design/projections.md).
+type Row = { id: i32, tags: List[i32] }
+fn clear(inout m: Map[i32, Row]) { m = Map.new() }
+fn main() uses io {
+    let mut m: Map[i32, Row] = Map.new()
+    m.insert(1, Row(1, List[1]))
+    let mut xs = List[Row(2, List[2])]
+    let mut b = Box.new(Row(3, List[3]))
+    match m.get(1) {
+        Some(r) => {
+            m.remove(1)
+            m.insert(2, Row(4, List[4]))
+            clear(inout m)
+            print(r.tags.len())
+        }
+        None => {}
+    }
+    match xs.get(0) {
+        r => {
+            xs.clear()
+            print(r.tags.len())
+        }
+    }
+    match b.get() {
+        r => {
+            b.set(Row(5, List[5]))
+            b = Box.new(Row(6, List[6]))
+            print(r.tags.len())
+        }
+    }
+    let n = b.get().tags
+    b.set(Row(7, List[7]))
+    print(n.len() + b.get().tags.len())
+}

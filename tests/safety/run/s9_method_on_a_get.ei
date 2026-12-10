@@ -1,0 +1,166 @@
+// S9 (values read in place, docs/design/projections.md): a method without arguments called on a `get`, or on a
+// field or an element of one (`b.get().name.len()`, `m.get(k).is_some()`, `m.get(k).unwrap()`), reads its
+// receiver out of the value where it is. The method gets a value it may not write (a receiver that is no place
+// cannot be `inout self`), and what it returns is a value of its own.
+type Rec = { id: i64, name: String, tags: List[i64] }
+
+trait Describe {
+    fn describe(self) -> String
+}
+
+impl Describe for Rec {
+    fn describe(self) -> String { "rec {self.id} {self.name}" }
+}
+
+impl Rec {
+    fn total(self) -> i64 {
+        let mut t = self.id
+        for x in self.tags { t += x }
+        t
+    }
+    fn name_of(self) -> String { self.name }
+    fn tags_of(self) -> List[i64] { self.tags }
+    fn me(self) -> Rec { self }
+}
+
+fn mk(i: i64) -> Rec {
+    let mut tags: List[i64] = List.new()
+    tags.push(i)
+    tags.push(i * 10)
+    Rec(i, String.from_int(i * 1000 + 7), tags)
+}
+
+fn show(d: dyn Describe) -> String { d.describe() }
+
+fn total_of[T: Describe](x: T) -> usize { x.describe().len() }
+
+fn main() uses io {
+    let mut b: Box[Rec] = Box.new(mk(1))
+    let mut xs: List[Rec] = List.new()
+    let mut m: Map[i64, Rec] = Map.new()
+    let mut mm: Map[i64, Map[i64, Rec]] = Map.new()
+    let mut bb: Box[Box[Rec]] = Box.new(Box.new(mk(2)))
+    let mut os: List[Option[Rec]] = List.new()
+    for i in 0..4 {
+        xs.push(mk(i as i64 + 10))
+        m.insert(i as i64, mk(i as i64 + 20))
+        let mut inner: Map[i64, Rec] = Map.new()
+        inner.insert(1, mk(i as i64 + 30))
+        inner.insert(2, mk(i as i64 + 40))
+        mm.insert(i as i64, inner)
+        os.push(Some(mk(i as i64 + 50)))
+    }
+    os.push(None)
+    // builtin methods of the parts
+    print(b.get().name.len())
+    print(b.get().tags.len())
+    print(b.get().tags.is_empty())
+    print(b.get().tags.sum())
+    print(xs.get(2).name.len())
+    print(xs.get(2).tags.copy().len())
+    print(b.get().name.copy())
+    print(b.get().name.bytes().len())
+    // methods of the type
+    print(b.get().total())
+    print(b.get().describe())
+    print(b.get().name_of())
+    print(b.get().tags_of()[1])
+    print(b.get().me().name)
+    print(b.get().me().me().total())
+    print(xs.get(1).total())
+    print(xs.get(1).describe())
+    print(xs.get(3).me().tags[1])
+    // an Option out of a Map
+    print(m.get(1).is_some())
+    print(m.get(9).is_some())
+    print(m.get(9).is_none())
+    print(m.get(2).unwrap().name)
+    print(m.get(2).unwrap().total())
+    print(m.get(3).unwrap().tags.len())
+    print(m.get(3).unwrap().me().describe())
+    print(m.get(0).unwrap_or(mk(0)).id)
+    // the value the method returns is its own: writes after it don't show
+    let r = b.get().me()
+    let nm = b.get().name_of()
+    let tg = b.get().tags_of()
+    let un = m.get(1).unwrap()
+    let ks = mm.get(1).unwrap().keys()
+    let vs = mm.get(1).unwrap().values()
+    let es = mm.get(1).unwrap().entries()
+    let cp = mm.get(2).unwrap().copy()
+    b.set(mk(3))
+    m.remove(1)
+    m.insert(1, mk(99))
+    mm = Map.new()
+    print("{r.name} {nm} {tg[1]} {un.name} {ks.len()} {vs.len()} {es.len()} {cp.len()}")
+    let mut s: i64 = 0
+    for v in vs { s += v.id }
+    for e in es { s += e.0 + e.1.tags[0] }
+    for k in ks { s += cp.get(k).unwrap().id }
+    print(s)
+    // a get of a get
+    print(bb.get().get().name)
+    print(bb.get().get().total())
+    print(bb.get().get().me().tags.len())
+    let ib = bb.get()
+    let ir = bb.get().get()
+    bb.set(Box.new(mk(4)))
+    print("{ib.get().id} {ir.id} {bb.get().get().id}")
+    // an element that is an Option
+    print(os.get(1).is_some())
+    print(os.get(4).is_none())
+    print(os.get(2).unwrap().describe())
+    let o3 = os.get(3).unwrap()
+    os.clear()
+    print(o3.total())
+    // as a dyn value and as a generic argument
+    print(show(xs.get(0)))
+    print(show(b.get().me()))
+    print(total_of(b.get()))
+    print(total_of(xs.get(2).me()))
+    // matched: the method's value is the scrutinee
+    match m.get(2).unwrap() {
+        v => {
+            m = Map.new()
+            print(v.name)
+        }
+    }
+    match b.get().me().tags {
+        t => {
+            b.set(mk(5))
+            print(t[1])
+        }
+    }
+    let mut q = xs.get(0).me().tags
+    if let Some(v) = q.pop() {
+        xs.clear()
+        print(v)
+    }
+    // in a loop header
+    for x in b.get().tags_of() {
+        b.set(mk(x + 100))
+        print(b.get().id)
+    }
+    for x in b.get().tags.copy() {
+        b.set(mk(x + 200))
+        print(b.get().id)
+    }
+    print(b.get().describe())
+    // a List of dyn values, and handles in a List
+    let mut ds: List[dyn Describe] = List.new()
+    ds.push(mk(60))
+    ds.push(mk(61))
+    print(ds.get(1).describe())
+    print(ds.get(0).describe().len())
+    let d0 = ds.get(0)
+    ds.clear()
+    print(d0.describe())
+    let mut rs: List[Ref[Rec]] = List.new()
+    rs.push(Ref.new(mk(70)))
+    print(rs.get(0).get().name)
+    print(rs.get(0).get().total())
+    let r0 = rs.get(0)
+    rs.get(0).set(mk(71))
+    rs.clear()
+    print(r0.get().describe())
+}

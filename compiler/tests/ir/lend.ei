@@ -1,0 +1,81 @@
+// Values read in place (docs/compiler.md, "C8.119"): a matched `get`, a part of a `get`, the receiver of a
+// method without arguments, the variable of a `for` and the bindings of a fresh value are read where they are
+// (no `clone`) when nothing can write the variable meanwhile; with a write in reach the copy stays.
+type Rec = { id: i64, name: String, tags: List[i64] }
+
+impl Rec {
+    fn total(self) -> i64 { self.id + self.tags.sum() }
+}
+
+fn mk(i: i64) -> Rec { Rec(i, String.from_int(i), List[i]) }
+
+// lent: nothing in the arms writes `m`
+fn matched(m: Map[i64, Rec], k: i64) -> i64 {
+    match m.get(k) {
+        Some(v) => v.id + v.tags.sum()
+        None => 0
+    }
+}
+
+// kept: an arm writes `m`
+fn matched_then_written(inout m: Map[i64, Rec], k: i64) -> i64 {
+    match m.get(k) {
+        Some(v) => {
+            m.remove(k)
+            v.id
+        }
+        None => 0
+    }
+}
+
+// kept: a `mut` binding owns its value
+fn matched_mut(b: Box[Rec]) -> i64 {
+    match b.get() {
+        mut v => {
+            v.id += 1
+            v.id
+        }
+    }
+}
+
+// a part of a `get`: a scalar is read, a part that owns memory is the only thing copied
+fn parts(b: Box[Rec], xs: List[Rec]) -> i64 {
+    let name = xs.get(0).name
+    b.get().id + b.get().tags[0] + name.len() as i64
+}
+
+// the receiver of a method without arguments
+fn receivers(b: Box[Rec], m: Map[i64, Rec]) -> i64 {
+    if m.get(1).is_some() { return b.get().total() + b.get().name.len() as i64 }
+    0
+}
+
+// kept: `get` as an argument, and as a `let`
+fn kept(b: Box[Rec]) -> i64 {
+    let v = b.get()
+    v.id + use(b.get())
+}
+
+fn use(r: Rec) -> i64 { r.id }
+
+// the variable of a `for`, the bindings of a `for` pattern and of a fresh value
+fn loops(xs: List[Rec], m: Map[i64, Rec]) -> i64 {
+    let mut t: i64 = 0
+    for x in xs { t += x.id }
+    for (k, v) in m { t += k + v.id }
+    match mk(3) {
+        r => { t += r.id }
+    }
+    let (a, mut b) = (mk(4), mk(5))
+    b.id += a.id
+    t + b.id
+}
+
+fn main() uses io {
+    let mut m: Map[i64, Rec] = Map.new()
+    m.insert(1, mk(1))
+    let xs = List[mk(2)]
+    let b = Box.new(mk(6))
+    print(matched(m, 1) + matched_mut(b) + parts(b, xs) + receivers(b, m) + kept(b) + loops(xs, m))
+    print(matched_then_written(inout m, 1))
+}

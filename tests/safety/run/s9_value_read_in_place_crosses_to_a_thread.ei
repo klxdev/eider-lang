@@ -1,0 +1,46 @@
+// S9 and S11 (values read in place, docs/design/projections.md): a loop variable or a matched `get` that is read
+// in place and then captured by a task, sent on a channel or stored in a Mutex crosses as a copy of its own, made
+// unique like any value read from a place: the collection can be emptied before the other side reads it.
+type Rec = { id: i64, name: String, tags: List[i64] }
+fn mk(i: i64) -> Rec { Rec(i, String.from_int(i * 1000 + 7), List[i, i * 2]) }
+fn main() uses io, threads {
+    let mut xs: List[Rec] = List.new()
+    let mut m: Map[i64, Rec] = Map.new()
+    for i in 0..6 {
+        xs.push(mk(i as i64))
+        m.insert(i as i64, mk(i as i64 + 10))
+    }
+    let mut ts: List[Task[i64]] = List.new()
+    for x in xs {
+        ts.push(spawn(|| -> i64 x.tags[1] + x.name.len() as i64))
+    }
+    let c: Chan[Rec] = Chan.new()
+    for (k, v) in m {
+        if k < 3 { c.send(v) }
+    }
+    match m.get(4) {
+        Some(v) => {
+            c.send(v)
+            ts.push(spawn(|| -> i64 v.tags[0] + v.name.len() as i64))
+        }
+        None => {}
+    }
+    c.send(xs.get(2))
+    c.send(m.get(5).unwrap())
+    let mx = Mutex.new(mk(0))
+    match m.get(3) {
+        Some(v) => mx.set(v)
+        None => {}
+    }
+    c.close()
+    xs.clear()
+    m = Map.new()
+    let mut sum: i64 = 0
+    for t in ts { sum += t.join() }
+    let mut n: i64 = 0
+    while let Some(r) = c.recv() {
+        sum += r.id + r.tags[1]
+        n += 1
+    }
+    print("{sum} {n} {mx.get().name}")
+}

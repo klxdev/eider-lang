@@ -1,0 +1,351 @@
+// The fourth generator of the differential check (#11, docs/design/projections.md): values read where they are.
+// A matched `get` of a Map, a List or a Box, a field of a `get`, the receiver of a method, the variable of a `for`
+// and the bindings of a pattern read their value in place when nothing can write it while they are in scope, and
+// own a copy otherwise. The programs here use such a binding before and after code that writes the collection it
+// came from in every way (insert, remove, assignment, `inout`, a mutable alias, a guard, a key or an index that
+// writes) or that leaves it alone, so both sides are taken; a binding that saw a write, or freed memory, gives
+// another checksum than the compile-time interpreter, whose values are never shared.
+//   gen4.ei SEED COUNT [sum]   (sum: main also prints the sum of the results, to compare two compilers)
+import std.env
+import std.bytes
+
+type Rng = { s: u64 }
+
+fn next(inout r: Rng) -> u64 {
+    let mut x = r.s
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    r.s = x
+    x
+}
+
+fn pick(inout r: Rng, n: u64) -> u64 { next(inout r) % n }
+
+fn atom(inout r: Rng) -> String {
+    let k = pick(inout r, 5)
+    if k == 0 { return String.from("x") }
+    if k == 1 { return String.from("y") }
+    if k == 2 { return String.from("acc") }
+    if k == 3 { return String.from("(xs.len() as i64)") }
+    let v = pick(inout r, 50)
+    "({v} as i64)"
+}
+
+fn expr(inout r: Rng, d: u64) -> String {
+    if d == 0 || pick(inout r, 3) == 0 { return atom(inout r) }
+    let x = expr(inout r, d - 1)
+    let y = expr(inout r, d - 1)
+    let k = pick(inout r, 4)
+    if k == 0 { return "({x} +% {y})" }
+    if k == 1 { return "({x} -% {y})" }
+    if k == 2 { return "({x} ^ {y})" }
+    "({x} *% 3 +% {y})"
+}
+
+fn key(inout r: Rng) -> String {
+    let e = expr(inout r, 2)
+    "(({e}) & 7)"
+}
+
+/// an index into xs, which is never empty where an index is used
+fn idx(inout r: Rng) -> String {
+    let e = expr(inout r, 2)
+    "((({e}) & 255) as usize) % xs.len()"
+}
+
+fn pad(n: u64) -> String {
+    let mut s = String.from("")
+    for _ in 0..n { s.push_str("    ") }
+    s
+}
+
+/// a statement that writes the Map, the List or the Box (which: 0, 1, 2)
+fn write(inout r: Rng, which: u64, n: u64, inout out: List[String]) {
+    let p = pad(n)
+    let e = expr(inout r, 2)
+    let k = key(inout r)
+    let u = next(inout r) % 100000000
+    let w = pick(inout r, 8)
+    if which == 0 {
+        if w == 0 { out.push("{p}m.insert({k}, mkr({e}))") }
+        else if w == 1 { out.push("{p}m.remove({k})") }
+        else if w == 2 { out.push("{p}acc = acc +% bump(inout m, {k})") }
+        else if w == 3 { out.push("{p}m = fill({e})") }
+        else if w == 4 {
+            out.push("{p}for _ in 0..1 {{")
+            out.push("{p}    let mut a{u} = m")
+            out.push("{p}    a{u}.remove({k})")
+            out.push("{p}    a{u}.insert({k} +% 8, mkr({e}))")
+            out.push("{p}}}")
+        }
+        else if w == 5 { out.push("{p}st.m = st.m.copy()")
+            out.push("{p}m.insert({k}, mkr(7))") }
+        else if w == 6 { out.push("{p}if (({e}) & 1) == 0 {{ m.remove({k}) }}") }
+        else { out.push("{p}for i{u} in 0..20 {{ m.insert(100 +% (i{u} as i64), mkr(i{u} as i64)) }}")
+            out.push("{p}m.remove({k})") }
+        return
+    }
+    if which == 1 {
+        let i = idx(inout r)
+        let j = idx(inout r)
+        if w == 0 { out.push("{p}if xs.len() < 12 {{ xs.push(mkr({e})) }}") }
+        else if w == 1 { out.push("{p}xs[{i}] = mkr({e})") }
+        else if w == 2 { out.push("{p}xs[{i}].s.push_str(\"zz\")") }
+        else if w == 3 { out.push("{p}xs[{i}].l.push({e})") }
+        else if w == 4 { out.push("{p}xs.swap({i}, {j})") }
+        else if w == 5 { out.push("{p}acc = acc +% grow(inout xs, {e})") }
+        else if w == 6 { out.push("{p}xs = one({e})") }
+        else {
+            out.push("{p}for _ in 0..1 {{")
+            out.push("{p}    let mut a{u} = xs[{i}]")
+            out.push("{p}    a{u}.s = String.from_int({e})")
+            out.push("{p}    a{u}.l.push(1)")
+            out.push("{p}}}")
+        }
+        return
+    }
+    if w < 3 { out.push("{p}b.set(mkr({e}))") }
+    else if w < 5 { out.push("{p}b = Box.new(mkr({e}))") }
+    else { out.push("{p}acc = acc +% swapb(inout b, {e})") }
+}
+
+/// code that uses binding `v` (an R), writes or not, and uses it again
+fn body(inout r: Rng, v: String, which: u64, d: u64, n: u64, inout out: List[String]) {
+    let p = pad(n)
+    out.push("{p}acc = acc +% sum({v})")
+    let k = pick(inout r, 6)
+    if k < 2 { write(inout r, which, n, inout out) }
+    else if k == 2 { write(inout r, pick(inout r, 3), n, inout out) }
+    else if k == 3 && d < 2 { stmt(inout r, d + 1, n, inout out) }
+    else if k == 4 {
+        // reads of the same collection: nothing is written
+        if which == 0 { out.push("{p}if m.contains(3) {{ acc = acc +% (m.len() as i64) }}") }
+        else if which == 1 { out.push("{p}acc = acc +% (xs.len() as i64) +% xs[0].a") }
+        else { out.push("{p}acc = acc +% b.get().a") }
+    }
+    out.push("{p}acc = acc +% sum({v}) *% 5 +% ({v}.l[0] ^ ({v}.s.len() as i64))")
+}
+
+fn stmt(inout r: Rng, d: u64, n: u64, inout out: List[String]) {
+    let p = pad(n)
+    let c = pick(inout r, 14)
+    let u = next(inout r) % 100000000
+    let k = key(inout r)
+    let e = expr(inout r, 2)
+    if c == 0 {
+        out.push("{p}match m.get({k}) {{")
+        out.push("{p}    Some(v{u}) => {{")
+        body(inout r, "v{u}", 0, d, n + 2, inout out)
+        out.push("{p}    }}")
+        out.push("{p}    None => {{ acc = acc +% 1 }}")
+        out.push("{p}}}")
+    } else if c == 1 {
+        out.push("{p}if let Some(v{u}) = st.m.get({k}) {{")
+        body(inout r, "v{u}", 0, d, n + 1, inout out)
+        out.push("{p}}}")
+    } else if c == 2 {
+        // a guard that writes, then an arm that binds again
+        out.push("{p}match m.get({k}) {{")
+        out.push("{p}    Some(v{u}) if bump(inout m, {k}) +% v{u}.a == {e} => {{ acc = acc +% sum(v{u}) }}")
+        out.push("{p}    Some(v{u}) => {{")
+        body(inout r, "v{u}", 0, d, n + 2, inout out)
+        out.push("{p}    }}")
+        out.push("{p}    None => {{}}")
+        out.push("{p}}}")
+    } else if c == 3 {
+        // a key that writes the Map
+        out.push("{p}match m.get(bump(inout m, {k})) {{")
+        out.push("{p}    Some(v{u}) => {{ acc = acc +% sum(v{u}) }}")
+        out.push("{p}    None => {{ acc = acc +% 2 }}")
+        out.push("{p}}}")
+    } else if c == 4 {
+        out.push("{p}for v{u} in xs {{")
+        body(inout r, "v{u}", 1, d, n + 1, inout out)
+        out.push("{p}}}")
+    } else if c == 5 {
+        // the body of a loop over a Map does the same each time, so the order of the Map does not show
+        out.push("{p}for (k{u}, v{u}) in m {{")
+        out.push("{p}    acc = acc +% sum(v{u}) +% k{u}")
+        if pick(inout r, 2) == 0 {
+            let c1 = pick(inout r, 8)
+            out.push("{p}    m.remove({c1})")
+            out.push("{p}    m.insert({c1} + 8, mkr(5))")
+        }
+        out.push("{p}    acc = acc +% sum(v{u}) *% 3")
+        out.push("{p}}}")
+    } else if c == 6 {
+        let i = idx(inout r)
+        out.push("{p}match xs.get({i}) {{")
+        out.push("{p}    v{u} => {{")
+        body(inout r, "v{u}", 1, d, n + 2, inout out)
+        out.push("{p}    }}")
+        out.push("{p}}}")
+    } else if c == 7 {
+        out.push("{p}match b.get() {{")
+        out.push("{p}    v{u} => {{")
+        body(inout r, "v{u}", 2, d, n + 2, inout out)
+        out.push("{p}    }}")
+        out.push("{p}}}")
+    } else if c == 8 {
+        // a field of a `get`, with an index that writes or not
+        let i = idx(inout r)
+        if pick(inout r, 2) == 0 {
+            out.push("{p}acc = acc +% b.get().a +% (b.get().s.len() as i64) +% xs.get({i}).l[0] +% (xs.get({i}).s.len() as i64)")
+        } else {
+            out.push("{p}acc = acc +% b.get().l[(swapb(inout b, {e}) & 0) as usize] +% xs.get({i}).l[(grow(inout xs, {e}) & 0) as usize]")
+        }
+    } else if c == 9 {
+        // a fresh tuple: its bindings read the tuple, whatever happens to the variables it was built from
+        let i = idx(inout r)
+        out.push("{p}match (m.get({k}), xs.get({i})) {{")
+        out.push("{p}    (Some(v{u}), w{u}) => {{")
+        body(inout r, "v{u}", 0, d, n + 2, inout out)
+        body(inout r, "w{u}", 1, d, n + 2, inout out)
+        out.push("{p}    }}")
+        out.push("{p}    (None, w{u}) => {{")
+        body(inout r, "w{u}", 1, d, n + 2, inout out)
+        out.push("{p}    }}")
+        out.push("{p}}}")
+    } else if c == 10 {
+        let i = idx(inout r)
+        out.push("{p}for _ in 0..1 {{")
+        out.push("{p}    let (p{u}, mut q{u}) = (xs.get({i}), mkr({e}))")
+        out.push("{p}    q{u}.l.push(p{u}.a)")
+        body(inout r, "p{u}", 1, d, n + 1, inout out)
+        out.push("{p}    acc = acc +% sum(q{u})")
+        out.push("{p}}}")
+    } else if c == 11 {
+        out.push("{p}for (i{u}, v{u}) in pairs(xs) {{")
+        out.push("{p}    acc = acc +% i{u}")
+        body(inout r, "v{u}", 1, d, n + 1, inout out)
+        out.push("{p}}}")
+    } else if c == 12 {
+        // a method without arguments on a `get` or on a part of one: what it returns is a value of its own
+        let i = idx(inout r)
+        let w = pick(inout r, 4)
+        if w == 0 {
+            out.push("{p}acc = acc +% b.get().tot() +% xs.get({i}).me().tot() +% (b.get().s.len() as i64) +% (xs.get({i}).ls().len() as i64)")
+            out.push("{p}if m.get({k}).is_some() {{ acc = acc +% m.get({k}).unwrap().tot() +% m.get({k}).unwrap().l[0] }}")
+        } else if w == 1 {
+            out.push("{p}match xs.get({i}).me() {{")
+            out.push("{p}    v{u} => {{")
+            body(inout r, "v{u}", 1, d, n + 2, inout out)
+            out.push("{p}    }}")
+            out.push("{p}}}")
+        } else if w == 2 {
+            out.push("{p}for x{u} in b.get().ls() {{")
+            out.push("{p}    acc = acc *% 3 +% x{u}")
+            write(inout r, 2, n + 1, inout out)
+            out.push("{p}    acc = acc +% b.get().tot()")
+            out.push("{p}}}")
+        } else {
+            out.push("{p}if m.get({k}).is_some() {{")
+            out.push("{p}    let o{u} = m.get({k}).unwrap().me()")
+            body(inout r, "o{u}", 0, d, n + 1, inout out)
+            out.push("{p}}}")
+        }
+    } else {
+        write(inout r, pick(inout r, 3), n, inout out)
+    }
+}
+
+fn main() uses io {
+    let argv = env.args()
+    let mut r = Rng(1)
+    let mut count: u64 = 20
+    if argv.len() > 1 {
+        match bytes.parse_u64(argv[1]) {
+            Some(n) => { r = Rng(n * 2654435761 + 88172645463325252) }
+            None => {}
+        }
+    }
+    if argv.len() > 2 {
+        match bytes.parse_u64(argv[2]) {
+            Some(n) => { count = n }
+            None => {}
+        }
+    }
+    let with_sum = argv.len() > 3
+    print("type R = {{ a: i64, s: String, l: List[i64] }}")
+    print("type St = {{ m: Map[i64, R], n: i64 }}")
+    print("fn mkr(v: i64) -> R {{")
+    print("    let mut l: List[i64] = List.new()")
+    print("    l.push(v)")
+    print("    l.push(v *% 3)")
+    print("    R(v, String.from_int(v & 1023), l)")
+    print("}}")
+    print("fn sum(r: R) -> i64 {{")
+    print("    let mut t = r.a +% (r.s.len() as i64) *% 7")
+    print("    for c in r.s.bytes() {{ t = t +% (c as i64) }}")
+    print("    for v in r.l {{ t = t *% 31 +% v }}")
+    print("    t")
+    print("}}")
+    print("impl R {{")
+    print("    fn tot(self) -> i64 {{ sum(self) }}")
+    print("    fn me(self) -> R {{ self }}")
+    print("    fn ls(self) -> List[i64] {{ self.l }}")
+    print("}}")
+    print("fn fill(v: i64) -> Map[i64, R] {{")
+    print("    let mut m: Map[i64, R] = Map.new()")
+    print("    for i in 0..6 {{ m.insert(i as i64, mkr((i as i64) +% v)) }}")
+    print("    m")
+    print("}}")
+    print("fn one(v: i64) -> List[R] {{")
+    print("    let mut xs: List[R] = List.new()")
+    print("    xs.push(mkr(v))")
+    print("    xs.push(mkr(v +% 1))")
+    print("    xs")
+    print("}}")
+    print("fn pairs(xs: List[R]) -> List[(i64, R)] {{")
+    print("    let mut out: List[(i64, R)] = List.new()")
+    print("    for x in xs {{ out.push((x.a & 3, x)) }}")
+    print("    out")
+    print("}}")
+    print("fn bump(inout m: Map[i64, R], k: i64) -> i64 {{")
+    print("    m.insert(k, mkr(k *% 7))")
+    print("    m.remove(k +% 1)")
+    print("    for i in 0..12 {{ m.insert(50 +% (i as i64), mkr(i as i64)) }}")
+    print("    k")
+    print("}}")
+    print("fn grow(inout xs: List[R], v: i64) -> i64 {{")
+    print("    xs[0] = mkr(v)")
+    print("    if xs.len() < 12 {{ xs.push(mkr(v +% 1)) }}")
+    print("    v & 3")
+    print("}}")
+    print("fn swapb(inout b: Box[R], v: i64) -> i64 {{")
+    print("    b = Box.new(mkr(v))")
+    print("    v & 3")
+    print("}}")
+    let mut main_body: List[String] = List.new()
+    for k in 0..count {
+        let mut body: List[String] = List.new()
+        let n = 2 + pick(inout r, 6)
+        for _ in 0..n { stmt(inout r, 0, 1, inout body) }
+        print("fn f{k}(x: i64, y: i64) -> i64 {{")
+        print("    let mut acc: i64 = 0")
+        print("    let mut m = fill(x)")
+        print("    let mut st = St(fill(y), 0)")
+        print("    let mut xs = one(y)")
+        print("    xs.push(mkr(x))")
+        print("    let mut b: Box[R] = Box.new(mkr(x ^ y))")
+        for l in body { print(l) }
+        print("    acc = acc +% (m.len() as i64) +% (st.m.len() as i64) +% sum(b.get())")
+        print("    for v in xs {{ acc = acc +% sum(v) }}")
+        print("    for kv in m {{ acc = acc +% kv.0 +% sum(kv.1) }}")
+        print("    acc")
+        print("}}")
+        let a1 = pick(inout r, 100)
+        let a2 = pick(inout r, 100)
+        print("const C{k}: i64 = comptime f{k}({a1}, {a2})")
+        main_body.push("    let r{k} = f{k}({a1}, {a2})")
+        main_body.push("    if C{k} != r{k} {{ print(\"MISMATCH f{k}\") }}")
+        main_body.push("    total = total +% r{k}")
+    }
+    print("fn main() uses io {{")
+    print("    let mut total: i64 = 0")
+    for l in main_body { print(l) }
+    if with_sum { print("    print(total)") }
+    print("    print(\"done\")")
+    print("}}")
+}

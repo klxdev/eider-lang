@@ -1,0 +1,93 @@
+// S9 (values read in place, docs/design/projections.md): a field or an element of a `get` (`b.get().name`,
+// `xs.get(i).tags[j]`) is read out of the value where it is, and only that part is copied. An index on the way
+// that can write a variable keeps the copy of the whole value, and what the expression gives is a value of its
+// own: later writes to the Box or the List don't show in it.
+type Rec = { id: i64, name: String, tags: List[i64] }
+type Holder = { b: Box[Rec], n: i64 }
+
+fn mk(i: i64) -> Rec {
+    let mut tags: List[i64] = List.new()
+    tags.push(i)
+    tags.push(i * 10)
+    Rec(i, String.from_int(i * 1000 + 7), tags)
+}
+
+fn swapb(inout b: Box[Rec], v: i64) -> usize {
+    b = Box.new(mk(v))
+    0
+}
+
+fn shrink(inout xs: List[Rec]) -> usize {
+    xs.clear()
+    xs.push(mk(9))
+    0
+}
+
+fn rename(inout b: Box[Rec]) -> String {
+    let old = b.get().name
+    b.set(mk(44))
+    old
+}
+
+fn two(s: String, i: usize) -> String {
+    let mut t = s.copy()
+    t.append(" {i}")
+    t
+}
+
+fn main() uses io {
+    let mut b: Box[Rec] = Box.new(mk(1))
+    print(b.get().id)
+    print(b.get().name)
+    print(b.get().tags[1])
+    // an index that writes the Box: the element is of the value read before it
+    print(b.get().tags[swapb(inout b, 5)])
+    print(b.get().id)
+    // a part that owns memory is a copy of its own
+    let name = b.get().name
+    let tags = b.get().tags
+    b.set(mk(6))
+    print(name)
+    print(tags[1])
+    // read as an argument before a later argument writes the Box
+    print(two(b.get().name, swapb(inout b, 7)))
+    print(b.get().name == rename(inout b))
+    print("{b.get().name} {swapb(inout b, 3)} {b.get().name}")
+    // a List
+    let mut xs: List[Rec] = List.new()
+    for i in 0..3 { xs.push(mk(i as i64 + 20)) }
+    print(xs.get(1).name)
+    print(xs.get(2).tags[1])
+    print(xs.get(2).tags[shrink(inout xs)])
+    print(xs.get(0).id)
+    let n0 = xs.get(0).name
+    xs[0].name.push_str("!")
+    xs.clear()
+    print(n0)
+    // a Box in a record in a List
+    let mut hs: List[Holder] = List.new()
+    hs.push(Holder(Box.new(mk(30)), 1))
+    hs.push(Holder(Box.new(mk(31)), 2))
+    let mut sum: i64 = 0
+    for i in 0..hs.len() { sum += hs[i].b.get().id * hs[i].n + hs.get(i).b.get().tags[1] }
+    print(sum)
+    let inner = hs[1].b.get().tags
+    hs[1].b.set(mk(32))
+    hs.pop()
+    print(inner[1])
+    // matched: the binding owns the part
+    match b.get().tags {
+        t => {
+            b.set(mk(60))
+            print(t[1])
+        }
+    }
+    xs.push(mk(70))
+    match xs.get(0).name {
+        s => {
+            shrink(inout xs)
+            xs[0].name = String.from("gone")
+            print(s)
+        }
+    }
+}

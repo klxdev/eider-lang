@@ -1,0 +1,44 @@
+for: 0 7 2 0
+for: 1 1007 2 10
+for: 2 2007 2 20
+for: 3 3007 2 30
+1
+kept: 0 7 2 0
+kept: 0 7 2 0
+kept: 1 1007 2 10
+kept: 1 1007 2 10
+kept: 2 2007 2 20
+kept: 2 2007 2 20
+0
+12
+24
+mut a: 1 1007+ 3 10
+b: 2 2007 2 20
+mut a: 5 5007+ 3 50
+b: 6 6007 2 60
+ps[0].0: 70 70007 2 700
+entry: 1 1007 2 10
+12
+100
+iter: 1 1007 2 10
+iter: 2 2007 2 20
+found: 2 2007 2 20
+if let: 501 501007 2 5010
+a: 1 1007 2 10
+b: 2 2007 2 20
+owned: 20 21007 3 200
+read: 21 21007 2 210
+u: 30 30007 2 300
+w: 31 31007? 2 300
+out of its block: 40 40007 2 400
+kept again: 41 41007 2 410
+guarded: 4 4007 2 40
+field a: 50 50007 2 500
+field b: 101 51007 2 510
+in the loop: dropped so far
+in the loop: dropped so far
+after the loop: dropped so far
+in the arm: dropped so far
+after the match: dropped so far
+moved out: dropped so far
+at the end: dropped so far 8 7 1 2

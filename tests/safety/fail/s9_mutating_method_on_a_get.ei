@@ -1,0 +1,15 @@
+// expect: E0303 14:13
+type Rec = { id: i64, tags: List[i64] }
+impl Rec {
+    fn bump(inout self) { self.id += 1 }
+}
+fn bump(inout r: Rec) { r.id += 1 }
+fn mk(i: i64) -> Rec { Rec(i, List[i]) }
+fn main() uses io {
+    let mut m: Map[i64, Rec] = Map.new()
+    m.insert(1, mk(1))
+    let mut xs: List[Rec] = List[mk(2)]
+    let mut b: Box[Rec] = Box.new(mk(3))
+    let mut bb: Box[Box[Rec]] = Box.new(Box.new(mk(4)))
+    b.get().tags.push(1)
+}

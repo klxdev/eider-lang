@@ -22,16 +22,15 @@ fn first_long -> Option[String]
   %9 temp: bool
   %10 let x: String
   %11 temp: String
-  %12 temp: String
+  %12 temp: usize
   %13 temp: usize
-  %14 temp: usize
-  %15 temp: bool
+  %14 temp: bool
+  %15 temp: String
   %16 temp: String
-  %17 temp: String
-  %18 temp: Option[String]
+  %17 temp: Option[String]
+  %18 temp: usize
   %19 temp: usize
-  %20 temp: usize
-  %21 temp: Option[String]
+  %20 temp: Option[String]
   {
     %2 = read %0
     %3 = clone %2
@@ -46,31 +45,28 @@ fn first_long -> Option[String]
       } else {
         break
       }
-      %11 = read %4[%6]@11
-      %10 = clone %11
-      %12 = read %10
-      %13 = len(%12)
-      %14 = read %1
-      %15 = %13 < %14
-      if %15 {
-        drop %10: String
+      %10 = read %4[%6]@11
+      %11 = read %10
+      %12 = len(%11)
+      %13 = read %1
+      %14 = %12 < %13
+      if %14 {
         continue
       } else {
       }
-      %16 = read %10
-      %17 = clone %16
-      %18 = Option[String].<0>(%17)
-      drop %10: String
+      %15 = read %10
+      %16 = clone %15
+      %17 = Option[String].<0>(%16)
       drop %4: List[String]
-      return %18
+      return %17
     } step {
-      %19 = read %5
-      %20 = %19 +% 1usize
-      store %5 = %20
+      %18 = read %5
+      %19 = %18 +% 1usize
+      store %5 = %19
     }
-    %21 = Option[String].<1>()
+    %20 = Option[String].<1>()
     drop %4: List[String]
-    return %21
+    return %20
   }
 
 fn count -> Option[usize]
@@ -138,20 +134,19 @@ fn main -> () uses io
   %27 temp: bool
   %28 let s: String
   %29 temp: String
-  %30 temp: String
-  %31 temp: Map[u32, String]
-  %32 var m: Map[u32, String]
-  %33 temp: String
-  %34 temp: Map[u32, String]
-  %35 temp: Option[usize]
-  %36 temp: usize
-  %37 temp: String
-  %38 temp: Box[String]
-  %39 var b: Box[String]
-  %40 temp: String
-  %41 temp: Box[String]
+  %30 temp: Map[u32, String]
+  %31 var m: Map[u32, String]
+  %32 temp: String
+  %33 temp: Map[u32, String]
+  %34 temp: Option[usize]
+  %35 temp: usize
+  %36 temp: String
+  %37 temp: Box[String]
+  %38 var b: Box[String]
+  %39 temp: String
+  %40 temp: Box[String]
+  %41 temp: String
   %42 temp: String
-  %43 temp: String
   {
     %0 = list_new()
     %1 = %0
@@ -202,34 +197,32 @@ fn main -> () uses io
     %26 = call first_long(%25, 1usize)
     %27 = tag %26 is <0>
     if %27 {
-      %29 = read %26.<0>.0
-      %28 = clone %29
-      %30 = read %28
-      print %30
-      drop %28: String
+      %28 = read %26.<0>.0
+      %29 = read %28
+      print %29
     } else {
     }
-    %31 = map_new()
-    %32 = %31
-    %33 = string_from("one")
-    insert(inout %32, 1u32, %33)
-    %34 = read %32
-    %35 = call count(%34, 1u32)
-    %36 = call Option[usize].unwrap_or(%35, 0usize)
-    print %36
-    %37 = string_from("boxed")
-    %38 = box_new(%37)
-    %39 = %38
-    %40 = string_from("again")
-    drop *%39: String
-    store *%39 = %40
-    %41 = read %39
-    %42 = read *%41
-    %43 = clone %42
-    print %43
-    drop %43: String
-    drop %39: Box[String]
-    drop %32: Map[u32, String]
+    %30 = map_new()
+    %31 = %30
+    %32 = string_from("one")
+    insert(inout %31, 1u32, %32)
+    %33 = read %31
+    %34 = call count(%33, 1u32)
+    %35 = call Option[usize].unwrap_or(%34, 0usize)
+    print %35
+    %36 = string_from("boxed")
+    %37 = box_new(%36)
+    %38 = %37
+    %39 = string_from("again")
+    drop *%38: String
+    store *%38 = %39
+    %40 = read %38
+    %41 = read *%40
+    %42 = clone %41
+    print %42
+    drop %42: String
+    drop %38: Box[String]
+    drop %31: Map[u32, String]
     drop %26: Option[String]
     drop %12: String
     drop %7: Named

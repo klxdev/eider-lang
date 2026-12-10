@@ -1,0 +1,214 @@
+// S9 (values read in place, docs/design/projections.md): a read-only binding of a part of a temporary the compiler
+// owns (a fresh scrutinee, the snapshot a `for` runs over, a Map's entries, an iterator's item) reads the part where
+// it is instead of owning a copy. No code can name the temporary, so nothing the body does to the variables it was
+// made from shows through the binding, and a value with its own Drop is still dropped once, at the same point.
+type Rec = { id: i64, name: String, tags: List[i64] }
+type Loud = { n: i64, log: Ref[List[i64]] }
+type Pair = { a: Rec, b: Rec }
+type Count = { i: i64, n: i64 }
+
+impl Drop for Loud {
+    fn drop(inout self) {
+        let n = self.n
+        self.log.update(|inout l| l.push(n))
+    }
+}
+
+fn trace(what: str, log: Ref[List[i64]]) uses io {
+    let mut t = String.from(what)
+    t.push_str(": dropped so far")
+    for n in log.get() { t.append(" {n}") }
+    print(t)
+}
+
+impl Iter for Count {
+    fn next(inout self) -> Option[Rec] {
+        if self.i >= self.n { return None }
+        self.i += 1
+        Some(mk(self.i))
+    }
+}
+
+fn mk(i: i64) -> Rec {
+    let mut tags: List[i64] = List.new()
+    tags.push(i)
+    tags.push(i * 10)
+    Rec(i, String.from_int(i * 1000 + 7), tags)
+}
+
+fn show(what: str, r: Rec) uses io { print("{what}: {r.id} {r.name} {r.tags.len()} {r.tags[1]}") }
+
+fn recs(n: i64) -> List[Rec] {
+    let mut xs: List[Rec] = List.new()
+    let mut i: i64 = 0
+    while i < n {
+        xs.push(mk(i))
+        i += 1
+    }
+    xs
+}
+
+fn find(xs: List[Rec], id: i64) -> Option[Rec] {
+    for x in xs {
+        if x.id == id { return Some(x) }
+    }
+    None
+}
+
+fn pair(i: i64) -> (Rec, Rec) { (mk(i), mk(i + 1)) }
+
+fn grow(inout xs: List[Rec]) -> bool {
+    for i in 0..200 { xs.push(mk(500 + i as i64)) }
+    true
+}
+
+fn louds(log: Ref[List[i64]]) -> List[Loud] {
+    let mut out: List[Loud] = List.new()
+    out.push(Loud(1, log))
+    out.push(Loud(2, log))
+    out
+}
+
+fn first_loud(n: i64, log: Ref[List[i64]]) -> Option[Loud] { Some(Loud(n, log)) }
+
+fn drops(log: Ref[List[i64]]) uses io {
+    for l in louds(log) { trace("in the loop", log) }
+    trace("after the loop", log)
+    match first_loud(7, log) {
+        Some(l) => trace("in the arm", log)
+        None => {}
+    }
+    trace("after the match", log)
+    let got = match first_loud(8, log) {
+        Some(l) => l
+        None => Loud(0, log)
+    }
+    trace("moved out", log)
+    if got.n == 8 { return }
+    trace("not reached", log)
+}
+
+fn keep(inout kept: List[Rec], r: Rec) { kept.push(r) }
+
+fn main() uses io {
+    // the body writes the List the loop runs over: the variable still reads the element of the snapshot
+    let mut xs = recs(4)
+    for x in xs {
+        if xs.len() == 4 {
+            xs[0] = mk(90 + x.id)
+            xs[3].name.push_str("!")
+            xs[1].tags.clear()
+        }
+        if x.id == 1 { xs.clear() }
+        if x.id == 2 { grow(inout xs) }
+        if x.id == 3 { xs = recs(1) }
+        show("for", x)
+    }
+    print(xs.len())
+    // elements that escape the loop are values of their own
+    xs = recs(3)
+    let mut kept: List[Rec] = List.new()
+    let mut calls: List[fn() -> i64] = List.new()
+    for x in xs {
+        keep(inout kept, x)
+        kept.push(x)
+        calls.push(|| x.id * 2 + x.tags[1])
+    }
+    xs.clear()
+    for k in kept { show("kept", k) }
+    for f in calls { print(f()) }
+    // a pattern in the loop: `mut` bindings own their part, the others read the element
+    let mut ps: List[(Rec, Rec)] = List.new()
+    ps.push(pair(1))
+    ps.push(pair(5))
+    for (mut a, b) in ps {
+        a.name.push_str("+")
+        a.tags.push(b.id)
+        ps[0] = pair(70)
+        show("mut a", a)
+        show("b", b)
+    }
+    show("ps[0].0", ps[0].0)
+    // a Map: its entries are a List the loop owns
+    let mut m: Map[i64, Rec] = Map.new()
+    m.insert(1, mk(1))
+    let mut seen: i64 = 0
+    for (k, v) in m {
+        m.remove(k)
+        for i in 0..100 { m.insert(10 + i as i64, mk(i as i64)) }
+        seen += k + v.id + v.tags[1]
+        show("entry", v)
+    }
+    print(seen)
+    print(m.len())
+    // an iterator's item
+    for r in Count(0, 2) { show("iter", r) }
+    // a fresh scrutinee
+    xs = recs(3)
+    match find(xs, 2) {
+        Some(r) => {
+            xs.clear()
+            grow(inout xs)
+            show("found", r)
+        }
+        None => {}
+    }
+    if let Some(r) = find(xs, 501) {
+        xs = recs(0)
+        show("if let", r)
+    }
+    // a tuple of variables is a value of its own: its bindings don't see the variables change
+    let mut p = mk(1)
+    let mut q = Some(mk(2))
+    match (p, q) {
+        (a, Some(b)) => {
+            p = mk(8)
+            q = None
+            p.tags.push(3)
+            show("a", a)
+            show("b", b)
+        }
+        (a, None) => show("none", a)
+    }
+    // `mut` bindings of a fresh value are owned, next to read-only ones
+    match pair(20) {
+        (mut a, b) => {
+            a.tags.push(b.tags[1])
+            a.name = b.name
+            show("owned", a)
+            show("read", b)
+        }
+    }
+    // a `let` pattern: the tuple lives to the end of the block
+    let (u, mut w) = pair(30)
+    w.name.push_str("?")
+    w.tags.clear()
+    w.tags.push(u.id)
+    w.tags.push(u.tags[1])
+    let moved = u
+    show("u", moved)
+    show("w", w)
+    let r3 = { let (c, d) = pair(40)
+        keep(inout kept, d)
+        c }
+    show("out of its block", r3)
+    show("kept again", kept[kept.len() - 1])
+    // a guard uses the binding, then the arm binds it again
+    match find(recs(5), 4) {
+        Some(r) if r.id == 99 => show("not this one", r)
+        Some(r) if grow(inout xs) && r.tags.len() == 2 => show("guarded", r)
+        _ => {}
+    }
+    // a record's fields
+    match Pair(mk(50), mk(51)) {
+        Pair(a, mut b) => {
+            b.id += a.id
+            show("field a", a)
+            show("field b", b)
+        }
+    }
+    // a value with its own Drop is dropped once, where it was before
+    let log: Ref[List[i64]] = Ref.new(List.new())
+    drops(log)
+    trace("at the end", log)
+}

@@ -1,0 +1,10 @@
+Ref updated while it is being read (tests/safety/run/s9_get_under_ref_and_mutex.ei:23)
+Ref updated while it is being read (tests/safety/run/s9_get_under_ref_and_mutex.ei:33)
+22
+8
+Ref updated while it is already being updated (tests/safety/run/s9_get_under_ref_and_mutex.ei:50)
+Ref updated while it is already being updated (tests/safety/run/s9_get_under_ref_and_mutex.ei:50)
+1
+cannot lock a mutex (tests/safety/run/s9_get_under_ref_and_mutex.ei:0)
+8
+107

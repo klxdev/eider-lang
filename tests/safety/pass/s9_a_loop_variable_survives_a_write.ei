@@ -1,0 +1,26 @@
+// The variable of a `for` and the bindings of its pattern are values of their own: the sequence may be written,
+// emptied or replaced in the body (the loop walks a snapshot, and the variable reads its element there:
+// docs/design/projections.md), and a value taken from the variable outlives the loop.
+type Row = { id: i32, tags: List[i32] }
+fn main() uses io {
+    let mut xs = List[Row(1, List[1]), Row(2, List[2])]
+    let mut m: Map[i32, Row] = Map.new()
+    m.insert(1, Row(3, List[3]))
+    let mut kept: List[Row] = List.new()
+    for x in xs {
+        xs.clear()
+        xs.push(Row(9, List[9]))
+        kept.push(x)
+        print(x.tags.len())
+    }
+    for (k, v) in m {
+        m.remove(k)
+        m = Map.new()
+        kept.push(v)
+        print(v.tags.len())
+    }
+    for v in m.values() {
+        m.insert(v.id, v)
+    }
+    print(kept.len())
+}

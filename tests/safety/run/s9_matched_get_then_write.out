@@ -1,0 +1,25 @@
+insert of the same key: 1 1007 2 10
+remove and rehash: 2 2007 2 20
+assignment: 5 5007 2 50
+inout parameter: 3 3007 2 30
+a guard that writes: 6 6007 2 60
+a second guard that writes: 7 7007 2 70
+an alias made in the arm: 8 8007 2 80
+inout of the enclosing record: 9 9007 2 90
+a method with inout self: 10 10007 2 100
+assignment of the enclosing record: 11 11007 2 110
+a mut pattern binding of the record: 12 12007 2 120
+inout self: 13 13007 2 130
+154
+defer: 15 15007 2 150
+take: 16 16007 2 160
+40
+replace: 17 17007 2 170
+40
+a closure with an inout parameter: 18 18007 2 180
+a loop that writes: 19 19007 2 190
+a nested match that writes (outer): 20 20007 2 200
+a nested match that writes (inner): 21 21007 2 210
+a key that writes: 23 23007 2 230
+let else, then the rest of the block: 4 4007 2 40
+197600

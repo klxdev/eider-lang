@@ -24,7 +24,6 @@ fn main -> () uses io, threads
   %21 temp: bool
   %22 let s: String
   %23 temp: String
-  %24 temp: String
   {
     %0 = string_from("a")
     %1 = mutex_new(%0)
@@ -52,11 +51,9 @@ fn main -> () uses io, threads
     %20 = recv(%19)
     %21 = tag %20 is <0>
     if %21 {
-      %23 = read %20.<0>.0
-      %22 = clone %23
-      %24 = read %22
-      print %24
-      drop %22: String
+      %22 = read %20.<0>.0
+      %23 = read %22
+      print %23
     } else {
     }
     drop %20: Option[String]

@@ -1,0 +1,255 @@
+// S9 (values read in place, docs/design/projections.md): a `get` that is matched reads its value where it is only
+// when no arm, guard or argument can write the variable it was read from; otherwise the binding owns a copy, as it
+// always did. Every arm here writes that variable, in each way the language has, and then uses the binding: what
+// it sees is the value from before the write, never freed or replaced memory.
+type Rec = { id: i64, name: String, tags: List[i64] }
+type St = { m: Map[i64, Rec], n: i64 }
+
+fn mk(i: i64) -> Rec {
+    let mut tags: List[i64] = List.new()
+    tags.push(i)
+    tags.push(i * 10)
+    Rec(i, String.from_int(i * 1000 + 7), tags)
+}
+
+fn show(what: str, r: Rec) uses io { print("{what}: {r.id} {r.name} {r.tags.len()} {r.tags[1]}") }
+
+fn fill() -> Map[i64, Rec] {
+    let mut m: Map[i64, Rec] = Map.new()
+    for i in 0..40 { m.insert(i as i64, mk(i as i64)) }
+    m
+}
+
+fn kill(inout m: Map[i64, Rec], k: i64) -> bool {
+    m.remove(k)
+    for i in 100..400 { m.insert(i as i64, mk(i as i64)) }
+    true
+}
+
+fn wipe(inout st: St) { st.m = Map.new() }
+
+fn apply(inout m: Map[i64, Rec], f: fn(inout Map[i64, Rec])) { f(inout m) }
+
+impl St {
+    fn reset(inout self) { self.m = fill() }
+    fn drop_key(inout self, k: i64) uses io {
+        match self.m.get(k) {
+            Some(v) => {
+                self.m.remove(k)
+                for i in 100..300 { self.m.insert(i as i64, mk(i as i64)) }
+                show("inout self", v)
+            }
+            None => {}
+        }
+    }
+    fn peek(self, k: i64) -> i64 {
+        match self.m.get(k) {
+            Some(v) => v.id + v.tags[1]
+            None => -1
+        }
+    }
+}
+
+fn through_inout(inout m: Map[i64, Rec]) uses io {
+    match m.get(3) {
+        Some(v) => {
+            kill(inout m, 3)
+            show("inout parameter", v)
+        }
+        None => {}
+    }
+}
+
+fn early(m0: Map[i64, Rec]) uses io {
+    let mut m = m0.copy()
+    let Some(v) = m.get(4) else { return }
+    m.remove(4)
+    for i in 100..300 { m.insert(i as i64, mk(i as i64)) }
+    show("let else, then the rest of the block", v)
+}
+
+fn main() uses io {
+    let mut m = fill()
+    match m.get(1) {
+        Some(v) => {
+            m.insert(1, mk(77))
+            show("insert of the same key", v)
+        }
+        None => {}
+    }
+    match m.get(2) {
+        Some(v) => {
+            m.remove(2)
+            for i in 100..300 { m.insert(i as i64, mk(i as i64)) }
+            show("remove and rehash", v)
+        }
+        None => {}
+    }
+    m = fill()
+    if let Some(v) = m.get(5) {
+        m = Map.new()
+        show("assignment", v)
+    }
+    m = fill()
+    through_inout(inout m)
+    m = fill()
+    match m.get(6) {
+        Some(v) if kill(inout m, 6) => show("a guard that writes", v)
+        Some(v) => show("not reached", v)
+        None => {}
+    }
+    m = fill()
+    match m.get(7) {
+        Some(v) if v.id == 1000 => show("not reached", v)
+        Some(v) if kill(inout m, 7) && v.id == 7 => show("a second guard that writes", v)
+        _ => {}
+    }
+    m = fill()
+    match m.get(8) {
+        Some(v) => {
+            let mut a = m
+            a.remove(8)
+            for i in 100..300 { a.insert(i as i64, mk(i as i64)) }
+            show("an alias made in the arm", v)
+        }
+        None => {}
+    }
+    m = fill()
+    let mut st = St(fill(), 0)
+    match st.m.get(9) {
+        Some(v) => {
+            wipe(inout st)
+            show("inout of the enclosing record", v)
+        }
+        None => {}
+    }
+    st.reset()
+    match st.m.get(10) {
+        Some(v) => {
+            st.reset()
+            show("a method with inout self", v)
+        }
+        None => {}
+    }
+    st.reset()
+    match st.m.get(11) {
+        Some(v) => {
+            st = St(Map.new(), 1)
+            show("assignment of the enclosing record", v)
+        }
+        None => {}
+    }
+    st.reset()
+    match st.m.get(12) {
+        Some(v) => {
+            match st {
+                St(mut mm, _) => {
+                    mm.remove(12)
+                    for i in 100..300 { mm.insert(i as i64, mk(i as i64)) }
+                }
+            }
+            show("a mut pattern binding of the record", v)
+        }
+        None => {}
+    }
+    st.reset()
+    st.drop_key(13)
+    print(st.peek(14))
+    m = fill()
+    match m.get(15) {
+        Some(v) => {
+            {
+                defer m.remove(15)
+                defer m.insert(15, mk(99))
+            }
+            show("defer", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(16) {
+        Some(v) => {
+            let old = m.take()
+            show("take", v)
+            print(old.len())
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(17) {
+        Some(v) => {
+            let old = m.replace(Map.new())
+            show("replace", v)
+            print(old.len())
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(18) {
+        Some(v) => {
+            apply(inout m, |inout mm| {
+                mm.remove(18)
+                for i in 100..300 { mm.insert(i as i64, mk(i as i64)) }
+            })
+            show("a closure with an inout parameter", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(19) {
+        Some(v) => {
+            let mut i: i64 = 0
+            while i < 3 {
+                if i == 1 { m.remove(19) }
+                i += 1
+            }
+            for j in 100..300 { m.insert(j as i64, mk(j as i64)) }
+            show("a loop that writes", v)
+        }
+        None => {}
+    }
+    m = fill()
+    match m.get(20) {
+        Some(v) => {
+            match m.get(21) {
+                Some(w) => {
+                    m.remove(20)
+                    m.remove(21)
+                    for j in 100..300 { m.insert(j as i64, mk(j as i64)) }
+                    show("a nested match that writes (outer)", v)
+                    show("a nested match that writes (inner)", w)
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    m = fill()
+    let mut calls: i64 = 0
+    match m.get({ calls += 1
+        m.remove(22)
+        for j in 100..300 { m.insert(j as i64, mk(j as i64)) }
+        23 }) {
+        Some(v) => show("a key that writes", v)
+        None => {}
+    }
+    early(fill())
+    // reads of the Map in the arm are no writes
+    m = fill()
+    let mut sum: i64 = 0
+    for k0 in 0..40 {
+        let k = k0 as i64
+        match m.get(k) {
+            Some(v) => {
+                if m.contains(k + 1) && m.len() == 40 {
+                    match m.get(k + 1) {
+                        Some(w) => { sum += v.id * w.tags[1] }
+                        None => {}
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    print(sum)
+}

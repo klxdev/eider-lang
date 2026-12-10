@@ -1,0 +1,65 @@
+// S9 (values read in place, docs/design/projections.md): a `defer` made before a `match` or a loop may write the
+// collection a binding is read from; it runs when the function returns, after the returned value was copied out
+// of the binding. A `defer` inside the arm that writes the collection makes the binding own a copy.
+type Rec = { id: i64, name: String, tags: List[i64] }
+fn mk(i: i64) -> Rec { Rec(i, String.from_int(i * 1000 + 7), List[i, i * 2]) }
+fn a(inout m: Map[i64, Rec]) -> String {
+    defer m.remove(1)
+    match m.get(1) {
+        Some(v) => return v.name
+        None => {}
+    }
+    String.from("none")
+}
+fn b(inout m: Map[i64, Rec]) -> Rec {
+    defer { m = Map.new() }
+    if let Some(v) = m.get(2) { return v }
+    mk(0)
+}
+fn c(inout bx: Box[Rec]) -> List[i64] {
+    defer bx.set(mk(99))
+    bx.get().tags
+}
+fn d(inout xs: List[Rec]) -> usize {
+    defer xs.clear()
+    for x in xs {
+        defer xs.push(mk(5))
+        if x.id == 3 { return x.name.len() + xs.get(0).tags.len() }
+    }
+    0
+}
+fn e(inout bx: Box[Rec]) -> i64 {
+    defer bx.set(mk(98))
+    match bx.get() {
+        v => {
+            defer print_nothing(v.tags)
+            v.id
+        }
+    }
+}
+fn print_nothing(t: List[i64]) {}
+fn g(inout m: Map[i64, Rec]) -> String {
+    match m.get(7) {
+        Some(v) => {
+            defer m.remove(7)
+            if v.id == 7 { return v.name }
+            v.name
+        }
+        None => String.from("none")
+    }
+}
+fn main() uses io {
+    let mut m: Map[i64, Rec] = Map.new()
+    m.insert(1, mk(1))
+    m.insert(2, mk(2))
+    let mut bx = Box.new(mk(4))
+    let mut xs = List[mk(3), mk(3)]
+    let s = a(inout m)
+    let r = b(inout m)
+    let t = c(inout bx)
+    let n = d(inout xs)
+    let i = e(inout bx)
+    print("{s} {r.name} {r.tags[1]} {t[1]} {n} {i} {m.len()} {bx.get().id} {xs.len()}")
+    m.insert(7, mk(7))
+    print("{g(inout m)} {m.len()}")
+}

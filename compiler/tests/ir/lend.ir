@@ -1,0 +1,442 @@
+
+fn mk -> Rec
+  %0 param i: i64
+  %1 temp: i64
+  %2 temp: i64
+  %3 temp: String
+  %4 temp: i64
+  %5 temp: List[i64]
+  %6 temp: Rec
+  {
+    %1 = read %0
+    %2 = read %0
+    %3 = string_from_int(%2)
+    %4 = read %0
+    %5 = list_new()
+    push(inout %5, %4)
+    %6 = Rec(%1, %3, %5)
+    return %6
+  }
+
+fn matched -> i64
+  %0 param m: Map[i64, Rec]
+  %1 param k: i64
+  %2 temp: Map[i64, Rec]
+  %3 temp: i64
+  %4 temp: Option[Rec]
+  %5 temp: bool
+  %6 let v: Rec
+  %7 temp: i64
+  %8 temp: List[i64]
+  %9 temp: i64
+  %10 temp: i64
+  {
+    %2 = read %0
+    %3 = read %1
+    %4 = map_get(%2, %3)
+    %5 = tag %4 is <0>
+    if %5 {
+      %6 = read %4.<0>.0
+      %7 = read %6.0
+      %8 = read %6.2
+      %9 = sum(%8)  @15
+      %10 = %7 + %9  @15
+      return %10
+    } else {
+      return 0i64
+    }
+  }
+
+fn matched_then_written -> i64
+  %0 inout m: Map[i64, Rec]
+  %1 param k: i64
+  %2 temp: Map[i64, Rec]
+  %3 temp: i64
+  %4 temp: Option[Rec]
+  %5 temp: Option[Rec]
+  %6 temp: bool
+  %7 let v: Rec
+  %8 temp: i64
+  %9 temp: bool
+  %10 temp: i64
+  {
+    %2 = read %0
+    %3 = read %1
+    %4 = map_get(%2, %3)
+    %5 = clone %4
+    %6 = tag %5 is <0>
+    if %6 {
+      %7 = read %5.<0>.0
+      %8 = read %1
+      %9 = remove(inout %0, %8)
+      %10 = read %7.0
+      drop %5: Option[Rec]
+      return %10
+    } else {
+      drop %5: Option[Rec]
+      return 0i64
+    }
+    drop %5: Option[Rec]
+  }
+
+fn matched_mut -> i64
+  %0 param b: Box[Rec]
+  %1 temp: Box[Rec]
+  %2 temp: Rec
+  %3 var v: Rec
+  %4 temp: Rec
+  %5 temp: i64
+  %6 temp: i64
+  %7 temp: i64
+  {
+    %1 = read %0
+    %2 = read *%1
+    %4 = read %2
+    %3 = clone %4
+    %5 = read %3.0
+    %6 = %5 + 1i64  @35
+    store %3.0 = %6
+    %7 = read %3.0
+    drop %3: Rec
+    return %7
+  }
+
+fn parts -> i64
+  %0 param b: Box[Rec]
+  %1 param xs: List[Rec]
+  %2 temp: List[Rec]
+  %3 temp: Rec
+  %4 temp: String
+  %5 temp: String
+  %6 let name: String
+  %7 temp: Box[Rec]
+  %8 temp: Rec
+  %9 temp: i64
+  %10 temp: Box[Rec]
+  %11 temp: Rec
+  %12 temp: i64
+  %13 temp: i64
+  %14 temp: String
+  %15 temp: usize
+  %16 temp: i64
+  %17 temp: i64
+  {
+    %2 = read %1
+    %3 = read %2[0usize]@43
+    %4 = read %3.1
+    %5 = clone %4
+    %6 = %5
+    %7 = read %0
+    %8 = read *%7
+    %9 = read %8.0
+    %10 = read %0
+    %11 = read *%10
+    %12 = read %11.2[0usize]@44
+    %13 = %9 + %12  @44
+    %14 = read %6
+    %15 = len(%14)
+    %16 = %15 as i64  @44
+    %17 = %13 + %16  @44
+    drop %6: String
+    return %17
+  }
+
+fn receivers -> i64
+  %0 param b: Box[Rec]
+  %1 param m: Map[i64, Rec]
+  %2 temp: Map[i64, Rec]
+  %3 temp: Option[Rec]
+  %4 temp: bool
+  %5 temp: Box[Rec]
+  %6 temp: Rec
+  %7 temp: i64
+  %8 temp: Box[Rec]
+  %9 temp: Rec
+  %10 temp: String
+  %11 temp: usize
+  %12 temp: i64
+  %13 temp: i64
+  {
+    %2 = read %1
+    %3 = map_get(%2, 1i64)
+    %4 = call Option[Rec].is_some(%3)
+    if %4 {
+      %5 = read %0
+      %6 = read *%5
+      %7 = call Rec.total(%6)
+      %8 = read %0
+      %9 = read *%8
+      %10 = read %9.1
+      %11 = len(%10)
+      %12 = %11 as i64  @49
+      %13 = %7 + %12  @49
+      return %13
+    } else {
+    }
+    return 0i64
+  }
+
+fn kept -> i64
+  %0 param b: Box[Rec]
+  %1 temp: Box[Rec]
+  %2 temp: Rec
+  %3 temp: Rec
+  %4 let v: Rec
+  %5 temp: i64
+  %6 temp: Box[Rec]
+  %7 temp: Rec
+  %8 temp: Rec
+  %9 temp: i64
+  %10 temp: i64
+  {
+    %1 = read %0
+    %2 = read *%1
+    %3 = clone %2
+    %4 = %3
+    %5 = read %4.0
+    %6 = read %0
+    %7 = read *%6
+    %8 = clone %7
+    %9 = call use(%8)
+    %10 = %5 + %9  @56
+    drop %8: Rec
+    drop %4: Rec
+    return %10
+  }
+
+fn use -> i64
+  %0 param r: Rec
+  %1 temp: i64
+  {
+    %1 = read %0.0
+    return %1
+  }
+
+fn loops -> i64
+  %0 param xs: List[Rec]
+  %1 param m: Map[i64, Rec]
+  %2 var t: i64
+  %3 temp: List[Rec]
+  %4 temp: List[Rec]
+  %5 temp: List[Rec]
+  %6 temp: usize
+  %7 temp: usize
+  %8 temp: List[Rec]
+  %9 temp: usize
+  %10 temp: bool
+  %11 let x: Rec
+  %12 temp: i64
+  %13 temp: i64
+  %14 temp: i64
+  %15 temp: usize
+  %16 temp: usize
+  %17 temp: Map[i64, Rec]
+  %18 temp: List[(i64, Rec)]
+  %19 temp: List[(i64, Rec)]
+  %20 temp: usize
+  %21 temp: usize
+  %22 temp: List[(i64, Rec)]
+  %23 temp: usize
+  %24 temp: bool
+  %25 let fn: (i64, Rec)
+  %26 let k: i64
+  %27 let v: Rec
+  %28 temp: i64
+  %29 temp: i64
+  %30 temp: i64
+  %31 temp: i64
+  %32 temp: i64
+  %33 temp: usize
+  %34 temp: usize
+  %35 temp: Rec
+  %36 let r: Rec
+  %37 temp: i64
+  %38 temp: i64
+  %39 temp: i64
+  %40 temp: Rec
+  %41 temp: Rec
+  %42 temp: (Rec, Rec)
+  %43 let a: Rec
+  %44 var b: Rec
+  %45 temp: Rec
+  %46 temp: i64
+  %47 temp: i64
+  %48 temp: i64
+  %49 temp: i64
+  %50 temp: i64
+  %51 temp: i64
+  {
+    %2 = 0i64
+    %3 = read %0
+    %4 = clone %3
+    %5 = %4
+    %6 = 0usize
+    loop {
+      %7 = read %6
+      %8 = read %5
+      %9 = len(%8)
+      %10 = %7 < %9
+      if %10 {
+      } else {
+        break
+      }
+      %11 = read %5[%7]@64
+      %12 = read %11.0
+      %13 = read %2
+      %14 = %13 + %12  @64
+      store %2 = %14
+    } step {
+      %15 = read %6
+      %16 = %15 +% 1usize
+      store %6 = %16
+    }
+    %17 = read %1
+    %18 = entries(%17)
+    %19 = %18
+    %20 = 0usize
+    loop {
+      %21 = read %20
+      %22 = read %19
+      %23 = len(%22)
+      %24 = %21 < %23
+      if %24 {
+      } else {
+        break
+      }
+      %25 = read %19[%21]@65
+      %26 = read %25.0
+      %27 = read %25.1
+      %28 = read %26
+      %29 = read %27.0
+      %30 = %28 + %29  @65
+      %31 = read %2
+      %32 = %31 + %30  @65
+      store %2 = %32
+    } step {
+      %33 = read %20
+      %34 = %33 +% 1usize
+      store %20 = %34
+    }
+    %35 = call mk(3i64)
+    %36 = read %35
+    %37 = read %36.0
+    %38 = read %2
+    %39 = %38 + %37  @67
+    store %2 = %39
+    %40 = call mk(4i64)
+    %41 = call mk(5i64)
+    %42 = tuple (Rec, Rec)(%40, %41)
+    %43 = read %42.0
+    %45 = read %42.1
+    %44 = clone %45
+    %46 = read %43.0
+    %47 = read %44.0
+    %48 = %47 + %46  @70
+    store %44.0 = %48
+    %49 = read %2
+    %50 = read %44.0
+    %51 = %49 + %50  @71
+    drop %44: Rec
+    drop %42: (Rec, Rec)
+    drop %35: Rec
+    drop %19: List[(i64, Rec)]
+    drop %5: List[Rec]
+    return %51
+  }
+
+fn main -> () uses io
+  %0 temp: Map[i64, Rec]
+  %1 var m: Map[i64, Rec]
+  %2 temp: Rec
+  %3 temp: Rec
+  %4 temp: List[Rec]
+  %5 let xs: List[Rec]
+  %6 temp: Rec
+  %7 temp: Box[Rec]
+  %8 let b: Box[Rec]
+  %9 temp: Map[i64, Rec]
+  %10 temp: i64
+  %11 temp: Box[Rec]
+  %12 temp: i64
+  %13 temp: i64
+  %14 temp: Box[Rec]
+  %15 temp: List[Rec]
+  %16 temp: i64
+  %17 temp: i64
+  %18 temp: Box[Rec]
+  %19 temp: Map[i64, Rec]
+  %20 temp: i64
+  %21 temp: i64
+  %22 temp: Box[Rec]
+  %23 temp: i64
+  %24 temp: i64
+  %25 temp: List[Rec]
+  %26 temp: Map[i64, Rec]
+  %27 temp: i64
+  %28 temp: i64
+  %29 temp: i64
+  {
+    %0 = map_new()
+    %1 = %0
+    %2 = call mk(1i64)
+    insert(inout %1, 1i64, %2)
+    %3 = call mk(2i64)
+    %4 = list_new()
+    push(inout %4, %3)
+    %5 = %4
+    %6 = call mk(6i64)
+    %7 = box_new(%6)
+    %8 = %7
+    %9 = read %1
+    %10 = call matched(%9, 1i64)
+    %11 = read %8
+    %12 = call matched_mut(%11)
+    %13 = %10 + %12  @79
+    %14 = read %8
+    %15 = read %5
+    %16 = call parts(%14, %15)
+    %17 = %13 + %16  @79
+    %18 = read %8
+    %19 = read %1
+    %20 = call receivers(%18, %19)
+    %21 = %17 + %20  @79
+    %22 = read %8
+    %23 = call kept(%22)
+    %24 = %21 + %23  @79
+    %25 = read %5
+    %26 = read %1
+    %27 = call loops(%25, %26)
+    %28 = %24 + %27  @79
+    print %28
+    %29 = call matched_then_written(inout %1, 1i64)
+    print %29
+    drop %8: Box[Rec]
+    drop %5: List[Rec]
+    drop %1: Map[i64, Rec]
+  }
+
+fn Rec.total -> i64
+  %0 param self: Rec
+  %1 temp: i64
+  %2 temp: List[i64]
+  %3 temp: i64
+  %4 temp: i64
+  {
+    %1 = read %0.0
+    %2 = read %0.2
+    %3 = sum(%2)  @7
+    %4 = %1 + %3  @7
+    return %4
+  }
+
+fn Option[Rec].is_some -> bool
+  %0 param self: Option[Rec]
+  %1 temp: bool
+  {
+    %1 = tag %0 is <0>
+    if %1 {
+      return true
+    } else {
+      return false
+    }
+  }

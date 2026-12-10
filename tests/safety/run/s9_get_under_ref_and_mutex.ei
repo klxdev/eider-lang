@@ -1,0 +1,105 @@
+// S9 (values read in place, docs/design/projections.md): a matched `get` whose Map is the closure's view of a Ref
+// or of a Mutex is read in place too. The only way to write that Map from the arm is through the same Ref or
+// Mutex, and that is refused at run time while the closure runs (a Ref updated while it is read, a Mutex locked
+// again by its holder), so the binding never sees freed memory. Each case runs in a contained task.
+type Rec = { id: i64, name: String }
+
+fn caught(f: fn() -> i64) -> String uses io {
+    match Task.catch(f) {
+        Ok(v) => String.from_int(v)
+        Err(m) => m
+    }
+}
+
+fn fill() -> Map[i64, Rec] {
+    let mut m: Map[i64, Rec] = Map.new()
+    for i in 0..8 { m.insert(i as i64, Rec(i as i64, String.from_int(i as i64 * 100))) }
+    m
+}
+
+fn via_set(m: Map[i64, Rec], r: Ref[Map[i64, Rec]]) -> i64 {
+    match m.get(1) {
+        Some(v) => {
+            r.set(Map.new())
+            v.id + v.name.len() as i64
+        }
+        None => -1
+    }
+}
+
+fn via_update(m: Map[i64, Rec], r: Ref[Map[i64, Rec]]) -> i64 {
+    match m.get(2) {
+        Some(v) => {
+            r.update(|inout mm| mm.remove(2))
+            v.id + v.name.len() as i64
+        }
+        None => -1
+    }
+}
+
+fn via_read(m: Map[i64, Rec], r: Ref[Map[i64, Rec]]) -> i64 {
+    match m.get(3) {
+        Some(v) => v.id + r.get().len() as i64 + r.read(|mm| mm.len() as i64) + v.name.len() as i64
+        None => -1
+    }
+}
+
+fn under_update(inout m: Map[i64, Rec], r: Ref[Map[i64, Rec]], out: Ref[i64]) {
+    match m.get(6) {
+        Some(v) => {
+            if out.get() == 0 { r.set(Map.new()) } else { r.update(|inout mm| mm.remove(6)) }
+            out.set(v.id + v.name.len() as i64)
+        }
+        None => {}
+    }
+}
+
+fn locked_set(inout m: Map[i64, Rec], mu: Mutex[Map[i64, Rec]]) -> i64 uses threads {
+    match m.get(4) {
+        Some(v) => {
+            mu.set(Map.new())
+            v.id + v.name.len() as i64
+        }
+        None => -1
+    }
+}
+
+fn locked_write(inout m: Map[i64, Rec]) -> i64 {
+    match m.get(5) {
+        Some(v) => {
+            // the Map itself is written: the binding owns a copy
+            m.remove(5)
+            for i in 0..100 { m.insert(50 + i as i64, Rec(0, String.from("x"))) }
+            v.id + v.name.len() as i64
+        }
+        None => -1
+    }
+}
+
+fn main() uses io, threads {
+    let r = Ref.new(fill())
+    print(caught(|| -> i64 { r.read(|m| via_set(m, r)) }))
+    print(caught(|| -> i64 { r.read(|m| via_update(m, r)) }))
+    print(caught(|| -> i64 { r.read(|m| via_read(m, r)) }))
+    print(r.get().len())
+    // inside `update` the Ref is being updated: a second update of it is refused as well
+    // (a Ref whose closure trapped stays as it was: each case has its own)
+    let out: Ref[i64] = Ref.new(0)
+    let r2 = Ref.new(fill())
+    print(caught(|| -> i64 {
+        r2.update(|inout m| under_update(inout m, r2, out))
+        out.get()
+    }))
+    out.set(1)
+    let r3 = Ref.new(fill())
+    print(caught(|| -> i64 {
+        r3.update(|inout m| under_update(inout m, r3, out))
+        out.get()
+    }))
+    print(out.get())
+    let mu = Mutex.new(fill())
+    print(caught(|| -> i64 { mu.modify(|inout m: Map[i64, Rec]| -> i64 { locked_set(inout m, mu) }) }))
+    let mu2 = Mutex.new(fill())
+    print(caught(|| -> i64 { mu2.modify(|inout m: Map[i64, Rec]| -> i64 { locked_write(inout m) }) }))
+    print(mu2.get().len())
+}

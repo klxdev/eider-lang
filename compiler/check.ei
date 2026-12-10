@@ -1176,9 +1176,25 @@ fn is_fresh(c: C, o: u32) -> bool {
     c.fresh.contains(ir.op_local_id(c.ir, o))
 }
 
+/// Whether operand o is the result of a `get` that was lent ("C8.119"): read where it is, it owns nothing.
+fn is_lent(c: C, o: u32) -> bool { c.rf.lent != NONE && c.rf.lent_f == c.ir.cur && ir.op_is_local(c.ir, o) && ir.op_local_id(c.ir, o) == c.rf.lent }
+
+/// The result `o` of the builtin `get` call n (of a Map, a List or a Box), read from the receiver without a
+/// count: a copy that owns its value, or, when `lend_scrutinee` allowed this call to lend, `o` itself.
+fn get_result(inout c: C, n: ast.Node, o: u32, ty: u32) -> V {
+    if !owns(c, ty) { return v_of(ty, o) }
+    if c.rf.lend != NONE && c.rf.lend == n.a && n.kind == ast.EMethod && ir.op_is_local(c.ir, o) {
+        c.rf.lend = NONE
+        c.rf.lent = ir.op_local_id(c.ir, o)
+        c.rf.lent_f = c.ir.cur
+        return v_of(ty, o)
+    }
+    v_of(ty, emit_val(inout c, ir.S_CLONE, o, 0, 0, ty, ty, n.line))
+}
+
 /// Make an owned rvalue a registered temporary (dropped with its frame unless moved).
 fn mk_fresh(inout c: C, v: V, line: u32) -> V {
-    if !owns(c, v.ty) || is_fresh(c, v.op) { return v }
+    if !owns(c, v.ty) || is_fresh(c, v.op) || is_lent(c, v.op) { return v }
     let mut l: u32 = 0
     if ir.op_is_local(c.ir, v.op) {
         l = ir.op_local_id(c.ir, v.op)
@@ -1238,9 +1254,10 @@ fn share_at(inout c: C, o: u32, line: u32) {
     }
 }
 
-/// Declare a pattern binding's storage: clones owned data out of the scrutinee.
-fn bind_value(inout c: C, l: u32, ty: u32, place: u32) {
-    if owns(c, ty) {
+/// Declare a pattern binding's storage: clones owned data out of the scrutinee, unless the binding may
+/// `lend` it (`lends`): then it reads the data where it is and owns nothing.
+fn bind_value(inout c: C, l: u32, ty: u32, place: u32, lend: bool) {
+    if owns(c, ty) && !lend {
         let b = read(inout c, place, ty, 0)
         emit(inout c, ir.S_CLONE, l, b, 0, 0, ty, 0)
         register(inout c, l, ty)
@@ -1248,6 +1265,14 @@ fn bind_value(inout c: C, l: u32, ty: u32, place: u32) {
         emit(inout c, ir.S_READ, l, place, 0, 0, ty, 0)
     }
 }
+
+/// Whether a read-only binding (a pattern's, a `for` variable) of a part of a temporary may read the part in
+/// place instead of owning a copy of it ("C8.119", docs/design/projections.md): the temporary is one the
+/// compiler made and owns in a frame that outlives the binding (`owned`: a fresh scrutinee, the snapshot a
+/// `for` runs over, an iterator's item), so no code can name it, write it or free it while the binding is in
+/// scope, and the binding itself can't be written through (`mutable` false). Not in a generator, whose
+/// locals are stored between two `next`s as values that own what they hold.
+fn lends(c: C, owned: bool, mutable: bool) -> bool { owned && !mutable && !c.g.on }
 
 // ---- References (docs/compiler.md, "C8.6: references by default")
 //
@@ -1321,9 +1346,14 @@ type Refs = {
     shroots: Map[u32, List[u32]],
     /// the share the last `take` noted, NONE if it noted none
     last_share: u32,
+    /// the receiver node of the `get` call whose result may be lent (`lend_scrutinee`, `lend_chain`), NONE: none;
+    /// and the temporary (of IR function `lent_f`) that holds a result so lent, which owns nothing ("C8.119")
+    lend: u32,
+    lent: u32,
+    lent_f: u32,
 }
 
-fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new(), List.new(), Map.new(), NONE) }
+fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new(), List.new(), Map.new(), NONE, NONE, NONE, NONE) }
 
 fn ref_note(inout c: C, kind: u32, i: u32) { ir.emit(inout c.ir, ir.S_NOTE, 0, kind, i, 0, 0, 0) }
 
@@ -6466,6 +6496,8 @@ fn let_pat(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
     let is_ref = place_init
     let mut vty: u32 = 0
     let mut acc: u32 = 0
+    // the initializer is a temporary this frame owns to the end of the block: read-only bindings read it in place
+    let mut fresh = false
     if is_ref {
         let sp = snap(c)
         match place_expr(inout c, n.c) {
@@ -6497,6 +6529,7 @@ fn let_pat(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
         }
         vty = v.ty
         acc = place_of_op(inout c, v.op, v.ty, n.line)
+        fresh = is_fresh(c, v.op)
     }
     let mut lw = Lowered(List.new(), List.new(), false)
     c.pat_bad = false
@@ -6536,7 +6569,7 @@ fn let_pat(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
         }
         let kind = if mutable { ir.L_VAR } else { ir.L_LET }
         let l = ir.local(inout c.ir, resolve.key_sym(b.key), b.ty, kind, b.line)
-        bind_value(inout c, l, b.ty, b.place)
+        bind_value(inout c, l, b.ty, b.place, lends(c, fresh, mutable))
         declare(inout c, Local(b.key, b.ty, mutable, false, true, b.line, b.col, l, n.line, n.col, b.line, b.col, NONE, NONE, 0, false))?
     }
     Ok(types.UNIT)
@@ -6778,7 +6811,10 @@ fn for_each(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
     let mut eline: u32 = 0
     if is_list { eline = n.line }
     let ep = ir.place_index(inout c.ir, seq, iv, et, eline)
-    bind_value(inout c, l, et, ep)
+    // (the loop owns the List it walks, a snapshot or a Map's entries, until after the body: the variable reads
+    // its element there; an array's elements are read from the variable's own storage, so they are copied)
+    let lend = lends(c, snapshot, false)
+    bind_value(inout c, l, et, ep, lend)
     if n.e > 0 {
         let lp = ir.place_local(inout c.ir, l, et)
         for_pat(inout c, n, et, lp)?
@@ -6803,8 +6839,8 @@ fn for_each(inout c: C, n: ast.Node) -> Result[u32, diag.Diag] {
 }
 
 /// The bindings of `for (pattern) in e` (n.e) from the element held at place `acc` (an
-/// unnamed loop local of type et): each binding owns a copy of its part, as a `for`
-/// variable does (C8.6), and the pattern must not be refutable (E0101).
+/// unnamed loop local of type et): a `mut` binding owns a copy of its part, the others read
+/// it in the element (`lends`), and the pattern must not be refutable (E0101).
 fn for_pat(inout c: C, n: ast.Node, et: u32, acc: u32) -> Result[bool, diag.Diag] {
     if poisoned(c, et) {
         bind_pat_poison(inout c, n.e - 1)
@@ -6831,7 +6867,8 @@ fn for_pat(inout c: C, n: ast.Node, et: u32, acc: u32) -> Result[bool, diag.Diag
     for b in lw.binds {
         let kind = if b.mutable { ir.L_VAR } else { ir.L_LET }
         let l = ir.local(inout c.ir, resolve.key_sym(b.key), b.ty, kind, b.line)
-        bind_value(inout c, l, b.ty, b.place)
+        // (the element is in a local of the loop no code can name: it owns its value, or reads the loop's List)
+        bind_value(inout c, l, b.ty, b.place, lends(c, true, b.mutable))
         declare(inout c, Local(b.key, b.ty, b.mutable, false, true, b.line, b.col, l, n.line, n.col, b.line, b.col, NONE, NONE, 0, false))?
     }
     Ok(true)
@@ -6889,7 +6926,9 @@ fn for_iter(inout c: C, n: ast.Node, pv: PV, six: u32) -> Result[u32, diag.Diag]
     push_scope(inout c)
     let l = ir.local(inout c.ir, n.a, et, ir.L_LET, n.line)
     let ep = ir.place_payload(inout c.ir, rp, si, 0, et)
-    bind_value(inout c, l, et, ep)
+    // (the item `next` returned is a temporary of this iteration's frame: the variable reads it there)
+    let lend = lends(c, is_fresh(c, rv.op), false)
+    bind_value(inout c, l, et, ep, lend)
     if n.e > 0 {
         let lp = ir.place_local(inout c.ir, l, et)
         for_pat(inout c, n, et, lp)?
@@ -7346,6 +7385,7 @@ fn compile_match(inout c: C, m: ast.Node, dest: Dest, exp: u32) -> Result[u32, d
     let is_ref = ref_init(c, m.a)
     let mut sv = v_of(types.UNIT, 0)
     let mut place: u32 = NONE
+    let mut lent = false
     if is_ref {
         let sp = snap(c)
         match place_expr(inout c, m.a) {
@@ -7365,7 +7405,20 @@ fn compile_match(inout c: C, m: ast.Node, dest: Dest, exp: u32) -> Result[u32, d
         // `let PAT = if ... else { ... }`: the right side of a `let` is a value
         sv = value_arg(inout c, m.a, sn, NONE)?
     } else {
-        sv = expr(inout c, m.a, NONE)?
+        // (a `get` whose result no arm can free is read where it is, not copied: `lend_scrutinee`)
+        c.rf.lend = lend_scrutinee(c, m)
+        c.rf.lent = NONE
+        let r = expr(inout c, m.a, NONE)
+        c.rf.lend = NONE
+        match r {
+            Ok(x) => { sv = x }
+            Err(d) => {
+                c.rf.lent = NONE
+                return Err(d)
+            }
+        }
+        lent = is_lent(c, sv.op)
+        c.rf.lent = NONE
     }
     // a syntax error inside: an arm may have been skipped, so the match isn't judged
     c.pat_bad = resolve.syntax_in(c.p, c.am, m.line, m.end_line)
@@ -7375,7 +7428,8 @@ fn compile_match(inout c: C, m: ast.Node, dest: Dest, exp: u32) -> Result[u32, d
     if m.d == 0 { return Err(err("E0101", m.line, m.col, s("match has no arms"))) }
     if place == NONE { place = place_of_op(inout c, sv.op, sv.ty, m.line) }
     let rk: u64 = if place != NONE && is_ref { root(c, m.a).key } else { 0 }
-    let sc = Scrut(is_ref, rk, sv.ty, m.e, m.f)
+    // (a fresh scrutinee is a temporary this frame owns until after the arms: read-only bindings read it in place)
+    let sc = Scrut(is_ref, rk, sv.ty, m.e, m.f, !is_ref && (lent || is_fresh(c, sv.op)))
     // lower every pattern, checking reachability
     let mut rows = pats.empty(1)
     let mut tys: List[u32] = List.new()
@@ -7481,8 +7535,9 @@ fn compile_match(inout c: C, m: ast.Node, dest: Dest, exp: u32) -> Result[u32, d
 }
 
 /// A match's scrutinee as its bindings need it: a place (`is_ref`) rooted at variable `rk`,
-/// of type ty, ending just before (line, col) (where a fix puts `.copy()`).
-type Scrut = { is_ref: bool, rk: u64, ty: u32, line: u32, col: u32 }
+/// of type ty, ending just before (line, col) (where a fix puts `.copy()`); `fresh`: a temporary
+/// the enclosing frame owns, or a `get` read in place that no arm can free (`lends`, `lend_scrutinee`).
+type Scrut = { is_ref: bool, rk: u64, ty: u32, line: u32, col: u32, fresh: bool }
 
 /// Emit arms i.. as an if/else chain (the last arm needs no test: the match is exhaustive);
 /// `result` is the unified type of the arms before i.
@@ -7639,7 +7694,7 @@ fn bind_arm(inout c: C, binds: List[Bind], pre: List[u32], sc: Scrut, own: bool)
         }
         let kind = if b.mutable { ir.L_VAR } else { ir.L_LET }
         let l = ir.local(inout c.ir, resolve.key_sym(b.key), b.ty, kind, b.line)
-        bind_value(inout c, l, b.ty, b.place)
+        bind_value(inout c, l, b.ty, b.place, lends(c, sc.fresh, b.mutable))
         let mut v = local_plain(b.key, b.ty, false, b.line, b.col, l)
         v.mutable = b.mutable
         declare(inout c, v)?
@@ -7853,17 +7908,9 @@ fn expr_raw(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
                     }
                 }
             }
-            let pv = place_expr(inout c, e)?
-            if pv.op != NONE { return Ok(v_of(pv.ty, pv.op)) }
-            let o = read(inout c, pv.place, pv.ty, 0)
-            Ok(v_of(pv.ty, o))
+            part_read(inout c, e, n, 0)
         }
-        ast.EIndex => {
-            let pv = place_expr(inout c, e)?
-            if pv.op != NONE { return Ok(v_of(pv.ty, pv.op)) }
-            let o = read(inout c, pv.place, pv.ty, n.line)
-            Ok(v_of(pv.ty, o))
-        }
+        ast.EIndex => part_read(inout c, e, n, n.line)
         ast.EUnary => {
             if n.a == 0 { return negate(inout c, n, exp) }
             if n.a == 2 { return bit_not(inout c, n, exp) }
@@ -8094,6 +8141,242 @@ fn place_may_write(c: C, e: u32, root: u32) -> bool {
         if steps > 64 { return true }
     }
     c.ir.places[p as usize].a == c.scopes[root as usize].ir
+}
+
+// ---- a `get` read in place ("C8.119", docs/design/projections.md)
+//
+// `match m.get(k) { Some(v) => ... }` (and `if let`, and `get` of a List or a Box) copied the value twice: `get`
+// returns a copy, and `v` owned a copy of its payload. The value is read where it is instead, and `v` reads it
+// there, when nothing that runs while a binding is in scope can write the variable the receiver is in: then no
+// code can free, move or replace what was read. Otherwise the copy is made as before, so every program means
+// what it did.
+
+/// The receiver node of match m's scrutinee when that is a builtin `get` of a Map, a List or a Box held in a
+/// variable of this scope (a plain place `x`, `x.f`, `x[i]`, not through a reference), and neither its
+/// arguments nor any guard or arm of the match can write that variable (`lend_expr`); NONE otherwise.
+fn lend_scrutinee(c: C, m: ast.Node) -> u32 {
+    let root = lend_get(c, m.a)
+    if root == NONE { return NONE }
+    let sn = nd(c, m.a)
+    for i in 0..m.d {
+        let arm = nd(c, at(c, m.c, i))
+        if arm.e > 0 && lend_expr(c, arm.e - 1, root) { return NONE }
+        if arm.b == 1 {
+            if lend_stmt(c, arm.a, root) { return NONE }
+        } else if lend_expr(c, arm.a, root) {
+            return NONE
+        }
+    }
+    sn.a
+}
+
+/// The scope entry of the variable expression e reads when e is a builtin `get` of a Map, a List or a Box held
+/// in a variable of this scope (a plain place `x`, `x.f`, `x[i]`, not through a reference) whose arguments
+/// cannot write that variable; NONE otherwise. (An argument that writes it: `get` then reads a snapshot,
+/// which ends with the call.)
+fn lend_get(c: C, e: u32) -> u32 {
+    if c.g.on { return NONE }
+    let sn = nd(c, e)
+    if sn.kind != ast.EMethod || sn.g != 0 || sn.f != 0 { return NONE }
+    let root = own_root(c, sn.a)
+    if root == NONE { return NONE }
+    let t = plain_ty(c, sn.a)
+    if t == NONE { return NONE }
+    let tk = types.kind(c.t, t)
+    if tk != types.T_MAP && tk != types.T_LIST && tk != types.T_BOX { return NONE }
+    if !builtin_method(c, tk, sn.b) || sym_index(c.w.hm, sn.b) != M_GET { return NONE }
+    if lend_args(c, sn, root) { return NONE }
+    root
+}
+
+/// The receiver node of the `get` (`lend_get`) that expression e reads a field or an element of (`G.f`,
+/// `G.f[i].g`), when no index on the way can write a variable: the part is then read out of the value where
+/// it is, with nothing run in between, and only the part is copied. NONE otherwise.
+fn lend_chain(c: C, e: u32) -> u32 {
+    let n = nd(c, e)
+    if n.kind == ast.EField {
+        if static_tmpl(c, n) != NONE { return NONE }
+        return lend_chain(c, n.a)
+    }
+    if n.kind == ast.EIndex {
+        if expr_writes(c, n.b, NONE) { return NONE }
+        return lend_chain(c, n.a)
+    }
+    if n.kind != ast.EMethod || lend_get(c, e) == NONE { return NONE }
+    n.a
+}
+
+/// The field or element e (EField or EIndex) of a value: read from its place; of a `get` that may lend
+/// (`lend_chain`), read out of the receiver's value, a copy of the part alone when it owns memory.
+fn part_read(inout c: C, e: u32, n: ast.Node, line: u32) -> Result[V, diag.Diag] {
+    let lb = if nd(c, n.a).kind == ast.EIdent { NONE } else { lend_chain(c, e) }
+    if lb == NONE {
+        let pv = place_expr(inout c, e)?
+        if pv.op != NONE { return Ok(v_of(pv.ty, pv.op)) }
+        return Ok(v_of(pv.ty, read(inout c, pv.place, pv.ty, line)))
+    }
+    // (a `get` further out may be waiting to lend: its own turn comes after this expression)
+    let outer = c.rf.lend
+    c.rf.lend = lb
+    c.rf.lent = NONE
+    let r = place_expr(inout c, e)
+    c.rf.lend = outer
+    let lent = c.rf.lent != NONE
+    c.rf.lent = NONE
+    let pv = r?
+    if pv.op != NONE { return Ok(v_of(pv.ty, pv.op)) }
+    let o = read(inout c, pv.place, pv.ty, line)
+    if !lent || !owns(c, pv.ty) { return Ok(v_of(pv.ty, o)) }
+    let cl = emit_val(inout c, ir.S_CLONE, o, 0, 0, pv.ty, pv.ty, line)
+    Ok(mk_fresh(inout c, v_of(pv.ty, cl), line))
+}
+
+/// Whether expression e is a place expression (a name, fields and elements of one) through which the
+/// variable at scope entry `root` can be written: rooted at it, or at a reference into it.
+fn lend_place(c: C, e: u32, root: u32) -> bool {
+    let k = nd(c, e).kind
+    if k != ast.EIdent && k != ast.EField && k != ast.EIndex && k != ast.EFieldAt { return false }
+    if k == ast.EFieldAt { return lend_place(c, nd(c, e).a, root) }
+    place_may_write(c, e, root)
+}
+
+fn pat_has_mut(c: C, p: u32) -> bool {
+    let n = nd(c, p)
+    if n.kind == ast.PName { return n.c == 1 }
+    if n.kind == ast.PVariant || n.kind == ast.PTuple {
+        for i in 0..n.d {
+            if pat_has_mut(c, at(c, n.c, i)) { return true }
+        }
+        return false
+    }
+    if n.kind == ast.PRecord {
+        for i in 0..n.d {
+            let f = nd(c, at(c, n.c, i))
+            if f.b > 0 && pat_has_mut(c, f.b - 1) { return true }
+        }
+        return false
+    }
+    if n.kind == ast.PWild || n.kind == ast.PInt || n.kind == ast.PBool || n.kind == ast.PStr || n.kind == ast.PRange { return false }
+    true
+}
+
+/// Whether the arguments of call n (ECall or EMethod) can write the variable `root`: an `inout` argument
+/// that names a place in it, or an argument whose evaluation writes it.
+fn lend_args(c: C, n: ast.Node, root: u32) -> bool {
+    for j in 0..n.d {
+        let a = nd(c, at(c, n.c, j))
+        if a.kind != ast.EArg || a.c == 1 { return true }
+        if a.b != 0 && (lend_place(c, a.a, root) || !is_place_shape(c, a.a)) { return true }
+        if lend_expr(c, a.a, root) { return true }
+    }
+    false
+}
+
+/// Whether e is a name with fields and elements (what an `inout` argument or an assignment's target is).
+fn is_place_shape(c: C, e: u32) -> bool {
+    let n = nd(c, e)
+    if n.kind == ast.EIdent { return true }
+    if n.kind == ast.EField || n.kind == ast.EIndex || n.kind == ast.EFieldAt { return is_place_shape(c, n.a) }
+    false
+}
+
+/// Whether running expression e can write the variable at scope entry `root` (a variable with storage of
+/// its own): an assignment to a place in it, an `inout` argument that names one, a method call on one that
+/// is not a builtin that only reads, or a `let mut` or a `mut` binding that becomes a mutable alias of one
+/// (a later write through the alias is then not looked for). A name declared inside e is not in scope here,
+/// so it counts as no variable: it can be a way to write `root` only as such an alias. A closure cannot
+/// write a variable it captures (E0303), and a function reaches the caller's variables only through its
+/// `inout` arguments. Every statement and expression kind is walked (blocks, `if`, `match`, loops, closures,
+/// `defer`); a kind this walk does not know counts as a write.
+fn lend_expr(c: C, e: u32, root: u32) -> bool {
+    let n = nd(c, e)
+    let k = n.kind
+    if k == ast.EInt || k == ast.EFloat || k == ast.EStr || k == ast.EBool || k == ast.EBytes || k == ast.EIdent { return false }
+    if k == ast.EUnary { return lend_expr(c, n.b, root) }
+    if k == ast.ECast || k == ast.ETry || k == ast.EField || k == ast.EFieldAt || k == ast.EHole || k == ast.ELambda { return lend_expr(c, n.a, root) }
+    if k == ast.EBinary { return lend_expr(c, n.b, root) || lend_expr(c, n.c, root) }
+    if k == ast.EIndex || k == ast.ERepeat { return lend_expr(c, n.a, root) || lend_expr(c, n.b, root) }
+    if k == ast.EArray || k == ast.ETuple || k == ast.EFmt {
+        for i in 0..n.d {
+            if lend_expr(c, at(c, n.c, i), root) { return true }
+        }
+        return false
+    }
+    if k == ast.ECall { return lend_args(c, n, root) }
+    if k == ast.EMethod {
+        // (g: a reflected method, `x.[m](...)`)
+        if n.g != 0 { return true }
+        if lend_place(c, n.a, root) && !reads_only(c, n) && !box_get(c, n) { return true }
+        return lend_expr(c, n.a, root) || lend_args(c, n, root)
+    }
+    if k == ast.EIf {
+        if n.d == 1 { return true }
+        return lend_expr(c, n.a, root) || lend_block(c, n.b, root) || (n.c > 0 && lend_expr(c, n.c - 1, root))
+    }
+    if k == ast.EMatch {
+        if lend_expr(c, n.a, root) { return true }
+        let alias = lend_place(c, n.a, root)
+        for i in 0..n.d {
+            let arm = nd(c, at(c, n.c, i))
+            if arm.kind != ast.Arm { return true }
+            for j in 0..arm.d {
+                if alias && pat_has_mut(c, at(c, arm.c, j)) { return true }
+            }
+            if arm.e > 0 && lend_expr(c, arm.e - 1, root) { return true }
+            if arm.b == 1 {
+                if lend_stmt(c, arm.a, root) { return true }
+            } else if lend_expr(c, arm.a, root) {
+                return true
+            }
+        }
+        return false
+    }
+    if k == ast.EBlock || k == ast.EUnsafe { return lend_block(c, n.a, root) }
+    true
+}
+
+/// Whether method call n is `get` on a Box held in a plain place: it only reads its receiver.
+fn box_get(c: C, n: ast.Node) -> bool {
+    let t = plain_ty(c, n.a)
+    t != NONE && types.kind(c.t, t) == types.T_BOX && builtin_method(c, types.T_BOX, n.b) && sym_index(c.w.hm, n.b) == M_GET
+}
+
+fn lend_block(c: C, b: u32, root: u32) -> bool {
+    let n = nd(c, b)
+    if n.kind != ast.Block { return true }
+    for i in 0..n.d {
+        if lend_stmt(c, at(c, n.c, i), root) { return true }
+    }
+    false
+}
+
+fn lend_stmt(c: C, st: u32, root: u32) -> bool {
+    let n = nd(c, st)
+    let k = n.kind
+    if k == ast.SLet {
+        // (`let mut x = place`: a mutable alias)
+        if n.d != 0 && lend_place(c, n.c, root) { return true }
+        return lend_expr(c, n.c, root)
+    }
+    if k == ast.SLetPat {
+        if lend_place(c, n.c, root) && pat_has_mut(c, n.a) { return true }
+        if n.g > 0 && lend_block(c, n.g - 1, root) { return true }
+        return lend_expr(c, n.c, root)
+    }
+    if k == ast.SAssign { return lend_place(c, n.a, root) || !is_place_shape(c, n.a) || lend_expr(c, n.a, root) || lend_expr(c, n.c, root) }
+    if k == ast.SExpr { return lend_expr(c, n.a, root) }
+    if k == ast.SWhile { return lend_expr(c, n.a, root) || lend_block(c, n.b, root) }
+    if k == ast.SFor { return lend_expr(c, n.b, root) || lend_expr(c, n.c, root) || lend_block(c, n.d, root) }
+    if k == ast.SForEach {
+        // (g: a `comptime for`)
+        if n.g != 0 { return true }
+        return lend_expr(c, n.b, root) || lend_block(c, n.d, root)
+    }
+    if k == ast.SReturn { return n.a > 0 && lend_expr(c, n.a - 1, root) }
+    if k == ast.SBreak || k == ast.SContinue { return false }
+    if k == ast.SAssert { return lend_expr(c, n.a, root) || (n.c > 0 && lend_expr(c, n.c - 1, root)) }
+    if k == ast.SDefer { return lend_stmt(c, n.a, root) }
+    true
 }
 
 /// `expr_writes` for any of the expressions `from..len` of the list at `start`.
@@ -10013,7 +10296,21 @@ fn method_call_w(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, diag
     at_pos(inout c, n.line, n.col)
     let saved = c.named_pos.copy()
     c.named_pos = named_mark(c, n)
+    // a method without arguments on a `get`, or on a field or an element of one (`b.get().name.len()`,
+    // `m.get(k).is_some()`): the receiver is read out of the value where it is ("C8.119"). Nothing runs between
+    // that read and the call, and the method cannot write the variable: it has no argument to reach it through,
+    // and a receiver that is no place cannot be `inout self` (E0303)
+    let lb = if n.d == 0 && want == 0 { lend_chain(c, n.a) } else { NONE }
+    let outer = c.rf.lend
+    if lb != NONE {
+        c.rf.lend = lb
+        c.rf.lent = NONE
+    }
     let r = method_call_in(inout c, n, exp, want)
+    if lb != NONE {
+        c.rf.lend = outer
+        c.rf.lent = NONE
+    }
     note_unnamed(inout c, n)
     // type arguments that no callee took: `x.len[T]()` ("C8.83")
     let mut unused = false
@@ -10878,8 +11175,7 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             let lp = place_of_op(inout c, ro, ty, n.line)
             let ep = ir.place_index(inout c.ir, lp, vs[0].op, el, n.line)
             let o = read(inout c, ep, el, n.line)
-            if owns(c, el) { return Ok(v_of(el, emit_val(inout c, ir.S_CLONE, o, 0, 0, el, el, n.line))) }
-            return Ok(v_of(el, o))
+            return Ok(get_result(inout c, n, o, el))
         }
         if mi == M_CONTAINS {
             let ro = recv_read(inout c, n, pv)
@@ -10941,8 +11237,7 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             let vs = eval_args(inout c, n, one(kty), label)?
             let opt = option_of(inout c, vty, n)?
             let o = builtin_op(inout c, ir.B_MAP_GET, two(ro, vs[0].op), opt, n.line)
-            if owns(c, opt) { return Ok(v_of(opt, emit_val(inout c, ir.S_CLONE, o, 0, 0, opt, opt, n.line))) }
-            return Ok(v_of(opt, o))
+            return Ok(get_result(inout c, n, o, opt))
         }
     }
     if tk == types.T_BOX {
@@ -10953,8 +11248,7 @@ fn heap_method(inout c: C, n: ast.Node, pv: PV) -> Result[V, diag.Diag] {
             let bp = place_of_op(inout c, ro, ty, n.line)
             let dp = ir.place_deref(inout c.ir, bp, el)
             let o = read(inout c, dp, el, 0)
-            if owns(c, el) { return Ok(v_of(el, emit_val(inout c, ir.S_CLONE, o, 0, 0, el, el, n.line))) }
-            return Ok(v_of(el, o))
+            return Ok(get_result(inout c, n, o, el))
         }
         if mi == M_SET {
             assignable_or_record(inout c, n.a, "modify")
