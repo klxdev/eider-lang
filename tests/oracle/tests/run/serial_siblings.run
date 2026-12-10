@@ -1,0 +1,43 @@
+-- valid
+ok Ann Oslo
+all:
+ok Ann Oslo
+-- nested and siblings
+address.city: must have at least 2 characters
+address.zip: must be at least 1000
+all:
+name: must have at least 2 characters
+address.city: must have at least 2 characters
+address.zip: must be at least 1000
+age: must be at least 18
+email: must be an email address
+-- kinds
+address.zip: expected an integer, found a string
+all:
+address.zip: expected an integer, found a string
+age: expected an integer, found a string
+missing field `email`
+-- nested only
+address.city: must have at least 2 characters
+all:
+address.city: must have at least 2 characters
+-- parent only
+name: must have at most 5 characters
+all:
+name: must have at most 5 characters
+-- shape, valid
+ok box 1
+all:
+ok box 1
+-- shape, kinds
+name: expected a string, found an integer
+all:
+  name: expected a string, found an integer
+  at.x: expected an integer, found a string
+  at: missing field `label`
+  corners[0].y: expected an integer, found a string
+  corners[2].x: expected an integer, found a string
+  corners[2].y: expected an integer, found a string
+  corners[2]: missing field `label`
+--- stderr
+--- exit 0
