@@ -332,7 +332,7 @@ Tests for rules 1 to 4: `tests/safety/fail/s7_*`, `tests/checks/fail/e0301_*`, `
 
 - Parameters are read-only references; `inout` parameters are mutable references; there are no `mut` parameters
   (write `let mut x = x.copy()`: `let mut x = x` is E0307).
-- A function returns an owned value; there are no projections (returning a reference into an argument is impossible).
+- A function returns an owned value; there are no projections (returning a reference into an argument is impossible). The compiler may leave out the copy of a builtin `get`'s result where that can't be observed (C8.119, [projections.md](projections.md)).
   The returned value is `take`n (cloned unless it is a fresh temporary).
 - A named function is a fn value of the type its signature gives, `inout` parameters included (`fn(inout T) -> R`,
   0.10.0, `fn_as_value`); an `extern` or `unsafe` function is not a value (E0802, 0.10.2) **[unconfirmed]** for the

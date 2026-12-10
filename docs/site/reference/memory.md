@@ -225,6 +225,8 @@ later elements are not seen by the loop, and a `pop` or `clear` doesn't end it s
 changes are in the sequence once the loop is done. The snapshot is cheap: it shares the
 List's buffer (copy-on-write), and the body's first write to the List makes the copy. A
 worklist that must see what it adds is written with an index (`while i < xs.len()`).
+The variable costs nothing either: it reads its element in the snapshot, which the loop
+keeps until it ends ([Reads that don't copy](#reads-that-dont-copy)).
 
 See [statements](statements.md).
 
@@ -436,7 +438,7 @@ fn main() uses io {
 ```
 
 Map values and Box contents are never places (`get` returns a value), so nothing refers into
-a Map or a Box.
+a Map or a Box. What that value costs is in [Reads that don't copy](#reads-that-dont-copy).
 
 ## Escapes are values
 
@@ -523,6 +525,53 @@ fn main() uses io {
 ```output
 ["x"]
 ["x!", "y"]
+```
+
+## Reads that don't copy
+
+A value that comes out of a collection is a value of its own: `m.get(k)`, `xs.get(i)`,
+`b.get()`, the variable of a `for`, the bindings of a pattern over a fresh value. Where the
+compiler can see that nothing writes the collection while that value is used, it does not
+make the copy (not even the count of copy-on-write): the value is read where it is. A
+program can't tell the difference except by its speed. The forms read in place:
+
+| Form | Read in place when |
+|---|---|
+| `match m.get(k) { Some(v) => ... }`, `if let Some(v) = m.get(k)`, and the same with `xs.get(i)` and `b.get()` | `m` is a variable (or a field or an element of one), and no guard, arm or argument of the `get` writes that variable: no assignment to it, no method that changes it, no `inout` argument, no `let mut` alias of it. With such a write `v` owns a copy, as before |
+| `b.get().name`, `xs.get(i).tags[j]`, `m.get(k).is_some()`, `b.get().total()` | a field or an element of a `get`, or a method without arguments called on one: only the part that is used is copied (nothing, for a number) |
+| `for x in xs`, `for (k, v) in m` | always: the loop owns the snapshot it walks |
+| `match f() { Some(v) => ... }`, `let (a, b) = f()` | always: the bindings read the temporary the value is in |
+
+A binding written `mut` owns a copy, since it may be written. Other forms copy the value:
+`let v = m.get(k)` (the `let` owns it), a `get` passed as an argument, `opt.unwrap()`. On a
+large record prefer `match` or `if let` to `m.get(k).unwrap()`, and `xs[i]`, which is a
+place, to `xs.get(i)`.
+
+```eider
+type Order = { id: i64, lines: List[String] }
+
+fn main() uses io {
+    let mut orders: Map[i64, Order] = Map.new()
+    orders.insert(7, Order(7, List.new()))
+    match orders.get(7) {
+        Some(o) => print(o.lines.len())       // o is read inside the Map: nothing is copied
+        None => {}
+    }
+    match orders.get(7) {
+        Some(o) => {
+            orders.remove(7)                  // the arm writes the Map: o owns a copy
+            print(o.id)
+        }
+        None => {}
+    }
+    print(orders.get(7).is_some())
+}
+```
+
+```output
+0
+7
+false
 ```
 
 ## `.copy()`
@@ -766,5 +815,7 @@ the failure and then returns, so the test's `defer`s and drops run and the next 
 `escape_copy` reports a write that copies a whole buffer because an earlier escape still
 shares it, and `ref_cycle` reports a type whose values can form a cycle of `Ref`s.
 
-> **Note:** planned and not implemented: std accessors that
-> return references ("projections", 8.15). See the [roadmap](../../design/roadmap.md).
+> **Note:** planned and not implemented: accessors that return references as part of the
+> language ("projections", 8.15: a Map indexed as a place, `m[k]`, and functions that return a
+> reference into an argument). What is implemented is the copy the compiler leaves out
+> ([Reads that don't copy](#reads-that-dont-copy)). See the [roadmap](../../design/roadmap.md).

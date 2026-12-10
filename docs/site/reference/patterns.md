@@ -239,6 +239,9 @@ What a binding holds depends on the scrutinee (see [Memory model](memory.md#patt
   its part; `mut` makes it a mutable local.
 - In `for` patterns each binding owns a copy of its part.
 
+A binding that owns its part and is not `mut` costs no copy: it reads the part in the
+temporary the value is in ([memory](memory.md#reads-that-dont-copy)).
+
 ```eider
 fn main() uses io {
     let mut slots: List[Option[i32]] = List.new()

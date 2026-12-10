@@ -350,7 +350,8 @@ fn main() uses io {
   adapter chain, a [generator](generators.md).
 
 Anything else is E0401. The loop variable is a copy of the element (it owns its value; it
-is not a reference into the sequence). Instead of a name, the loop may take an irrefutable
+is not a reference into the sequence; the copy is not made, the loop reads the element in
+its snapshot: [memory](memory.md#reads-that-dont-copy)). Instead of a name, the loop may take an irrefutable
 pattern in parentheses, usually a tuple: `for (k, v) in m`, `for (i, (a, b)) in pairs`;
 a refutable pattern is E0101.
 

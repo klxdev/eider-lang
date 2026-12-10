@@ -6241,3 +6241,78 @@ version is the same compiler (the binary is hashed: 2.8 MB); that the tools are 
 the last build (they are asked). What is assumed: that nothing changes a file between the
 check and the use of the cached program, which is the full build's own assumption between its
 read and its link; and SHA-256.
+
+## C8.119: values read in place (#11)
+
+The last criterion of #11 ("std accessors can return a reference"), as far as it can go without
+a new form of the language. The design, the measurements and the argument are in
+docs/design/projections.md; this is what check.ei does. Nothing here changes what a program
+means, accepts a program that was rejected or rejects one that was accepted: only `clone` and
+`drop` statements disappear from the IR.
+
+A **lent** value is read where it is (an `S_READ`, bitwise), is not registered in a frame, and is
+never dropped. Whoever holds the memory keeps holding it for as long as the lent value is used.
+
+- **A: bindings of a temporary** (`lends`, `bind_value`). A pattern binding or a `for` variable
+  that is not `mut` reads its part instead of owning a copy of it when the scrutinee is a
+  temporary the enclosing frame owns: a fresh scrutinee (`Scrut.fresh`: `is_fresh` of its
+  operand), the initializer of a `let` pattern, the List `for_each` walks (its snapshot, or a
+  Map's entries), the item `for_iter`'s `next` returned, the element local of a `for` pattern.
+  The frame drops the temporary after the binding's scope. Not for a `mut` binding, not in a
+  generator (`c.g.on`: locals are saved in the frame as values that own what they hold), not for
+  the variable of a loop over an array.
+- **B: a matched `get`** (`lend_scrutinee`, `lend_get`, `get_result`). For `match X.get(k)` and
+  `if let P = X.get(k)`: when `X` is a plain place with a root of its own (`own_root`,
+  `plain_ty`: a Map, a List or a Box), `get` is the builtin, its arguments cannot write the root
+  (`lend_args`), and no guard or arm can (`lend_expr`, `lend_stmt`, `lend_block`), `compile_match`
+  sets `Refs.lend` to the receiver's node. The `M_GET` branch of `heap_method` that evaluates
+  that node returns its operand without the `S_CLONE` (`get_result`) and records the temporary
+  in `Refs.lent`; `mk_fresh` leaves a lent operand unregistered, and `Scrut.fresh` is set, so
+  rule A makes the bindings read it. Any other caller of `get` gets the clone.
+- **C: a part of a `get`** (`lend_chain`, `part_read`). `EField` and `EIndex` in `expr_raw` go
+  through `part_read`: for `G.f`, `G.f[i].g` with `G` a `get` that may lend and no index that
+  can write (`expr_writes(idx, NONE)`), the place is built over the lent value and read at once;
+  a part that owns memory is cloned there and registered (`mk_fresh`), a scalar is just read.
+- **D: the receiver of a method without arguments** (`method_call_w`). `n.d == 0` and the
+  receiver is such a `get` or chain: the receiver is evaluated with `Refs.lend` set. The call
+  passes it as it passes any operand that is not fresh (a read-only reference); results are
+  values of their own.
+
+**The scan** (`lend_expr`) is syntactic, over the AST of the guards and arms, before they are
+checked: names declared inside them are not in scope yet. It answers "may write the root" for
+an assignment to a place rooted at the root or at a reference (`lend_place`: `place_may_write`),
+a method on such a place that is not `reads_only` (and not `Box.get`), an `inout` argument that
+names one, a `let mut` or `mut` binding over one (an alias the scan could not follow later), a
+reflected or `comptime` form, and every node kind it does not list. It may answer yes too
+often (a shadowing name, a user method that only reads): the cost is the copy 0.10.3 made.
+
+**Why no reference is recorded.** A lent `get` is not a reference of C8.6: it has no `RefInfo`,
+no `N_DEF`, no protection (E0308), and no `S_ADDR`. The protection rule rejects a write while a
+reference is used; here a possible write means the copy is made, so nothing is rejected.
+
+**`Refs.lend`, `Refs.lent`, `Refs.lent_f`.** `lend` names one receiver node and is cleared by the
+`get` that takes it, so a `get` inside the arguments or further out is not lent by mistake
+(`part_read` saves and restores the outer one). `lent` names the temporary of the current IR
+function (`lent_f`) and is cleared as soon as the scrutinee, the part or the receiver has been
+read.
+
+**Measured** (docs/design/projections.md has the table; records of about 300 bytes, five owned
+fields, ns per access): `match m.get(k)` 166 to 19, `if let Some(v) = m.get(k)` 171 to 20,
+`for x in xs` 51 to 0, `for (k, v) in m` 213 to 87, `b.get().field` 64 to 1,
+`m.get(k).is_some()` 114 to 34, `m.get(k).unwrap().field` 176 to 95 (the copy `unwrap` returns
+stays). In the IR of the compiler itself 3032 `clone` statements become 2460; the binary is
+35 KB smaller; a full build of it takes the same time (8.5 to 9.4 s before and after, 4 shared
+cores). Of 304 programs (tests/run, compiler/tests/run, tests/std, tests/safety), 154 have the
+same IR as under 0.10.3 and the others differ in `clone`, `drop` and `read` statements only;
+where the IR is the same the LLVM is the same to the byte.
+
+**Left out**: `let v = m.get(k)` (the `let` owns the value: making it a reference would raise
+E0308 in programs that compile), `get` as an argument, `opt.unwrap()` and user accessors (they
+return values), `m[k]`. docs/design/projections.md, "For a minor release".
+
+Tests: tests/safety/fail/s9_* (19: writes through a lent binding or a `get`),
+tests/safety/pass/s9_a_matched_get_survives_a_write.ei, s9_a_loop_variable_survives_a_write.ei,
+tests/safety/run/s9_matched_get_then_write.ei, s9_binding_reads_a_temporary.ei,
+s9_field_of_a_get.ei, s9_method_on_a_get.ei, s9_get_under_ref_and_mutex.ei,
+s9_value_read_in_place_crosses_to_a_thread.ei, s9_defer_writes_after_a_value_read_in_place.ei
+(outputs recorded with 0.10.3), tests/safety/diff/gen4.ei, compiler/tests/ir/lend.ei.
