@@ -361,10 +361,20 @@ fn main() uses io {
     lower(inout t, "\u{391}\u{3a3}\u{301}\u{392}", "\u{3b1}\u{3c3}\u{301}\u{3b2}")
     lower(inout t, "\u{391}\u{3a3}' \u{391}", "\u{3b1}\u{3c2}' \u{3b1}")
     lower(inout t, "\u{391}\u{3a3}'1", "\u{3b1}\u{3c2}'1")
-    // a character that is cased and case-ignorable (U+02B0, U+0345) is a cased letter here
-    lower(inout t, "\u{2b0}\u{3a3}", "\u{2b0}\u{3c2}")
-    lower(inout t, "\u{391}\u{3a3}\u{2b0}", "\u{3b1}\u{3c3}\u{2b0}")
-    lower(inout t, "\u{391}\u{3a3}\u{345}", "\u{3b1}\u{3c3}\u{345}")
+    // a character that is cased and case-ignorable (U+02B0, U+0345) is passed over like any
+    // other case-ignorable one, as in ICU, CPython and Rust: it is not the cased letter
+    // before the sigma, and after the sigma it does not stop it from being final
+    lower(inout t, "\u{2b0}\u{3a3}", "\u{2b0}\u{3c3}")
+    lower(inout t, "\u{345}\u{3a3}", "\u{345}\u{3c3}")
+    lower(inout t, "1\u{2b0}\u{3a3}", "1\u{2b0}\u{3c3}")
+    lower(inout t, "\u{391}\u{3a3}\u{2b0}", "\u{3b1}\u{3c2}\u{2b0}")
+    lower(inout t, "\u{391}\u{3a3}\u{345}", "\u{3b1}\u{3c2}\u{345}")
+    lower(inout t, "\u{391}\u{3a3}\u{2b0} 1", "\u{3b1}\u{3c2}\u{2b0} 1")
+    // and a letter beyond it decides, as beyond an apostrophe
+    lower(inout t, "\u{391}\u{2b0}\u{3a3}", "\u{3b1}\u{2b0}\u{3c2}")
+    lower(inout t, "\u{391}\u{345}\u{3a3}", "\u{3b1}\u{345}\u{3c2}")
+    lower(inout t, "\u{391}\u{3a3}\u{2b0}\u{392}", "\u{3b1}\u{3c3}\u{2b0}\u{3b2}")
+    lower(inout t, "\u{391}\u{3a3}\u{345}\u{392}", "\u{3b1}\u{3c3}\u{345}\u{3b2}")
     // the small sigmas are left alone, and uppercasing gives one capital for both
     lower(inout t, "\u{3b1}\u{3c3} \u{3b1}\u{3c2}\u{3b1}", "\u{3b1}\u{3c3} \u{3b1}\u{3c2}\u{3b1}")
     upper(inout t, "\u{3bf}\u{3b4}\u{3bf}\u{3c2}", "\u{39f}\u{394}\u{39f}\u{3a3}")

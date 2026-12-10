@@ -38,7 +38,9 @@
 //! `eq_ignore_case_full` are the default case algorithms of the Unicode Standard (section
 //! 3.13: toUppercase, toLowercase, toTitlecase, toCasefold and the default caseless match),
 //! with the full mappings of SpecialCasing.txt and CaseFolding.txt: "ß" gives "SS", "ﬁ" gives
-//! "FI", and a "Σ" at the end of a word gives "ς" (Final_Sigma). They know no language.
+//! "FI", and a "Σ" at the end of a word gives "ς" (Final_Sigma, read as ICU, CPython and Rust
+//! read it: case-ignorable characters are passed over before the neighbour is asked whether
+//! it is cased, also a character that is both, such as "ʰ" or U+0345). They know no language.
 //! `to_upper_lang`, `to_lower_lang` and `to_title_lang` take one, a `CaseLanguage`, for the
 //! rules SpecialCasing.txt has for Lithuanian, Turkish and Azerbaijani (the dotted and the
 //! dotless i); the language is always an argument, never taken from the environment.
@@ -1110,19 +1112,20 @@ fn start_before(t: String, i: usize) -> usize {
 // C as it is in `t`, the text before the mapping.
 
 // Final_Sigma: before C a cased letter and then any number of case-ignorable characters, and
-// after C not: any number of case-ignorable characters and then a cased letter. A character
-// can be both (a modifier letter, U+0345); it then counts as the cased letter, as in the
-// expressions of the table, `\p{cased} (\p{case-ignorable})*`.
+// after C not: any number of case-ignorable characters and then a cased letter. On each side
+// the case-ignorable characters are passed over first and the character they end at is asked
+// whether it is cased, which is what ICU, CPython and Rust do. A character can be both (a
+// modifier letter, U+0345): it is passed over, where the table's expressions,
+// `\p{cased} (\p{case-ignorable})*`, would also let it be the cased letter.
 fn final_sigma(t: String, i: usize, j: usize) -> bool {
     let mut k = i.copy()
     let mut found = false
     while k > 0 && !found {
         k = start_before(t, k)
         let cp = cp_at(t, k)
-        if is_cased(cp) {
+        if !is_case_ignorable(cp) {
+            if !is_cased(cp) { return false }
             found = true
-        } else if !is_case_ignorable(cp) {
-            return false
         }
     }
     if !found { return false }
@@ -1130,8 +1133,7 @@ fn final_sigma(t: String, i: usize, j: usize) -> bool {
     k = j.copy()
     while k < n {
         let cp = cp_at(t, k)
-        if is_cased(cp) { return false }
-        if !is_case_ignorable(cp) { return true }
+        if !is_case_ignorable(cp) { return !is_cased(cp) }
         k += width(cp)
     }
     true

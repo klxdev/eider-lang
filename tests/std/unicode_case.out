@@ -25,9 +25,16 @@ Final_Sigma:
   lower: ΑΣ́Β -> ασ́β  [03B1 03C3 0301 03B2]
   lower: ΑΣ' Α -> ας' α  [03B1 03C2 0027 0020 03B1]
   lower: ΑΣ'1 -> ας'1  [03B1 03C2 0027 0031]
-  lower: ʰΣ -> ʰς  [02B0 03C2]
-  lower: ΑΣʰ -> ασʰ  [03B1 03C3 02B0]
-  lower: ΑΣͅ -> ασͅ  [03B1 03C3 0345]
+  lower: ʰΣ -> ʰσ  [02B0 03C3]
+  lower: ͅΣ -> ͅσ  [0345 03C3]
+  lower: 1ʰΣ -> 1ʰσ  [0031 02B0 03C3]
+  lower: ΑΣʰ -> αςʰ  [03B1 03C2 02B0]
+  lower: ΑΣͅ -> αςͅ  [03B1 03C2 0345]
+  lower: ΑΣʰ 1 -> αςʰ 1  [03B1 03C2 02B0 0020 0031]
+  lower: ΑʰΣ -> αʰς  [03B1 02B0 03C2]
+  lower: ᾼΣ -> ᾳς  [03B1 0345 03C2]
+  lower: ΑΣʰΒ -> ασʰβ  [03B1 03C3 02B0 03B2]
+  lower: ΑΣͅΒ -> ασͅβ  [03B1 03C3 0345 03B2]
   lower: ασ αςα -> ασ αςα  [03B1 03C3 0020 03B1 03C2 03B1]
   upper: οδος -> ΟΔΟΣ  [039F 0394 039F 03A3]
   title: ΟΔΟΣ ΣΟΣ -> Οδος Σος  [039F 03B4 03BF 03C2 0020 03A3 03BF 03C2]
@@ -119,5 +126,5 @@ Cased: 4578 (4578); Case_Ignorable: 2749 (2749); Soft_Dotted: 50 (50)
 cased: true true true true true false false false
 case-ignorable: true true true true true true false false false
 soft-dotted: true true true true true false false
-unicode_case: 10021169 checks ok
+unicode_case: 10021176 checks ok
 exit 0

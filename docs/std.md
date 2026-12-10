@@ -216,10 +216,13 @@ section 3.13, with the data of SpecialCasing.txt and CaseFolding.txt:
 The contexts are those of Table 3-17. *Final_Sigma*: the `Σ` follows a cased letter and no cased
 letter follows it, case-ignorable characters (apostrophe, full stop, colon, marks, format
 characters, modifier letters) passed over on both sides; so `ΟΔΟΣ` gives `οδος`, `Α'Σ` gives
-`α'ς`, and a lone `Σ` gives `σ`. The table's expressions are taken as written: a character that
-is both cased and case-ignorable (a modifier letter such as `ʰ`, U+0345) counts as the cased
-letter, where some other implementations pass over it first; the two readings differ only when
-such a character stands next to a `Σ` with no ordinary letter on that side. *Turkish and
+`α'ς`, and a lone `Σ` gives `σ`. The reading is the one ICU, CPython and Rust implement: on each
+side the case-ignorable characters are passed over first, then the character they end at is
+asked whether it is cased. A character that is both cased and case-ignorable (a modifier
+letter such as `ʰ`, U+0345) is therefore passed over, where the table's expressions as written
+(`\p{cased} (\p{case-ignorable})*`) would also let it be the cased letter; the two differ only
+when such a character stands next to a `Σ` with no ordinary letter beyond it on that side
+(`ʰΣ` gives `ʰσ`, `ΑΣʰ` gives `αςʰ`; the literal reading gives `ʰς` and `ασʰ`). *Turkish and
 Azerbaijani*: `I` lowercases to `ı` unless U+0307 follows (Not_Before_Dot), `İ` to `i`, a U+0307
 after `I` is dropped (After_I), and `i` uppercases and titlecases to `İ`. *Lithuanian*:
 lowercasing `I`, `J` or `Į` before a mark above (More_Above), and `Ì`, `Í`, `Ĩ`, writes U+0307
