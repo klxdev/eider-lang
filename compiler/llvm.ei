@@ -152,6 +152,9 @@ type E = {
     /// packed value and the type, and for each the string index * 2^32 + type it was made from
     stat: Map[u64, u32],
     stof: List[u64],
+    /// the sanitizers the program is built with (SAN_*; the driver reads them from EIDER_CFLAGS):
+    /// every function defined carries their attributes (san_attr), 0 for none
+    san: u32,
 }
 
 // ---- text
@@ -7389,10 +7392,32 @@ fn caps_mask(caps: List[u8]) -> u64 {
 
 /// The attribute that makes the prologue of a frame larger than a page touch every page of it
 /// from the top down (stack probing), so no frame steps over the 64 KiB guard of a thread
-/// (#196). WebAssembly has no guard to skip.
+/// (#196). WebAssembly has no guard to skip. Every function definition ends its attributes with
+/// this, so the sanitizers' attributes (san_attr) follow it here.
 fn probe_attr(e: E) -> List[u8] {
     if e.lay.wasm { return lit("") }
-    lit(" \"probe-stack\"=\"inline-asm\"")
+    catb(lit(" \"probe-stack\"=\"inline-asm\""), san_attr(e))
+}
+
+/// The sanitizers of `-fsanitize=` that instrument LLVM IR (#280, docs/compiler.md "C8.121"), as
+/// bits of the `san` of program_prof. clang's passes instrument a function only when it carries
+/// the attribute its front end gives every C function; without it the flag checks the C core and
+/// the intercepted libc calls and nothing the program itself loads or stores.
+pub const SAN_ADDRESS: u32 = 1
+pub const SAN_THREAD: u32 = 2
+pub const SAN_MEMORY: u32 = 4
+pub const SAN_HWADDRESS: u32 = 8
+
+/// The attributes of every function this module defines, for the sanitizers of e.san ("" for
+/// none, so the IR of a build without a sanitizer is what it always was).
+fn san_attr(e: E) -> List[u8] {
+    let mut a: List[u8] = List.new()
+    if e.san == 0 || e.lay.wasm { return a }
+    if e.san % 2 == 1 { bytes.append(inout a, lit(" sanitize_address")) }
+    if (e.san / 2) % 2 == 1 { bytes.append(inout a, lit(" sanitize_thread")) }
+    if (e.san / 4) % 2 == 1 { bytes.append(inout a, lit(" sanitize_memory")) }
+    if (e.san / 8) % 2 == 1 { bytes.append(inout a, lit(" sanitize_hwaddress")) }
+    a
 }
 
 /// `main`: the runtime runs ei_main_body on its guarded thread. With `sandbox` it first applies
@@ -7404,7 +7429,7 @@ fn entry_main(inout e: E, p: lower.P, sandbox: bool, caps: u64) {
         declare(inout e, lit("ec_sandbox"), lit("declare void @ec_sandbox(i64)"))
         pre = catb(lit("  call void @ec_sandbox(i64 "), cat(bytes.from_u64(caps), ")\n"))
     }
-    e.fns.push(catb(lit("define i32 @main() nounwind \x7b\nentry:\n"), cat(pre, "  %r = call i32 @ei_main(ptr @ei_main_body)\n  ret i32 %r\n\x7d\n\n")))
+    e.fns.push(catb(catb(lit("define i32 @main() nounwind"), san_attr(e)), catb(lit(" \x7b\nentry:\n"), cat(pre, "  %r = call i32 @ei_main(ptr @ei_main_body)\n  ret i32 %r\n\x7d\n\n"))))
 }
 
 /// The test driver: each `test` block through the runtime's ei_test (it prints `test <name>
@@ -7520,17 +7545,17 @@ pub const MIN_LLVM: u64 = 17
 /// the target (llvm_abi.ei: X86_64, AARCH64, WASM32 for `--wasm`/`--wasm-core`, whose module
 /// names its triple and exports `eider_<name>`; no debug info there). A function this
 /// backend can't lower is an internal error naming it and the construct.
-pub fn program(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32) -> Result[Out, List[u8]] { program_prof(p, file, tests, lib, paths, dir, debug, arch, 0, List.new(), false, 0) }
+pub fn program(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32) -> Result[Out, List[u8]] { program_prof(p, file, tests, lib, paths, dir, debug, arch, 0, List.new(), false, 0, 0) }
 
 /// `program` with the profiler (`what`: lower.prof_what's bits, 0 for none; `version`: the
 /// toolchain's, recorded in the profile): every function that calls or loops (lower.framed)
 /// keeps a frame on the runtime's shadow stack (eider_rt.h ei_prof_*, inline here), stores
 /// the line of each statement that calls, allocates or drops (lower.prof_marks), and the glue
 /// reports copy-on-write, growth, rehash, Drop, `.copy()` and Ref events.
-pub fn program_prof(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32, what: u32, version: List[u8], fx: bool, sandbox: u32) -> Result[Out, List[u8]] {
+pub fn program_prof(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: List[List[u8]], dir: List[u8], debug: bool, arch: u32, what: u32, version: List[u8], fx: bool, sandbox: u32, san: u32) -> Result[Out, List[u8]] {
     let wasm = arch == abi.WASM32
     let names = lower.c_names(p)?
-    let mut e = E(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), abi.new_lay(p, arch), List.new(), names.tys, names.fns, List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), 0, 0, 0, false, List.new(), 0, 0, 0, List.new(), List.new(), false, abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new(), debug, false, List.new(), List.new(), List.new(), 4, 0, 0, Map.new(), Map.new(), paths, dir, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), what, version, false, List.new(), 0, fx, List.new(), sandbox, Map.new(),List.new())
+    let mut e = E(List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), abi.new_lay(p, arch), List.new(), names.tys, names.fns, List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), 0, 0, 0, false, List.new(), 0, 0, 0, List.new(), List.new(), false, abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new(), debug, false, List.new(), List.new(), List.new(), 4, 0, 0, Map.new(), Map.new(), paths, dir, List.new(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), Map.new(), List.new(), Map.new(), what, version, false, List.new(), 0, fx, List.new(), sandbox, Map.new(),List.new(), san)
     let nosig = abi.Sig(abi.Arg(0, 0, 0, 0, 0, 0, 0), List.new())
     for f in 0..p.ir.fns.len() {
         e.isigs.push(nosig.copy())

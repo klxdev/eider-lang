@@ -5,6 +5,43 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## 0.10.6
+
+### Compiler
+
+- **A sanitizer build instruments your program's own code (#280).** `eiderc build|run|test
+  --sanitize[=address|thread]`, `--race` and `EIDER_CFLAGS=-fsanitize=...` passed the flag to
+  clang, but clang instruments a function of LLVM IR only when the function carries the
+  sanitizer's attribute, and the compiler emitted none. So AddressSanitizer and ThreadSanitizer
+  checked the C runtime, the libc calls they intercept and what the allocator sees by itself (a
+  double free, a leak), and none of the loads and stores of the code compiled from Eider: a use
+  after free or a data race there went unreported. Every function the compiler emits now
+  carries `sanitize_address`, `sanitize_thread`, `sanitize_memory` or `sanitize_hwaddress`
+  when `EIDER_CFLAGS` (where `--sanitize` and `--race` put their flags) asks for that
+  sanitizer, so a sanitizer build checks the whole program. A build without a sanitizer is
+  byte for byte what it was. Sanitizer builds of Eider programs are slower and larger than
+  before, as instrumented code is (the compiler built with `--sanitize=address`: 4 times the
+  run time and 3.4 times the size of the plain build, where 0.10.5's was 1.6 and 2), and a
+  deep recursion can now overflow the 8 MiB stack `main` has in a sanitizer build
+  (`EIDER_MAIN_STACK` raises it).
+  `--sanitize=undefined` is unchanged and now documented for what it is: UBSan's checks are
+  inserted by clang's C front end, so they cover the C runtime and C libraries; for Eider code
+  the language's own traps (overflow, conversion, division, shift, index) are those checks.
+  **What this means for earlier releases:** the sanitizer results quoted for 0.2.0 to 0.10.5
+  (run tests, the safety suite, the fuzzing of accepted programs, std and the libraries) are
+  evidence about the C runtime and the allocator, not about generated code;
+  docs/design/memory-safety.md, "Sanitizers", states exactly what they did and did not cover.
+  The first fully instrumented runs (the run tests, `tests/safety`, `tests/std`, 320 generated
+  programs of `tests/safety/diff`, 166 accepted mutants of the fuzzer, and the compiler built
+  with each sanitizer compiling itself) report no bad access and no race in generated code or
+  the runtime, other than the known #279, of whose five reproducers AddressSanitizer now
+  reports the three that use freed memory. ThreadSanitizer ran only programs without a
+  contained trap (the test machine's TSan cannot follow `longjmp`), and the full-size fuzzing
+  and the libraries' sanitizer legs are still to be repeated. Tests: `tests/safety/san` (a
+  use after free, a store out of bounds and a data race made by generated code must be
+  reported; a correct program must stay clean). See docs/site/tooling/compiler.md,
+  "Debugging".
+
 ## 0.10.5
 
 ### Compiler

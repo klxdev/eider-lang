@@ -1,0 +1,88 @@
+// A program with no bug, for the instrumented builds of tests/safety/san/run.sh (#280): lists that grow and are copied
+// on write, strings, a map, records with owned fields, closures, tasks with captured values, a channel and a mutex. With
+// every function the compiler generates instrumented, AddressSanitizer and ThreadSanitizer must report nothing and the
+// output must be clean.out. It never traps (a ThreadSanitizer that cannot follow longjmp can run it).
+type Doc = { name: String, tags: List[String], index: Map[String, List[i32]] }
+
+fn make(n: i32) -> Doc {
+    let mut index: Map[String, List[i32]] = Map.new()
+    index.insert(String.from("a"), List[1, 2, 3])
+    index.insert(String.from("b"), List[n])
+    Doc(String.from("doc"), List[String.from("t1"), String.from("t2")], index)
+}
+
+fn weight(d: Doc) -> usize {
+    let mut w = d.name.len() + d.tags.len()
+    for t in d.tags { w += t.len() }
+    for k in d.index.keys() { w += k.len() }
+    w
+}
+
+fn squares(n: i64) -> List[i64] {
+    let mut v: List[i64] = List.new()
+    for i in 0..n { v.push(i * i) }
+    v
+}
+
+fn main() uses io, threads {
+    // growth, copy on write, drops
+    let mut a = squares(1000)
+    let mut held: List[List[i64]] = List.new()
+    held.push(a)
+    a[0] = 7
+    a.push(1)
+    print(a[0] + held[0][0] + a[999] + held[0][999])
+    print(a.len() + held[0].len())
+    let mut s = String.from("x")
+    for i in 0..200 { s.push_str("yz") }
+    print(s.len())
+    // a closure over an owned value
+    let d0 = make(5)
+    let f = |k: usize| -> usize weight(d0) + k
+    print(f(1))
+    // a task reads its snapshot while this side changes the original
+    let mut d = make(1)
+    let t = spawn(|| -> usize {
+        let mut total: usize = 0
+        for i in 0..2000 { total += weight(d) }
+        total
+    })
+    for i in 0..2000 {
+        d.tags.push(String.from("x"))
+        d.name.push_str("y")
+    }
+    print(t.join())
+    print(weight(d))
+    // a channel between two tasks, a mutex between four
+    let c: Chan[List[i64]] = Chan.new()
+    let rx = spawn(|| -> i64 {
+        let mut sum: i64 = 0
+        for i in 0..50 {
+            match c.recv() {
+                Some(v) => { for x in v { sum += x } }
+                None => {}
+            }
+        }
+        sum
+    })
+    let mut part = squares(10)
+    for i in 0..50 {
+        c.send(part.copy())
+        part.push(i as i64)
+    }
+    print(rx.join())
+    let m: Mutex[List[i64]] = Mutex.new(List.new())
+    let mut ts: List[Task[i64]] = List.new()
+    for k in 0..4 {
+        ts.push(spawn(|| -> i64 {
+            for i in 0..100 {
+                let mut mine = m.get()
+                mine.push(i as i64)
+                m.set(mine)
+            }
+            0
+        }))
+    }
+    for x in ts { let _ = x.join() }
+    print(m.get().len() > 0)
+}

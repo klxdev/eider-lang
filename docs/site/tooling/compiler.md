@@ -248,6 +248,31 @@ combined with address). They are the same as `EIDER_CFLAGS="-fsanitize=address,u
 (`-fsanitize=thread`) with `-g` and `-fno-omit-frame-pointer`, and need a compiler that links the
 sanitizer (clang or gcc: `CC`). Add `-g` for reports that name `.ei` lines.
 
+What each sanitizer checks:
+
+| Sanitizer | The code the compiler generates from your program | The C runtime (`core/`) and C libraries built with the flag |
+|---|---|---|
+| `address` | every load and store, the stack variables and the program's constants: a use after free, an access past the end of an allocation, a double free, and leaks when the program ends | the same |
+| `thread` | every load and store: a data race between two threads or tasks | the same |
+| `undefined` | nothing: clang inserts these checks while it compiles C, and the program reaches clang as LLVM IR. The language's own checks cover the same ground and are always on: integer overflow, division by zero, shifts, conversions and indexing trap | every check of clang's UndefinedBehaviorSanitizer |
+
+Since 0.10.6 every function of the program carries the sanitizer's attribute in the IR, which is
+what makes clang instrument it; up to 0.10.5 `address` and `thread` checked only the C runtime,
+the calls into libc and what the allocator itself can see (a double free, a leak). The same
+holds for `EIDER_CFLAGS`: `-fsanitize=address`, `thread`, `memory` or `hwaddress` there (a
+comma list too; a later `-fno-sanitize=` takes one away) puts the attribute on every function,
+and a build without one is unchanged. `memory` and `hwaddress` are passed through for those
+who have a toolchain for them; the project does not test them.
+
+An instrumented program is slower and larger (measured on the compiler itself, built with
+`--sanitize=address` at -O2: about 4 times the run time and 3.4 times the binary; with
+`--race` about 5 and 1.7), its frames are larger, and `main` runs on an 8 MiB stack unless
+`EIDER_MAIN_STACK` says otherwise, so a recursion that fits in a plain build can overflow the
+stack in a sanitizer build. A leak
+report after a trap that `Task.catch` contained is expected: the frames a contained trap
+abandons are not dropped ([memory safety](../../design/memory-safety.md), "Outside the claim");
+`ASAN_OPTIONS=detect_leaks=0` turns the leak check off.
+
 ## Diagnostics
 
 The compiler reports every independent error it finds, in the order found, each with a

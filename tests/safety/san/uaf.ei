@@ -1,0 +1,25 @@
+// A heap use-after-free made by generated code (#280): `keep` holds a second value of the buffer of `a`; the hook sets the
+// count to 1, so the drop of `keep` when `dangling` returns frees the buffer `a` still points at, and the read of `b[3]`
+// in `main`, a load the compiler generated, is on freed memory. AddressSanitizer must report it (tests/safety/san/run.sh).
+extern "c" fn san_set_count(buf: List[u8], n: u64)
+
+fn buffer(n: usize) -> List[u8] {
+    let mut b: List[u8] = List.new()
+    for i in 0..n { b.push(7) }
+    b
+}
+
+fn dangling() -> List[u8] uses ffi {
+    let a = buffer(64)
+    let mut keep: List[List[u8]] = List.new()
+    keep.push(a)
+    unsafe { san_set_count(a, 1) }
+    a
+}
+
+fn main() uses io, ffi {
+    let b = dangling()
+    print("reading")
+    print(b[3])
+    print("not reached under AddressSanitizer")
+}

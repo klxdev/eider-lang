@@ -1041,7 +1041,8 @@ module comes back in parts (`Out.head`, the type definitions, then each function
 
 **Build.** Since C8.27 the module is cut into units (one per module, the generic instances in
 16 shards, and one for the glue and the entry points; llvm_units.ei), each compiled by clang
-(the sanitizer, `-g` and `-O` flags of `EIDER_CFLAGS` too) in parallel and cached; the C core's
+(the sanitizer, `-g` and `-O` flags of `EIDER_CFLAGS` too; with a sanitizer that instruments IR
+every function carries its attribute, "C8.121") in parallel and cached; the C core's
 two sources are compiled by `$CC`; a release build uses ThinLTO with lld and lld's cache
 (C396). `EIDER_LLVM_LTO=0`, no lld, and `build --lib` link plain objects; `-g` and `build
 --lib` build the module as one unit. The program is cached by its objects ("C8.27:
@@ -6462,3 +6463,89 @@ Not done: an embedded file (`comptime embed`, C8.87) is still copied at each use
 count would now allow a static `List[u8]`; a constant is still not a `match` pattern; a List
 literal as a plain constant initializer (`const X: List[u32] = List[1, 2]` without `comptime`)
 is still E0504. One table shared by several units (above) wants a hidden symbol in one of them.
+
+## C8.121: the sanitizers instrument the generated code (#280)
+
+Decision C979. `--sanitize`, `--race` and `EIDER_CFLAGS=-fsanitize=...` passed the flag to clang
+for the IR, and clang instrumented nothing of it: its AddressSanitizer, ThreadSanitizer,
+MemorySanitizer and HWAddressSanitizer passes skip a function that does not carry the
+sanitizer's attribute, which clang's C front end gives every C function and which the backend
+never wrote. Only the C core and the intercepted libc calls were checked
+(docs/design/memory-safety.md, "Sanitizers", says what that means for the evidence recorded
+up to 0.10.5).
+
+**What is emitted.** driver.ei (`sanitize_mask`, `sanitize_mask_of`) reads `EIDER_CFLAGS`, where
+sanitize.ei puts the flags of `--sanitize` and `--race`: each `-fsanitize=<list>` adds its
+`address`, `thread`, `memory` and `hwaddress`, each `-fno-sanitize=<list>` takes its own away,
+in the order written. main.ei gives the mask to `llvm.program_prof` (`san`; 0 for a WebAssembly
+target, which has no sanitizer). llvm.ei appends `sanitize_address`, `sanitize_thread`,
+`sanitize_memory`, `sanitize_hwaddress` (`san_attr`) to the header of every function it
+defines: there are four places that write a `define` (a program function or closure:
+`function`; a glue function: drop, clone, uniqueness, comparison, hashing, formatting, task and
+generator entry points, the test driver's pieces; an export or other external wrapper; and
+`main`), and the units of llvm_units.ei are cut from that text, so every unit's copy has it.
+`undefined` and the other names of a list change nothing: clang inserts UBSan's checks while
+it compiles C, so they apply to the C core only, and the language's own traps (overflow,
+conversion, division, shift, index) are the checks of generated code.
+
+**Without a sanitizer** the mask is 0 and nothing is appended: the IR is byte for byte what it
+was (the recorded `.ir`/`.ll` tests and the oracle are unchanged, and the compiler built by
+itself is a fixed point as before).
+
+**Cache.** A unit's key already has clang's whole command, so an instrumented object is never
+taken for a plain one. The manifest key (C8.118) has the options that decide what the front end
+makes, and `EIDER_CFLAGS` was not one of them; the mask now is (added to the key only when it
+is not 0, so the keys of builds without a sanitizer are those of 0.10.5).
+
+**What instrumentation needed, checked one by one.**
+
+- *Stack.* ASan's stack instrumentation handles the allocas of the entry block; every `alloca`
+  the backend writes is there (checked on the compiler's own IR: 68,347 allocas in 3,607
+  functions, none elsewhere).
+- *Globals.* String constants and static tables (`@.q<n>`, C8.120) were already instrumented:
+  ASan's module pass gives every global of a module built with the flag a redzone and needs no
+  function attribute. A table's nested buffers are reached through constant expressions into
+  the same global, which the pass rewrites with it; nothing depends on two globals being
+  adjacent.
+- *Heap.* The runtime allocates every buffer with malloc, realloc and free
+  (core/eider_rt.c `ei_alloc`, `ei_buf_*`), so a freed buffer is poisoned and quarantined by
+  ASan with no help; there is no pool or free list of buffers. (`--profile mem` routes them
+  through the profiler's accounting, which still calls malloc.)
+- *Tasks.* The context switch is assembly, and the runtime has told ASan and TSan about every
+  switch since tasks exist (`__sanitizer_start_switch_fiber`/`finish`, `__tsan_create_fiber`,
+  `__tsan_switch_to_fiber`). Instrumented frames of generated code on task stacks need
+  nothing more. A stack is kept for reuse only after its task ran to the end, so no poisoned
+  frame is left on it apart from the runtime's own entry frame, which the next task puts in the
+  same place.
+- *Traps.* A trap is a call of a `noreturn` runtime function; ASan's pass inserts
+  `__asan_handle_no_return` before it. A contained trap (`Task.catch`, the test driver) leaves
+  by `longjmp`, which ASan and TSan intercept.
+- *Frame size.* Instrumented frames are larger and a sanitizer build runs `main` on 8 MiB
+  (core/eider_rt.c `EI_MAIN_STACK_DEFAULT`), so the bounded recursion of
+  compiler/tests/run/stack_overflow_main.ei and stack_overflow_big_frame.ei overflows at -O0
+  under ASan; at -O2, which scripts/test-compiler.sh's sanitizer pass uses, both pass.
+
+**Tests.** tests/safety/san (run by tests/safety/run.sh): the attributes for each flag form
+and byte-identical IR without one; then, where the C compiler has the sanitizer, hooks.c
+(test-only C that sets the count of a shared buffer, or poisons its tail) makes generated code
+perform a heap use-after-free (uaf.ei), a store past the declared end (oob.ei) and a data
+race between two threads (race.ei): ASan and TSan must report each, and clean.ei must run
+clean under both. With the compiler of 0.10.5 all three bugs run to the end with no report.
+The five reproducers of #279: built by 0.10.5 with `-fsanitize=address`, none is reported as a
+bad access (one faults on a wild pointer); built with this change, three stop with
+`heap-use-after-free` at the first bad load.
+
+**Measured** (x86-64, clang 23, a loaded machine; the compiler itself, built at -O2, running
+`check compiler/main.ei`, best of three): plain 2.87 MB and 0.7 s; `-fsanitize=address` as
+0.10.5 built it (only the core instrumented) 5.75 MB and 1.2 s; `-fsanitize=address` now
+9.67 MB and 2.8 s (3.4 times the size and 4 times the time of the plain build);
+`-fsanitize=thread` now 4.83 MB and 3.8 s (1.7 and 5 times). A small program's size is the
+sanitizer's runtime library either way (194 KB plain, 2.2 MB with ASan, 1.8 MB with TSan). The
+results of the first instrumented runs of the test suites are in
+docs/design/memory-safety.md, "Sanitizers".
+
+**Not done.** MemorySanitizer and HWAddressSanitizer get their attribute and are not tested
+(MSan needs every library instrumented; HWASan is AArch64). No IR-level equivalent of UBSan's
+checks of loaded `bool` and enum values. A sanitizer build of a WebAssembly module is not a
+thing. Reports name `f_<function>.i` symbols and, with `-g`, `.ei` lines; nothing demangles
+the glue names.

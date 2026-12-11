@@ -35,8 +35,12 @@ optimization (`build`, `run --release`) the variables of inlined functions are o
 away; `EIDER_CFLAGS=-O0` keeps them.
 
 `EIDER_CFLAGS` applies to the C core and the link; its `-O<n>`, `-g` and `-fsanitize=...`
-flags are also passed to clang for the IR, so `EIDER_CFLAGS=-fsanitize=address` instruments
+flags are also passed to clang for the IR, and with `-fsanitize=address`, `thread`, `memory`
+or `hwaddress` every function of the IR carries that sanitizer's attribute (`sanitize_address`,
+...), without which clang's passes skip it: `EIDER_CFLAGS=-fsanitize=address` instruments
 everything (sanitizers are clang flags: use a `CC` that links them, clang or gcc).
+`-fsanitize=undefined` changes nothing in the IR: clang's C front end inserts those checks,
+so they apply to the C core only ([Debugging](compiler.md#debugging)).
 
 The module is built as units: one per Eider module, the generic instances in 16 shards, and
 one for the per-type operations and the entry points. Each unit is compiled on its own (in

@@ -1032,8 +1032,9 @@ fn key_env(inout parts: List[List[u8]], name: str) uses io {
 /// VERSION, which the IR records; the working directory (relative paths, debug info); EIDER_HOME
 /// and HOME (the package store, resolve.eider_home); EIDER_LLVM_UNITS; and the options: the file
 /// as it is spelled, whether it is `test`, `--test`, the optimization level, `-g`, `--profile`,
-/// `--sandbox`, the target (`--target` or eider.toml's, as parse_args found it), `--crypto` and
-/// the `-l` libraries. Not `-o`, `-j`, the program's arguments or `test`'s `--filter`, `--bench`,
+/// `--sandbox`, the target (`--target` or eider.toml's, as parse_args found it), `--crypto`, the
+/// `-l` libraries and the sanitizers of EIDER_CFLAGS that instrument the IR
+/// (driver.sanitize_mask). Not `-o`, `-j`, the program's arguments or `test`'s `--filter`, `--bench`,
 /// `--fuzz` and `--strict`, which change where the program goes or how it is run, not what it is.
 /// What the driver reads (CC, EIDER_CFLAGS, EIDER_SYSROOT, EIDER_CRYPTO, the compilers' versions,
 /// the libraries' contents) is not here: a hit computes the link key from them as a build does
@@ -1061,6 +1062,9 @@ fn manifest_key(a: Args) -> List[u8] uses io, fs {
     key_flag(inout parts, "debug", a.debug)
     key_text(inout parts, "profile", bytes.from_u64(a.profile as u64))
     key_text(inout parts, "sandbox", bytes.from_u64(a.sandbox as u64))
+    // the sanitizers decide the attributes of every function (#280); a build without one keeps its key
+    let san = driver.sanitize_mask()
+    if san > 0 { key_text(inout parts, "sanitize", bytes.from_u64(san as u64)) }
     key_text(inout parts, "target", a.target)
     key_text(inout parts, "crypto", a.crypto)
     parts.push(bytes.from_u64(a.libs.len() as u64))
@@ -1312,7 +1316,7 @@ fn main() uses io, fs, net, clock {
             mf.any_libs = libs.len() > 0
             mf.sandbox = sandbox
         }
-        let out = match llvm.program_prof(lp, a.file, tests, a.lib, paths, here, a.debug && !wt, arch, a.profile, ver, f0x, sandbox) {
+        let out = match llvm.program_prof(lp, a.file, tests, a.lib, paths, here, a.debug && !wt, arch, a.profile, ver, f0x, sandbox, if wt { 0 } else { driver.sanitize_mask() }) {
             Ok(o) => o
             Err(m) => {
                 let mut msg = sys.lit("eiderc: internal error: ")
