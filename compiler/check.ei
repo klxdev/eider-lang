@@ -981,6 +981,9 @@ fn ekey(c: C, n: ast.Node) -> u64 { resolve.expr_key(c.p, c.am, n.a, n.b, n.line
 fn tmp(inout c: C, ty: u32, line: u32) -> u32 { ir.temp(inout c.ir, ty, line) }
 
 fn emit(inout c: C, kind: u32, dst: u32, a: u32, b: u32, x: u32, ty: u32, line: u32) {
+    // a reference is in use where the access through it is made, not only where its name stands ("C8.121")
+    // (only in a function that has bound one)
+    if c.rf.any && c.rf.refs.len() > 0 && c.rf.fns.contains(c.ir.cur) { note_access(inout c, kind, a, b, x) }
     // a write that may invalidate a reference is noted for the protection rule ("References")
     if c.rf.any && (kind == ir.S_STORE || kind == ir.S_CALL || kind == ir.S_CALLV || kind == ir.S_BUILTIN || kind == ir.S_DYNCALL) { note_writes(inout c, kind, a, b, x) }
     ir.emit(inout c.ir, kind, dst, a, b, x, ty, line)
@@ -1376,7 +1379,10 @@ fn lends(c: C, owned: bool, mutable: bool) -> bool { owned && !mutable && !c.g.o
 // gone: a syntax error since 0.7.5, decision C897.)
 //
 // The protection rule: while a reference is alive (until its last use, on any path), no
-// write may free, move or reinterpret memory it points into. Every binding (N_DEF), use
+// write may free, move or reinterpret memory it points into. A use is where the reference's
+// name stands (`local_place`) and every statement that reaches memory through it
+// (`note_access`: the access comes after the other operands of its expression, "C8.121").
+// Every binding (N_DEF), use
 // (N_USE) and possibly invalidating write (N_WRITE: an assignment, an `inout` argument, a
 // resizing builtin) is noted in the IR as an S_NOTE; `protect` runs a backward liveness
 // pass over each function with references and reports E0308 for a write to a place P while
@@ -1442,9 +1448,12 @@ type Refs = {
     lend_f: u32,
     took: bool,
     lent: Map[u64, bool],
+    /// per place a reference stands for in the IR (a pointer reference's local as a place, or the place a
+    /// reference that is no pointer names): the reference (`place_ref`)
+    aplace: Map[u32, u32],
 }
 
-fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new(), List.new(), Map.new(), NONE, NONE, NONE, false, Map.new()) }
+fn no_refs() -> Refs { Refs(List.new(), List.new(), Map.new(), List.new(), false, Map.new(), Map.new(), List.new(), Map.new(), NONE, NONE, NONE, false, Map.new(), Map.new()) }
 
 fn ref_note(inout c: C, kind: u32, i: u32) { ir.emit(inout c.ir, ir.S_NOTE, 0, kind, i, 0, 0, 0) }
 
@@ -1537,6 +1546,10 @@ fn alias_read_error(c: C, line: u32, col: u32, k: u64, r: u64) -> diag.Diag {
 /// variable rk: noted, and the local that stands for it.
 fn new_ref(inout c: C, key: u64, ty: u32, place0: u32, mutable: bool, rk: u64, line: u32, col: u32, fix: Option[diag.Fix]) -> Local {
     let rid = c.rf.refs.len() as u32
+    // a reference bound through another one is an access through that one, made here, after the
+    // indices of the place were evaluated ("C8.121")
+    let through = place_ref(c, place0)
+    if through != NONE { ref_note(inout c, N_USE, through) }
     // (the place of a reference to a pointer reference is rooted at the variable, not at the pointer)
     let place = subst_ref_root(inout c, place0)
     let mut rl = NONE
@@ -1551,6 +1564,7 @@ fn new_ref(inout c: C, key: u64, ty: u32, place0: u32, mutable: bool, rk: u64, l
     // its indices are checked now, as reading the place would
     if has_index(c, place) { emit(inout c, ir.S_CHECK, 0, place, 0, 0, ty, line) }
     let mut alias = place.copy()
+    if rl == NONE { c.rf.aplace.insert(alias, rid) }
     if rl != NONE {
         // a reference through heap memory is a pointer, set here and again after each write
         // that may move the buffers it points into (protect, strip_notes). A mutable alias's
@@ -1562,6 +1576,7 @@ fn new_ref(inout c: C, key: u64, ty: u32, place0: u32, mutable: bool, rk: u64, l
         }
         ir.emit(inout c.ir, ir.S_ADDR, rl, place, if mutable { 1 } else { 0 }, 0, ty, line)
         alias = ir.place_local(inout c.ir, rl, ty)
+        c.rf.aplace.insert(alias, rid)
     }
     Local(key, ty, mutable, false, true, line, col, NONE, line, col, line, col, alias, rid, canon(c, rk), false)
 }
@@ -1668,6 +1683,52 @@ fn note_uses(inout c: C, e: u32) {
         if li != NONE && c.scopes[li as usize].alias != NONE {
             let rid = c.scopes[li as usize].refid.copy()
             ref_note(inout c, N_USE, rid)
+        }
+    }
+}
+
+/// The reference place p is reached through: the pointer reference whose local p is rooted at, or the
+/// reference (not a pointer) whose place is the nearest base of p; NONE when p is a variable's own place.
+fn place_ref(c: C, p: u32) -> u32 {
+    let mut q = p.copy()
+    while true {
+        match c.rf.aplace.get(q) {
+            Some(r) => {
+                if c.rf.refs[r as usize].f == c.ir.cur { return r }
+            }
+            None => {}
+        }
+        let x = c.ir.places[q as usize]
+        if x.kind == ir.P_LOCAL {
+            if c.ir.building[x.a as usize].kind != ir.L_REF { return NONE }
+            let mut i = c.rf.refs.len()
+            while i > 0 {
+                i -= 1
+                if c.rf.refs[i].rl == x.a && c.rf.refs[i].f == c.ir.cur { return i as u32 }
+            }
+            return NONE
+        }
+        q = x.a
+    }
+    NONE
+}
+
+/// Note a use of each reference statement (kind, a, b, x) reaches a place through ("C8.121"): the
+/// statement is the access, and it may come after the other operands of the expression that names the
+/// reference (an index, the value of an assignment, a later argument), which run with the reference in use.
+fn note_access(inout c: C, kind: u32, a: u32, b: u32, x: u32) {
+    if kind == ir.S_READ || kind == ir.S_STORE || kind == ir.S_TAG || kind == ir.S_DROP || kind == ir.S_MOVE || kind == ir.S_CHECK {
+        let r = place_ref(c, a)
+        if r != NONE { ref_note(inout c, N_USE, r) }
+        return
+    }
+    if kind == ir.S_CALL || kind == ir.S_CALLV || kind == ir.S_BUILTIN || kind == ir.S_DYNCALL || kind == ir.S_CLOSURE {
+        for i in 0..x {
+            let arg = c.ir.extra[(b + i) as usize].copy()
+            if arg >= ir.ARG_PLACE {
+                let r = place_ref(c, arg - ir.ARG_PLACE)
+                if r != NONE { ref_note(inout c, N_USE, r) }
+            }
         }
     }
 }

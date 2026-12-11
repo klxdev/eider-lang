@@ -5,6 +5,79 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## 0.10.6
+
+### Soundness
+
+- **A reference is in use until the access through it is made (#279; docs/design/soundness-policy.md, S0; decision C978).**
+  The checker counted a reference or a mutable alias as used where its name stands. The access
+  through it is made later, after the other operands of the same expression have run: the
+  index, the value assigned, a later argument. When that expression was the reference's last
+  use, an operand that wrote the variable the reference points into was not rejected, and the
+  pointer was not set again. Accepted programs without `unsafe` crashed, read freed memory, or
+  wrote into a value that a copy shared. Present in every release with references that was
+  tried (0.10.2 to 0.10.5).
+
+  ```
+  let mut xs = List[Item(String.from("first"), List[1, 2, 3]), Item(String.from("second"), List[4, 5, 6])]
+  let o = xs[1].tags
+  print(o[wreck(inout xs)])        // 0.10.5: accepted, reads freed memory
+                                   // 0.10.6: error[E0308]: can't pass `xs` as `inout` while `o` refers into it
+  ```
+
+  A reference is now in use up to the statement that reads or writes through it, so the
+  protection rule applies to the operands in between as it applies between two statements:
+
+  - **Newly rejected (E0308).** An access through a reference or alias, as its last use, with
+    an operand that frees, moves or replaces what it refers to, or that changes what a
+    read-only reference names. With `a` a mutable alias (`let mut a = xs[i]`, a `mut` pattern
+    binding) and `f` an operand that writes the variable (`f(inout xs)`, `xs.pop()`, a method
+    of it with `inout self`): `a = f()`, `a.name = f()`, `a[i] = f()`, `a[f()] = v`,
+    `a[i] += f()`, `a.n = a.n + f()`, `a.replace(f())`, `a[f()].take()`, `a.push(f())`,
+    `a.insert(i, f())`, `a.swap(i, f())` and the other builtins that change `a`,
+    `a.field.push(f())`, `g(inout a, f())`, `a.method(f())` with `inout self`. With `o` a
+    read-only reference or pattern binding: `o[f()]` and `o.field[f()]` wherever the element
+    is read (an operator, a cast, an interpolated string, a `match` scrutinee, the
+    initialiser of a `let`), and `let q = o[f()]`. These were rejected already when the
+    reference had one more use after the statement; now the access itself counts.
+
+    To rewrite: evaluate the operand before the reference is bound, or bind a copy (the fix the
+    error offers: `.copy()` at the binding; writes through a copy change only the copy).
+
+    ```
+    let o = xs[1].tags                 let k = wreck(inout xs)
+    print(o[wreck(inout xs)])    =>    let o = xs[1].tags
+                                       print(o[k])
+
+    let mut a = xs[1]                  let v = next(inout xs)
+    a.n = next(inout xs)         =>    let mut a = xs[1]
+                                       a.n = v
+    ```
+
+  - **Fixed without an error.** An operand that copies the variable while a mutable alias into
+    it is about to be written (`a.push(stash(xs, inout saved))`, `f(inout a, same(xs))`): the
+    alias's path is made its own again after the operand, so the copy keeps its value and a
+    callee that gets the alias `inout` and the copy by value sees two values. An operand that
+    writes a place the reference does not overlap (another field of the element) and thereby
+    moves the buffer: the pointer is set again after it.
+  - **Unchanged.** A reference that is read as an operand (an ordinary argument, a read-only
+    receiver, an operand of `==`, an element of a tuple or List literal, a part of an
+    interpolated string, the receiver of `len`, `byte`, `slice`, `contains`, `get`) is read
+    where its name stands, as a snapshot when a later operand can write the variable. These
+    programs are accepted and print what they printed.
+
+  Three of the newly rejected shapes did not corrupt memory in 0.10.5: a read-only reference
+  into a record without `Drop` (`let o = p.items`) indexed by an operand that writes `p` (the
+  read-only name showed the value after the write), the accesses above inside a generator
+  (they trapped, or reached the element now there), and `let q = o[f()]` (bounds-checked
+  again). They are errors for the same reason as the others. Nothing in the compiler, the
+  standard library, packages/, the tests or the sibling libraries is newly rejected, and the
+  compiler's own IR is unchanged. Tests: `tests/checks/fail/e0308_operand_*.ei`,
+  `tests/safety/run/s9_alias_unique_again_after_an_operand_shares.ei`,
+  `s9_reference_set_again_after_an_operand_moves.ei`,
+  `s9_reference_read_before_an_operand_writes.ei`, `tests/safety/diff/gen5.ei`.
+  docs/compiler.md, "C8.121".
+
 ## 0.10.5
 
 ### Compiler

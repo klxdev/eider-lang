@@ -1,0 +1,14 @@
+// expect: E0308 12:15
+// #279: `let q = o[f()]`: a reference bound through another one, with an index that empties the List.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type Row = { cells: List[List[i32]] }
+fn wreck(inout rows: List[Row]) -> usize {
+    rows.clear()
+    0
+}
+fn main() uses io {
+    let mut rows = List[Row(List[List[1, 2], List[3]])]
+    let o = rows[0].cells
+    let q = o[wreck(inout rows)]
+    print(q)
+}

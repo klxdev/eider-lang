@@ -1,0 +1,364 @@
+// The fifth generator of the differential check (#279): an operand that writes, moves or shares the root of a
+// reference while the access through that reference is still to come. A reference is in use until the access is
+// made (docs/compiler.md "C8.121"), so between its name and the access the compiler must set a pointer again
+// after a write that moves the buffer it points into, make a mutable alias's path unique again after an operand
+// that shares it, and reject (E0308) an operand that frees or replaces what it refers to.
+//   gen5.ei SEED COUNT          programs that are accepted: an operand copies the root (the copy shares its
+//                               buffers), writes another field of the element a reference points into after
+//                               the root was shared, or frees the other holder of a shared buffer; main compares
+//                               the compile-time interpreter, whose values are never shared, with the compiled code
+//   gen5.ei SEED COUNT reject   programs that are rejected: each of the COUNT functions has exactly one access
+//                               through a reference whose operand empties or replaces the root, so `check` must
+//                               report COUNT errors, all E0308 (tests/safety/diff/run.sh counts them)
+import std.env
+import std.bytes
+
+type Rng = { s: u64 }
+
+fn next(inout r: Rng) -> u64 {
+    let mut x = r.s
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    r.s = x
+    x
+}
+
+fn pick(inout r: Rng, n: u64) -> u64 { next(inout r) % n }
+
+fn atom(inout r: Rng) -> String {
+    let k = pick(inout r, 4)
+    if k == 0 { return String.from("x") }
+    if k == 1 { return String.from("y") }
+    if k == 2 { return String.from("(g.len() as i64)") }
+    let v = pick(inout r, 50)
+    "({v} as i64)"
+}
+
+fn expr(inout r: Rng, d: u64) -> String {
+    if d == 0 || pick(inout r, 3) == 0 { return atom(inout r) }
+    let x = expr(inout r, d - 1)
+    let y = expr(inout r, d - 1)
+    let k = pick(inout r, 4)
+    if k == 0 { return "({x} +% {y})" }
+    if k == 1 { return "({x} -% {y})" }
+    if k == 2 { return "({x} ^ {y})" }
+    "({x} *% 3 +% {y})"
+}
+
+/// an index into g (never empty) or into rs (always two records)
+fn gi(inout r: Rng) -> String {
+    let e = expr(inout r, 2)
+    "((({e}) & 255) as usize) % g.len()"
+}
+
+fn ri(inout r: Rng) -> String {
+    let e = expr(inout r, 2)
+    "((({e}) & 1) as usize)"
+}
+
+fn putc(inout out: List[String], s: str) { out.push(String.from(s)) }
+
+/// A statement the compiler accepts. Each reference lives in a block of its own, and the access with the operand
+/// is its last use: the shape #279 is about.
+fn stmt(inout r: Rng, d: u64, inout out: List[String]) {
+    let k = pick(inout r, 16)
+    let e = expr(inout r, 2)
+    if k == 0 { out.push("    x = x +% {e}") }
+    else if k == 1 {
+        // the pushed value copies the root: the alias's path is shared when the push is made
+        let i = gi(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let mut a = g[{i}]")
+        out.push("        a.push(keep(g, inout kept) +% {e})")
+        putc(inout out, "    }}")
+    }
+    else if k == 2 {
+        let i = gi(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let mut a = g[{i}]")
+        putc(inout out, "        a[0] = keep(g, inout kept)")
+        putc(inout out, "    }}")
+    }
+    else if k == 3 {
+        // the alias is read, the operand shares the root, the write through the alias comes last
+        let i = gi(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let mut a = g[{i}]")
+        out.push("        a[0] = a[0] +% keep(g, inout kept) +% {e}")
+        putc(inout out, "    }}")
+    }
+    else if k == 4 {
+        // the index of the store shares the root
+        let i = gi(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let mut a = g[{i}]")
+        out.push("        a[(keep(g, inout kept) & 0) as usize] = {e}")
+        putc(inout out, "    }}")
+    }
+    else if k == 5 {
+        // an `inout` argument and a later argument that is a copy of the root: the callee must see two Lists
+        let i = gi(inout r)
+        let j = gi(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let j = {j}")
+        out.push("        let mut a = g[{i}]")
+        putc(inout out, "        x = x +% refill(inout a, same(g), j)")
+        putc(inout out, "    }}")
+    }
+    else if k == 6 {
+        // a read-only reference whose index shares the root
+        let i = gi(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let o = g[{i}]")
+        putc(inout out, "        x = x +% o[(keep(g, inout kept) & 0) as usize]")
+        putc(inout out, "    }}")
+    }
+    else if k == 7 {
+        // the operand writes another field of the element the alias points into
+        let i = ri(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let i = {i}")
+        putc(inout out, "        let mut a = rs[i].a")
+        putc(inout out, "        a.push(bump(inout rs[i].n))")
+        putc(inout out, "    }}")
+    }
+    else if k == 8 {
+        // the root is shared; the index writes another field of the element the reference points into, which
+        // moves the buffer, and frees the copy that held the old one: the pointer must be set again
+        let i = ri(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let i = {i}")
+        putc(inout out, "        y = y +% keepr(rs, inout keptr)")
+        putc(inout out, "        let o = rs[i].a")
+        putc(inout out, "        x = x +% o[(bumpc(inout rs[i].n, inout keptr) & 0) as usize]")
+        putc(inout out, "    }}")
+    }
+    else if k == 9 {
+        // the same with a mutable alias and a store
+        let i = ri(inout r)
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let i = {i}")
+        putc(inout out, "        y = y +% keepr(rs, inout keptr)")
+        putc(inout out, "        let mut a = rs[i].b")
+        putc(inout out, "        a[0] = a[0] +% bumpc(inout rs[i].n, inout keptr)")
+        putc(inout out, "    }}")
+    }
+    else if k == 10 {
+        // a `mut` pattern binding whose pushed value copies the enum
+        putc(inout out, "    match e {{")
+        putc(inout out, "        A(mut v) => {{ v.push(keepe(e, inout kepte)) }}")
+        putc(inout out, "        B(_) => {{ y = y +% 1 }}")
+        putc(inout out, "    }}")
+    }
+    else if k == 11 {
+        putc(inout out, "    match e {{")
+        putc(inout out, "        A(v) => {{ x = x +% v[(keepe(e, inout kepte) & 0) as usize] }}")
+        putc(inout out, "        B(k) => {{ y = y +% k }}")
+        putc(inout out, "    }}")
+    }
+    else if k == 12 { out.push("    e = A(List[{e}, x, y])") }
+    else if k == 13 { out.push("    g.push(List[{e}, 1])") }
+    else if k == 14 && d < 2 {
+        let c = expr(inout r, 2)
+        out.push("    if {e} < {c} {{")
+        stmt(inout r, d + 1, inout out)
+        putc(inout out, "    }} else {{")
+        stmt(inout r, d + 1, inout out)
+        putc(inout out, "    }}")
+    }
+    else { putc(inout out, "    y = y +% keep(g, inout kept) +% keepr(rs, inout keptr)") }
+}
+
+/// A statement the compiler must reject with one E0308: the operand empties or replaces the root.
+fn bad(inout r: Rng, inout out: List[String]) {
+    let k = pick(inout r, 14)
+    let i = gi(inout r)
+    if k < 6 || k == 12 {
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let mut a = g[{i}]")
+        if k == 0 { putc(inout out, "        a.push(wreck(inout g))") }
+        else if k == 1 { putc(inout out, "        a[0] = wreck(inout g)") }
+        else if k == 2 { putc(inout out, "        a[(wreck(inout g) & 0) as usize] = 1") }
+        else if k == 3 { putc(inout out, "        a[0] = a[0] +% wreck(inout g)") }
+        else if k == 4 { putc(inout out, "        x = x +% refill(inout a, same(g), (wreck(inout g) & 0) as usize)") }
+        else if k == 5 { putc(inout out, "        a = fresh(inout g)") }
+        else { putc(inout out, "        a.insert(0, wreck(inout g))") }
+        putc(inout out, "    }}")
+    }
+    else if k == 6 || k == 7 || k == 13 {
+        putc(inout out, "    for _ in 0..1 {{")
+        out.push("        let o = g[{i}]")
+        if k == 6 { putc(inout out, "        x = x +% o[(wreck(inout g) & 0) as usize]") }
+        else if k == 7 {
+            putc(inout out, "        let z = o[(wreck(inout g) & 0) as usize]")
+            putc(inout out, "        x = x +% z")
+        }
+        else { putc(inout out, "        if o[0] == x && o[(wreck(inout g) & 0) as usize] == y {{ x = x +% 1 }}") }
+        putc(inout out, "    }}")
+    }
+    else if k == 8 {
+        putc(inout out, "    for _ in 0..1 {{")
+        putc(inout out, "        let o = rs[0]")
+        putc(inout out, "        x = x +% o.a[(wreckr(inout rs) & 0) as usize]")
+        putc(inout out, "    }}")
+    }
+    else if k == 9 {
+        putc(inout out, "    for _ in 0..1 {{")
+        putc(inout out, "        let mut a = rs[1]")
+        putc(inout out, "        a.n = a.n +% wreckr(inout rs)")
+        putc(inout out, "    }}")
+    }
+    else if k == 10 {
+        putc(inout out, "    match e {{")
+        putc(inout out, "        A(mut v) => {{ v.push(to_b(inout e)) }}")
+        putc(inout out, "        B(_) => {{ y = y +% 1 }}")
+        putc(inout out, "    }}")
+    }
+    else {
+        putc(inout out, "    match e {{")
+        putc(inout out, "        A(v) => {{ x = x +% v[(to_b(inout e) & 0) as usize] }}")
+        putc(inout out, "        B(k) => {{ y = y +% k }}")
+        putc(inout out, "    }}")
+    }
+}
+
+fn main() uses io {
+    let argv = env.args()
+    let mut r = Rng(1)
+    let mut count: u64 = 20
+    if argv.len() > 1 {
+        match bytes.parse_u64(argv[1]) {
+            Some(n) => { r = Rng(n * 2654435761 + 88172645463325252) }
+            None => {}
+        }
+    }
+    if argv.len() > 2 {
+        match bytes.parse_u64(argv[2]) {
+            Some(n) => { count = n }
+            None => {}
+        }
+    }
+    // (any fourth argument asks for the rejected programs)
+    let reject = argv.len() > 3
+    print("type R = {{ a: List[i64], b: List[i64], n: i64 }}")
+    print("type E = | A(List[i64]) | B(i64)")
+    print("fn keep(g: List[List[i64]], inout kept: List[List[List[i64]]]) -> i64 {{")
+    print("    kept.push(g)")
+    print("    kept.len() as i64")
+    print("}}")
+    print("fn keepr(rs: List[R], inout keptr: List[List[R]]) -> i64 {{")
+    print("    keptr.push(rs)")
+    print("    keptr.len() as i64")
+    print("}}")
+    print("fn keepe(e: E, inout kepte: List[E]) -> i64 {{")
+    print("    kepte.push(e)")
+    print("    kepte.len() as i64")
+    print("}}")
+    print("fn same(g: List[List[i64]]) -> List[List[i64]] {{ g }}")
+    print("fn bump(inout n: i64) -> i64 {{")
+    print("    n = n +% 1")
+    print("    n")
+    print("}}")
+    // the copies of rs are dropped (the last one held the buffer rs had before it was un-shared), and Lists of
+    // the same shape take the freed memory
+    print("fn bumpc(inout n: i64, inout keptr: List[List[R]]) -> i64 {{")
+    print("    n = n +% 1")
+    print("    let k = keptr.len() as i64")
+    print("    keptr.clear()")
+    print("    for j in 0..4 {{ keptr.push(List[R(List[70 +% (j as i64), 71], List[72], 73), R(List[74], List[75, 76], 77)]) }}")
+    print("    k")
+    print("}}")
+    print("fn refill(inout l: List[i64], other: List[List[i64]], j: usize) -> i64 {{")
+    print("    let o = other[j]")
+    print("    l.clear()")
+    print("    for k in 0..6 {{ l.push(k as i64) }}")
+    print("    let mut t: i64 = 0")
+    print("    for v in o {{ t = t +% v }}")
+    print("    t")
+    print("}}")
+    print("fn sumg(g: List[List[i64]]) -> i64 {{")
+    print("    let mut t: i64 = g.len() as i64")
+    print("    for l in g {{")
+    print("        t = t *% 31 +% (l.len() as i64)")
+    print("        for v in l {{ t = t *% 31 +% v }}")
+    print("    }}")
+    print("    t")
+    print("}}")
+    print("fn sumr(rs: List[R]) -> i64 {{")
+    print("    let mut t: i64 = rs.len() as i64")
+    print("    for q in rs {{")
+    print("        t = t *% 31 +% q.n")
+    print("        for v in q.a {{ t = t *% 31 +% v }}")
+    print("        for v in q.b {{ t = t *% 37 +% v }}")
+    print("    }}")
+    print("    t")
+    print("}}")
+    print("fn sume(e: E) -> i64 {{")
+    print("    match e {{")
+    print("        A(v) => {{")
+    print("            let mut t: i64 = v.len() as i64")
+    print("            for w in v {{ t = t *% 31 +% w }}")
+    print("            t")
+    print("        }}")
+    print("        B(k) => k")
+    print("    }}")
+    print("}}")
+    if reject {
+        print("fn wreck(inout g: List[List[i64]]) -> i64 {{")
+        print("    g.clear()")
+        print("    for j in 0..40 {{ g.push(List[j as i64, 1, 2]) }}")
+        print("    g.clear()")
+        print("    g.push(List[5, 5])")
+        print("    0")
+        print("}}")
+        print("fn fresh(inout g: List[List[i64]]) -> List[i64] {{")
+        print("    wreck(inout g)")
+        print("    List[6, 6]")
+        print("}}")
+        print("fn wreckr(inout rs: List[R]) -> i64 {{")
+        print("    rs = List[R(List[1], List[2], 3), R(List[4], List[5], 6)]")
+        print("    0")
+        print("}}")
+        print("fn to_b(inout e: E) -> i64 {{")
+        print("    e = B(4096)")
+        print("    0")
+        print("}}")
+    }
+    let mut main_body: List[String] = List.new()
+    for k in 0..count {
+        let mut body: List[String] = List.new()
+        let n = 3 + pick(inout r, 8)
+        let at = pick(inout r, n)
+        for j in 0..n {
+            if reject && j == at { bad(inout r, inout body) }
+            stmt(inout r, 0, inout body)
+        }
+        print("fn f{k}(x0: i64, y0: i64) -> i64 {{")
+        print("    let mut x = x0")
+        print("    let mut y = y0")
+        print("    let mut g: List[List[i64]] = List[List[x0, 1], List[y0, 2, 3]]")
+        print("    let mut rs: List[R] = List[R(List[x0, 4], List[y0], 1), R(List[2, 5], List[3, 6], 2)]")
+        print("    let mut e = A(List[x0, y0])")
+        print("    let mut kept: List[List[List[i64]]] = List.new()")
+        print("    let mut keptr: List[List[R]] = List.new()")
+        print("    let mut kepte: List[E] = List.new()")
+        for l in body { print(l) }
+        print("    let mut acc: i64 = x +% (3 *% y) +% sumg(g) +% (5 *% sumr(rs)) +% (7 *% sume(e))")
+        print("    for c in kept {{ acc = acc *% 3 +% sumg(c) }}")
+        print("    for c in keptr {{ acc = acc *% 5 +% sumr(c) }}")
+        print("    for c in kepte {{ acc = acc *% 7 +% sume(c) }}")
+        print("    acc")
+        print("}}")
+        let a1 = pick(inout r, 100)
+        let a2 = pick(inout r, 100)
+        if !reject { print("const C{k}: i64 = comptime f{k}({a1}, {a2})") }
+        main_body.push("    if C{k} != f{k}({a1}, {a2}) {{ print(\"MISMATCH f{k}\") }}")
+    }
+    print("fn main() uses io {{")
+    if !reject {
+        for l in main_body { print(l) }
+    }
+    print("    print(\"done\")")
+    print("}}")
+}

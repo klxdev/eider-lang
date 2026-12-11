@@ -1,0 +1,16 @@
+// expect: E0308 12:30
+// #279: the argument of a `push` through a `mut` pattern binding replaces the variant whose payload the binding aliases.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type E = | A(List[u64]) | B(u64, u64, u64)
+fn to_b(inout e: E) -> u64 {
+    e = B(4096, 0, 8)
+    0
+}
+fn main() uses io {
+    let mut e = A(List[1, 2, 3])
+    match e {
+        A(mut v) => { v.push(to_b(inout e)) }
+        B(_, _, _) => {}
+    }
+    print("done")
+}

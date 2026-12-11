@@ -1,0 +1,64 @@
+// S9 (#279): a reference is in use until the access through it is made. An operand evaluated between the
+// reference's name and that access may write a place the reference does not overlap (another field of the element
+// it points into); when the List was shared, that write moves the element to a buffer of its own, and the operand
+// here also drops the copy that held the old buffer. The pointer is set again after the operand, as it is after
+// any such write while a reference is in use. Until 0.10.5 the reference counted as used where its name stood, so
+// the access went through the pointer to the freed buffer.
+type Row = { cells: List[i32], notes: List[String], n: i32 }
+
+fn rows() -> List[Row] {
+    List[Row(List[1, 2, 3], List[String.from("the-first-note-is-long-enough-to-be-on-the-heap")], 1), Row(List[4, 5, 6], List[String.from("the-second-note-is-long-enough-to-be-on-the-heap")], 2)]
+}
+
+// writes the field it is lent, and frees every other holder of the buffer the rows were in
+fn bump(inout n: i32, inout kept: List[List[Row]]) -> usize {
+    n += 1
+    kept.clear()
+    let mut i = 0
+    while i < 8 {
+        kept.push(List[Row(List[70, 71, 72], List[String.from("a-note-that-takes-the-freed-memory-of-the-old-one")], 7), Row(List[73, 74, 75], List[String.from("another-note-that-takes-the-freed-memory-as-well")], 8)])
+        i += 1
+    }
+    0
+}
+
+fn main() uses io {
+    let mut kept: List[List[Row]] = List.new()
+
+    // a read-only reference, its index is the operand
+    let mut rs = rows()
+    kept.push(rs)
+    for _ in 0..1 {
+        let o = rs[1].cells
+        print(o[bump(inout rs[1].n, inout kept)])
+    }
+    print(rs[1].n)
+
+    // a reference to another field of another element
+    kept.clear()
+    kept.push(rs)
+    for _ in 0..1 {
+        let o = rs[0].notes
+        print(o[bump(inout rs[1].n, inout kept)])
+    }
+
+    // the same as the initialiser of a `let`
+    kept.clear()
+    kept.push(rs)
+    for _ in 0..1 {
+        let o = rs[1].cells
+        let v = o[bump(inout rs[0].n, inout kept) + 2]
+        print(v)
+    }
+
+    // a mutable alias: the store comes after the operand
+    kept.clear()
+    kept.push(rs)
+    for _ in 0..1 {
+        let mut a = rs[1].cells
+        a[bump(inout rs[1].n, inout kept)] = 40
+    }
+    print(rs[1].cells)
+    print(rs[1].n)
+    print(rs[0].n)
+}

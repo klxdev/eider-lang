@@ -1,0 +1,14 @@
+// expect: E0308 13:15
+// #279: `"{o[f()]}"`.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type Item = { name: String, tags: List[i32], n: i32 }
+fn wreck(inout xs: List[Item]) -> usize {
+    xs.clear()
+    0
+}
+fn items() -> List[Item] { List[Item(String.from("first"), List[1, 2, 3], 1), Item(String.from("second"), List[4, 5, 6], 2)] }
+fn main() uses io {
+    let mut xs = items()
+    let o = xs[1].tags
+    print("{o[wreck(inout xs)]}")
+}

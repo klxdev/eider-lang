@@ -1,0 +1,16 @@
+// expect: E0308 14:18
+// #279: `g(inout a, f())`: a later argument empties the List the `inout` argument points into.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type Item = { name: String, tags: List[i32], n: i32 }
+fn wreck(inout xs: List[Item]) -> usize {
+    xs.clear()
+    0
+}
+fn set(inout it: Item, n: usize) { it.n = n as i32 }
+fn items() -> List[Item] { List[Item(String.from("first"), List[1, 2, 3], 1), Item(String.from("second"), List[4, 5, 6], 2)] }
+fn main() uses io {
+    let mut xs = items()
+    let mut a = xs[1]
+    set(inout a, wreck(inout xs))
+    print(xs.len())
+}

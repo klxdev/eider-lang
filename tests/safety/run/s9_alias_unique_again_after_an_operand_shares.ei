@@ -1,0 +1,72 @@
+// S9 (#279): a mutable alias is in use until the write through it is made. When an operand evaluated between the
+// alias's name and that write copies the variable the alias points into (the copy shares its buffers), the alias's
+// path is made its own again before the write, so the copy keeps the value it was given. Until 0.10.5 the alias
+// counted as used where its name stood: the write went into the shared buffer and changed the copy too, or, with a
+// callee that got the alias `inout` and the copy by value, freed memory the callee was reading.
+fn stash(xs: List[List[i32]], inout saved: List[List[List[i32]]]) -> i32 {
+    saved.push(xs)
+    4
+}
+
+fn same(xs: List[List[String]]) -> List[List[String]] { xs }
+
+fn refill(inout l: List[String], other: List[List[String]]) -> String {
+    let o = other[0][0]
+    l.clear()
+    let mut i = 0
+    while i < 100 {
+        l.push(String.from("a-new-string-that-is-long-enough-to-be-on-the-heap"))
+        i += 1
+    }
+    o
+}
+
+type Shape = | Poly(List[i32]) | Dot(i32)
+
+fn keep(s: Shape, inout kept: List[Shape]) -> i32 {
+    kept.push(s)
+    9
+}
+
+fn main() uses io {
+    // the pushed value copies the List the alias points into
+    let mut saved: List[List[List[i32]]] = List.new()
+    let mut xs = List[List[1, 2, 3]]
+    for _ in 0..1 {
+        let mut a = xs[0]
+        a.push(stash(xs, inout saved))
+    }
+    print(saved[0])
+    print(xs)
+
+    // the assigned value, and an index, do
+    for _ in 0..1 {
+        let mut a = xs[0]
+        a[0] = a[0] + stash(xs, inout saved)
+    }
+    for _ in 0..1 {
+        let mut a = xs[0]
+        a[(stash(xs, inout saved) - 4) as usize] += 10
+    }
+    print(saved[1])
+    print(saved[2])
+    print(xs)
+
+    // an `inout` argument and a later argument that is a copy: the callee has two Lists
+    let mut ys = List[List[String.from("the-first-string-that-is-long-enough-to-be-on-the-heap")]]
+    for _ in 0..1 {
+        let mut a = ys[0]
+        print(refill(inout a, same(ys)))
+    }
+    print(ys[0].len())
+
+    // a `mut` pattern binding
+    let mut kept: List[Shape] = List.new()
+    let mut s = Poly(List[1, 2])
+    match s {
+        Poly(mut v) => { v.push(keep(s, inout kept)) }
+        Dot(_) => {}
+    }
+    print(kept)
+    print(s)
+}

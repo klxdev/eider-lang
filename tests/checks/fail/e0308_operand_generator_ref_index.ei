@@ -1,0 +1,18 @@
+// expect: E0308 14:13
+// #279: in a generator, where a reference is its place and no pointer.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type Item = { name: String, tags: List[i32], n: i32 }
+fn wreck(inout xs: List[Item]) -> usize {
+    xs.clear()
+    0
+}
+fn items() -> List[Item] { List[Item(String.from("first"), List[1, 2, 3], 1), Item(String.from("second"), List[4, 5, 6], 2)] }
+gen fn tags() -> i32 {
+    let mut xs = items()
+    let o = xs[1].tags
+    yield o[0]
+    yield o[wreck(inout xs)]
+}
+fn main() uses io {
+    for v in tags() { print(v) }
+}

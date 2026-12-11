@@ -1,0 +1,21 @@
+// expect: E0308 19:25
+// #279: `a.name = xs.pop()...`: the value assigned through the alias resizes the List the alias points into.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type Item = { name: String, tags: List[i32], n: i32 }
+fn wreck(inout xs: List[Item]) -> usize {
+    xs.clear()
+    0
+}
+fn name_of(it: Option[Item]) -> String {
+    match it {
+        Some(x) => x.name
+        None => String.from("none")
+    }
+}
+fn items() -> List[Item] { List[Item(String.from("first"), List[1, 2, 3], 1), Item(String.from("second"), List[4, 5, 6], 2)] }
+fn main() uses io {
+    let mut xs = items()
+    let mut a = xs[0]
+    a.name = name_of(xs.pop())
+    print(xs.len())
+}

@@ -1,0 +1,105 @@
+// S9 (#279), the other side: where a reference is an operand that is read (an ordinary argument, a read-only
+// receiver, an operand of `==`, an element of a tuple or a List literal, a part of an interpolated string, the
+// receiver of `byte`, `slice`, `contains`, `len`), its value is read where its name stands (S7: a snapshot when a
+// later operand can write the variable), and that read is its last use. A later operand of the same expression may
+// then empty the List the reference pointed into: these stay accepted and give the value read first.
+type Item = { name: String, tags: List[i32], n: i32 }
+
+impl Item {
+    fn total(self, k: usize) -> i32 { self.n + k as i32 }
+}
+
+fn items() -> List[Item] {
+    List[Item(String.from("the-first-name-is-long-enough-to-be-on-the-heap"), List[1, 2, 3], 1), Item(String.from("the-second-name-is-long-enough-to-be-on-the-heap"), List[4, 5, 6], 2)]
+}
+
+fn wreck(inout xs: List[Item]) -> usize {
+    xs.clear()
+    let mut j = 0
+    while j < 50 {
+        xs.push(Item(String.from("a-long-string-that-takes-the-freed-memory-of-a-name"), List[7, 7, 7], 9))
+        j += 1
+    }
+    xs.clear()
+    0
+}
+
+fn tags_of(inout xs: List[Item]) -> List[i32] {
+    wreck(inout xs)
+    List[4, 5, 6]
+}
+
+fn both(a: String, k: usize) -> String { "{a}/{k}" }
+fn first(it: Item, k: usize) -> i32 { it.tags[k] }
+
+fn main() uses io {
+    let mut xs = items()
+    for _ in 0..1 {
+        let o = xs[1]
+        print(both(o.name, wreck(inout xs)))
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1]
+        print(first(o, wreck(inout xs)))
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1]
+        print(o.total(wreck(inout xs)))
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1].tags
+        print(o == tags_of(inout xs))
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1]
+        let t = (o.name, wreck(inout xs))
+        print(t.0)
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1].tags
+        let l = List[o, tags_of(inout xs)]
+        print(l)
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1].name
+        print("{o} {wreck(inout xs)}")
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1].name
+        print(o.byte(wreck(inout xs)))
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1].name
+        print(o.slice(wreck(inout xs), 10))
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1].tags
+        print(o.contains(wreck(inout xs) as i32 + 5))
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1].tags
+        print(o.len() + wreck(inout xs))
+    }
+    xs = items()
+    for _ in 0..1 {
+        let o = xs[1].tags
+        print(o[0] + wreck(inout xs) as i32)
+    }
+    // a mutable alias whose operand only reads the variable, or copies a part that shares nothing with the alias
+    xs = items()
+    for _ in 0..1 {
+        let mut a = xs[1].tags
+        a.push(xs.len() as i32)
+    }
+    print(xs[1].tags)
+}

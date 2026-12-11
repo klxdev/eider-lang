@@ -1,0 +1,12 @@
+// expect: E0308 11:31
+// #279: the same through an `if let` binding.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type E = | A(List[u64]) | B(u64, u64, u64)
+fn to_b(inout e: E) -> usize {
+    e = B(4096, 0, 8)
+    0
+}
+fn main() uses io {
+    let mut e = A(List[1, 2, 3])
+    if let A(v) = e { print(v[to_b(inout e)]) }
+}

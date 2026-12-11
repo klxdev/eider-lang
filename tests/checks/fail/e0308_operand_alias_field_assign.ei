@@ -1,0 +1,19 @@
+// expect: E0308 17:14
+// #279: `a.name = f()`: the value empties the List the alias points into.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type Item = { name: String, tags: List[i32], n: i32 }
+fn wreck(inout xs: List[Item]) -> usize {
+    xs.clear()
+    0
+}
+fn name(inout xs: List[Item]) -> String {
+    wreck(inout xs)
+    String.from("new")
+}
+fn items() -> List[Item] { List[Item(String.from("first"), List[1, 2, 3], 1), Item(String.from("second"), List[4, 5, 6], 2)] }
+fn main() uses io {
+    let mut xs = items()
+    let mut a = xs[1]
+    a.name = name(inout xs)
+    print(xs.len())
+}

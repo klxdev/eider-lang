@@ -1,0 +1,18 @@
+// expect: E0308 16:11
+// #279: `a.method(f())` with `inout self`.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type Item = { name: String, tags: List[i32], n: i32 }
+fn wreck(inout xs: List[Item]) -> usize {
+    xs.clear()
+    0
+}
+impl Item {
+    fn set(inout self, n: usize) { self.n = n as i32 }
+}
+fn items() -> List[Item] { List[Item(String.from("first"), List[1, 2, 3], 1), Item(String.from("second"), List[4, 5, 6], 2)] }
+fn main() uses io {
+    let mut xs = items()
+    let mut a = xs[1]
+    a.set(wreck(inout xs))
+    print(xs.len())
+}

@@ -1,0 +1,13 @@
+// expect: E0308 12:13
+// #279: a read-only reference into the variable's own storage: the index changes the value the reference names before the element is read.
+// The reference is in use until the access through it is made, so the operand's write is E0308.
+type P = { items: List[i32], k: usize }
+fn bump(inout p: P) -> usize {
+    p.items = List[9, 9, 9]
+    0
+}
+fn main() uses io {
+    let mut p = P(List[1, 2, 3], 0)
+    let o = p.items
+    print(o[bump(inout p)])
+}

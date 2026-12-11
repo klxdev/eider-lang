@@ -2243,7 +2243,18 @@ fixed point, `break`/`continue`/`return`/`panic` cut the paths) and checks each 
 against the references live after it. A write to place P invalidates a live reference to R
 when P is a prefix of R, comparing any two indices as equal (the charter: `orders[i]` and a
 resize of `orders` conflict whatever `i` is), and the rest of R's path goes through heap
-memory (a List element, the fields of a record with its own Drop) or an enum payload. So:
+memory (a List element, the fields of a record with its own Drop) or an enum payload.
+
+**A reference is in use until the access through it is made** (0.10.6, "C8.121"). A use is
+noted where the reference's name stands and again at every IR statement that reaches memory
+through it: the read, store, drop, move, tag test or bounds check of a place reached through
+the reference, a call or builtin that takes such a place as an `inout` argument or as its
+receiver, a closure that captures it by reference, and the binding of another reference
+through it. That statement comes after the other operands of the expression (the index, the
+value assigned, a later argument), so those operands run with the reference live: a write
+in one of them that would be an E0308 before a later use of the reference is an E0308 here.
+
+So:
 
 - allowed: writes to places the reference does not overlap (another variable, another field
   of the same record), any write after the last use, a write on a path that never reaches a
@@ -2255,6 +2266,9 @@ memory (a List element, the fields of a record with its own Drop) or an enum pay
 - errors: `xs.push` while a reference into `xs[..]` is alive; `xs = ...` or `inv = ...`
   while one points into their elements; `j = Done` while a binding refers into j's payload;
   `f(inout xs)` while one points into xs's elements.
+  The same inside one expression whose access through the reference comes last:
+  `o[f(inout xs)]`, `a.push(f(inout xs))`, `a = f(inout xs)`, `g(inout a, f(inout xs))`
+  with `o` or `a` into xs's elements, also as the reference's last use.
 
 E0308 "can't call `push` on `orders` while `o` refers into it" / "can't assign to `j`
 while `name` refers into it" / "can't pass `xs` as `inout` while `a` refers into it", at the
@@ -6462,3 +6476,111 @@ Not done: an embedded file (`comptime embed`, C8.87) is still copied at each use
 count would now allow a static `List[u8]`; a constant is still not a `match` pattern; a List
 literal as a plain constant initializer (`const X: List[u32] = List[1, 2]` without `comptime`)
 is still E0504. One table shared by several units (above) wants a hidden symbol in one of them.
+
+## C8.121: a reference is in use until the access through it is made (#279)
+
+Decision C978. A soundness bug as old as references (present in 0.10.2 and before; not from
+"C8.113" or "C8.119"), found while the ownership specification was written (#187).
+
+**The cause.** The protection rule's liveness (`lv_block`) is a backward pass over the IR, and
+the only use it saw was the `N_USE` that `local_place` notes when the checker resolves the
+*name* of a reference to its place (`expr_raw`'s `EIdent`, `place_expr`, `call`). Resolving the
+name emits nothing else: a place is an id, and the statement that reads or writes it
+(`S_READ`, `S_STORE`, `S_DROP`, a place argument of `S_CALL` or `S_BUILTIN`...) is emitted
+later, after the index, the assigned value and the later arguments have been checked and
+their statements emitted. For `print(o[wreck(inout xs)])` the IR was
+
+    note use o          <- where the name stands
+    note write xs       <- `wreck(inout xs)`: o is not live after this note
+    %t = call wreck(inout xs)
+    %v = read o[%t]     <- the access, through a pointer nothing protected
+
+When no later statement used `o`, it was dead at the write: no E0308, no entry in
+`Refs.refresh` (the pointer was not set again) and no `share_note` (a mutable alias's path was
+not made unique again after an operand that copied the variable). The access then went through
+a pointer to freed memory, read or wrote a payload of another variant, or wrote into a buffer
+a copy shared (the copy changed too).
+
+**The rule.** A reference is in use from its binding to the last statement that reaches memory
+through it. `emit` (check.ei) asks `note_access` for every statement it appends: for the place
+of an `S_READ`, `S_STORE`, `S_TAG`, `S_DROP`, `S_MOVE` or `S_CHECK`, and for each place
+argument (`ARG_PLACE`) of an `S_CALL`, `S_CALLV`, `S_BUILTIN`, `S_DYNCALL` or `S_CLOSURE`,
+`place_ref` finds the reference the place is reached through and an `N_USE` is noted just
+before the statement (and before the statement's own `N_WRITE`, so a write through an alias is
+still checked against what is live after it). `new_ref` notes one for the reference a new
+reference is bound through (`let q = o[i]`: the binding re-derives `q`'s place from the
+variable, after `i` was evaluated). `place_ref`: a place rooted at an `L_REF` local belongs to
+that pointer reference; for a reference that is no pointer (a path through the variable's own
+storage or an enum payload, any reference in a generator), `Refs.aplace` maps the place id the
+reference stands for to it, and the nearest such base of the place is taken (place ids are
+never shared between two expressions, so a variable's own place is never mistaken for a
+reference's). The `N_USE` at the name stays.
+
+Nothing else changes: with the reference live across the operands, the existing machinery
+decides, as it does between two statements.
+
+- **An operand that frees, moves or replaces what the reference points into** (`invalidates`),
+  or that changes what a read-only reference names (`overlaps`), is E0308 at the operand. This
+  is what the same code gets when the reference has one more use after the statement. Forms:
+  through a mutable alias `a = f()`, `a.x = f()`, `a[i] = f()`, `a[f()] = v`, `a[i] += f()`,
+  `a.x = a.x + f()`, `a.replace(f())`, `a[f()].take()`, `a.push(f())` and every other builtin
+  whose receiver is the alias's place (`insert`, `extend`, `truncate`, `swap`, `remove`,
+  `push_str`...), `a.field.push(f())`, `g(inout a, f())`, `a.method(f())` with `inout self`;
+  through a `mut` pattern binding, the same; through a read-only reference or pattern binding
+  `o[f()]`, `o.field[f()]` wherever the element is read (an operand of an operator, a cast, an
+  interpolated string, a `match` scrutinee, a `for` bound, the initialiser of a `let`) and
+  `let q = o[f()]`.
+- **An operand that writes a place the reference does not overlap but that moves a buffer on
+  its path** (copy-on-write un-sharing: another field of the element it points into) is
+  followed by an `S_ADDR` that sets the pointer again (`refresh_needed`, `strip_notes`).
+- **An operand that may share a buffer on a live mutable alias's path** (`retains`: a call, a
+  clone) is followed by the `S_ADDR` with `b = 1` that makes the path the alias's own again
+  (`share_note`), so `a.push(stash(xs, inout saved))` pushes into the variable and leaves the
+  copy as it was, and in `f(inout a, same(xs))` the callee gets two Lists.
+
+**Why reject and not reorder.** The other candidates were evaluating the operands first and
+taking the pointer afterwards, or re-deriving the place at the access. Both give the access a
+meaning only when the write left an element at the same path; when it did not they trap (the
+form without a reference, `xs[1].tags[wreck(inout xs)]`, traps with index out of bounds) or,
+for a payload of a variant that is gone, have nothing to check. And a read-only reference
+would show the value after the write, which the protection rule exists to prevent ("Scalars
+are copied"). E0308 is what one more use of the reference already gives, the message and the
+fix (`.copy()` at the binding) fit, and the operand can always be evaluated in a statement
+before the reference is bound.
+
+**What stays as it was.** Where the reference is an operand that is read (an ordinary
+argument, a read-only receiver, an operand of `==`, a tuple or List element, a part of an
+interpolated string, the receiver of `len`, `byte`, `slice`, `contains`, `get`), the `S_READ`
+is emitted where the name stands and a later operand that can write the variable makes it a
+snapshot ("C8.116"): the read is the last use, and these programs are accepted and print what
+they printed.
+
+**Newly rejected that did not corrupt memory.** Three shapes were accepted and safe, and are
+E0308 now because the rule is one rule: (1) a read-only reference into the variable's own
+storage (no pointer: `let o = p.items` with `p` a record without `Drop`) indexed by an operand
+that writes `p`: the place was re-derived after the write, so the read-only name showed the
+new value; (2) the same accesses in a generator, where no reference is a pointer: they trapped
+or reached the new element; (3) `let q = o[f(inout xs)]` through a pointer reference: `q` was
+re-derived from the variable and its bounds checked. None occurs in the compiler, std,
+packages/, the tests or the sibling libraries.
+
+**Measured.** `eiderc check` of every `.ei` file of this repository and of the
+21 sibling repositories (2540 files, 1130 of them programs that check on their own) gives the same
+output before and after, byte for byte: nothing is newly rejected. The IR of the compiler
+itself is identical (370796 lines); of the programs, one differs
+(compiler/tests/run/refs.ei: one more `addr unique` after a `string_from` between an alias's
+name and a `push` through it). `eiderc check compiler/main.ei`: 0.64 s before, 0.66 s after (median of 6, a
+shared machine; `note_access` runs only in functions that bind a reference).
+
+**Not done.** `note_access` lists the statement kinds that take a place; a new kind that
+does must be added there (nothing enforces it; S_ADDR is handled in `new_ref`). A use is not
+noted for a *borrow* (the temporary an `S_READ` fills) that is used after a later operand:
+that is the snapshot rule's job ("C8.116").
+
+Tests: tests/checks/fail/e0308_operand_*.ei (28, one per form), tests/safety/fail/s9_an_index_*,
+s9_a_pushed_value_*, s9_an_argument_*; tests/safety/run/
+s9_alias_unique_again_after_an_operand_shares.ei,
+s9_reference_set_again_after_an_operand_moves.ei (both crash or print wrong values with
+0.10.5), s9_reference_read_before_an_operand_writes.ei (the forms that stay accepted; the
+output of 0.10.5); tests/safety/diff/gen5.ei (accepted programs against the compile-time
+interpreter, and rejected ones counted: one E0308 per function).
