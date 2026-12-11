@@ -96,7 +96,12 @@ The program, the runtime and the link are built with the sanitizer (they need a 
 that links it: clang or gcc). Add `-g` so that reports name `.ei` lines. `--sanitize` takes
 `address`, `undefined` or `thread` (not `thread` with the others), separated by commas.
 Eider's own checks (overflow, bounds, `unwrap`) still trap first; the sanitizers find what
-they can't: memory errors in `extern "c"` and `unsafe` code, data races in threads.
+they can't: memory errors in `extern "c"` and `unsafe` code, data races in threads. Since
+0.10.6 AddressSanitizer and ThreadSanitizer also check every load and store of the code the
+compiler generates from your program, so a compiler or runtime bug that breaks memory safety is
+reported where it happens. UndefinedBehaviorSanitizer checks the C runtime and C libraries
+only: for your program the language's own traps are those checks, and they are always on
+([what each sanitizer checks](../tooling/compiler.md#debugging)).
 
 ## Tests
 

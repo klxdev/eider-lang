@@ -45,6 +45,9 @@ sh tests/safety/crossing.sh || fail=1
 # a C overrun of an inout List[u8] is caught (workstream F)
 sh tests/safety/ffi/run.sh "$E" || fail=1
 
+# the sanitizers instrument the generated code: a use after free, a store out of bounds and a race in it are reported (#280)
+sh tests/safety/san/run.sh "$E" || fail=1
+
 # the compile-time interpreter against the compiled code (workstream C)
 sh tests/safety/diff/run.sh "$E" 10 60 || fail=1
 

@@ -1,7 +1,9 @@
 // sanitize: `--sanitize[=address,undefined|thread]` and `--race` for build, run and test
 // (docs/site/tooling/compiler.md): the program, its runtime and the link are built with the
 // sanitizer, as EIDER_CFLAGS="-fsanitize=..." does (driver.ei passes -fsanitize flags to clang
-// for the IR and to $CC for the core and the link). eiderc runs itself again with that set,
+// for the IR and to $CC for the core and the link, and has llvm.ei put the sanitizer's attribute
+// on every function, without which clang instruments none of the IR: driver.sanitize_mask,
+// #280; `undefined` checks the C core only). eiderc runs itself again with that set,
 // so the rest of the driver needs no new option: the child never sees these flags.
 //
 //   --sanitize                  address and undefined behaviour (-fsanitize=address,undefined

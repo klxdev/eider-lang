@@ -1,0 +1,46 @@
+// A data race between two threads in generated code (#280). A spawn gives the new task its own copy of what the closure
+// captures: it counts the buffer once more and then copies it because the count is above one. The hook sets the count
+// of the buffer of `a` to 0 first, so the count is 1 at that point and no copy is made: the task's `v` and `a` are one
+// buffer, and each side believes it is the only one. One thread then stores to the bytes the other loads, in loops the
+// compiler generated. ThreadSanitizer must report the race (tests/safety/san/run.sh). The task waits for `go` before it
+// ends, and by then the true count (two values) is back, so the program itself ends normally and prints what the
+// task read: not 0, since it saw the other thread's stores.
+import std.time
+
+extern "c" fn san_set_count(buf: List[u8], n: u64)
+
+fn write(inout w: List[u8], rounds: i64) uses clock {
+    for r in 0..rounds {
+        for i in 0..w.len() { w[i] = (1 + r % 200) as u8 }
+        time.sleep_ms(1)
+    }
+}
+
+fn read(v: List[u8], rounds: i64) -> i64 uses clock {
+    let mut sum: i64 = 0
+    for r in 0..rounds {
+        for i in 0..v.len() { sum += v[i] as i64 }
+        time.sleep_ms(1)
+    }
+    sum
+}
+
+fn main() uses io, ffi, threads, clock {
+    let mut a: List[u8] = List.new()
+    for i in 0..64 { a.push(0) }
+    let done: Chan[i64] = Chan.new()
+    let go: Chan[i64] = Chan.new()
+    unsafe { san_set_count(a, 0) }
+    let t = spawn(|| -> i64 {
+        let sum = read(a, 50)
+        done.send(sum)
+        let _ = go.recv()
+        sum
+    })
+    write(inout a, 50)
+    let seen = done.recv()
+    unsafe { san_set_count(a, 2) }
+    go.send(1)
+    let got = t.join()
+    print(got > 0)
+}

@@ -1,0 +1,15 @@
+// A store past the end made by generated code (#280): the hook declares the bytes of the buffer from 8 on out of bounds
+// (it poisons them, as the allocator does the bytes after an allocation), and the store to `b[12]`, which the language's
+// own bounds check allows (the list has 16 elements), is a store the compiler generated into them. AddressSanitizer must
+// report the write (tests/safety/san/run.sh).
+extern "c" fn san_cut(buf: List[u8], from: u64)
+
+fn main() uses io, ffi {
+    let mut b: List[u8] = List.new()
+    for i in 0..16 { b.push(7) }
+    unsafe { san_cut(b, 8) }
+    b[3] = 1
+    print("storing")
+    b[12] = 1
+    print("not reached under AddressSanitizer")
+}

@@ -75,7 +75,7 @@ The claim depends on all of these being correct. Each has one line on how it is 
 | Part | Size | How it is checked | Weakest point |
 |---|---|---|---|
 | The checker (`compiler/check.ei`) and the rules above | the largest file of the compiler | the compile-fail corpus, the fuzzer, the self-hosting fixed point | the rules are modelled and proved sound for the model (`proofs/`, stages 1 to 5), but the checker's code is not proved to implement them; 0.7.7 still changed the rules (#183, #198, #219) |
-| The LLVM backend (`llvm.ei`, `llvm_abi.ei`) and clang/lld | | every run test through ASan+UBSan and TSan, the llvms leg (clang 17 to 23) | the backend writes IR by hand; a lowering bug breaks S5 or S11 without any checker rule firing |
+| The LLVM backend (`llvm.ei`, `llvm_abi.ei`) and clang/lld | | every run test through ASan+UBSan and TSan, with the generated code itself instrumented since 0.10.6 ("Sanitizers" below); the llvms leg (clang 17 to 23) | the backend writes IR by hand; a lowering bug breaks S5 or S11 without any checker rule firing |
 | The C core (`core/eider_rt.c`, `eider_core.c`, `eider_prof.c`) | 8,647 lines at 0.10.2 (about 6,900 at 0.7.7), including a context switch in assembly for x86-64 and AArch64 | `tests/core/` (rt_test, core_test, os_test, ns_test, task_test, uring_test, the profiler tests), ASan+UBSan and TSan builds; `trusted-base.md` has the parts added in 0.10.2 and what covers each | **it is C**: no language rule covers it; buffer and count code is the most sensitive (`ei_buf_*`, `ei_str_*`, list growth, map); the newest parts (stack slabs, io_uring, the AArch64 switch, the namespace calls) are tested but neither audited nor model-checked, and the AArch64 switch runs under no sanitizer unless the tests run on AArch64 |
 | The comptime evaluator (`compiler/interp.ei`) | | compile-fail and run tests | an IR interpreter that implements the language a second time |
 | The seed path (`seed/eiderc.wasm`, `wasm2c`) | | the self-host fixed point, byte-for-byte reproducibility | a miscompiled seed is a miscompiled compiler |
@@ -87,6 +87,9 @@ The claim depends on all of these being correct. Each has one line on how it is 
 Checked today: the rules above by the corpus; every run test under ASan+UBSan, and under TSan where the system's TSan
 works (Fedora 45's does not: `longjmp`; the Fedora 44 container in `scripts/release-env/` does); the C core under the
 same sanitizers; a mutation fuzzer for the compiler (`packages/fuzz`).
+
+Read every mention of ASan and TSan in this document, and in the release notes up to 0.10.5, with the next section:
+until 0.10.6 those runs did not instrument the code the compiler generates.
 
 Also checked now (#246): the programs the checker accepts are built and run under ASan+UBSan with the C-core invariant
 checks (`SAN=1 scripts/fuzz-check.sh`; 60,000 mutants, 4,468 programs run, no report, 2026-11-23); the compile-time
@@ -112,6 +115,98 @@ calculus (the proofs are about the rules as stated); a differential check wider 
 
 Required of every release (`docs/site/tooling/releases.md`): the rule corpus, sanitizer fuzzing of accepted programs, the Lean
 proofs (no `sorry`) and the CBMC harnesses all run and pass.
+
+## Sanitizers: what the evidence covered, and what it covers now
+
+**The gap (#280).** clang's AddressSanitizer, ThreadSanitizer and MemorySanitizer passes instrument a function of LLVM
+IR only when it carries the sanitizer's attribute (`sanitize_address`, `sanitize_thread`, `sanitize_memory`), which
+clang's C front end puts on every C function. The LLVM backend emitted none. So from the release in which it replaced
+the C backend (0.2.0) to 0.10.5, a build with `--sanitize`, `--race` or `EIDER_CFLAGS=-fsanitize=...` instrumented the C
+core and nothing the program itself does.
+
+What every sanitizer run recorded for 0.2.0 to 0.10.5 **did** check (the run tests under ASan+UBSan and TSan, the
+`tests/safety` TSan legs of S11, the sanitizer fuzzing of accepted programs of #246, `tests/std` and the libraries'
+sanitizer legs, the runs quoted in the release notes of 0.10.2 to 0.10.5):
+
+- the C core, instrumented in full: every access it makes, including to the program's buffers while it copies, grows,
+  compares or hashes them, its own races, and UBSan's checks of its C;
+- libc calls the sanitizers intercept (`memcpy`, `memset`, `strlen`, `read`, `write`, ...) from any caller, by the
+  arguments they are given; LLVM's `memcpy`/`memset` intrinsics in generated code are among them only where clang
+  left them as calls;
+- what the allocator sees by itself: a double free, a free of a pointer that is not an allocation, and, when the
+  program ends, leaks;
+- races on mutexes, condition variables and atomics as far as the interceptors see them.
+
+What they did **not** check:
+
+- any load or store made by generated code: an element read or written through a dangling or out-of-range pointer, a
+  reference count read or written after its buffer was freed, a field of a record on a dead frame. A use after free
+  in generated code was silent unless it happened to crash, or the C core later touched the same memory;
+- any data race between two threads in generated code: two threads that share a buffer, or a non-atomic count, raced
+  without a report. The S11 legs ("no reference count is shared by two threads") therefore showed that the C core saw
+  no race, not that the generated code had none;
+- stack variables of generated functions (no redzones, no use-after-return);
+- UBSan never applied to generated code and still does not (below).
+
+That is also why the soundness bug #279 (five reproducers; three of them a heap use-after-free in generated code)
+passed every sanitizer leg: built by 0.10.5 with `-fsanitize=address` those three run with no AddressSanitizer report
+about the access (one ends with a leak report only, one exits 0, one ends in a trap); built by 0.10.6 each stops at the
+first bad access with `heap-use-after-free`. (Of the other two, one is a wild pointer that faults either way, and one a
+wrong value with no invalid access.) The claim of #246 that accepted programs "run under ASan+UBSan with no report"
+is true as written and weaker than it reads: it is evidence about the C core and the allocator, not about the
+lowering.
+
+**Now (0.10.6, decision C979).** With `address`, `thread`, `memory` or `hwaddress` in the `-fsanitize=` of
+`EIDER_CFLAGS` (where `--sanitize` and `--race` put theirs), every function the backend defines carries the attribute:
+the program's functions and closures, the per-type glue (drop, clone, uniqueness, equality, hashing, formatting),
+generator and task entry points, the test driver, the exports of a library, and `main`, in every unit. Without a
+sanitizer the IR is byte for byte what it was. `tests/safety/san` proves the instrumentation: test-only C breaks an
+invariant behind the compiler's back, and a use after free, a store out of bounds and a data race, each made by
+generated code, must be reported, while a program with no bug must stay clean. What instrumenting needed from the rest:
+
+- the runtime already allocates every buffer with `malloc`/`realloc`/`free` (no pool or free list hides a freed
+  buffer from ASan; the profiler's allocator is used only in `--profile` builds), and already tells ASan and TSan
+  about each task switch (`__sanitizer_start_switch_fiber`, `__tsan_switch_to_fiber`), so instrumented frames on task
+  stacks need nothing new; the stacks kept for reuse are only those of tasks that ran to their end;
+- a trap is a call to a `noreturn` function, before which ASan's pass inserts `__asan_handle_no_return`; a contained
+  trap leaves by `longjmp`, which both sanitizers intercept;
+- every `alloca` is in the entry block, as clang's would be, so ASan's stack instrumentation sees all of them;
+- constants (strings, the static tables of C975) were already given redzones by ASan's module pass, which needs no
+  function attribute; the tables' interior pointers are constant expressions and move with them.
+
+Known limits of a sanitizer build: frames are larger and `main` gets 8 MiB, so `stack_overflow_main.ei` and
+`stack_overflow_big_frame.ei` overflow in their bounded recursion at -O0 under ASan (they pass at -O2, which is how
+the oracle's sanitizer pass runs them) and stay excluded from TSan; LeakSanitizer reports the leak of a contained
+trap, which is outside the claim; TSan on glibc 2.4x cannot follow `longjmp`, so there only programs with no
+contained trap run under it.
+
+**UBSan.** clang inserts UBSan's checks while it compiles C; nothing in LLVM adds them to IR, so
+`--sanitize=undefined` checks the C core and C libraries only, as before. For generated code the language's own
+checks are the equivalent and are always on: integer overflow (S2), division and remainder by zero, shift counts,
+integer conversions, and every index (S1) trap. What generated IR could still do that a C front end would have
+checked: a load through a misaligned or null pointer (ASan reports the null one as a fault), and a `bool` or enum tag
+with an invalid bit pattern. An IR-level check of loaded tags and bools in a debug mode would be cheap to emit and is
+not built.
+
+**Results of the first instrumented runs** (x86-64, Fedora 45, clang 23, 2026-12-10; each program's output and exit
+code compared with its plain build's). No report about an access or a race in generated code or in the C core, apart
+from the reproducers of #279:
+
+| What ran | AddressSanitizer (with LeakSanitizer) | ThreadSanitizer |
+|---|---|---|
+| `tests/run`, `compiler/tests/run` (192 programs, -O0) | 190 clean; 2 overflow the 8 MiB stack in their bounded recursion (the two `stack_overflow` tests; clean at -O2); the 18 with `test` blocks also clean under `eiderc test` | 188 clean; 3 need `longjmp`; 1 excluded by its `nosan: thread` |
+| `tests/safety/run` (26) | 22 clean; 4 leak reports, each the leak of a contained trap ("Outside the claim"; the same reports with 0.10.5) | 20 clean; 6 need `longjmp` |
+| `tests/std` | 82 programs: 76 clean; 4 leak reports of contained traps; 2 stack (`serial_box`, 2,000 levels of recursion, and `stack_overflow`; clean with `EIDER_MAIN_STACK` raised) | the 14 runtime tests of `tests/std/run.sh` and `collections`, `strings`, `btree`: 13 clean; 4 need `longjmp` |
+| `tests/safety/diff`: gen, gen2, gen3, gen4, seeds 1 to 80, 60 functions each (320 programs; the generators instrumented too) | all clean, all agree with the interpreter | not run |
+| the compiler built with the sanitizer, compiling its own source (`check`, `emit-llvm`, a whole `build`) | clean, no leak; the program it builds is byte for byte the fixed point; the compile-fail corpus (261) passes | clean (`build`); the same program |
+| the five reproducers of #279 | 3 `heap-use-after-free`, 1 fault on a wild pointer, 1 no invalid access | not run |
+
+"Need `longjmp`": this machine's TSan (glibc 2.44) aborts at the first contained trap; those programs, the `test`
+blocks, the libraries' sanitizer legs, the mutation fuzzer at release size and AArch64 are for the release
+container (`scripts/release-env/`) and were not run here. A sample of the fuzzing of accepted programs did run
+(`packages/fuzz`, 2,000 mutants, seed 280): the 166 programs the checker accepted were built with ASan+UBSan and the
+invariant checks and run, with no report. So the first instrumented runs found no new unsoundness; that is this sample,
+not the 60,000 mutants of #246, which have to be repeated with instrumentation before their result is quoted again.
 
 ## Where the rules are tested for this specification
 

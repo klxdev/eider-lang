@@ -1249,6 +1249,55 @@ fn ll_object(ll: List[u8], dir: List[u8], release: bool, debug: bool, pic: bool,
     obj
 }
 
+/// The bits of llvm.SAN_* for the names of one `-fsanitize=` list.
+fn sanitize_bits(list: List[u8]) -> u32 {
+    let mut m: u32 = 0
+    for part in bytes.split(list, 44) {
+        if bytes.eq(part, s("address")) && m % 2 == 0 { m += llvm.SAN_ADDRESS }
+        if bytes.eq(part, s("thread")) && (m / 2) % 2 == 0 { m += llvm.SAN_THREAD }
+        if bytes.eq(part, s("memory")) && (m / 4) % 2 == 0 { m += llvm.SAN_MEMORY }
+        if bytes.eq(part, s("hwaddress")) && (m / 8) % 2 == 0 { m += llvm.SAN_HWADDRESS }
+    }
+    m
+}
+
+/// The sanitizers of `flags` (EIDER_CFLAGS's text) that instrument IR, as llvm.SAN_* bits: every
+/// `-fsanitize=<list>` adds its address, thread, memory and hwaddress, every
+/// `-fno-sanitize=<list>` takes its own away, in the order they are written (clang's rule).
+/// The others of a list (undefined and its parts, leak) are clang's C front end's or the
+/// runtime library's and change nothing in the IR.
+pub fn sanitize_mask_of(flags: List[u8]) -> u32 {
+    let mut m: u32 = 0
+    for x in bytes.split(flags, 32) {
+        if bytes.starts_with(x, s("-fsanitize=")) {
+            let add = sanitize_bits(bytes.slice(x, 11, x.len()))
+            let mut bit: u32 = 1
+            while bit <= 8 {
+                if (add / bit) % 2 == 1 && (m / bit) % 2 == 0 { m += bit }
+                bit = bit * 2
+            }
+        } else if bytes.starts_with(x, s("-fno-sanitize=")) {
+            let off = sanitize_bits(bytes.slice(x, 14, x.len()))
+            let mut bit: u32 = 1
+            while bit <= 8 {
+                if (off / bit) % 2 == 1 && (m / bit) % 2 == 1 { m -= bit }
+                bit = bit * 2
+            }
+        }
+    }
+    m
+}
+
+/// The sanitizers the IR is built with (llvm.program_prof's `san`): those of EIDER_CFLAGS, which
+/// is also where `--sanitize` and `--race` put theirs (sanitize.ei). clang gets the same flags
+/// for the IR (llvm_argv), and instruments the functions that carry the attributes (#280).
+pub fn sanitize_mask() -> u32 uses io {
+    match env.get(s("EIDER_CFLAGS")) {
+        Some(f) => sanitize_mask_of(f)
+        None => 0
+    }
+}
+
 /// Whether EIDER_CFLAGS's last -O flag is -O0 (a release build made unoptimized: no LTO).
 fn unoptimized() -> bool uses io {
     let mut o0 = false
