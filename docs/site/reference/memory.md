@@ -4,7 +4,8 @@ Eider has value semantics without a garbage collector, lifetimes or pointers. Ev
 one meaning: what it holds. Binding a name to a value does not copy it, writes are visible
 only where the program says they are, and the compiler checks that no write invalidates
 something still being read. This page gives the rules precisely; the design rationale is in
-the [memory model design note](../../design/memory-model.md). What the rules mean precisely is in
+the [memory model design note](../../design/memory-model.md). The same rules as a numbered
+specification, with what is known not to hold yet, are in [ownership](ownership.md). What the rules mean precisely is in
 [language-semantics](../../design/language-semantics.md), the argument that they are sufficient is in
 [soundness-argument](../../design/soundness-argument.md), and the claim and its trusted base are in
 [memory-safety](../../design/memory-safety.md).
