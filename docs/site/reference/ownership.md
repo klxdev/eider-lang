@@ -788,8 +788,8 @@ fn main() {
 }
 ```
 
-This rule does not hold in 0.10.5 when the earlier operand is reached through a reference or
-a mutable alias: see [gap 1](#7-known-gaps-and-open-questions).
+This rule did not hold in 0.10.5 when the earlier operand was reached through a reference or
+a mutable alias; 0.10.6 fixed it: see [gap 1](#7-known-gaps-and-open-questions).
 
 ### R12. Map values, Box contents and `dyn` values are reached by value
 
@@ -1552,7 +1552,11 @@ and say nothing about what happens when an assumption is false.
 Found while writing this page against eiderc 0.10.5. "Accepted" means `eiderc check` prints
 `ok`. None of the programs here contains `unsafe` or uses a package.
 
-### Gap 1 (soundness bug): a reference used before a later operand that writes or shares its place
+### Gap 1 (soundness bug, fixed in 0.10.6, #279): a reference used before a later operand that writes or shares its place
+
+**Fixed in 0.10.6.** A reference is now in use until the access through it is made, so every
+program below is rejected with E0308 or behaves correctly; the text below describes eiderc
+0.10.5 and is kept as the record of what the rule must cover.
 
 The checker counts a reference or alias as used at the point where its name stands in the
 expression. The access through it happens later, after the other operands of the same
