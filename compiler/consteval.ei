@@ -529,6 +529,15 @@ fn is_quiet(d: diag.Diag) -> bool { bytes.eq(s(d.code), s("cascade")) }
 fn done() -> Try { Try(true, false, diag.new("E0807", 0, 0, List.new())) }
 fn fail(d: diag.Diag) -> Try { Try(false, false, d) }
 
+/// Whether an evaluator has code that reads an attribute naming a constant not evaluated yet (check.ei `ct_attr`).
+fn reads_held(c: check.C) -> bool {
+    let h = s(ast.HELD_ATTR)
+    for x in c.ir.strs {
+        if bytes.eq(x, h) { return true }
+    }
+    false
+}
+
 /// Evaluate the comptime constant `id` of module m and splice its value into `p`, with the
 /// items that name a constant in `drop` left out of the evaluator (`others`: constants
 /// besides this one are pending, so a check error may be theirs).
@@ -582,7 +591,9 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
                 None => false
             }
             // it uses a constant whose evaluation failed: that one was reported, this one says nothing more
-            if bytes.eq(why, s(interp.POISONED)) { return fail(quiet()) }
+            // (unless other constants are pending and an attribute names one: the value read from it has the
+            // error type for now, so the function that reads it can't be run yet, #283)
+            if bytes.eq(why, s(interp.POISONED)) { return Try(false, others && reads_held(c), quiet()) }
             let mut msg = s("comptime evaluation of `")
             bytes.append(inout msg, name)
             bytes.append(inout msg, s("` failed: "))

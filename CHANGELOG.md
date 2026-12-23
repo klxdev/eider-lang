@@ -113,6 +113,31 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   reported; a correct program must stay clean). See docs/site/tooling/compiler.md,
   "Debugging".
 
+- **`std.math` works in static builds (#284).** In a program built with `--target
+  x86_64-linux-musl` or `aarch64-linux-musl` every function of libm (`floor`, `sqrt`, `exp`,
+  `sin`, `pow` and the rest) returned NaN, silently; converting such a result to an integer
+  then trapped. The C core refers to libm weakly, so that a program without it links, and a
+  static link takes no library member for a weak reference. The core of a static build
+  (`--target`, or `-static` in `EIDER_CFLAGS`) is now compiled with `-DEC_STATIC_LIBM`, which
+  makes the references ordinary ones. If you link an `--object` build statically by hand, add
+  that flag to the compile of `eider_core.c` (docs/site/tooling/cross.md). Rebuild static
+  programs that use `std.math`. Test: `tests/cross/math.ei`.
+
+- **A type that contains itself is E0108 also when the program uses it (#285).** `type N = { v:
+  i64, next: Option[N] }` was reported when it was only declared; a program that also built one
+  (`N(1, None)`), compared it or matched on it ended the compiler with "stack overflow". The
+  same for cycles through several types, enums, tuples and `pub` types. After the error the
+  field that closes the cycle has the error type, so the rest of the program is checked and
+  its other errors are reported.
+
+- **A comptime constant that reads an attribute naming a later comptime constant (#283).**
+  `const LEVEL: i64 = comptime level()`, where `level` reads by reflection an attribute value
+  that names `K`, a comptime constant not evaluated yet, was dropped without a message:
+  `check` said ok, and `build` and `run` stopped with "internal error: the LLVM backend can't
+  lower main: an aggregate constant", or, when the constant was only formatted into text,
+  printed nothing for it. `LEVEL` now waits for `K`, as was intended, and a cycle is reported.
+  The compiler's tests now lower every program `check` accepts in compiler/tests/check/pass.
+
 ## 0.10.5
 
 ### Compiler

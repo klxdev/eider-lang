@@ -1,0 +1,23 @@
+// comptime constants that read attributes naming later comptime constants, through values, conditions and each other (#283)
+attr a { n: i64 = 0, on: bool = false }
+const TOP: i64 = comptime top()
+const MID: i64 = comptime mid()
+const ON: bool = comptime BASE > 1
+const BASE: i64 = comptime 2 + 2
+type T = { @[a(n = MID)] x: i64 }
+type U = { @[a(n = BASE, on = ON)] x: i64 }
+fn top() -> i64 {
+    let mut t: i64 = 0
+    comptime for g in fields(T) {
+        let v = attr[a](g)
+        t += v.n
+    }
+    t + 1
+}
+fn mid() -> i64 {
+    comptime for g in fields(U) { comptime if attr[a](g).on { return attr[a](g).n * 10 } }
+    0
+}
+fn main() uses io {
+    print("{TOP} {MID} {ON} {BASE}")
+}

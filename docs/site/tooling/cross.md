@@ -153,6 +153,9 @@ cc $F -c -o core.o <toolchain>/core/eider_core.c
 cc $F -o app app.o rt.o core.o -lm
 ```
 
+For a static executable (`-static` in the last line), add `-DEC_STATIC_LIBM` to `F`: without it
+the functions of `std.math` are not linked in, and give NaN.
+
 `<toolchain>` is an installed Eider of the same version (`~/.eider/toolchains/<version>`), or a
 checkout of eider-lang. Add the `-l` libraries the program's packages name (`[ffi] libs`), and
 for a program that imports `core/crypto` the crypto backend built for the target.

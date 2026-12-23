@@ -9,6 +9,7 @@
 #     its own beside the host's, and each is a hit the second time (#34). The C compiler here is a
 #     stand-in that drops the cross flags, so the whole cross pipeline runs with the host's libc.
 # With a musl for the target (#226, the smoke test):
+#   - both: math.ei, every libm function in a static executable (#284);
 #   - x86_64-linux-musl: a hello-world built through eider.toml's default target, and probe.ei (std
 #     net, fs, child and threads), are static ELF executables (no interpreter, no dynamic section)
 #     and run; a host build and a target build from one cache are different programs, and a sysroot
@@ -139,6 +140,14 @@ else
     else
       echo "ok   cross: x86_64-linux-musl is a static executable (no interpreter, no dynamic section) that uses net, fs, child and threads"
     fi
+    # std.math's functions come from the target's libm (#284: a static link found none, and gave NaN)
+    if ! try x86_64-linux-musl "$work/math" "$here/math.ei" --target x86_64-linux-musl; then
+      echo "FAIL cross: build math.ei --target x86_64-linux-musl"; tail -8 "$work/build"; fail=1
+    elif ! "$work/math" > "$work/out" 2>&1 || ! same "$work/out" "$here/math.out"; then
+      echo "FAIL cross: libm in a static executable:"; head -5 "$work/out"; fail=1
+    else
+      echo "ok   cross: every libm function gives its value in a static x86_64-linux-musl executable"
+    fi
     # the C library's contents are in the key (#34): a sysroot changed in place is not a cache hit.
     # (A copy of the sysroot, with one more member in its libc.a.)
     if [ -n "${EIDER_SYSROOT:-}" ]; then
@@ -192,6 +201,15 @@ else
     echo "ok   cross: aarch64-linux-musl is a static AArch64 executable that uses net, fs, child and threads (run with $runner)"
   else
     echo "FAIL cross: the aarch64-linux-musl executable's output differs from tests/cross/probe.out"; head -5 "$work/out"; fail=1
+  fi
+  if ! try aarch64-linux-musl "$work/math-a64" "$here/math.ei" --target aarch64-linux-musl; then
+    echo "FAIL cross: build math.ei --target aarch64-linux-musl"; tail -8 "$work/build"; fail=1
+  elif [ -z "$runner" ]; then
+    echo "ok   cross: math.ei builds for aarch64-linux-musl (not run, as above)"
+  elif $runner "$work/math-a64" > "$work/out" 2>&1 && same "$work/out" "$here/math.out"; then
+    echo "ok   cross: every libm function gives its value in a static aarch64-linux-musl executable"
+  else
+    echo "FAIL cross: libm in a static aarch64-linux-musl executable:"; head -5 "$work/out"; fail=1
   fi
 fi
 [ $fail = 0 ]

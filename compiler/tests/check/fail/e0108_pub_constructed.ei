@@ -1,0 +1,8 @@
+// expect: E0108 2:10
+pub type N = { v: i64, next: Option[N] }
+fn main() uses io {
+    let n = N(1, None)
+    let m = n
+    let l = [n, m]
+    if n == m { print("{n.v}") }
+}

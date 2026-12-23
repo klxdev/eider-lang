@@ -1,0 +1,6 @@
+// expect: E0108 2:6
+type N[T] = { v: T, next: Option[N[T]] }
+fn main() uses io {
+    let n = N(1, None)
+    print("{n.v}")
+}

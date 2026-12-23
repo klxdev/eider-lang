@@ -2852,21 +2852,45 @@ fn inst_type(inout c: C, di: u32, args: List[u32], line: u32, col: u32) -> Resul
         Err(e) => { return Err(in_file(c, e, d.md)) }
     }
     // by-value recursion would have infinite size
-    let d3 = c.t.defs[inst as usize]
+    let d3 = c.t.defs[inst as usize].copy()
     let mut seen: Map[u32, bool] = Map.new()
-    if d3.is_enum {
-        for i in 0..d3.len {
-            let v = types.variant(c.t, d3, i)
-            for j in 0..v.flen {
-                if reaches(c, types.field(c.t, v.fstart, j).ty, inst, inout seen) { return Err(recursive(c, d3)) }
-            }
-        }
-    } else {
-        for j in 0..d3.len {
-            if reaches(c, types.field(c.t, d3.start, j).ty, inst, inout seen) { return Err(recursive(c, d3)) }
+    for j in own_fields(c, d3) {
+        if reaches(c, c.t.fields[j as usize].ty, inst, inout seen) {
+            cut_cycle(inout c, d3, inst)
+            return Err(recursive(c, d3))
         }
     }
     Ok(d3.ty)
+}
+
+/// The indices in `c.t.fields` of the fields of `d` (of every variant for an enum).
+fn own_fields(c: C, d: types.Def) -> List[u32] {
+    let mut out: List[u32] = List.new()
+    if d.is_enum {
+        for i in 0..d.len {
+            let v = types.variant(c.t, d, i)
+            for j in 0..v.flen { out.push(v.fstart + j) }
+        }
+        return out
+    }
+    for j in 0..d.len { out.push(d.start + j) }
+    out
+}
+
+/// Give every field of `d` (definition `di`) through which it contains itself the error type.
+/// Checking goes on after E0108, and every walk over a type's fields (traits, layout, drops)
+/// counts on types being finite (#285). A cycle is found when the last of its types is filled,
+/// so no other type still leads around it.
+fn cut_cycle(inout c: C, d: types.Def, di: u32) {
+    let pt = poison(inout c)
+    for j in own_fields(c, d) {
+        let mut seen: Map[u32, bool] = Map.new()
+        if reaches(c, c.t.fields[j as usize].ty, di, inout seen) {
+            let mut f = c.t.fields[j as usize].copy()
+            f.ty = pt
+            c.t.fields[j as usize] = f
+        }
+    }
 }
 
 fn recursive(c: C, d: types.Def) -> diag.Diag {
