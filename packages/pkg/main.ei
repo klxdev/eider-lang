@@ -185,6 +185,15 @@ fn ask(name: List[u8], ver: List[u8], set: List[List[u8]]) -> Result[bool, Strin
     Ok(is(a, "y") || is(a, "Y") || is(a, "yes"))
 }
 
+/// Whether every direct dependency's grant is exactly what `cs` says it uses, and every package
+/// stays within its grants: a sync has nothing to change or report.
+fn settled(root: manifest.Manifest, pkgs: List[lockfile.Pkg], cs: List[resolve.PkgCaps]) -> bool {
+    for d in root.deps {
+        if !grants.same(resolve.names(resolve.uses_of(cs, d.name)), d.grants) { return false }
+    }
+    resolve.check_grants(pkgs, cs).is_ok()
+}
+
 /// Resolve, hold each direct dependency's grant to what it uses, check every package's
 /// grants, and write eider.toml (when a grant changed) and eider.lock. Pinned git packages
 /// come from `vendor` when it holds them (an empty `vendor` means the store only).
@@ -214,7 +223,11 @@ fn sync_from(c: Cli, use_lock: bool, offline: bool, vendor: List[u8], acc: Accep
     let mut g = resolve.resolve(root, o)?
     let mut direct: List[List[u8]] = List.new()
     for d in root.deps { direct.push(d.name) }
-    let cs = resolve.all_caps(g.pkgs, direct, caps.compiler(tc), fs.join(home, sys.lit("tmp")))?
+    // an answer kept from an earlier run (caps.ei) may only say "nothing changed": when a grant
+    // would change or a check fails, and for a package being added, the compiler is asked again
+    let mut asked = resolve.all_caps(g.pkgs, direct, caps.compiler(tc), home, acc.adding.len() == 0)?
+    if asked.kept && !settled(root, g.pkgs, asked.cs) { asked = resolve.all_caps(g.pkgs, direct, caps.compiler(tc), home, false)? }
+    let cs = asked.cs
     let mut out = src.copy()
     let mut grew: List[String] = List.new()
     let mut grew_names: List[List[u8]] = List.new()

@@ -14,4 +14,30 @@ fn main() uses io {
         b.push(97)
         if i == 54 || i == 55 || i == 63 { io.outln(bytes.hex(sha256.digest(s, b))) }
     }
+    // every length around the block and padding edges, and a longer input, in one hash of hashes
+    let mut all: List[u8] = List.new()
+    let mut d: List[u8] = List.new()
+    for i in 0..300 {
+        bytes.append(inout all, sha256.digest(s, d))
+        d.push((i * 7 % 256) as u8)
+    }
+    for i in 0..100000 { d.push((i * 31 % 251) as u8) }
+    bytes.append(inout all, sha256.digest(s, d))
+    io.outln(bytes.hex(sha256.digest(s, all)))
+    // in pieces of every size up to 130: the same digest as in one go
+    let whole = sha256.digest(s, d)
+    let mut same = true
+    for k in 1..131 {
+        let step = k as usize
+        let mut h = sha256.start(s)
+        let mut at: usize = 0
+        while at < 2000 {
+            let to = if at + step > 2000 { 2000 as usize } else { at + step }
+            sha256.update(inout h, bytes.slice(d, at, to))
+            at = to
+        }
+        sha256.update(inout h, bytes.slice(d, 2000, d.len()))
+        if !bytes.eq(sha256.finish(h), whole) { same = false }
+    }
+    print("pieces: {same}")
 }

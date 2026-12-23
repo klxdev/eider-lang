@@ -2072,7 +2072,8 @@ probe package in `$EIDER_HOME/tmp/caps-<name>` (#10): an eider.toml that depends
 package, an eider.lock that locates every package of the graph (`path+<its directory>`), and
 a program that imports, by name, every module of the package (`import http`,
 `import http.server`, the quoted `import "http/my-mod"` where a segment is not an identifier;
-until #10 the probe was one file importing each module by its absolute path). So the probe
+until #10 the probe was one file importing each module by its absolute path; a package over
+4 MB of source is split over several probes, and the answers are kept: "C8.125"). So the probe
 resolves the package as any program does, through eider.lock. The modules are its
 entry module and every other `.ei` file a depender could import (`caps.modules`: not the
 `main` program, not `tests/`, `test/`, `examples/`, `bench/`, `benches/`, `scripts/`, `docs/`,
@@ -6671,3 +6672,31 @@ docs/design/memory-safety.md, "Sanitizers".
 checks of loaded `bool` and enum values. A sanitizer build of a WebAssembly module is not a
 thing. Reports name `f_<function>.i` symbols and, with `-g`, `.ei` lines; nothing demangles
 the glue names.
+
+## C8.125: eider-pkg on big packages (#293)
+
+Decision C982. An SDK of 459 generated modules (115 MB of source) took `eider-pkg fetch` three
+minutes and 2 GB, every time. Two causes:
+
+- *Hashing*, four fifths of the time. `packages/pkg/sha256.ei` was written before the bitwise
+  operators: AND went through a byte table and XOR through AND, about 1 MB/s. It is now the
+  compiler's `sha256.ei` (some 190 MB/s) and doesn't copy its input. The content hash itself
+  (`store.tree_hash`) is unchanged, and so is when it is computed: on every use.
+- *The capability probe* ("C8.5: capabilities per package"), the rest and all the memory: one `eiderc caps` parsed and held every module.
+  The modules are now split, in order, into probes of about 4 MB of source (`caps.parts`), up
+  to 8 at a time (one per processor). The union, taken in order, is what one program gives,
+  first places included: a use new to a part is in a module no earlier part loaded, and those
+  are loaded in the order they would have been.
+
+The answers are kept in `$EIDER_HOME/caps/<key>`. The key hashes the compiler's binary, the
+package's name, entry and module list, and the name and content hash of the package and all it
+depends on; those hashes were checked against the files in the same run. No key, so nothing
+kept: a path package among them (no recorded hash), a directory the content hash leaves out
+(`.git`, `deps`, `.vendor`) inside one of them, or a compiler that is a script or is found on
+`PATH`. core and std are not in the key: they don't change what the package's own files say.
+
+*Tampering.* The store is not trusted, which is why its packages are hashed. A kept answer is
+used only when it says exactly what `eider.toml` grants and no check fails (`settled`);
+otherwise, and always for `add`, the compiler is asked. So a forged one can't widen, narrow or
+print a grant. It can hide that a package uses more than it is granted, at fetch only: the
+build computes the uses from the sources and refuses the import (E0204).

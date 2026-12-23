@@ -999,6 +999,99 @@ check "what a module loads by path is reported too: the grant grew" "eider-pkg: 
 to accept: eider fetch --grant modsdep (or --grant-all)
 exit 1" "$(pkg probeapp fetch)"
 
+# ---- big packages: the capability probe is split (caps.ei `parts`), and what the compiler said is
+# kept in the store ($EIDER_HOME/caps), but only to confirm that nothing changed (C8.125)
+
+newrepo big
+manifest "$T/repos/big" big 1.0.0
+printf 'pub fn a() -> i64 { 1 }\n' > "$T/repos/big/big.ei"
+# four modules of 2.5 MB of comment lines: more than two parts; the capabilities are first used in
+# different ones, and m3 loads m1 again
+awk 'BEGIN { for (i = 0; i < 25000; i++) print "// 3456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789" }' > "$T/pad"
+for n in 1 2 3 4; do
+  case $n in 1) c=io ;; 2) c=clock ;; 3) c=io ;; 4) c=fs ;; esac
+  { [ $n = 3 ] && echo 'import big.m1'; cat "$T/pad"; printf 'pub fn f%s() uses %s {\n}\n' $n $c; } > "$T/repos/big/m$n.ei"
+done
+commit big v1.0.0
+mkdir -p "$T/bigapp"
+manifest "$T/bigapp" bigapp 0.1.0
+check "a big package: every module counts" "added big 1.0.0 — it uses: clock, fs, io (granted)
+locked 1 package(s)
+exit 0" "$(pkg bigapp add big --git "$U/big" --version 1.0.0)"
+BIGDIR=$(store_dir bigapp big)
+check "its content hash is sha256sum's" "hash = \"$(tree_hash "$BIGDIR")\"" "$(grep '^hash' "$T/bigapp/eider.lock")"
+check "a big package's probes are removed" "" "$(ls -A "$EIDER_HOME/tmp")"
+# the parts say what one program that imports everything says, first places included
+mkdir -p "$T/oneprobe"
+manifest "$T/oneprobe" oneprobe 0.0.0 "
+[deps.big]
+path = \"$BIGDIR\"
+"
+printf 'version = 1\n\n[[package]]\nname = "big"\nsource = "path+%s"\n' "$BIGDIR" > "$T/oneprobe/eider.lock"
+printf 'import big as m0\nimport big.m1 as m1\nimport big.m2 as m2\nimport big.m3 as m3\nimport big.m4 as m4\n' > "$T/oneprobe/main.ei"
+kept_of_all() { grep -l '^fs	' "$EIDER_HOME"/caps/* 2>/dev/null | while read -r f; do grep -q 'm4.ei$' "$f" && echo "$f"; done | head -1; }
+K=$(kept_of_all)
+check "the parts agree with one program, first uses included" "$("$EC" caps "$T/oneprobe/main.ei" | sed -n 's/.*"cap":"\([a-z]*\)","kind":"\([a-z]*\)".*"file":"\([^"]*\)","line":\([0-9]*\),.*/\1	\2	\4	\3/p')
+end" "$(cat "$K")"
+
+# with the answers kept, a sync that changes nothing doesn't run the compiler: a copy of it that
+# records its runs (a program, not a script: nothing is kept for a script)
+cat > "$T/count.c" <<EOF
+#include <stdio.h>
+#include <unistd.h>
+int main(int c, char **v) { (void)c; FILE *f = fopen("$T/runs", "a"); if (f) { fputs("run\n", f); fclose(f); } v[0] = "$EC"; execv("$EC", v); return 9; }
+EOF
+${CC:-cc} -o "$T/count" "$T/count.c" || { echo "FAIL build the counting compiler"; fail=1; }
+runs() { if [ -f "$T/runs" ]; then echo "compiler ran"; else echo "compiler not run"; fi; rm -f "$T/runs"; }
+counted() { (EIDERC="$T/count"; export EIDERC; pkg bigapp "$@"); runs; }
+check "a new compiler is asked" "locked 1 package(s)
+exit 0
+compiler ran" "$(counted fetch)"
+check "the same one is not asked twice" "locked 1 package(s)
+exit 0
+compiler not run" "$(counted fetch)"
+cp "$T/bigapp/eider.toml" "$T/big.toml"
+# a grant that would change, or a missing one, is never settled by a kept answer
+pkg bigapp grant big net > /dev/null
+check "narrowing a grant asks the compiler" "note: big 1.0.0 no longer uses: net; its grant is narrowed to: clock, fs, io
+locked 1 package(s)
+exit 0
+compiler ran" "$(counted fetch)"
+pkg bigapp revoke big fs > /dev/null
+check "a missing grant asks the compiler" "eider-pkg: more capabilities than granted (eider.lock is not written):
+  big 1.0.0 now also uses: fs (granted: clock, io)
+    first used: fs (m4.ei:25001)
+to accept: eider fetch --grant big (or --grant-all)
+exit 1
+compiler ran" "$(counted fetch)"
+cp "$T/big.toml" "$T/bigapp/eider.toml"
+# forged answers: one that claims more can't widen a grant, one that claims less can't narrow it
+cp -r "$EIDER_HOME/caps" "$T/caps.kept"
+forge() { for f in "$EIDER_HOME"/caps/*; do printf "$1" > "$f"; done; }
+forge 'net\tuses\t1\tbig.ei\nend\n'
+check "a forged answer changes no grant" "locked 1 package(s)
+exit 0
+compiler ran" "$(counted fetch)"
+cmp -s "$T/big.toml" "$T/bigapp/eider.toml" && echo "ok   a forged answer leaves eider.toml alone" || { echo "FAIL a forged answer leaves eider.toml alone"; fail=1; }
+forge 'fs\tuses\t1\tbig.ei\n'
+check "a cut-off answer is not used" "locked 1 package(s)
+exit 0
+compiler ran" "$(counted fetch)"
+# one that hides a use the grant doesn't cover passes the fetch, and the compiler still refuses
+pkg bigapp revoke big fs > /dev/null
+forge 'io\tuses\t25001\tm1.ei\nclock\tuses\t25001\tm2.ei\nend\n'
+printf 'import big.m4\n\nfn main() uses fs {\n    m4.f4()\n}\n' > "$T/bigapp/main.ei"
+pkg bigapp fetch > /dev/null
+check "a hidden use is refused by the build" 'error[E0204]: package `big` uses capability `fs` in `f4` (m4.ei:25001) but is only granted [clock, io]' "$(run bigapp | grep '^error\[')"
+rm -rf "$EIDER_HOME/caps"; cp -r "$T/caps.kept" "$EIDER_HOME/caps"; cp "$T/big.toml" "$T/bigapp/eider.toml"
+# the content is hashed on every fetch, kept answers or not
+printf '// more\n' >> "$BIGDIR/m2.ei"
+check "a tampered store dir is still detected" "eider-pkg: the store copy of \`big\` at <T>/home/pkg/big-<hash16> was modified (content hash sha256-<hash>, exported as sha256-<hash>); delete that directory and fetch again
+exit 1" "$(pkg bigapp fetch | mask)"
+rm -rf "$BIGDIR"
+check "and exported again" "locked 1 package(s)
+exit 0" "$(pkg bigapp fetch)"
+
 # ---- the version (VERSION, docs/site/tooling/releases.md)
 
 check "--version" "eider-pkg $(cat VERSION)

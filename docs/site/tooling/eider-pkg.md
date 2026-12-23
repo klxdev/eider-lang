@@ -286,12 +286,22 @@ Git packages live in a shared, immutable store, `$EIDER_HOME` (default `~/.eider
   git/<url-as-name>/        a bare mirror of each git source (the only network use)
   pkg/<name>-<hash16>/      an exported commit; immutable; re-hashed when used
   index/<commit>            the content hash of that commit's export
+  caps/<key>                what a package uses, as the compiler said (below)
   tmp/                      staging
 ```
 
 A store directory whose files no longer match their hash is an error, never silently
 used. The compiler finds a git package in `.vendor/<name>` next to the lock when that
 exists, else in `pkg/<name>-<first 16 hex digits of its hash>`.
+
+Every fetch hashes every file of every git package it uses. What a package *uses* (the
+compiler's answer behind [Grants](#grants)) is kept in `caps/`, under a hash of the compiler,
+the package's files and those of the packages it depends on, so a fetch that changes nothing
+doesn't ask again. A kept answer can only confirm the grants already in `eider.toml`: when a
+grant would change or a check fails, and for `add`, the compiler is asked again, and every
+build holds the imports to their grants from the sources. Nothing is kept for a package that
+depends on a path package, or when `EIDERC` is a script. `caps/` can be deleted at any time;
+answers for old versions are not removed by themselves (each is under 1 KB).
 
 ## Environment
 

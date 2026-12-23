@@ -5,6 +5,7 @@
 //!     pkg/<name>-<hash16>/     an exported commit; immutable once written (re-hashed on each
 //!                              use: a modified copy is an error, never silently reused)
 //!     index/<commit>           the full content hash of that commit's export
+//!     caps/<key>               what a package uses, as the compiler said (caps.ei)
 //!     tmp/                     staging for exports
 //!
 //! The compiler reads this layout too (compiler/lock.ei `store_leaf`): a git package of a
@@ -45,10 +46,10 @@ pub fn tree_hash(dir: List[u8]) -> Result[List[u8], String] uses fs {
     let s = sha256.new()
     let mut manifest: List[u8] = List.new()
     for rel in fs.walk(dir, skipped())? {
-        let data = fs.read(fs.join(dir, rel))?
         bytes.append(inout manifest, rel)
         manifest.push(0)
-        bytes.append(inout manifest, bytes.hex(sha256.digest(s, data)))
+        // one file in memory at a time
+        bytes.append(inout manifest, bytes.hex(sha256.digest(s, fs.read(fs.join(dir, rel))?)))
         manifest.push(10)
     }
     let mut out = sys.lit("sha256-")

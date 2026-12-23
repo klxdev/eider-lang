@@ -113,6 +113,22 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   reported; a correct program must stay clean). See docs/site/tooling/compiler.md,
   "Debugging".
 
+### Packages and tools
+
+- **`eider-pkg fetch` is fast on big packages (#293).** With an SDK of 459 generated modules
+  (115 MB of source) every fetch took minutes and 2 GB of memory, also when nothing had changed.
+  A fetch that changes nothing now takes under a second and 15 MB; the first one with a new
+  version of such a package takes about ten seconds and under 1 GB (8 processors), besides the
+  download. The content hash (`eider-pkg hash`, and what `fetch`, `vendor`, `vet` and
+  `EIDER_PKG_OVERRIDE` compute) is some 200 times faster and gives the same values, and
+  `eider.lock` does not change. The question what a package uses is asked of the compiler in
+  parts of about 4 MB of source, up to 8 at a time, and the answer is kept in
+  `$EIDER_HOME/caps/`, named by the hash of the compiler and of the sources. Nothing is checked
+  less: every file of every git package is still hashed on every fetch, a kept answer can only
+  confirm the grants `eider.toml` already has (the compiler is asked again before a grant is
+  changed or an error reported, and for `add`), and a build still computes the uses from the
+  sources. docs/site/tooling/eider-pkg.md, "The store"; docs/compiler.md, "C8.125".
+
 ## 0.10.5
 
 ### Compiler
