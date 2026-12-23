@@ -1,0 +1,8 @@
+// expect: E0108 2:6
+type A = { b: Option[B], n: i32 }
+type B = { a: Option[A] }
+fn main() uses io {
+    let a = A(None, 1)
+    let b = B(None)
+    print("{a.n}")
+}

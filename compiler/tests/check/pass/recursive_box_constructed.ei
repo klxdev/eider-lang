@@ -1,0 +1,6 @@
+// recursion through Box and List is finite
+type N = { v: i64, next: Option[Box[N]], kids: List[N] }
+fn main() uses io {
+    let n = N(1, None, List.new())
+    print("{n.v}")
+}

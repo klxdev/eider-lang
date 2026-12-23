@@ -1,0 +1,6 @@
+// expect: E0108 2:6
+type E = | Leaf | Node(l: E, r: E)
+fn f(e: E) -> i64 { match e { Leaf => 0, Node(l, r) => f(l) + f(r) } }
+fn main() uses io {
+    print("{f(E.Node(E.Leaf, E.Leaf))}")
+}

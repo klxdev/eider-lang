@@ -123,6 +123,13 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   that flag to the compile of `eider_core.c` (docs/site/tooling/cross.md). Rebuild static
   programs that use `std.math`. Test: `tests/cross/math.ei`.
 
+- **A type that contains itself is E0108 also when the program uses it (#285).** `type N = { v:
+  i64, next: Option[N] }` was reported when it was only declared; a program that also built one
+  (`N(1, None)`), compared it or matched on it ended the compiler with "stack overflow". The
+  same for cycles through several types, enums, tuples and `pub` types. After the error the
+  field that closes the cycle has the error type, so the rest of the program is checked and
+  its other errors are reported.
+
 ## 0.10.5
 
 ### Compiler
