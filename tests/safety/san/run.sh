@@ -37,9 +37,12 @@ for fl in "-fsanitize=undefined" "-fsanitize=address -fno-sanitize=address" "-O1
 done
 [ $fail = 0 ] && echo "ok   safety san: every function of the IR carries the attribute of the sanitizer asked for, and none without one"
 
+# EIDER_SANITIZERS=0 (verify.sh's release scope): no sanitizer runs, which qualification does; not a skip
+[ "${EIDER_SANITIZERS:-1}" = 0 ] && exit $fail
+
 # 2 and 3. A sanitizer is tried when $CC can build and run a program with it (threads, no longjmp: nothing here traps)
 printf '#include <pthread.h>\nstatic void *w(void *p) { return p; }\nint main(void) { pthread_t t; if (pthread_create(&t, 0, w, 0)) return 1; pthread_join(t, 0); return 0; }\n' > "$T/probe.c"
-works() { [ "${EIDER_SANITIZERS:-1}" != 0 ] && $CC -fsanitize=$1 -pthread -o "$T/probe" "$T/probe.c" 2>/dev/null && "$T/probe" >/dev/null 2>&1; }
+works() { $CC -fsanitize=$1 -pthread -o "$T/probe" "$T/probe.c" 2>/dev/null && "$T/probe" >/dev/null 2>&1; }
 build() { # sanitizer program: the hooks and the program, with the sanitizer
   $CC -c -O1 -fPIC -fsanitize=$1 -o "$T/hooks_$1.o" $D/hooks.c && rm -f "$T/libsanhooks.a" && ar rcs "$T/libsanhooks.a" "$T/hooks_$1.o" || return 1
   EIDER_CFLAGS="-fsanitize=$1 -g -L$T" $E build $D/$2.ei -l sanhooks -o "$T/$2" > "$T/build.log" 2>&1
