@@ -368,25 +368,95 @@ pub fn regrant(g: Graph, name: List[u8], grants: List[List[u8]]) -> Graph {
 /// eider-pkg grants a direct dependency; `reach` for the others).
 pub type PkgCaps = { name: List[u8], reach: List[caps.Use], every: List[caps.Use] }
 
+/// The content hashes of `p` and of every package it depends on, directly or not, sorted by
+/// name: what its capability use is a function of, with the compiler (caps.key). None when one
+/// of them has no checked hash (a path package) or holds files its hash leaves out.
+fn ids_of(pkgs: List[lockfile.Pkg], hashes: List[Option[List[u8]]], p: lockfile.Pkg) -> Option[List[caps.Id]] {
+    let mut names: List[List[u8]] = List.new()
+    names.push(p.name)
+    let mut i: usize = 0
+    while i < names.len() {
+        let n = names[i].copy()
+        i += 1
+        for q in pkgs {
+            if bytes.eq(q.name, n) {
+                for d in q.deps {
+                    if !contains(names, d) { names.push(d) }
+                }
+            }
+        }
+    }
+    let mut out: List[caps.Id] = List.new()
+    for n in grants.sorted(names) {
+        let mut found = false
+        for k in 0..pkgs.len() {
+            if bytes.eq(pkgs[k].name, n) {
+                match hashes[k] {
+                    Some(h) => { out.push(caps.Id(n, h)) }
+                    None => { return None }
+                }
+                found = true
+            }
+        }
+        if !found { return None }
+    }
+    Some(out)
+}
+
+/// What every package of the graph uses (`all_caps`), and whether any of it is an answer kept
+/// from an earlier run (caps.kept) rather than the compiler's now.
+pub type Found = { cs: List[PkgCaps], kept: bool }
+
 /// What every package of the graph uses, as the compiler `eiderc` reports (caps.ei); the
-/// root's dependencies (`direct`) get `every` too; `tmp` holds the probe programs.
-pub fn all_caps(pkgs: List[lockfile.Pkg], direct: List[List[u8]], eiderc: List[u8], tmp: List[u8]) -> Result[List[PkgCaps], String] uses io, fs, net {
+/// root's dependencies (`direct`) get `every` too; `home` is the store, whose tmp/ holds the
+/// probe programs and whose caps/ the answers, read back only when `use_kept`.
+pub fn all_caps(pkgs: List[lockfile.Pkg], direct: List[List[u8]], eiderc: List[u8], home: List[u8], use_kept: bool) -> Result[Found, String] uses io, fs, net {
+    let tmp = fs.join(home, sys.lit("tmp"))
     let mut out: List[PkgCaps] = List.new()
     // where each package is: the eider.lock of every probe
     let mut graph: List[caps.Where] = List.new()
-    for p in pkgs { graph.push(caps.Where(p.name, p.dir)) }
+    let mut hashes: List[Option[List[u8]]] = List.new()
+    for p in pkgs {
+        graph.push(caps.Where(p.name, p.dir))
+        // a git package's hash was checked against its files when it was resolved (visit)
+        let h: Option[List[u8]] = if p.git && p.hash.len() > 0 { Some(p.hash) } else if p.tool { Some(store.tree_hash(p.dir)?) } else { None }
+        if h.is_some() && caps.has_unhashed(p.dir) { hashes.push(None) } else { hashes.push(h) }
+    }
+    let id = caps.compiler_id(eiderc)
+    let mut any = false
     for p in pkgs {
         let mf = manifest.load(p.dir)?
         let entry = caps.modules(p.dir, mf.entry, mf.main, false)
-        let reach = caps.of_package(eiderc, p.dir, entry, mf.entry, p.name, tmp, graph)?
-        let mut every = reach.copy()
+        let ids = if id.len() > 0 { ids_of(pkgs, hashes, p) } else { None }
+        let mut sets: List[List[List[u8]]] = List.new()
+        sets.push(entry)
         if grants.contains(direct, p.name) {
             let mods = caps.modules(p.dir, mf.entry, mf.main, true)
-            if mods.len() > entry.len() { every = caps.of_package(eiderc, p.dir, mods, mf.entry, p.name, tmp, graph)? }
+            if mods.len() > entry.len() { sets.push(mods) }
         }
-        out.push(PkgCaps(p.name, reach, every))
+        let mut found: List[List[caps.Use]] = List.new()
+        for mods in sets {
+            let k = match ids {
+                Some(l) => caps.key(id, p.name, mf.entry, mods, l)
+                None => List.new()
+            }
+            if use_kept && k.len() > 0 {
+                match caps.kept(home, k) {
+                    Some(u) => {
+                        found.push(u)
+                        any = true
+                        continue
+                    }
+                    None => {}
+                }
+            }
+            let u = caps.of_package(eiderc, p.dir, mods, mf.entry, p.name, tmp, graph)?
+            if k.len() > 0 { caps.keep(home, k, u) }
+            found.push(u)
+        }
+        out.push(PkgCaps(p.name, found[0], found[found.len() - 1]))
     }
-    Ok(out)
+    Ok(Found(out, any))
 }
 
 /// Everything package `name` could use (`every`).

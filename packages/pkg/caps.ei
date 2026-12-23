@@ -9,7 +9,7 @@
 //! needing a capability the caller didn't declare; and `ffi` doesn't propagate across
 //! packages, so `uses ffi` written only to call std counts for nothing.
 //!
-//! `of_package` asks about a probe package: a scratch directory with an eider.toml that
+//! `of_package` asks about a probe package (several, for a big one: `parts`): a scratch directory with an eider.toml that
 //! depends on the package, an eider.lock that locates every package of the graph, and a
 //! program that imports the package's modules by name (`import http`, `import http.server`).
 //! So the probe finds the package the way every program does, through eider.lock (docs/compiler.md,
@@ -24,9 +24,11 @@
 
 import core.sys
 import std.bytes
+import std.child
 import std.env
 import std.fs
-import std.proc
+import pkg.sha256
+import pkg.store
 
 /// A capability the package uses, at its first use: the file (relative to the package's
 /// directory) and line, and `kind`: `uses`, `extern` or `unsafe`.
@@ -162,14 +164,55 @@ fn import_of(name: List[u8], m: List[u8], entry: List[u8]) -> Option[List[u8]] {
     Some(out)
 }
 
-/// The capabilities package `name` (in `dir`, with the modules `mods` from `modules`, the
-/// first being `entry` when the package has that file) uses, as `eiderc` (the compiler at
-/// `eiderc`) reports for a probe package in `tmp` whose program imports every module by name;
-/// `graph` says where each locked package is, for the probe's eider.lock. None when it has no
-/// modules.
-pub fn of_package(eiderc: List[u8], dir: List[u8], mods: List[List[u8]], entry: List[u8], name: List[u8], tmp: List[u8], graph: List[Where]) -> Result[List[Use], String] uses io, fs, net {
-    let mut out: List[Use] = List.new()
-    if mods.len() == 0 { return Ok(out) }
+/// How much source one probe program imports: a package with more is split over several
+/// (`parts`), so the compiler never holds a whole big package in memory (about 20 bytes a byte
+/// of source), and `jobs()` of them run at a time.
+const PART: i64 = 4000000
+
+/// How many probes run at once: the processors /proc/cpuinfo lists, 2 when it can't be read,
+/// at most 8 (each may take some 200 MB).
+fn jobs() -> usize uses fs {
+    let mut n: usize = 0
+    match fs.read(sys.lit("/proc/cpuinfo")) {
+        Ok(t) => {
+            for l in bytes.lines(t) {
+                if bytes.starts_with(l, sys.lit("processor")) { n += 1 }
+            }
+        }
+        Err(_) => {}
+    }
+    if n == 0 { return 2 }
+    if n > 8 { 8 } else { n }
+}
+
+/// `mods` in order, cut into runs of about PART bytes of source.
+fn parts(dir: List[u8], mods: List[List[u8]]) -> List[List[List[u8]]] uses fs {
+    let mut out: List[List[List[u8]]] = List.new()
+    let mut cur: List[List[u8]] = List.new()
+    let mut size: i64 = 0
+    for m in mods {
+        // (a file that can't be read is the compiler's to report)
+        let n = match fs.stat(fs.join(dir, m)) {
+            Ok(st) => st.size
+            Err(_) => 0
+        }
+        if cur.len() > 0 && size + n > PART {
+            out.push(cur)
+            cur = List.new()
+            size = 0
+        }
+        cur.push(m)
+        size += n
+    }
+    if cur.len() > 0 { out.push(cur) }
+    out
+}
+
+/// A started probe: its directory, and the compiler's process.
+type Probe = { dir: List[u8], pid: i32 }
+
+/// Start `eiderc caps` on a probe package at `probe` whose program imports `mods`.
+fn start(eiderc: List[u8], probe: List[u8], mods: List[List[u8]], entry: List[u8], name: List[u8], dir: List[u8], graph: List[Where]) -> Result[Probe, String] uses io, fs, net {
     let mut src: List[u8] = List.new()
     let mut n: u64 = 0
     for m in mods {
@@ -185,9 +228,6 @@ pub fn of_package(eiderc: List[u8], dir: List[u8], mods: List[List[u8]], entry: 
             None => {}
         }
     }
-    let mut leaf = sys.lit("caps-")
-    bytes.append(inout leaf, name)
-    let probe = fs.join(tmp, leaf)
     if fs.exists(probe) { fs.remove_all(probe)? }
     fs.mkdir_all(probe)?
     // the probe's package name differs from every name it imports
@@ -214,26 +254,208 @@ pub fn of_package(eiderc: List[u8], dir: List[u8], mods: List[List[u8]], entry: 
     argv.push(eiderc)
     argv.push(sys.lit("caps"))
     argv.push(file)
-    let r = proc.run_with(argv, proc.captured())?
-    fs.remove_all(probe)?
-    if r.code != 0 {
+    let sp = child.options().with_stdout(child.File(fs.join(probe, sys.lit("out")))).with_stderr(child.File(fs.join(probe, sys.lit("err"))))
+    let c = child.start_with(argv, sp)?
+    Ok(Probe(probe, c.pid))
+}
+
+/// Wait for a probe and add what it says of package `name` to `out`: a capability's first use
+/// is the first one found, so the parts are finished in order.
+fn finish(eiderc: List[u8], pr: Probe, name: List[u8], inout out: List[Use]) -> Result[bool, String] uses io, fs, net {
+    let x = child.wait(pr.pid)?
+    if x.code != 0 || x.signal != 0 {
         let mut m = String.from("cannot list the capabilities of package `")
         m.append(sys.to_string(name))
         m.push_str("`: `")
         m.append(sys.to_string(eiderc))
-        m.push_str(" caps` failed (exit ")
-        m.append(String.from_int(r.code as i64))
+        if x.signal != 0 {
+            m.push_str(" caps` was killed (signal ")
+            m.append(String.from_int(x.signal as i64))
+        } else {
+            m.push_str(" caps` failed (exit ")
+            m.append(String.from_int(x.code as i64))
+        }
         m.push_str("; set EIDERC to an eiderc that has the `caps` command): ")
-        m.append(sys.to_string(bytes.trim(r.err)))
+        m.append(sys.to_string(bytes.trim(fs.read(fs.join(pr.dir, sys.lit("err")))?)))
+        fs.remove_all(pr.dir)?
         return Err(m)
     }
-    for l in bytes.lines(r.out) {
+    for l in bytes.lines(fs.read(fs.join(pr.dir, sys.lit("out")))?) {
         if !bytes.eq(field(l, "package"), name) { continue }
+        let cap = field(l, "cap")
+        let mut known = false
+        for u in out {
+            if bytes.eq(u.cap, cap) { known = true }
+        }
+        if known { continue }
         let n: u32 = match bytes.parse_u64(field(l, "line")) {
-            Some(x) => x as u32
+            Some(v) => v as u32
             None => 0
         }
-        out.push(Use(field(l, "cap"), field(l, "file"), n, field(l, "kind")))
+        out.push(Use(cap, field(l, "file"), n, field(l, "kind")))
     }
-    Ok(out)
+    fs.remove_all(pr.dir)?
+    Ok(true)
+}
+
+/// The capabilities package `name` (in `dir`, with the modules `mods` from `modules`, the
+/// first being `entry` when the package has that file) uses, as `eiderc` (the compiler at
+/// `eiderc`) reports for probe packages in `tmp` whose programs import every module by name;
+/// `graph` says where each locked package is, for the probes' eider.lock. None when it has no
+/// modules.
+///
+/// The uses are the same, in the same order, as from one program that imports every module:
+/// a module a later part loads again adds nothing, and one it loads first comes in the order
+/// it would have had.
+pub fn of_package(eiderc: List[u8], dir: List[u8], mods: List[List[u8]], entry: List[u8], name: List[u8], tmp: List[u8], graph: List[Where]) -> Result[List[Use], String] uses io, fs, net {
+    let mut out: List[Use] = List.new()
+    if mods.len() == 0 { return Ok(out) }
+    let ps = parts(dir, mods)
+    let most = if ps.len() > 1 { jobs() } else { 1 }
+    let mut running: List[Probe] = List.new()
+    let mut next: usize = 0
+    let mut done: usize = 0
+    let mut failed: Option[String] = None
+    while done < ps.len() {
+        while next < ps.len() && next - done < most && failed.is_none() {
+            let mut leaf = sys.lit("caps-")
+            bytes.append(inout leaf, name)
+            if next > 0 {
+                leaf.push(46)
+                bytes.append(inout leaf, bytes.from_u64(next as u64))
+            }
+            match start(eiderc, fs.join(tmp, leaf), ps[next], entry, name, dir, graph) {
+                Ok(p) => {
+                    running.push(p)
+                    next += 1
+                }
+                Err(e) => { failed = Some(e) }
+            }
+        }
+        if done >= running.len() { break }
+        match finish(eiderc, running[done], name, inout out) {
+            Ok(_) => {}
+            // the ones already started are waited for before the error is returned
+            Err(e) => { if failed.is_none() { failed = Some(e) } }
+        }
+        done += 1
+        if failed.is_some() && done >= running.len() { break }
+    }
+    match failed {
+        Some(e) => Err(e)
+        None => Ok(out)
+    }
+}
+
+// ---- answers kept in the store ($EIDER_HOME/caps/<key>)
+//
+// What a package uses is a function of the compiler, the package's files and those of the
+// packages it depends on, so the answer is kept under a hash of all of them (`key`): the
+// content hashes are the ones the store has just checked. A kept answer only ever confirms
+// what eider.toml and eider.lock already say: main.ei asks the compiler again before it
+// changes a grant or reports an error, and the compiler holds every import to its grant
+// again when it builds (E0204). So a file changed in the store can grant nothing.
+
+/// One package of the graph as `key` names it: its content hash.
+pub type Id = { name: List[u8], hash: List[u8] }
+
+/// The content hash of the compiler's own file; "" (then nothing is kept) when that is not
+/// known: a name looked up on PATH, a script that runs something else, an unreadable file.
+pub fn compiler_id(eiderc: List[u8]) -> List[u8] uses fs {
+    if bytes.find_byte(eiderc, 47, 0).is_none() { return List.new() }
+    match fs.read(eiderc) {
+        Ok(d) => if bytes.starts_with(d, sys.lit("#!")) { List.new() } else { bytes.hex(sha256.digest(sha256.new(), d)) }
+        Err(_) => List.new()
+    }
+}
+
+/// The name an answer is kept under.
+pub fn key(compiler: List[u8], name: List[u8], entry: List[u8], mods: List[List[u8]], ids: List[Id]) -> List[u8] {
+    let mut h = sha256.start(sha256.new())
+    let mut text = sys.lit("eider-pkg caps 1\n")
+    // every field with its length: no two inputs give one text
+    part(inout text, compiler)
+    part(inout text, name)
+    part(inout text, entry)
+    part(inout text, bytes.from_u64(mods.len() as u64))
+    for m in mods { part(inout text, m) }
+    for i in ids {
+        part(inout text, i.name)
+        part(inout text, i.hash)
+    }
+    sha256.update(inout h, text)
+    bytes.hex(sha256.finish(h))
+}
+
+fn part(inout out: List[u8], x: List[u8]) {
+    bytes.append(inout out, bytes.from_u64(x.len() as u64))
+    out.push(58)
+    bytes.append(inout out, x)
+}
+
+fn kept_file(home: List[u8], k: List[u8]) -> List[u8] { fs.join(fs.join(home, sys.lit("caps")), k) }
+
+/// The answer kept under `k`, None when there is none or the file is damaged.
+pub fn kept(home: List[u8], k: List[u8]) -> Option[List[Use]] uses fs {
+    let data = match fs.read(kept_file(home, k)) {
+        Ok(d) => d
+        Err(_) => { return None }
+    }
+    let ls = bytes.lines(data)
+    let mut out: List[Use] = List.new()
+    for l in ls {
+        if bytes.eq(l, sys.lit("end")) { return Some(out) }
+        // `cap TAB kind TAB line TAB file`
+        let f = bytes.split(l, 9)
+        if f.len() != 4 { return None }
+        let n = match bytes.parse_u64(f[2]) {
+            Some(v) => v
+            None => { return None }
+        }
+        if n > 4294967295 { return None }
+        out.push(Use(f[0], f[3], n as u32, f[1]))
+    }
+    None
+}
+
+/// Keep `uses` under `k`. An answer that can't be written is only asked for again.
+pub fn keep(home: List[u8], k: List[u8], uses_: List[Use]) uses io, fs {
+    let mut out: List[u8] = List.new()
+    for u in uses_ {
+        // (a file name the format can't hold: not kept)
+        if bytes.find_byte(u.file, 9, 0).is_some() || bytes.find_byte(u.file, 10, 0).is_some() { return }
+        bytes.append(inout out, u.cap)
+        out.push(9)
+        bytes.append(inout out, u.kind)
+        out.push(9)
+        bytes.append(inout out, bytes.from_u64(u.line as u64))
+        out.push(9)
+        bytes.append(inout out, u.file)
+        out.push(10)
+    }
+    bytes.append(inout out, sys.lit("end\n"))
+    let to = kept_file(home, k)
+    let mut tmp = to.copy()
+    bytes.append(inout tmp, sys.lit(".tmp"))
+    tmp.push(46)
+    bytes.append(inout tmp, bytes.from_u64(child.id() as u64))
+    if fs.mkdir_all(fs.dirname(to)).is_err() { return }
+    if fs.write(tmp, out).is_err() || fs.rename(tmp, to).is_err() { let _ = fs.remove_all(tmp) }
+}
+
+/// Whether `dir` holds, at any level, a directory the content hash leaves out (`.git`, `deps`,
+/// `.vendor`; store.skipped): its files could be imported and are not in the hash.
+pub fn has_unhashed(dir: List[u8]) -> bool uses fs {
+    let names = match fs.list(dir) {
+        Ok(l) => l
+        Err(_) => { return true }
+    }
+    for n in names {
+        for s in store.skipped() {
+            if bytes.eq(n, s) { return true }
+        }
+        let p = fs.join(dir, n)
+        if fs.is_dir(p) && has_unhashed(p) { return true }
+    }
+    false
 }

@@ -18,8 +18,8 @@ are resolved by a package manager that the compiler builds. So when the compiler
 algorithm that lives in a package, it carries a small module of its own rather than pulling
 the algorithm into std. Such cases are `compiler/lock.ei` (the compiler's reader for
 eider.toml and eider.lock: the TOML subset that eider-toml's flattened reader takes; eider-pkg and the `eider` launcher read the same files as typed records through eider-toml's document tree, .vendor/toml) and `compiler/sha256.ei`, the hash of the driver's
-binary and core-object cache (a copy of eider-pkg's `packages/pkg/sha256.ei`, made faster with an XOR table and
-by not copying the input). Moving sha256 into std was rejected: std is for what most
+binary and core-object cache (the same code as eider-pkg's
+`packages/pkg/sha256.ei`). Moving sha256 into std was rejected: std is for what most
 programs need, and a hash is a package by the rule below. The copy can go once the seed
 knows package imports (docs/compiler.md, "C8.3: packages and modules"): then the compiler
 can take a pinned package from the repository as a path dependency.
