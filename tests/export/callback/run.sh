@@ -46,8 +46,8 @@ same "an extern of the same symbol" "$(${CB_RUN:-} "$T/bind" 2>&1)" "7
 5"
 
 if [ -z "$CB_TARGET" ]; then
-  # run (-O0) and test
-  same "run" "$($E run $D/host.ei -l cb 2>&1)" "$want"
+  # run (-O0; clang may warn on stderr about a -L it has no use for) and test
+  same "run" "$($E run $D/host.ei -l cb 2>"$T/log")" "$want"
   $E test $D/trap.ei -l div 2>&1 | grep -q "1 tests, 0 failed" || fail "eiderc test"
   # C in a shared library
   $C -shared $flags -o "$T/libcbso.so" "$T/cb.o" || fail "cannot link libcbso.so"
