@@ -183,7 +183,12 @@ All integer types have `==`, `!=`, `<`, `<=`, `>`, `>=`, by value. Comparisons d
 ## Floating point: `f32` and `f64`
 
 `f64` is IEEE 754 binary64 (a double) and `f32` binary32 (a float). They are values like any
-other: an overflow is an infinity, `0.0 / 0.0` is a NaN, and nothing traps. A float literal has
+other: an overflow is an infinity, `0.0 / 0.0` is a NaN, and nothing traps.
+The sign and the payload bits of a NaN that an operation or a `std/math` function
+produces are unspecified, as in IEEE 754: they can differ between a debug and a release
+build, between targets and between compiler versions. They show only in `to_bits` and in what is
+built on it, such as `total_cmp`, which orders NaNs by them. Code that writes floats as bits and needs
+the same bytes everywhere writes one fixed NaN when `x.is_nan()`. A float literal has
 a fraction (`1.5`), an exponent (`1e-3`, `2E10`) or a suffix (`2.5f32`, `7f64`); `_` may
 separate digits. Without a suffix it has the expected type when that is a float, else `f64`.
 `1.` is an integer followed by a dot (`3.max(4)`), and in `t.0.1` the `0` and `1` are tuple

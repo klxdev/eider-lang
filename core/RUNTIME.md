@@ -155,6 +155,24 @@ variant, `Poisoned`, carries nothing, so all-zero bytes (tag 0, docs/compiler.md
 `Poisoned`; nothing else in the runtime reads the element. Outside an `ei_try` both calls do
 nothing (a trap there ends the process); the WebAssembly runtime has them as no-ops.
 
+## Callbacks from C
+
+`void ei_callback_enter(ei_callback *)` / `void ei_callback_leave(const ei_callback *)` (decision C981,
+issue #289) stand around the body of each `export fn` of a program (not of a library), which C code the
+program linked may call while an extern call of the program is on the stack. C's frames are then
+between two pieces of Eider code, and two things the runtime does would break them:
+
+- a trap contained by an `ei_try`, or by the test hook, `longjmp`s to a frame below C's;
+- a task that waits parks, and may resume on another thread, with C's frames (and any address of a
+  thread-local they hold) on its stack.
+
+`enter` keeps this thread's `ei_try` frame, test hook, error trace, worker and task in the record (on
+the wrapper's stack) and clears them; `leave` puts them back. In between the code runs as on a thread that
+is not a task's: a trap with no `ei_try` of the callback's own reports and exits with 101, and every wait blocks
+the thread. The worker is taken off too, so tasks the callback spawns or readies go to the other
+workers' queues, not to the slot of the one that is blocked. As nothing parks, `leave` runs on the thread of
+`enter`. On a thread the runtime did not start all of it is NULL already. Records nest.
+
 ## Map hashing
 
 A `Map` is `{ K *keys; V *vals; uint8_t *state; len, cap, used, key0, key1 }` (the last two

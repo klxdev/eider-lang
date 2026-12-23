@@ -1,0 +1,17 @@
+42
+14
+1
+note 0
+note 1
+note 2
+42
+2
+1000
+50
+1 4 0
+main waits 42
+task waits 2
+task waits 4
+task waits 6
+thread 1018
+contained: division by zero (tests/export/callback/host.ei:35)

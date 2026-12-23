@@ -7464,7 +7464,13 @@ fn test_main(inout e: E, p: lower.P, file: List[u8]) {
 /// A library's entry points: `eider_<name>` for each `export fn`, with the C convention of
 /// the header (lower.header), calling it after naming "lib" as the trap file (as
 /// tests/oracle expects); for WebAssembly also exported under that name.
-fn export_fns(inout e: E, p: lower.P) {
+///
+/// A program (`lib` false, #289) defines them too, for the C code it links to call back. There the
+/// trap files are main's own, the body runs between ei_callback_enter and _leave (a trap or a wait
+/// must not leave C's frames: docs/compiler.md "C8.124"), and the symbol is weak: C code that
+/// already defines `eider_<name>` keeps its own, and a name an `extern "c"` of the program binds is
+/// left to what the program links, both as before 0.10.6.
+fn export_fns(inout e: E, p: lower.P, lib: bool) {
     for x in p.ir.exports {
         // for WebAssembly, an export that takes or returns a String or a List[u8] is the
         // inner `eider.raw.<name>` (not exported); wasm.ei's C wrapper exports `eider_<name>`
@@ -7484,14 +7490,23 @@ fn export_fns(inout e: E, p: lower.P) {
                 name.push(95)
             }
         }
+        if !lib && binds(p, name) { continue }
         let f = x.f
         let fd = p.ir.fns[f as usize]
         let _h238 = fn_ptys(e, p, f)
         let gf = gfn_begin(inout e, p, name.copy(), _h238, fd.ret)
         let none: List[u8] = List.new()
-        let _h239 = args1(msg(inout e, "lib"))
-        call(inout e, p, lit("ei_set_file"), tys1(types.STR), _h239, types.UNIT, none)
-        if e.tfiles.len() > 0 {
+        let mut saved: List[u8] = List.new()
+        if lib {
+            let _h239 = args1(msg(inout e, "lib"))
+            call(inout e, p, lit("ei_set_file"), tys1(types.STR), _h239, types.UNIT, none)
+        } else {
+            // an ei_callback (core/eider_rt.h): five pointers
+            saved = reg(inout e)
+            bytes.append(inout e.ent, catb(lit("  "), cat(saved, " = alloca [5 x ptr], align 8\n")))
+            call(inout e, p, lit("ei_callback_enter"), tys1(types.STR), args1(saved), types.UNIT, none)
+        }
+        if lib && e.tfiles.len() > 0 {
             let mut n: u32 = 0
             for t in e.tfiles {
                 if t + 1 > n {
@@ -7502,20 +7517,23 @@ fn export_fns(inout e: E, p: lower.P) {
         }
         if is_void(fd.ret) {
             call_user(inout e, p, f, gf.args, none)
+            callback_leave(inout e, p, saved)
             gret_void(inout e)
         } else if is_scalar(p, fd.ret) {
             let r = call_user(inout e, p, f, gf.args, none)
+            callback_leave(inout e, p, saved)
             gret_v(inout e, p, r)
         } else {
             let r = temp(inout e, p, fd.ret)
             call_user(inout e, p, f, gf.args, r)
+            callback_leave(inout e, p, saved)
             gret_a(inout e, p, r)
         }
         // external, and for wasm32 exported under its name
         if !e.term {
             gret_void(inout e)
         }
-        let mut h = lit("define ")
+        let mut h = if lib { lit("define ") } else { lit("define weak ") }
         bytes.append(inout h, ret_text(inout e, p, gf.sig))
         bytes.append(inout h, lit(" @"))
         bytes.append(inout h, name)
@@ -7532,6 +7550,22 @@ fn export_fns(inout e: E, p: lower.P) {
         flush_fn(inout e, h)
         e.gdef.insert(h64(name), true)
     }
+}
+
+/// The end of a program's export wrapper: the thread is C's caller again (`saved`: what
+/// ei_callback_enter kept; "" in a library, which has none).
+fn callback_leave(inout e: E, p: lower.P, saved: List[u8]) {
+    if saved.len() == 0 { return }
+    let none: List[u8] = List.new()
+    call(inout e, p, lit("ei_callback_leave"), tys1(types.STR), args1(saved), types.UNIT, none)
+}
+
+/// Whether an `extern "c"` function of the program binds the C symbol `name`.
+fn binds(p: lower.P, name: List[u8]) -> bool {
+    for x in p.ir.externs {
+        if bytes.eq(x.symbol, name) { return true }
+    }
+    false
 }
 
 // ---- the program
@@ -7612,11 +7646,14 @@ pub fn program_prof(p: lower.P, file: List[u8], tests: bool, lib: bool, paths: L
     }
     // the entry points, then the glue everything asks for
     if lib {
-        export_fns(inout e, p)
-    } else if tests {
-        test_main(inout e, p, file)
-    } else if main_f != NONE {
-        main_fn(inout e, p, file, main_f)
+        export_fns(inout e, p, true)
+    } else {
+        if !wasm { export_fns(inout e, p, false) }
+        if tests {
+            test_main(inout e, p, file)
+        } else if main_f != NONE {
+            main_fn(inout e, p, file, main_f)
+        }
     }
     glue_all(inout e, p)
     files_table(inout e, p)

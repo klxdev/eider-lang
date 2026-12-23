@@ -1,0 +1,17 @@
+// A trap in a callback ends the process: it would otherwise leave by a longjmp over C's frames,
+// even when the program called C inside a `Task.catch`, or inside a test.
+extern "c" fn cb_div(a: i32, b: i32) -> i32
+
+export fn host_div(a: i32, b: i32) -> i32 { a / b }
+
+fn main() uses io, ffi, threads {
+    match Task.catch(|| -> i32 { unsafe { cb_div(1, 0) } }) {
+        Ok(n) => { print("ok") }
+        Err(e) => { print("contained: {e}") }
+    }
+}
+
+test "a callback works in a test" {
+    let n = unsafe { cb_div(6, 3) }
+    assert n == 2
+}

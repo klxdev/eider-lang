@@ -31,5 +31,6 @@ int main(void) { return eider_checked_div(1, 0); }
 EOT
 $CC -I"$T" -o "$T/d_trap" "$T/trap.c" "$T/libmathlib.a" && "$T/d_trap" 2>/dev/null
 [ $? -eq 101 ] || { echo "FAIL trap exit code"; exit 1; }
+sh tests/export/callback/run.sh "$E" || exit 1
 echo "ok   tests/export (C and C++ consumers, static + shared)"
 rm -rf "$T"
