@@ -113,6 +113,16 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   reported; a correct program must stay clean). See docs/site/tooling/compiler.md,
   "Debugging".
 
+- **`std.math` works in static builds (#284).** In a program built with `--target
+  x86_64-linux-musl` or `aarch64-linux-musl` every function of libm (`floor`, `sqrt`, `exp`,
+  `sin`, `pow` and the rest) returned NaN, silently; converting such a result to an integer
+  then trapped. The C core refers to libm weakly, so that a program without it links, and a
+  static link takes no library member for a weak reference. The core of a static build
+  (`--target`, or `-static` in `EIDER_CFLAGS`) is now compiled with `-DEC_STATIC_LIBM`, which
+  makes the references ordinary ones. If you link an `--object` build statically by hand, add
+  that flag to the compile of `eider_core.c` (docs/site/tooling/cross.md). Rebuild static
+  programs that use `std.math`. Test: `tests/cross/math.ei`.
+
 ## 0.10.5
 
 ### Compiler
