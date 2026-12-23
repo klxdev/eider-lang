@@ -127,6 +127,12 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   ignored there, so `build --lib -l name` with a library outside the system's directories made the
   `.a` and then failed with `cannot find -lname`.
 
+### Documentation
+
+- **The sign and payload of a NaN are unspecified (#281).** `(0.0 / 0.0).to_bits()` can differ between
+  a debug and a release build, and between targets; IEEE 754 leaves them open and so does Eider.
+  Nothing changes in what programs do. See docs/site/reference/types.md, "Floating point".
+
 ## 0.10.5
 
 ### Compiler
