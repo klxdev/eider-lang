@@ -263,6 +263,18 @@ echo "$(verdict $inscope) check: $agree/$inscope run tests in scope agree ($tota
 check_set 1 compiler/tests/check/fail/*.ei compiler/tests/check/pass/*.ei
 echo "$(verdict $total) check: $agree/$inscope eiderc check cases agree (compiler/tests/check)"
 
+# lowers: what `check` accepts, the backend lowers: `emit-llvm` of every check/pass file with a `main`
+# (a check-only file does not show that its program can be built, #283)
+ltotal=0
+lok=0
+for f in compiler/tests/check/pass/*.ei; do
+  grep -q '^fn main' "$f" && ! grep -q '// mode: wasm' "$f" || continue
+  ltotal=$((ltotal + 1))
+  if $new emit-llvm "$f" >/dev/null 2>target/runtest/lowers; then lok=$((lok + 1)); else echo "FAIL lowers: emit-llvm $f"; head -3 target/runtest/lowers; fail=1; fi
+done
+if [ "$lok" = "$ltotal" ]; then v="ok  "; else v="FAIL"; fi
+echo "$v lowers: $lok/$ltotal accepted programs of compiler/tests/check/pass give LLVM IR"
+
 # multi: programs with several independent errors (compiler/tests/check/multi): everything
 # `check --json` and `check` print, against the oracle (X.check.json, X.check.err: every
 # diagnostic in order, the summary, the --max-errors note); a first line `// args: <options>`

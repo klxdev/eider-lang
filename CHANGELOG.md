@@ -130,6 +130,14 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   field that closes the cycle has the error type, so the rest of the program is checked and
   its other errors are reported.
 
+- **A comptime constant that reads an attribute naming a later comptime constant (#283).**
+  `const LEVEL: i64 = comptime level()`, where `level` reads by reflection an attribute value
+  that names `K`, a comptime constant not evaluated yet, was dropped without a message:
+  `check` said ok, and `build` and `run` stopped with "internal error: the LLVM backend can't
+  lower main: an aggregate constant", or, when the constant was only formatted into text,
+  printed nothing for it. `LEVEL` now waits for `K`, as was intended, and a cycle is reported.
+  The compiler's tests now lower every program `check` accepts in compiler/tests/check/pass.
+
 ## 0.10.5
 
 ### Compiler
