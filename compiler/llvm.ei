@@ -7467,7 +7467,7 @@ fn test_main(inout e: E, p: lower.P, file: List[u8]) {
 ///
 /// A program (`lib` false, #289) defines them too, for the C code it links to call back. There the
 /// trap files are main's own, the body runs between ei_callback_enter and _leave (a trap or a wait
-/// must not leave C's frames: docs/compiler.md "C8.123"), and the symbol is weak: C code that
+/// must not leave C's frames: docs/compiler.md "C8.124"), and the symbol is weak: C code that
 /// already defines `eider_<name>` keeps its own, and a name an `extern "c"` of the program binds is
 /// left to what the program links, both as before 0.10.6.
 fn export_fns(inout e: E, p: lower.P, lib: bool) {

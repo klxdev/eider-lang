@@ -1,5 +1,5 @@
 #!/bin/sh
-# C code that a program links calls the program's `export fn`s back (#289; docs/compiler.md "C8.123").
+# C code that a program links calls the program's `export fn`s back (#289; docs/compiler.md "C8.124").
 # Usage: sh tests/export/callback/run.sh [eiderc]   (default: scripts/ei)
 #   CB_TARGET=<triple>  builds for a static musl target (EIDER_SYSROOT as docs/site/tooling/cross.md);
 #   CB_CC, CB_RUN       the C compiler for the C side, and what runs the programs (an emulator)
