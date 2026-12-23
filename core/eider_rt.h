@@ -52,6 +52,14 @@ void ei_set_file(const char *file);
 void ei_set_files(const char *const *files, int32_t n);
 /* This thread's test hook: traps longjmp(*jb, 1) instead of exiting. NULL clears it. */
 void ei_set_trap_jmp(jmp_buf *jb);
+/* C calls back into a program: generated around the body of each `export fn` a program defines
+   (not a library's; core/RUNTIME.md "Callbacks from C"). Between enter and leave the caller is a
+   plain thread with no `ei_try` and no test hook: a trap ends the process instead of a longjmp
+   over C's frames, and a wait blocks the thread instead of parking the task under them. The
+   record is the caller's, on its stack; calls nest. */
+typedef struct { void *try_top, *trap_jmp, *worker, *task, *trace; } ei_callback;
+void ei_callback_enter(ei_callback *s);
+void ei_callback_leave(const ei_callback *s);
 /* ei_trap whose message is the data of a fresh String the trap owns and frees (a message built for the trap). */
 _Noreturn void ei_trap_owned(char *msg, int32_t line);
 /* the line of the call of a `@[track_caller]` function (docs/compiler.md, "Caller locations") */

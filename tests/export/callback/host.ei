@@ -1,0 +1,84 @@
+// A program whose C library (cb.c) calls back into its `export fn`s (#289).
+import std.task
+import std.time
+import shapes
+
+type Vec2 = { x: i32, y: i32 }
+type Tri = { a: f64, b: f64, c: f64 }
+
+extern "c" fn cb_add(a: i32, b: i32) -> i32
+extern "c" fn cb_len() -> i64
+extern "c" fn cb_records() -> i32
+extern "c" fn cb_each(n: i32)
+extern "c" fn cb_area(w: i32, h: i32) -> i32
+extern "c" fn cb_guarded(b: i32) -> i32
+extern "c" fn cb_nest(n: i32) -> i32
+extern "c" fn cb_wait(n: i32) -> i32
+extern "c" fn cb_thread(n: i32) -> i32
+extern "c" fn cb_fill(inout b: List[u8])
+
+export fn host_add(a: i32, b: i32) -> i32 { a + b }
+
+export fn host_len(s: str) -> i64 {
+    let t = String.from(s)
+    t.len() as i64
+}
+
+export fn host_swap(v: Vec2) -> Vec2 { Vec2(v.y, v.x) }
+
+export fn host_sum(t: Tri) -> f64 { t.a + t.b + t.c }
+
+export fn host_even(n: u32) -> bool { n % 2 == 0 }
+
+export fn host_note(n: i32) uses io { print("note {n}") }
+
+export fn host_div(a: i32, b: i32) -> i32 { a / b }
+
+// a trap contained inside the callback stays there
+export fn host_guarded(b: i32) -> i32 uses threads {
+    match Task.catch(|| -> i32 { host_div(10, b) }) {
+        Ok(n) => n
+        Err(e) => 1000
+    }
+}
+
+// the callback sleeps, and joins a task that sleeps
+export fn host_wait(n: i32) -> i32 uses threads, clock {
+    let t = spawn(|| -> i32 {
+        time.sleep_ms(5)
+        n * 2
+    })
+    time.sleep_ms(5)
+    t.join()
+}
+
+export fn host_nest(n: i32) -> i32 uses ffi { unsafe { cb_nest(n) } }
+
+fn main() uses io, ffi, threads, clock {
+    print(unsafe { cb_add(40, 2) })
+    print(unsafe { cb_len() })
+    print(unsafe { cb_records() })
+    unsafe { cb_each(3) }
+    print(unsafe { cb_area(6, 7) })
+    print(unsafe { cb_guarded(5) })
+    print(unsafe { cb_guarded(0) })
+    print(unsafe { cb_nest(50) })
+    let mut b: List[u8] = List[0, 0, 0, 0]
+    let before = b.copy()
+    unsafe { cb_fill(inout b) }
+    print("{b[0]} {b[3]} {before[3]}")
+    let w = unsafe { cb_wait(21) }
+    print("main waits {w}")
+    let ts = List[spawn(|| -> i32 { unsafe { cb_wait(1) } }), spawn(|| -> i32 { unsafe { cb_wait(2) } }), spawn(|| -> i32 { unsafe { cb_wait(3) } })]
+    for t in ts { print("task waits {t.join()}") }
+    let o = unsafe { cb_thread(7) }
+    print("thread {o}")
+    // the caller's own catch is there again after a callback
+    match Task.catch(|| -> i32 {
+        let n = unsafe { cb_add(1, 2) }
+        n + host_div(1, 0)
+    }) {
+        Ok(n) => { print("not contained") }
+        Err(e) => { print("contained: {e}") }
+    }
+}

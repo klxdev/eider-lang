@@ -1,0 +1,6 @@
+// A library whose own C library calls back into it (`build --lib -l`).
+extern "c" fn cb_div(a: i32, b: i32) -> i32
+
+export fn host_div(a: i32, b: i32) -> i32 { a / b }
+
+export fn half(n: i32) -> i32 uses ffi { unsafe { cb_div(n, 2) } }

@@ -22,9 +22,12 @@ the surrounding code can reach it:
 4. **A byte list is a pointer and a length.** C may read `n` bytes at the pointer, and for an `inout List[u8]`
    write them (and no more than `n`). It must not keep the pointer: the list may move, be shared, or be dropped
    after the call.
-5. **C does not call back, unwind, or longjmp into Eider.** No pointers or callbacks cross into C from Eider; C that
-   calls `exit`, `abort` or `longjmp` out of the call ends or corrupts the program, and C++ exceptions must not
-   escape.
+5. **C calls back only through an `export fn`, and does not unwind or longjmp into Eider.** C may call the program's
+   `eider_<name>` functions while the program runs, with arguments of the declared types (a `str` is NUL-terminated
+   UTF-8, valid for as long as the callback uses it). It must not write memory it was lent and that Eider has
+   taken back, nor `longjmp` over a callback's frames. C that calls `exit`, `abort` or `longjmp` out of the call ends
+   or corrupts the program, and C++ exceptions must not escape, from the call or through a callback. The runtime keeps
+   its side: a trap in a callback never jumps over C's frames, and a callback returns on the thread it was called on.
 6. **C does not touch Eider's state.** It must not install signal handlers, change the runtime's file descriptors or
    threads, or call the runtime's own `ei_*` and `ec_*` functions, except where the package is the toolchain's own
    core.

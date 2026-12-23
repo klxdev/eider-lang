@@ -1022,6 +1022,8 @@ fn build_lib_with(h: List[u8], file: List[u8], out: List[u8], libs: List[List[u8
     so.push(s("-o"))
     so.push(sofile)
     for o in objs { so.push(o) }
+    // the user's flags too: `-L<dir>` for the `-l` libraries, a sanitizer's runtime
+    extra_flags(inout so)
     add_libs(inout so, libs)
     tool(so, "linking the shared library failed")
     write_or_fail(hfile, h)

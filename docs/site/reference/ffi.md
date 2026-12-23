@@ -219,6 +219,15 @@ int main(void) {
 }
 ```
 
+In a program (`build`, `run`, `test`) the same `eider_<name>` functions are defined for the C
+code it links, so C can call the program back (from Eider 0.10.6; not for the WebAssembly
+targets). They are weak symbols: a definition in the C code takes precedence, and an export whose
+symbol an `extern "c"` of the program binds is not defined. In a callback there is no enclosing
+`Task.catch` or test: a trap not contained inside it ends the process with 101. A wait blocks the
+thread (the task is not parked). The capabilities of an export are not required of `main`. See the
+[guide](../guide/ffi.md#calling-back-into-a-program) and [the unsafe
+contract](unsafe-contract.md#what-you-promise).
+
 The full example, with C and C++ consumers linked statically and dynamically, is in
 `tests/export/` (`mathlib.ei`, `driver.c`, `run.sh`).
 

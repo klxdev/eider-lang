@@ -6671,3 +6671,35 @@ docs/design/memory-safety.md, "Sanitizers".
 checks of loaded `bool` and enum values. A sanitizer build of a WebAssembly module is not a
 thing. Reports name `f_<function>.i` symbols and, with `-g`, `.ei` lines; nothing demangles
 the glue names.
+
+## C8.124: C calls a program's exports back (#289)
+
+Decision C981. `eider_<name>` was emitted for each `export fn` by `build --lib` only; a program that
+linked C code naming one got an undefined reference. `llvm.export_fns` now runs for programs and test
+drivers too (never for a WebAssembly target). What differs from a library's wrapper:
+
+- **The trap files** are not set: `main` has set them, and a library's `ei_set_file("lib")` would
+  rename the program's later traps. A callback's trap names its real file and line.
+- **`ei_callback_enter`/`_leave`** (core/RUNTIME.md "Callbacks from C") stand around the body, so a trap
+  never leaves by a `longjmp` over C's frames and a wait never parks a task that has C's frames on its
+  stack. Both were possible as soon as C could call back; a library's exports have the same C caller
+  but no Eider code below it.
+- **The symbol is `weak`**, and is left out when an `extern "c"` of the program binds the same name. So a
+  program that linked before links to the same functions: C code with an `eider_<name>` of its own
+  keeps it, and an extern still reaches the library's.
+
+**Why no checker rule changes.** During an extern call the caller's values are reachable from the
+callback only through its parameters, which are C-safe scalars, text and records of them: there are no
+globals, an export takes no List, `Ref` or handle, and an `inout List[u8]` lent to C is known to Eider
+only as the caller's place. So the exclusivity of `inout` and the counts of shared buffers, which are not atomic,
+hold as before. The generated code gives extern declarations no attribute that says they don't call back.
+
+**Not checked.** The capabilities an export uses are not added to those of the function that calls C:
+the compiler doesn't know which externs call back. `ffi` already stands for code that may do anything.
+The runtime sandbox has `main`'s capabilities.
+
+A program without an `export fn` has the IR it had. Tests: tests/export/callback (static, shared, test
+driver, one worker, OS threads for tasks, a thread of C's, C's own symbol; `CB_TARGET` for static musl).
+
+`build --lib` also passes `EIDER_CFLAGS` to the link of the shared library, as program builds do: `-L<dir>` was
+missing there, so `-l <name>` was found only in the system's directories (`cannot find -l<name>`).

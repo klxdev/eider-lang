@@ -113,6 +113,20 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   reported; a correct program must stay clean). See docs/site/tooling/compiler.md,
   "Debugging".
 
+- **C code can call a program back (#289, first half).** The `export fn`s of an ordinary program
+  (`build`, `run`, `test`) are defined as `eider_<name>` for the C code it links, as `build --lib`
+  always did for a library; before, C that named one failed to link (`undefined reference to
+  `eider_host_add'`). A trap in a callback ends the process, even when the program called C inside a
+  `Task.catch`, because leaving over C's frames would leave C's work half done; a wait in a callback blocks
+  the thread. The symbols are weak, so a program that links C code with an `eider_<name>` of its
+  own is linked as it was. A callback can't reach the program's state: a context value that goes
+  through C and back, and List parameters for exports, are the other half of #289 and are not in
+  this release. See "Calling back into a program" in docs/site/guide/ffi.md. Tests:
+  `tests/export/callback`.
+- **`build --lib` passes `EIDER_CFLAGS` to the link of the shared library (#289).** `-L<dir>` in it was
+  ignored there, so `build --lib -l name` with a library outside the system's directories made the
+  `.a` and then failed with `cannot find -lname`.
+
 ## 0.10.5
 
 ### Compiler

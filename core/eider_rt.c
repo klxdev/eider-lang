@@ -3116,6 +3116,35 @@ static void *main_run(void *p) {
 #define EI_MAIN_STACK_DEFAULT EI_MAIN_STACK
 #endif
 
+// ---- callbacks from C (core/RUNTIME.md "Callbacks from C")
+
+/* Out of line and in one place: nothing between the two parks (the task is taken off), so the thread
+   that leaves is the thread that entered, and the thread-locals are its own. */
+void ei_callback_enter(ei_callback *s) {
+  s->try_top = try_top;
+  s->trap_jmp = trap_jmp;
+  s->trace = trace_cur;
+  try_top = NULL;
+  trap_jmp = NULL;
+  trace_cur = NULL;
+#if defined(EI_TASKS)
+  s->worker = worker_self();
+  s->task = task_self();
+  tls_task_set(NULL, NULL);
+#else
+  s->worker = s->task = NULL;
+#endif
+}
+
+void ei_callback_leave(const ei_callback *s) {
+  try_top = s->try_top;
+  trap_jmp = s->trap_jmp;
+  trace_cur = s->trace;
+#if defined(EI_TASKS)
+  tls_task_set(s->worker, s->task);
+#endif
+}
+
 int ei_main(int (*body)(void)) {
 #if defined(EI_GUARDED_STACKS)
   main_ctx m;

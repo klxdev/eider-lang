@@ -135,7 +135,8 @@ EIDER_CFLAGS="-L/opt/foo/lib" scripts/ei run app.ei -l foo
   uint64_t n`; `uint8_t *p, uint64_t n` for `inout`); an `inout` list is made the caller's own first, and a
   linear overrun of up to 64 bytes past its end is caught when the call returns. A C API that needs a
   struct or a callback is wrapped in a small C function first.
-- An extern can't be used as a function value (it would escape `unsafe`).
+- An extern can't be used as a function value (it would escape `unsafe`). C code calls the program back
+  by name, through an [`export fn`](#calling-back-into-a-program).
 - Extern functions are global names, not namespaced by module: two declarations of one
   symbol in a program are E0107, even in different modules.
 - Extern declarations use an ELF assembler label for the symbol; Mach-O (macOS) would need
@@ -234,6 +235,57 @@ Rules and behaviour:
 - Each header's include guard comes from the library's name (`EIDER_TEMPS_H` for
   `temps.h`), so one C file can include the headers of several Eider libraries, as long
   as they don't export records of the same name.
+
+## Calling back into a program
+
+An ordinary program's `export fn`s are there for the C code it links too (from Eider 0.10.6): C
+that needs a function from the program declares `eider_<name>` and calls it.
+
+```c
+/* sum.c */
+#include <stdint.h>
+int32_t eider_price(int32_t item);
+
+int32_t total(int32_t n) {
+    int32_t t = 0;
+    for (int32_t i = 0; i < n; i++) t += eider_price(i);
+    return t;
+}
+```
+
+```eider,ignore
+// app.ei
+extern "c" fn total(n: i32) -> i32
+
+export fn price(item: i32) -> i32 { item * 10 }
+
+fn main() uses io, ffi {
+    print(unsafe { total(4) })
+}
+```
+
+```sh
+cc -c sum.c && ar rcs libsum.a sum.o
+EIDER_CFLAGS="-L." scripts/ei run app.ei -l sum          # 60
+```
+
+`scripts/ei emit-header app.ei` prints the declarations for C. What a callback can and can't do:
+
+- **It sees its arguments and nothing else.** Eider has no globals, so a callback can't reach a
+  variable of the function that called C, and there is no way yet to pass a handle to the program's
+  state through C and back. The types are those of any `export fn`: no List, `String` or `Ref`.
+- **A trap ends the process** (exit code 101), even when the program called C inside a
+  `Task.catch` or a test: leaving over C's frames would skip whatever C still had to do. A
+  `Task.catch` inside the callback contains the callback's own traps.
+- **A wait blocks the thread.** A callback that sleeps, joins, receives or reads a socket holds the
+  worker thread its task runs on, as the C call around it does. Other tasks go on on other workers.
+- C may call back from a thread of its own. The program must still be running: C must not call back
+  once `main` has returned.
+- **Capabilities.** The compiler can't see that C calls the export, so what the export `uses` is not
+  asked of `main`. Declare it on the function that calls C; `--sandbox` allows what `main` declares.
+- A `str` that C passes must be NUL-terminated UTF-8 and live as long as the callback uses it.
+- The symbol is found by code linked with the program, static or shared, not by a library opened
+  later with `dlopen`. If the C code defines an `eider_<name>` itself, it keeps its own.
 
 For JavaScript and the browser, the same `export fn`s become a WebAssembly module:
 [WebAssembly](wasm.md).
