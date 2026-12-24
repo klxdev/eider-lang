@@ -44,6 +44,52 @@ The built-in and prelude types are never written through a module: `strings.Stri
 `usize` is the type of lengths and indices: `len()` returns a `usize` and `xs[i]` needs
 `i: usize`.
 
+### Limits of the numeric types
+
+Every numeric type has its limits as [constants](items.md#constants-of-a-type):
+
+| Types | Constants |
+|---|---|
+| `i16` `i32` `i64` `u8` `u16` `u32` `u64` `usize` | `MIN`, `MAX`, `BITS` |
+| `f32` `f64` | `MIN`, `MAX`, `MIN_POSITIVE`, `EPSILON`, `INFINITY`, `NEG_INFINITY`, `NAN` |
+
+```eider
+const NO_LIMIT: u32 = u32.MAX
+
+fn shown(limit: u32) -> String {
+    match limit {
+        0 => String.from("nothing")
+        u32.MAX => String.from("no limit")
+        n => "{n}"
+    }
+}
+
+fn main() uses io {
+    print(shown(NO_LIMIT))
+    print(shown(20))
+    print("{i64.MIN} {u8.MAX} {f64.EPSILON}")
+    let x: u32 = 1
+    print(x << (u32.BITS - 1))
+}
+```
+
+```output
+no limit
+20
+-9223372036854775808 255 2.220446049250313e-16
+2147483648
+```
+
+- Each constant has the type it is read from, `BITS` too, since the count of a shift has the type of
+  the shifted value: `u8.BITS` is the `u8` 8.
+- A float's `MIN` is its most negative finite value, `-MAX`; the smallest positive normal value is
+  `MIN_POSITIVE`. `EPSILON` is the distance from 1.0 to the next value. `NAN` is a quiet NaN, equal
+  to nothing, itself included: test with `x.is_nan()`.
+- The integers' limits can be [patterns](patterns.md); no float can, so `f64.NAN` in a pattern is
+  E0401.
+- They need no import and can't be declared again (`impl u32 { const MAX ... }` is E0107). A
+  variable, constant or import named `u32` hides them, as it hides the type's functions.
+
 ### Integer literals
 
 An integer literal has no suffix; its type comes from where it is used:
@@ -254,7 +300,8 @@ refuses floats (E0807).
 
 **Conversions.** See [Conversions: `as`](#conversions-as). `std/math` (`import std.math`)
 has the functions as methods (`x.sqrt()`, `a.max(b)`, `y.atan2(x)`, `f64.from_bits(b)`) and
-the constants (`math.PI`); `min` and `max` ignore a NaN operand.
+the constants (`math.PI`); `min` and `max` ignore a NaN operand. Its `math.MAX`, `math.MAX_F32` and
+the like are the [limits](#limits-of-the-numeric-types) `f64.MAX` and `f32.MAX` under older names.
 
 ```eider
 import std.math

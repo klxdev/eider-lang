@@ -230,6 +230,8 @@ pub type C = {
     variants: Map[u64, u32],
     fns: Map[u64, u32],
     consts: Map[u64, u32],
+    /// the constants of types ("Constants of types" below): by the type's head and the name, into `cdefs`
+    tconsts: Map[u64, Map[u32, u32]],
     traits: Map[u64, u32],
     trs: List[Item],
     timpls: List[TImpl],
@@ -4824,7 +4826,7 @@ fn new_checker(p: resolve.Program, lib: bool) -> C {
     let lt = new_lang(inout p2.names)
     let mut i0 = ir.new()
     if p2.shown.len() > 0 { i0.entry = p2.shown[0].copy() }
-    C(p2, types.new(), i0, pats.new(), w, Map.new(), Map.new(), Map.new(), Map.new(), Map.new(),
+    C(p2, types.new(), i0, pats.new(), w, Map.new(), Map.new(), Map.new(), Map.new(), Map.new(), Map.new(),
         List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(), List.new(), List.new(),
         List.new(), List.new(), List.new(),
         no_subst(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(),
@@ -5109,6 +5111,13 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
         reset_frames(inout c)
         push_scope(inout c)
         let k = resolve.item_key(c.p, it.m, n.a)
+        let mut thead: u64 = 0
+        if n.h > 0 {
+            match type_const_head(inout c, it, n) {
+                Some(h) => { thead = h }
+                None => { continue }
+            }
+        }
         // a variant's name is a value's name too: one rule for a const and for a fn (#77)
         if c.consts.contains(k) || c.fns.contains(k) || c.variants.contains(k) {
             let rd = err("E0107", n.line, n.col, q("`", kt(c, k), "` is already defined"))
@@ -5134,6 +5143,14 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
             let pv = poison_v(inout c)
             c.consts.insert(k, c.cdefs.len() as u32)
             c.cdefs.push(ConstDef(k, it.m, n.b == 1, pv.ty, false, fold.zero(), pv.op, it.node, false))
+        }
+        if n.h > 0 {
+            let mut names: Map[u32, u32] = match c.tconsts.get(thead) {
+                Some(x) => x
+                None => Map.new()
+            }
+            names.insert(n.g - 1, mget(c.consts, k))
+            c.tconsts.insert(thead, names)
         }
     }
     // 6b. attributes: declarations, then uses ("Attributes")
@@ -5249,6 +5266,246 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
     }
     if c.wasm && uses_thread_types(c) { record(inout c, wasm_threads_error()) }
     Ok(true)
+}
+
+// ---- Constants of types (docs/compiler.md, "C8.127")
+//
+// `impl T { pub const N: ... }` is a constant of the module whose name is `T.N` (parse.ei), so it is
+// evaluated, checked and seen by other modules as a module constant is; `tconsts` finds it by the type.
+// The limits of the numeric types (`u32.MAX`) are constants of the types the compiler knows itself
+// (`num_const`). A name that is a variable, a constant or an import where it stands is that and no type.
+
+/// The head of the type whose constant n (of item it) is, or None when it can't be declared (reported).
+fn type_const_head(inout c: C, it: Item, n: ast.Node) -> Option[u64] {
+    let im = ndm(c, it.m, n.h - 1)
+    let tgt = ndm(c, it.m, im.b)
+    let ai = alias_of(c, it.m, tgt)
+    // (register_impl reported it)
+    if ai != NONE && !alias_distinct(c, ai) { return None }
+    match resolve_ty(inout c, it.m, im.b) {
+        Ok(t) => { if poisoned(c, t) { return None } }
+        Err(d) => {
+            // once, and the impl's methods report it when there are any
+            if im.f == 0 && atm(c, it.m, im.i, 0) == it.node { record(inout c, d) }
+            return None
+        }
+    }
+    let head = resolve.name_key(c.p, it.m, tgt.a, tgt.b, tgt.line, tgt.col)
+    let name = n.g - 1
+    let label = label_of(c, kt(c, head), name)
+    let mut taken: List[u8] = List.new()
+    if num_bits(c, head, name).ty != NONE {
+        taken = q("every ", kt(c, head), " has a built-in constant of this name")
+    } else {
+        match c.tconsts.get(head) {
+            Some(names) => { if names.contains(name) { taken = s("the type has a constant of this name") } }
+            None => {}
+        }
+        let di = mget(c.tmpl, head)
+        if di != NONE && c.t.defs[di as usize].is_enum {
+            let d = c.t.defs[di as usize].copy()
+            match types.find_variant(c.t, d, resolve.key(resolve.key_pre(d.key), name)) {
+                Some(_) => { taken = s("the enum has a variant of this name") }
+                None => {}
+            }
+        }
+        if meth_cands(c, head, name, 0).len() > 0 { taken = s("the type has a method or function of this name") }
+        let bk = builtin_head_kind(c, head)
+        if bk != NONE && (builtin_method(c, bk, name) || builtin_static(c, resolve.key_sym(head), name)) { taken = s("the type has a built-in method of this name") }
+    }
+    if taken.len() > 0 {
+        let mut d = err("E0107", n.line, n.col, q("`", label, "` is already defined"))
+        d.help = taken
+        record(inout c, d)
+        return None
+    }
+    Some(head)
+}
+
+/// A built-in constant of a numeric type: its type (NONE: there is none) and value (`w` of an integer, the
+/// bits of a float).
+type NumConst = { ty: u32, w: fold.Wide, bits: u64 }
+
+/// `MIN`, `MAX` and `BITS` of an integer type, each of the type itself; the limits and special values of a
+/// float type.
+fn num_bits(c: C, head: u64, name: u32) -> NumConst {
+    let none = NumConst(NONE, fold.zero(), 0)
+    if !is_num_head(c, head) { return none }
+    let ik = sym_index(c.w.ints, resolve.key_sym(head))
+    let w = nm(c, name)
+    if ik < 8 {
+        // (the integer types' ids are their kinds)
+        if bytes.eq(w, s("MIN")) { return NumConst(ik, imin(ik), 0) }
+        if bytes.eq(w, s("MAX")) { return NumConst(ik, imax(ik), 0) }
+        if bytes.eq(w, s("BITS")) { return NumConst(ik, fold.of_u64(types.bits(ik) as u64), 0) }
+        return none
+    }
+    let names = ["MIN", "MAX", "MIN_POSITIVE", "EPSILON", "INFINITY", "NEG_INFINITY", "NAN"]
+    let f32s: [u64; 7] = [4286578687, 2139095039, 8388608, 872415232, 2139095040, 4286578688, 2143289344]
+    let f64s: [u64; 7] = [18442240474082181119, 9218868437227405311, 4503599627370496, 4372995238176751616, 9218868437227405312, 18442240474082181120, 9221120237041090560]
+    for i in 0..7 {
+        if bytes.eq(w, s(names[i as usize])) { return NumConst(ik, fold.zero(), if ik == types.F32 { f32s[i as usize] } else { f64s[i as usize] }) }
+    }
+    none
+}
+
+/// Whether head is a built-in integer or float type.
+fn is_num_head(c: C, head: u64) -> bool {
+    if resolve.key_pre(head) != 0 { return false }
+    let i = sym_index(c.w.ints, resolve.key_sym(head))
+    i != NONE && (i < 8 || i == types.F32 || i == types.F64)
+}
+
+fn num_v(inout c: C, x: NumConst) -> V {
+    if types.is_int(c.t, x.ty) { return const_v(inout c, x.ty, x.w) }
+    v_of(x.ty, ir.op_float(inout c.ir, x.ty, x.bits))
+}
+
+/// The constant `name` of the type `head` (index into cdefs), or NONE.
+fn tconst_of(c: C, head: u64, name: u32) -> u32 {
+    match c.tconsts.get(head) {
+        Some(names) => {
+            match names.get(name) {
+                Some(ci) => ci
+                None => NONE
+            }
+        }
+        None => NONE
+    }
+}
+
+/// The head of the type that the name x (an EIdent) stands for in an expression: not a variable or a
+/// constant of that name.
+fn type_head(c: C, x: ast.Node) -> Option[u64] {
+    if x.kind != ast.EIdent { return None }
+    let k = ekey(c, x)
+    if lookup(c, k) != NONE || c.consts.contains(k) { return None }
+    if x.b == 0 && x.a == intern.S_SELF_TYPE {
+        let t = subst_get(c.tsubst, x.a)
+        if t == NONE || poisoned(c, t) { return None }
+        return Some(head_of(c, t))
+    }
+    // (a type parameter of the function hides a type of its name)
+    if x.b == 0 && subst_get(c.tsubst, x.a) != NONE { return None }
+    if is_type_name(c, k) { Some(k) } else { None }
+}
+
+/// Whether the name x (an EIdent) stands for a type that has constants.
+fn has_tconsts(c: C, x: ast.Node) -> bool {
+    match type_head(c, x) {
+        Some(h) => is_num_head(c, h) || c.tconsts.contains(h)
+        None => false
+    }
+}
+
+/// Whether an impl of the type `head` declares the constant `name`: one not checked yet, or left out of a
+/// comptime evaluator.
+fn declares_tconst(c: C, head: u64, name: u32) -> bool {
+    for m in 0..c.p.mods.len() {
+        let a = c.p.mods[m].ast
+        for k in 0..a.items_len {
+            let n = a.nodes[ast.at(a, a.items_start, k) as usize]
+            if n.kind != ast.IImpl || n.j == 0 { continue }
+            let t = a.nodes[n.b as usize]
+            if resolve.name_key(c.p, m as u32, t.a, t.b, t.line, t.col) != head { continue }
+            for q in 0..n.j {
+                if a.nodes[ast.at(a, n.i, q) as usize].g == name + 1 { return true }
+            }
+        }
+    }
+    false
+}
+
+/// E0110 for `Type.name` where the type has constants, none of this name (so far); an enum without one has
+/// its own message.
+fn no_tconst(c: C, head: u64, name: u32, line: u32, col: u32) -> Option[diag.Diag] {
+    let num = is_num_head(c, head)
+    let later = declares_tconst(c, head, name)
+    let di = mget(c.tmpl, head)
+    if !later && !num && (!c.tconsts.contains(head) || (di != NONE && c.t.defs[di as usize].is_enum)) { return None }
+    let mut d = err("E0110", line, col, q("unknown constant `", label_of(c, kt(c, head), name), "`"))
+    if num {
+        let int = sym_index(c.w.ints, resolve.key_sym(head)) < 8
+        d.help = q("`", kt(c, head), if int { "` has `MIN`, `MAX` and `BITS`" } else { "` has `MIN`, `MAX`, `MIN_POSITIVE`, `EPSILON`, `INFINITY`, `NEG_INFINITY` and `NAN`" })
+    }
+    Some(d)
+}
+
+/// The value of field expression n when it is `Type.NAME`, a constant of a type. None: it is something else
+/// (a field, a variant).
+fn type_const(inout c: C, n: ast.Node) -> Result[Option[V], diag.Diag] {
+    let b = nd(c, n.a)
+    let head = match type_head(c, b) {
+        Some(h) => h
+        None => { return Ok(None) }
+    }
+    let ci = tconst_of(c, head, n.b)
+    let di = mget(c.tmpl, head)
+    if ci != NONE {
+        if c.rec.on && di != NONE {
+            let am = c.am.copy()
+            note_def(inout c, am, b, di)
+        }
+        return Ok(Some(const_use(inout c, n, ci)))
+    }
+    let x = num_bits(c, head, n.b)
+    if x.ty != NONE { return Ok(Some(num_v(inout c, x))) }
+    if di != NONE && c.t.defs[di as usize].is_enum {
+        match types.find_variant(c.t, c.t.defs[di as usize], resolve.key(resolve.key_pre(head), n.b)) {
+            Some(_) => { return Ok(None) }
+            None => {}
+        }
+    }
+    match no_tconst(c, head, n.b, n.line, n.col) {
+        Some(d) => Err(d)
+        None => Ok(None)
+    }
+}
+
+/// `Type.NAME` in expression e, or in what e is a field or element of: the constant's name as written, or
+/// empty. Such an expression is a value, not a place.
+fn tconst_root(c: C, e: u32) -> List[u8] {
+    let n = nd(c, e)
+    if n.kind == ast.EIndex || n.kind == ast.EFieldAt { return tconst_root(c, n.a) }
+    if n.kind != ast.EField { return List.new() }
+    match type_head(c, nd(c, n.a)) {
+        Some(head) => {
+            if tconst_of(c, head, n.b) == NONE && num_bits(c, head, n.b).ty == NONE { return List.new() }
+            label_of(c, kt(c, head), n.b)
+        }
+        None => tconst_root(c, n.a)
+    }
+}
+
+/// The pattern `Type.NAME` (n.d is the type's name) when it is a constant of a type.
+fn type_const_pat(inout c: C, n: ast.Node, ty: u32, place: u32, inout lw: Lowered) -> Result[Option[u32], diag.Diag] {
+    let mut head = resolve.name_key(c.p, c.am, n.d - 1, n.b, n.line, n.col)
+    if n.b == 0 && n.d - 1 == intern.S_SELF_TYPE {
+        let t = subst_get(c.tsubst, intern.S_SELF_TYPE)
+        if t == NONE || poisoned(c, t) { return Ok(None) }
+        head = head_of(c, t)
+    } else if n.b == 0 && subst_get(c.tsubst, n.d - 1) != NONE {
+        return Err(errh("E0110", n.line, n.col, q2("unknown constant `", nm(c, n.d - 1), ".", nm(c, n.a), "`"), "a constant can't be read through a type parameter; name the type itself"))
+    } else if c.consts.contains(head) || !is_type_name(c, head) {
+        return Ok(None)
+    }
+    let label = label_of(c, kt(c, head), n.a)
+    let ci = tconst_of(c, head, n.a)
+    if ci != NONE {
+        // (the node is at the constant's name, not at a module's)
+        let mut n2 = n.copy()
+        n2.b = 0
+        return Ok(Some(const_pat(inout c, n2, ci, label, ty, place, inout lw)?))
+    }
+    let x = num_bits(c, head, n.a)
+    if x.ty != NONE {
+        let v = num_v(inout c, x)
+        return Ok(Some(value_pat(inout c, n, v, label, ty, place, inout lw)?))
+    }
+    match no_tconst(c, head, n.a, n.line, n.col) {
+        Some(d) => Err(d)
+        None => Ok(None)
+    }
 }
 
 /// Check constant node n (key k) of item it; false when it is a constant of the error type
@@ -7378,6 +7635,8 @@ fn check_assignable(c: C, target: u32, verb: str) -> Result[bool, diag.Diag] {
         return Err(d)
     }
     if c.consts.contains(r.key) { return Err(err("E0303", r.line, r.col, q2("cannot ", s(verb), " constant `", kt(c, r.key), "`"))) }
+    let tc = tconst_root(c, target)
+    if tc.len() > 0 { return Err(err("E0303", r.line, r.col, q2("cannot ", s(verb), " constant `", tc, "`"))) }
     Err(err("E0110", r.line, r.col, q("unknown name `", kt(c, r.key), "`")))
 }
 
@@ -7669,12 +7928,18 @@ fn lower_pat(inout c: C, pat: u32, ty: u32, place: u32, inout lw: Lowered) -> Re
                     None => {}
                 }
             }
+            if n.d > 0 {
+                match type_const_pat(inout c, n, ty, place, inout lw)? {
+                    Some(x) => { return Ok(x) }
+                    None => {}
+                }
+            }
             let other = mget(c.variants, k)
             if other != NONE {
                 return Err(err("E0401", n.line, n.col, q3("`", kt(c, k), "` is a variant of ", kt(c, c.t.defs[other as usize].key), ", but the value has type ", ts(c, ty), "")))
             }
             let ci = mget(c.consts, k)
-            if ci != NONE && n.c == 0 { return const_pat(inout c, n, ci, ty, place, inout lw) }
+            if ci != NONE && n.c == 0 { return const_pat(inout c, n, ci, nm(c, n.a), ty, place, inout lw) }
             lw.binds.push(Bind(k, place, ty, n.line, n.col, n.c == 1))
             Ok(pats.WILD)
         }
@@ -8189,7 +8454,7 @@ fn test_val(inout c: C, t: Test, line: u32) -> u32 {
 fn is_place(c: C, e: u32) -> bool {
     let n = nd(c, e)
     if n.kind == ast.EIdent { return lookup(c, ekey(c, n)) != NONE }
-    if n.kind == ast.EField { return static_tmpl(c, n) == NONE }
+    if n.kind == ast.EField { return static_tmpl(c, n) == NONE && tconst_root(c, e).len() == 0 }
     n.kind == ast.EIndex || n.kind == ast.EFieldAt
 }
 
@@ -8304,6 +8569,10 @@ fn expr_raw(inout c: C, e: u32, exp: u32) -> Result[V, diag.Diag] {
         ast.EReflect => reflect_value(inout c, n)
         ast.EField => {
             match ct_field(inout c, n)? {
+                Some(v) => { return Ok(v) }
+                None => {}
+            }
+            match type_const(inout c, n)? {
                 Some(v) => { return Ok(v) }
                 None => {}
             }
@@ -8898,36 +9167,39 @@ fn end_operand_snaps(inout c: C, m: usize) {
     }
 }
 
+/// The value of constant ci, which node n names.
+fn const_use(inout c: C, n: ast.Node, ci: u32) -> V {
+    let cd = c.cdefs[ci as usize].copy()
+    if !vis(c, cd.md, cd.public, cd.node) {
+        // reported, then used as if it were visible
+        let rd = err("E0801", n.line, n.col, q2("constant `", kt(c, cd.key), "` is private to module `", mod_shown(c, cd.md), "`"))
+        record(inout c, rd)
+    }
+    if c.rec.on {
+        let am = c.am.copy()
+        let cn = ndm(c, cd.md, cd.node)
+        note_ref(inout c, am, n, cd.md, cn.line, cn.col)
+    }
+    if cd.built {
+        // a structured comptime constant ("C8.100"): a new value at each use
+        let blob = c.ir.strs[c.ir.ops[cd.op as usize].a as usize].copy()
+        let mut pos: usize = 0
+        // (a constant that is a static table as a whole: every use names the one packed value)
+        if ct_static(c, cd.ty, blob, inout pos, true) { return v_of(cd.ty, builtin_op(inout c, ir.B_LIST_STATIC, one(cd.op), cd.ty, n.line)) }
+        pos = 0
+        return v_of(cd.ty, ct_build(inout c, cd.ty, blob, inout pos, n.line))
+    }
+    if cd.ty != types.STR && c.ir.ops[cd.op as usize].kind == ir.O_STR {
+        // an embedded file (`comptime embed`, "C8.87"): a new list of its bytes at each use
+        return v_of(cd.ty, builtin_op(inout c, ir.B_BYTES_LIT, one(cd.op), cd.ty, n.line))
+    }
+    V(cd.ty, cd.op, cd.has_k, cd.k)
+}
+
 /// A name that isn't a local: a constant, a unit variant, or an error.
 fn ident_value(inout c: C, n: ast.Node, k: u64, exp: u32) -> Result[V, diag.Diag] {
     let ci = mget(c.consts, k)
-    if ci != NONE {
-        let cd = c.cdefs[ci as usize].copy()
-        if !vis(c, cd.md, cd.public, cd.node) {
-            // reported, then used as if it were visible
-            let rd = err("E0801", n.line, n.col, q2("constant `", kt(c, k), "` is private to module `", mod_shown(c, cd.md), "`"))
-            record(inout c, rd)
-        }
-        if c.rec.on {
-            let am = c.am.copy()
-            let cn = ndm(c, cd.md, cd.node)
-            note_ref(inout c, am, n, cd.md, cn.line, cn.col)
-        }
-        if cd.built {
-            // a structured comptime constant ("C8.100"): a new value at each use
-            let blob = c.ir.strs[c.ir.ops[cd.op as usize].a as usize].copy()
-            let mut pos: usize = 0
-            // (a constant that is a static table as a whole: every use names the one packed value)
-            if ct_static(c, cd.ty, blob, inout pos, true) { return Ok(v_of(cd.ty, builtin_op(inout c, ir.B_LIST_STATIC, one(cd.op), cd.ty, n.line))) }
-            pos = 0
-            return Ok(v_of(cd.ty, ct_build(inout c, cd.ty, blob, inout pos, n.line)))
-        }
-        if cd.ty != types.STR && c.ir.ops[cd.op as usize].kind == ir.O_STR {
-            // an embedded file (`comptime embed`, "C8.87"): a new list of its bytes at each use
-            return Ok(v_of(cd.ty, builtin_op(inout c, ir.B_BYTES_LIT, one(cd.op), cd.ty, n.line)))
-        }
-        return Ok(V(cd.ty, cd.op, cd.has_k, cd.k))
-    }
+    if ci != NONE { return Ok(const_use(inout c, n, ci)) }
     let di = mget(c.variants, k)
     if di != NONE {
         note_variant(inout c, n, di, k)
@@ -8971,7 +9243,7 @@ fn place_expr(inout c: C, e: u32) -> Result[PV, diag.Diag] {
     }
     if n.kind == ast.EField {
         let di = static_tmpl(c, n)
-        if di != NONE && c.t.defs[di as usize].is_enum {
+        if (di != NONE && c.t.defs[di as usize].is_enum) || has_tconsts(c, nd(c, n.a)) {
             let v = expr(inout c, e, NONE)?
             return Ok(value_place(inout c, v, n.line))
         }
@@ -14038,6 +14310,24 @@ fn lit_cv(c: C, v: ALit) -> CV {
     cv(CV_INT, v.n)
 }
 
+/// Constant ci in a `comptime if` condition. One of a type is checked for visibility and recorded here: the
+/// condition is not checked as an expression.
+fn const_cv(inout c: C, n: ast.Node, ci: u32) -> Result[CV, diag.Diag] {
+    let cd = c.cdefs[ci as usize].copy()
+    if n.kind == ast.EField && !cd.built { const_use(inout c, n, ci) }
+    value_cv(c, n, V(cd.ty, cd.op, cd.has_k, cd.k))
+}
+
+/// The constant value v in a `comptime if` condition.
+fn value_cv(c: C, n: ast.Node, v: V) -> Result[CV, diag.Diag] {
+    if v.has_k { return Ok(cv(CV_INT, fold.bits64(v.k))) }
+    let o = c.ir.ops[v.op as usize]
+    if o.kind == ir.O_BOOL { return Ok(cv(CV_BOOL, o.v)) }
+    if o.kind == ir.O_FLOAT && v.ty == types.F64 { return Ok(cv(CV_FLOAT, o.v)) }
+    if o.kind == ir.O_STR && v.ty == types.STR { return Ok(CV(CV_STR, 0, c.ir.strs[o.a as usize], NONE, List.new())) }
+    Err(cv_err(n))
+}
+
 fn ct_eval(inout c: C, e: u32) -> Result[CV, diag.Diag] {
     let n = nd(c, e)
     match n.kind {
@@ -14107,6 +14397,19 @@ fn ct_eval(inout c: C, e: u32) -> Result[CV, diag.Diag] {
                 if b.kind == B_METHOD && bytes.eq(w, s("params")) { return Ok(cv(CV_INT, method_params(c, b.xm, b.xn).len() as u64)) }
                 return Err(cv_err(n))
             }
+            match type_head(c, nd(c, n.a)) {
+                Some(head) => {
+                    // a constant of a type ("C8.127")
+                    let ci = tconst_of(c, head, n.b)
+                    if ci != NONE { return const_cv(inout c, n, ci) }
+                    let nb = num_bits(c, head, n.b)
+                    if nb.ty != NONE {
+                        let v = num_v(inout c, nb)
+                        return value_cv(c, n, v)
+                    }
+                }
+                None => {}
+            }
             let x = ct_eval(inout c, n.a)?
             if x.k == CV_UNKNOWN { return Ok(x) }
             if x.k != CV_ATTR { return Err(cv_err(n)) }
@@ -14137,13 +14440,7 @@ fn ct_eval(inout c: C, e: u32) -> Result[CV, diag.Diag] {
             let k = ekey(c, n)
             let ci = mget(c.consts, k)
             if ci == NONE || lookup(c, k) != NONE { return Err(cv_err(n)) }
-            let cd = c.cdefs[ci as usize].copy()
-            if cd.has_k { return Ok(cv(CV_INT, fold.bits64(cd.k))) }
-            let o = c.ir.ops[cd.op as usize]
-            if o.kind == ir.O_BOOL { return Ok(cv(CV_BOOL, o.v)) }
-            if o.kind == ir.O_FLOAT && cd.ty == types.F64 { return Ok(cv(CV_FLOAT, o.v)) }
-            if o.kind == ir.O_STR && cd.ty == types.STR { return Ok(CV(CV_STR, 0, c.ir.strs[o.a as usize], NONE, List.new())) }
-            Err(cv_err(n))
+            const_cv(inout c, n, ci)
         }
         _ => Err(cv_err(n)),
     }
@@ -14534,11 +14831,10 @@ fn one_text(x: str) -> List[List[u8]] {
 }
 
 /// The name in a pattern (node n) is constant ci.
-fn const_pat(inout c: C, n: ast.Node, ci: u32, ty: u32, place: u32, inout lw: Lowered) -> Result[u32, diag.Diag] {
+fn const_pat(inout c: C, n: ast.Node, ci: u32, label: List[u8], ty: u32, place: u32, inout lw: Lowered) -> Result[u32, diag.Diag] {
     let cd = c.cdefs[ci as usize].copy()
     if !vis(c, cd.md, cd.public, cd.node) {
-        let k = resolve.name_key(c.p, c.am, n.a, n.b, n.line, n.col)
-        let pd = err("E0801", n.line, n.col, q2("constant `", kt(c, k), "` is private to module `", mod_shown(c, cd.md), "`"))
+        let pd = err("E0801", n.line, n.col, q2("constant `", kt(c, cd.key), "` is private to module `", mod_shown(c, cd.md), "`"))
         record(inout c, pd)
     }
     if c.rec.on {
@@ -14547,13 +14843,19 @@ fn const_pat(inout c: C, n: ast.Node, ci: u32, ty: u32, place: u32, inout lw: Lo
         note_ref(inout c, am, n, cd.md, cn.line, cn.col)
     }
     if !same(c, cd.ty, ty) { return Err(mismatch(c, n.line, n.col, ty, cd.ty)) }
-    if cd.built { return Err(errh("E0401", n.line, n.col, q("the constant `", nm(c, n.a), "` is a built value, which can't be a pattern"), "compare with `==` in a guard instead")) }
+    if cd.built { return Err(errh("E0401", n.line, n.col, q("the constant `", label, "` is a built value, which can't be a pattern"), "compare with `==` in a guard instead")) }
+    value_pat(inout c, n, V(cd.ty, cd.op, cd.has_k, cd.k), label, ty, place, inout lw)
+}
+
+/// The pattern that is the constant value v, which messages call `label`.
+fn value_pat(inout c: C, n: ast.Node, v: V, label: List[u8], ty: u32, place: u32, inout lw: Lowered) -> Result[u32, diag.Diag] {
+    if !same(c, v.ty, ty) { return Err(mismatch(c, n.line, n.col, ty, v.ty)) }
     let tk = types.kind(c.t, ty)
-    let o = c.ir.ops[cd.op as usize].copy()
-    if tk == types.T_INT && cd.has_k {
-        lw.tests.push(Test(T_INT, place, ty, 0, cd.k, List.new()))
-        let neg: u32 = if cd.k.neg { 1 } else { 0 }
-        return Ok(pats.ctor(inout c.pt, pats.C_INT, neg, cd.k.lo, List.new()))
+    let o = c.ir.ops[v.op as usize].copy()
+    if tk == types.T_INT && v.has_k {
+        lw.tests.push(Test(T_INT, place, ty, 0, v.k, List.new()))
+        let neg: u32 = if v.k.neg { 1 } else { 0 }
+        return Ok(pats.ctor(inout c.pt, pats.C_INT, neg, v.k.lo, List.new()))
     }
     if tk == types.T_BOOL && o.kind == ir.O_BOOL {
         let b = o.v as u32
@@ -14567,12 +14869,12 @@ fn const_pat(inout c: C, n: ast.Node, ci: u32, ty: u32, place: u32, inout lw: Lo
         return Ok(pats.ctor(inout c.pt, pats.C_STR, id, 0, List.new()))
     }
     if tk == types.T_FLOAT {
-        return Err(errh("E0401", n.line, n.col, q("the constant `", nm(c, n.a), "` is a float, which can't be a pattern"), "floats compare with IEEE `==` (NaN != NaN), so a match on one would be unsound; test it with `==` or a range check in an `if`"))
+        return Err(errh("E0401", n.line, n.col, q("the constant `", label, "` is a float, which can't be a pattern"), "floats compare with IEEE `==` (NaN != NaN), so a match on one would be unsound; test it with `==` or a range check in an `if`"))
     }
     if !has_trait(c, TR_EQ, ty) {
-        return Err(lack_err(c, "E0401", n.line, n.col, q("the constant pattern `", nm(c, n.a), "`"), TR_EQ, ty))
+        return Err(lack_err(c, "E0401", n.line, n.col, q("the constant pattern `", label, "`"), TR_EQ, ty))
     }
-    lw.tests.push(Test(T_EQV, place, ty, cd.op, fold.zero(), List.new()))
+    lw.tests.push(Test(T_EQV, place, ty, v.op, fold.zero(), List.new()))
     lw.opaque = true
     Ok(pats.WILD)
 }

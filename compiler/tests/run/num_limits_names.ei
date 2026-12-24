@@ -1,0 +1,65 @@
+// A program's own `u32`, `f64`, `MAX`: a variable, a parameter, a field, a constant, an import alias, a
+// variant or a method keeps its meaning beside the built-in constants ("C8.127", #292).
+import eiderc.tests.run.lib.num_limits_lib as u32
+
+type Range = { MIN: i32, MAX: i32 }
+type Edge = | MIN | NAN(i32)
+
+const MAX: i32 = 100
+const i16: Range = comptime Range(3, 4)
+
+type Num = { v: i64 }
+impl Num {
+    fn MAX(self) -> i64 { self.v + 1 }
+    fn BITS() -> i64 { 12 }
+}
+
+trait Limit { fn MIN(self) -> i64 }
+impl Limit for u64 { fn MIN(self) -> i64 { 1000 + self as i64 } }
+
+fn param(f64: Range) -> i32 { f64.MAX - f64.MIN }
+
+fn edge(e: Edge) -> i32 {
+    match e {
+        MIN => 1
+        Edge.NAN(n) => n
+    }
+}
+
+fn hundred(n: i32) -> bool {
+    match n {
+        MAX => true
+        _ => false
+    }
+}
+
+fn main() uses io {
+    // the import, not the type
+    print(u32.MAX)
+    print(u32.BITS())
+    let x: u32 = 7
+    print(x)
+    match "lib" {
+        u32.NAME => print("the module's")
+        _ => print("other")
+    }
+    // variables
+    let i64 = Range(1, 2)
+    print(i64.MAX + i64.MIN)
+    let usize = (5, 6)
+    print(usize.1)
+    print(param(Range(10, 30)))
+    for u8 in List[Range(7, 8)] { print(u8.MAX) }
+    let f = |i32: Range| i32.MIN
+    print(f(Range(9, 0)))
+    // a constant
+    print(i16.MAX)
+    print(MAX)
+    print(hundred(100))
+    print(edge(Edge.MIN) + edge(NAN(20)))
+    // methods
+    print(Num(4).MAX() + Num.BITS())
+    let n: u64 = 5
+    print(n.MIN())
+    print(u64.MIN)
+}

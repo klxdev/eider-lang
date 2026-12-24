@@ -1,0 +1,4 @@
+// expect: E0001 3:15
+type P[T] = { x: T }
+impl P[i32] { const N: i32 = 1 }
+fn main() {}

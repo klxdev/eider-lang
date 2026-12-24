@@ -72,7 +72,8 @@ param        = attrs ["inout"] "self" | attrs ["inout"] IDENT ":" type ["=" expr
 
 const_item  = "const" IDENT ":" type "=" ["comptime"] expr
 trait_item  = "trait" IDENT "{" { sep } { fn_signature [block] { sep } } "}"
-impl_item   = "impl" [generics] type ["for" type] "{" { sep } { fn_item { sep } } "}"
+impl_item   = "impl" [generics] type ["for" type] "{" { sep } { impl_member { sep } } "}"
+impl_member = attrs fn_item | attrs ["pub"] const_item | "type" IDENT "=" type
 test_item   = "test" string block
 ```
 
@@ -104,7 +105,8 @@ test_item   = "test" string block
 - The `self` parameter has no type; it is the receiver (`Self`).
 - `export fn` is always public (`pub export fn` is accepted and means the same).
 - Methods in an `impl` or `trait` are written without `pub`: they have their type's
-  visibility.
+  visibility. A `const` in an impl takes `pub` or `pub(pkg)` as one of the module does; it is
+  accepted only in `impl Name`, not in a trait impl, a generic impl or `impl Name[T]` (E0001).
 
 ## Types
 
@@ -255,7 +257,8 @@ field_pat    = IDENT [ ":" pattern ]
 
 - `(p)` is `p`; `()` is the unit pattern; `(p,)` a one-element tuple.
 - `mut` is contextual here too: `mut` followed by a name.
-- In `a.b.C`, only the last segment is kept (`Shape.Circle(r)` is `Circle(r)`).
+- In `a.b.C`, only the last segment is kept (`Shape.Circle(r)` is `Circle(r)`), unless the
+  segment before it is a type with a constant of that name (`u32.MAX`, `time.Span.ZERO`).
 - Or-patterns (`p | q`) and guards (`p if cond`) exist only at the top of a match arm.
 
 ## Item recognition and error recovery

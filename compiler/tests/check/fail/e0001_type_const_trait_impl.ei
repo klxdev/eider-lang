@@ -1,0 +1,7 @@
+// expect: E0001 4:5
+type P = { x: i32 }
+impl Show for P {
+    const N: i32 = 1
+    fn show(self, inout out: String) { out.push_str("p") }
+}
+fn main() {}

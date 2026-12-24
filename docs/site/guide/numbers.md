@@ -35,6 +35,9 @@ true
 A float is compared with a tolerance, not with `==`, unless it is a value you stored and
 compare unchanged.
 
+The limits belong to the types: `u32.MAX`, `i64.MIN`, `f64.EPSILON`, `f64.INFINITY`
+([the full list](../reference/types.md#limits-of-the-numeric-types)).
+
 ## No mixing, and no surprises on conversion
 
 `1.5 * n` with an integer `n` is an error, and so is `let x: f64 = 1`: write `n as f64` and

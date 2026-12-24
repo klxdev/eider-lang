@@ -6778,6 +6778,44 @@ Copy even ran it at each crossing.
   compiler/tests/run/traits_drop.ei: a value captured by four closures is dropped once (its recorded
   output had five drops, one per thread).
 
+## C8.127: constants on types (#295, #292)
+
+Decisions C987 and C988. `impl Span { pub const ZERO: Span = 0 }` declares a constant of the type,
+read as `Span.ZERO`.
+
+**One mechanism with module constants.** The parser gives the constant the symbol `Span.ZERO`, which no
+identifier can spell, and puts it among the module's items, right before its impl (IConst `g`, `h`, `i`;
+IImpl `[i/j]`). Everything that walks items then treats it as a module constant: comptime evaluation
+(`consteval.ei`), the order of declarations, `pub` and `pub(pkg)`, keys with the module's prefix. `Self` in it is
+replaced by the impl's target while parsing, since `__ct`, the function that evaluates it, is no method. What walks
+the arena by position (`caps_of`, `mentions`, `embed_all`) must know that such an item lies inside
+another: `first_node`, `holders`.
+
+**Reading.** `check.type_const` runs for a field expression whose base is a name. `type_head` says whether
+the name is a type there: not when a local, a constant or a type parameter has it, and the parser
+has already read `u32.MAX` as a module's `MAX` when `u32` is an import alias. `C.tconsts` finds the constant by the
+type's head and the name, so an impl in another module adds to the type as its methods do. In a pattern the
+parser keeps the segment before the last (PName `d`); `lower_pat` asks `type_const_pat` after the
+variants of the matched enum and before the module's constants. Both end in `value_pat`, so a constant
+is the literal it holds to the pattern matrix.
+
+**Leaving out in comptime evaluation.** An evaluator leaves out what names a constant still to be
+evaluated. `X.NAME` counts as a use of every type constant `NAME` (C_TAG), whatever X is: that is known only
+after checking, and leaving out too much only defers.
+
+**The numeric types.** `num_bits` is the table of `u32.MAX` and the rest: constants the
+compiler declares, found by the same lookups. They are not declared in core because the committed seed
+has to parse core, and because they would then be items of every program. A program that names none has the
+IR it had.
+
+**What changed for programs that compiled.** An expression `u32.x` where `u32` is the type, and `Type.x` with
+no variant `x`, were errors. A pattern was not: the parser dropped the qualifier, so `u32.MAX` meant the
+module's own constant `MAX`, or was a binding that matches everything. Now it is the limit, and
+`u32.` with any other name is E0110. A dotted name of a type without constants is read as before.
+
+Tests: tests/run/type_consts.ei, num_limits.ei, num_limits_names.ei (a program's own `u32`), check/fail/*type_const*,
+*num_limit*, ide/type_consts.ei, parse_ok/type_consts.ei, doc/shapes (all under compiler/tests).
+
 ## C8.130: expressions continued by an operator at the start of a line (#297)
 
 Decision C985. Code: lex.ei (`continues`, `line_help`), parse.ei (`op_kind`), check.ei (`dropped_closure`).

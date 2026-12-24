@@ -229,7 +229,8 @@ constants, traits), two fields of one record or variant, two variants with one n
 (variant names must be unique across the enums of a module, since they are used without
 the enum's name, and for the same reason a function or a constant can't have a variant's
 name), a method defined twice for a type (inherent, or in impls of one trait) or in one impl, a trait implemented
-twice for a type (`From` once per source type), and a loop label already used by an
+twice for a type (`From` once per source type), a constant of a type with the name of one of its variants,
+methods or other constants (or of a built-in one: `u32.MAX`), and a loop label already used by an
 enclosing loop.
 
 ```eider,compile_fail=E0107
@@ -282,7 +283,8 @@ fn main() uses io {
 
 An **unknown name** in an expression or a place: a variable, constant or function that
 isn't in scope (`unknown name `total``). A function named without a call is reported as
-"`f` is a function; call it with `f(...)`" when it can't be used as a value there.
+"`f` is a function; call it with `f(...)`" when it can't be used as a value there. A type that has
+constants, but none of the name (or only further down in the file), is "unknown constant `u32.max`".
 
 ```eider,compile_fail=E0110
 fn main() uses io {

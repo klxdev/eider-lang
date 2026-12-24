@@ -1,0 +1,29 @@
+// Constants on types ("C8.127"): symbols in their type, refs from expressions, constants and patterns.
+import eiderc.tests.run.lib.type_consts_lib as lib
+
+type Size = { w: u32, h: u32 }
+
+/// after a type, before a function
+impl Size {
+    fn wide(self) -> bool { self.w > Self.LIMIT }
+
+    const LIMIT: u32 = u32.MAX / 2
+    pub const UNIT: Size = comptime Size(1, 1)
+    fn unit() -> Size { Size.UNIT }
+}
+
+const TWICE: u32 = Size.LIMIT * 2
+
+fn name(s: lib.Span, n: u32) -> str {
+    match s {
+        lib.Span.ZERO => { return "zero" }
+        _ => {}
+    }
+    match n {
+        Size.LIMIT => "limit"
+        u32.MAX => "max"
+        other => "other"
+    }
+}
+
+fn main() uses io { print(name(lib.Span.SECOND, Size.UNIT.h + TWICE)) }

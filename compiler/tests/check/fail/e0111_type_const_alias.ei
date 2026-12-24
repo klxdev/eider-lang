@@ -1,0 +1,5 @@
+// expect: E0111 4:6
+type D = { x: i64 }
+type E = D
+impl E { const N: i32 = 1 }
+fn main() {}

@@ -1,0 +1,122 @@
+// Constants on types ("C8.127", #295): declared in an impl, read as `Type.NAME`, also from another
+// module, in other constants, at comptime and in patterns.
+import eiderc.tests.run.lib.type_consts_lib as lib
+
+type Colour = | Red | Green | Rgb(u8, u8, u8)
+
+impl Colour {
+    pub const NAMES: usize = 2
+    const LABEL: str = "colour"
+    pub const WARM: bool = true
+    pub const DEEP: Colour = comptime Rgb(200, 0, 10)
+
+    fn code(self) -> i32 {
+        match self {
+            Colour.Red => 1
+            Green => 2
+            Rgb(_, _, _) => 3
+        }
+    }
+}
+
+type Grid = { w: u32, h: u32 }
+
+impl Grid {
+    fn area(self) -> u32 { self.w * self.h }
+
+    /// declared between methods, and used by one before it and one after
+    pub const UNIT: Grid = comptime Grid(side(), side())
+    const SIDE: u32 = 3
+    pub const AREA: u32 = comptime Grid.UNIT.area()
+
+    fn unit() -> Grid { Self.UNIT }
+}
+
+/// a second impl of the same type
+impl Grid {
+    pub const CELLS: u32 = Grid.SIDE * Grid.SIDE + 1
+}
+
+fn side() -> u32 { Grid.SIDE }
+
+/// a constant on a type of another module
+impl lib.Span {
+    pub const DAY: lib.Span = 86400000
+}
+
+/// the module's own constant, and the type's of the same name
+const AREA: i32 = -9
+const FROM_TYPE: u32 = Grid.CELLS * 2
+const SPAN: lib.Span = lib.Span.SECOND
+
+type Holder = { AREA: i32 }
+
+fn size(n: u32) -> str {
+    match n {
+        0 => "none"
+        Grid.SIDE => "side"
+        Grid.CELLS | Grid.AREA => "cells or area"
+        _ => "other"
+    }
+}
+
+fn label(t: str) -> i32 {
+    match t {
+        Colour.LABEL => 1
+        _ => 0
+    }
+}
+
+fn span(s: lib.Span) -> str {
+    match s {
+        lib.Span.ZERO => "zero"
+        lib.Span.SECOND => "second"
+        lib.Span.DAY => "day"
+        _ => "other"
+    }
+}
+
+fn pair(p: (u32, Option[bool])) -> i32 {
+    match p {
+        (Grid.SIDE, Some(Colour.WARM)) => 1
+        (Grid.SIDE, _) => 2
+        _ => 3
+    }
+}
+
+/// a local or a parameter with the type's name is that variable
+fn shadow(Grid: Holder) -> i32 { Grid.AREA }
+
+fn generic[T: Show](x: T) -> String { "{x}/{Grid.SIDE}" }
+
+fn main() uses io {
+    print(lib.Span.ZERO as i64)
+    print(lib.Span.TICK as i64 + lib.Span.SECOND as i64)
+    print(lib.Span.hidden() as i64)
+    print(lib.ZERO)
+    print(lib.Span.ZERO.is_zero())
+    print(SPAN.is_zero())
+    print(Colour.NAMES)
+    print(Colour.LABEL)
+    print(Colour.DEEP.code() * 10 + Colour.Red.code())
+    print(Grid.UNIT.area() + Grid.unit().w + Grid.UNIT.h)
+    print(Grid.CELLS)
+    print(AREA)
+    print(FROM_TYPE)
+    print(shadow(Holder(41)))
+    print(generic("g"))
+    print(lib.Limits.DEFAULT.depth)
+    print(lib.Limits.DEFAULT.name)
+    let mut ds = lib.Limits.DEPTHS
+    ds.push(1)
+    print("{ds.len()} {lib.Limits.DEPTHS.len()} {lib.Limits.DEPTHS[1]}")
+    let sizes: List[u32] = List[0, 3, 10, 9, 4]
+    for n in sizes { print(size(n)) }
+    print(label("colour") + label("x"))
+    for s in List[lib.Span.ZERO, SPAN, lib.Span.DAY, lib.Span.TICK] { print(span(s)) }
+    print(pair((3, Some(true))) * 100 + pair((3, None)) * 10 + pair((4, None)))
+    let f = |n: u32| n + Grid.SIDE
+    print(f(1))
+    comptime if Grid.SIDE == 3 { print("three") } else { print("not three") }
+    assert Grid.AREA == 9
+}

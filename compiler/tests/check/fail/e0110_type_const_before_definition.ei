@@ -1,0 +1,5 @@
+// expect: E0110 3:16
+type D = distinct i64
+const A: D = D.N
+impl D { const N: D = 1 }
+fn main() {}

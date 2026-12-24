@@ -111,10 +111,10 @@ pub fn eval_all(p: resolve.Program) -> Evaluated uses fs {
             // what is still unevaluated besides x: the constants put off this round and
             // those after x
             let mut drop: Map[u64, bool] = Map.new()
-            for r in rest { drop.insert(r.key, true) }
-            for j in (i + 1)..pend.len() { drop.insert(pend[j].key, true) }
+            for r in rest { drop_pend(inout drop, prog, r) }
+            for j in (i + 1)..pend.len() { drop_pend(inout drop, prog, pend[j]) }
             let others = drop.len() > 0
-            drop.insert(x.key, true)
+            drop_pend(inout drop, prog, x)
             let had = prog.mods.len()
             let t = eval_one(inout prog, ment, x.m, x.id, drop, others)
             if prog.mods.len() > had {
@@ -195,7 +195,10 @@ fn cycle_help(p: resolve.Program, rest: List[Pend], d: diag.Diag) -> diag.Diag {
         let mut m = s("unknown name `")
         bytes.append(inout m, resolve.key_text(p.names, x.key))
         m.push(96)
-        if bytes.eq(m, d.msg) {
+        let mut tm = s("unknown constant `")
+        bytes.append(inout tm, resolve.key_text(p.names, x.key))
+        tm.push(96)
+        if bytes.eq(m, d.msg) || bytes.eq(tm, d.msg) {
             let mut d2 = d.copy()
             d2.help = s("it is a comptime constant whose value depends on this one (a cycle of comptime constants)")
             return d2
@@ -334,12 +337,9 @@ fn embed_all(inout p: resolve.Program, m: u32, id: u32, binary: bool) -> Option[
     let emb = sym(inout p, "embed")
     let embd = sym(inout p, "embed_dir")
     let a = p.mods[m as usize].ast
-    let mut lo: u32 = 0
-    for k in 0..a.items_len {
-        let o = ast.at(a, a.items_start, k)
-        if o < id && o + 1 > lo { lo = o + 1 }
-    }
-    let mut i = lo
+    let mut ids: List[u32] = List.new()
+    for k in 0..a.items_len { ids.push(ast.at(a, a.items_start, k)) }
+    let mut i = first_node(a, ids, id)
     while i < id {
         let x = p.mods[m as usize].ast.nodes[i as usize].copy()
         if x.kind == ast.ECall && (x.a == emb || x.a == embd) && x.b == 0 {
@@ -682,6 +682,29 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
 type Ment = { used: List[List[List[u64]]], defs: List[List[List[u64]]] }
 
 const M_TAG: u64 = 9223372036854775808
+/// A constant of a type ("C8.127"), by its name alone: this + its symbol. `X.NAME` uses it, whatever X is.
+const C_TAG: u64 = 13835058055282163712
+
+/// Leave pending constant x out: its key, and what `Type.NAME` names it by.
+fn drop_pend(inout drop: Map[u64, bool], p: resolve.Program, x: Pend) {
+    drop.insert(x.key, true)
+    let n = resolve.node(p, x.m, x.id)
+    if n.g > 0 { drop.insert(C_TAG + (n.g - 1) as u64, true) }
+}
+
+/// The first node of item `it` of a module whose items are `ids`: the one after the item before it. A type's
+/// constant is an item inside another (its impl), and says where it starts.
+fn first_node(a: ast.Ast, ids: List[u32], it: u32) -> u32 {
+    let n = a.nodes[it as usize]
+    if n.kind == ast.IConst && n.g > 0 { return n.i - 1 }
+    let mut lo: u32 = 0
+    for o in ids {
+        let on = a.nodes[o as usize]
+        if on.kind == ast.IConst && on.h == it + 1 { continue }
+        if o < it && o + 1 > lo { lo = o + 1 }
+    }
+    lo
+}
 
 fn push_new(inout ks: List[u64], k: u64) {
     if !ks.contains(k) { ks.push(k) }
@@ -694,10 +717,13 @@ fn mentions(p: resolve.Program) -> Ment {
     let none: Map[u32, bool] = Map.new()
     // the imports still to be generated, by their key
     let mut gens: Map[u64, bool] = Map.new()
+    // whether a type has a constant
+    let mut tcs = false
     for m in 0..p.mods.len() {
         let a = p.mods[m].ast
         for k in 0..a.items_len {
             let n = a.nodes[ast.at(a, a.items_start, k) as usize]
+            if n.kind == ast.IConst && n.g > 0 { tcs = true }
             if n.kind == ast.IConst && n.e == 1 && n.f == 1 { gens.insert(resolve.item_key(p, m as u32, n.a), true) }
         }
     }
@@ -711,13 +737,19 @@ fn mentions(p: resolve.Program) -> Ment {
         let mut pd: List[List[u64]] = List.new()
         for k in 0..ids.len() {
             let it = ids[k]
-            let mut lo: u32 = 0
-            for o in ids {
-                if o < it && o + 1 > lo { lo = o + 1 }
-            }
+            let lo = first_node(a, ids, it)
             let mut us: List[u64] = List.new()
             let mut ds: List[u64] = List.new()
             let n = a.nodes[it as usize]
+            // the node after constant `id` when i is its first: a type's constant is an item of its own, not part of its impl
+            let mut past: Map[u32, u32] = Map.new()
+            if n.kind == ast.IImpl {
+                for q in 0..n.j {
+                    let cid = ast.at(a, n.i, q)
+                    past.insert(a.nodes[cid as usize].i - 1, cid + 1)
+                }
+            }
+            let inner = past.len() > 0
             if n.kind == ast.IType || n.kind == ast.ITrait {
                 // a type or a trait is left out only for naming a module still to be generated ("C8.106"), or a type
                 // that is: its own key (and its variants') is what the items that use it name
@@ -745,6 +777,15 @@ fn mentions(p: resolve.Program) -> Ment {
             if n.kind == ast.IFn || n.kind == ast.IConst || n.kind == ast.IImpl {
                 let mut i0 = lo
                 while i0 < it {
+                    if inner {
+                        match past.get(i0) {
+                            Some(j) => {
+                                i0 = j
+                                continue
+                            }
+                            None => {}
+                        }
+                    }
                     let x = a.nodes[i0 as usize]
                     let named = x.kind == ast.EIdent || x.kind == ast.ECall || x.kind == ast.TName || x.kind == ast.TGeneric || x.kind == ast.PName || x.kind == ast.PVariant
                     if named && x.b > 0 && gens.contains(resolve.item_key(p, m as u32, x.b - 1)) {
@@ -759,12 +800,26 @@ fn mentions(p: resolve.Program) -> Ment {
                     ds.push(resolve.key(0, n.a))
                 } else if n.kind != ast.IImpl {
                     ds.push(resolve.item_key(p, m as u32, n.a))
+                    if n.kind == ast.IConst && n.g > 0 { ds.push(C_TAG + (n.g - 1) as u64) }
                 } else {
                     for q in 0..n.f { ds.push(M_TAG + a.nodes[ast.at(a, n.e, q) as usize].a as u64) }
                 }
                 let mut i = lo
                 while i < it {
+                    if inner {
+                        match past.get(i) {
+                            Some(j) => {
+                                i = j
+                                continue
+                            }
+                            None => {}
+                        }
+                    }
                     let x = a.nodes[i as usize]
+                    if tcs && ((x.kind == ast.EField && a.nodes[x.a as usize].kind == ast.EIdent) || (x.kind == ast.PName && x.d > 0)) {
+                        let cname = if x.kind == ast.PName { x.a } else { x.b }
+                        push_new(inout us, C_TAG + cname as u64)
+                    }
                     if x.kind == ast.EIdent || x.kind == ast.ECall {
                         push_new(inout us, resolve.expr_key(p, m as u32, x.a, x.b, x.line, x.col, none))
                     } else if x.kind == ast.EMethod {
@@ -840,6 +895,7 @@ fn hold_attrs(p: resolve.Program, m: u32, inout a: ast.Ast, drop: Map[u64, bool]
                 if x.b == 0 { continue }
                 let v = a.nodes[(x.b - 1) as usize]
                 if v.kind == ast.EIdent && drop.contains(resolve.expr_key(p, m, v.a, v.b, v.line, v.col, none)) { hit = true }
+                if v.kind == ast.EField && drop.contains(C_TAG + v.b as u64) { hit = true }
             }
         }
         if hit {

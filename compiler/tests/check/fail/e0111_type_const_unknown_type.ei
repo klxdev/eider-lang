@@ -1,0 +1,3 @@
+// expect: E0111 2:6
+impl Nope { const N: i32 = 1 }
+fn main() {}

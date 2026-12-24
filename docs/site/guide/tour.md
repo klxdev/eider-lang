@@ -40,7 +40,7 @@ true
 - `let` bindings can't be changed; `let mut` ones can. Newlines end statements.
 - Bitwise operators `& | ^ ~ << >>` work on integers; mixing them with comparisons or
   arithmetic needs parentheses (`(a & b) == c`), and the compiler offers them.
-- `const LIMIT: usize = 64` declares a constant; `const X: u64 = comptime f(10)` runs
+- `const LIMIT: usize = 64` declares a constant, and in an `impl` one of the type (`u32.MAX`, `Size.DEFAULT`); `const X: u64 = comptime f(10)` runs
   `f` at compile time (integer, `bool` and `str` constants).
 
 ```eider

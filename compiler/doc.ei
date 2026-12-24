@@ -333,7 +333,8 @@ fn top_anchors(b: B, m: u32) -> Map[u32, List[u8]] {
         for id in items_of(b, m) {
             let n = node(b, m, id)
             let named = n.kind == ast.IFn || n.kind == ast.IType || n.kind == ast.ITrait || n.kind == ast.IConst
-            if !named || (is_pub(b, m, n) != (pass == 0)) { continue }
+            // (a type's constant is a member of its impl)
+            if !named || (n.kind == ast.IConst && n.g > 0) || (is_pub(b, m, n) != (pass == 0)) { continue }
             out.insert(id, claim(inout taken, nm(b, n.a)))
         }
     }
@@ -774,21 +775,8 @@ fn module_api(inout b: B, m: u32) -> Module {
                 out.push(add(inout b, it))
             }
             ast.IConst => {
-                if !shown { continue }
-                let mut g = sig()
-                if m != b.p.prelude && public { put(inout g, "pub ") }
-                put(inout g, "const ")
-                putb(inout g, nm(b, n.a))
-                put(inout g, ": ")
-                let from = g.out.len()
-                ty(b, m, n.c, inout g)
-                let tytext = bytes.slice(g.out, from, g.out.len())
-                put(inout g, " = ")
-                putb(inout g, const_value(b, m, n))
-                let mut it = item("const", nm(b, n.a), anchor, g, doc_above(lines, n.line), n.line, public)
-                it.keys.push(s("type"))
-                it.vals.push(tytext)
-                out.push(add(inout b, it))
+                if !shown || n.g > 0 { continue }
+                out.push(const_item(inout b, m, iid, anchor, doc_above(lines, n.line), public))
             }
             ast.IImpl => {
                 if n.f == 1 && ast.has(node(b, m, at(b, m, n.e, 0)).b, ast.FN_GEN) { continue }
@@ -799,6 +787,26 @@ fn module_api(inout b: B, m: u32) -> Module {
         }
     }
     Module(id.package, id.path, id.file, module_doc(lines), first_doc_line(lines), out)
+}
+
+/// Constant `id`, of the module or of a type.
+fn const_item(inout b: B, m: u32, id: u32, anchor: List[u8], doc: List[u8], public: bool) -> u32 {
+    let n = node(b, m, id)
+    let name = nm(b, if n.g > 0 { n.g - 1 } else { n.a })
+    let mut g = sig()
+    if m != b.p.prelude && public { put(inout g, "pub ") }
+    put(inout g, "const ")
+    putb(inout g, name)
+    put(inout g, ": ")
+    let from = g.out.len()
+    ty(b, m, n.c, inout g)
+    let tytext = bytes.slice(g.out, from, g.out.len())
+    put(inout g, " = ")
+    putb(inout g, const_value(b, m, n))
+    let mut it = item("const", name, anchor, g, doc, n.line, public)
+    it.keys.push(s("type"))
+    it.vals.push(tytext)
+    add(inout b, it)
 }
 
 fn method(inout b: B, m: u32, fid: u32, anchor: List[u8], doc: List[u8], public: bool) -> u32 {
@@ -935,6 +943,18 @@ fn impl_item(inout b: B, m: u32, id: u32, lines: List[List[u8]], types: Map[u32,
     it.vals.push(for_link)
     // inherent methods are the type's: `Type.name`
     let base = if trait_text.len() == 0 && head != NONE { for_name.copy() } else { anchor.copy() }
+    for i in 0..n.j {
+        let cid = at(b, m, n.i, i)
+        let cnode = node(b, m, cid)
+        let cpub = public && is_pub(b, m, cnode)
+        if !cpub && !b.private { continue }
+        let mut a = base.copy()
+        a.push(46)
+        bytes.append(inout a, nm(b, cnode.g - 1))
+        let a2 = claim(inout b.taken, a)
+        let k = const_item(inout b, m, cid, a2, member_doc(lines, n.line, cnode), cpub)
+        it.kids.push(k)
+    }
     for i in 0..n.f {
         let fid = at(b, m, n.e, i)
         let fnode = node(b, m, fid)

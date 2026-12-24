@@ -751,6 +751,20 @@ fn attr_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
     Ok(add(inout p, n))
 }
 
+/// `pub`, `pub(pkg)` (visible in the package's own modules only, #112) or nothing: 1, ast.PKG_ONLY or 0.
+fn visibility(inout p: P) -> Result[u32, diag.Diag] {
+    if !eat_kw(inout p, intern.K_PUB) { return Ok(0) }
+    if !is(p, lex.LParen) { return Ok(1) }
+    adv(inout p)
+    let w = cur(p)
+    if !(w.kind == lex.Ident && bytes.eq(intern.name(p.names, w.val as u32), sys.lit("pkg"))) {
+        return Err(err(p, "expected `pkg`: the visibilities are `pub` and `pub(pkg)`"))
+    }
+    adv(inout p)
+    expect(inout p, lex.RParen)?
+    Ok(ast.PKG_ONLY)
+}
+
 fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
     if is_kw(p, intern.K_MODULE) {
         adv(inout p)
@@ -797,22 +811,10 @@ fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
         items.push(add(inout p, n))
         return Ok(true)
     }
-    let public = eat_kw(inout p, intern.K_PUB)
-    // `pub(pkg)`: visible in the package's own modules only (#112)
-    let mut pkg_only = false
-    if public && is(p, lex.LParen) {
-        adv(inout p)
-        let w = cur(p)
-        if !(w.kind == lex.Ident && bytes.eq(intern.name(p.names, w.val as u32), sys.lit("pkg"))) {
-            return Err(err(p, "expected `pkg`: the visibilities are `pub` and `pub(pkg)`"))
-        }
-        adv(inout p)
-        expect(inout p, lex.RParen)?
-        pkg_only = true
-    }
     // pf: what a type, trait, constant or attribute keeps (b); ff: a function's flag
-    let pf: u32 = if pkg_only { ast.PKG_ONLY } else if public { 1 } else { 0 }
-    let ff: u32 = if pkg_only { ast.FN_PKG } else if public { ast.FN_PUBLIC } else { 0 }
+    let pf = visibility(inout p)?
+    let public = pf != 0
+    let ff: u32 = if pf == ast.PKG_ONLY { ast.FN_PKG } else if public { ast.FN_PUBLIC } else { 0 }
     if is_kw(p, intern.K_TYPE) {
         let id = type_decl(inout p, pf)?
         items.push(id)
@@ -849,7 +851,11 @@ fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
         items.push(trait_decl(inout p, pf)?)
     } else if is_kw(p, intern.K_IMPL) {
         if public { return Err(err(p, "`pub` doesn't apply to `impl`; methods follow the visibility of their type")) }
-        items.push(impl_decl(inout p)?)
+        let id = impl_decl(inout p)?
+        // the type's constants are items as the module's own are ("C8.127")
+        let im = p.ast.nodes[id as usize].copy()
+        for k in 0..im.j { items.push(ast.at(p.ast, im.i, k)) }
+        items.push(id)
     } else if at_attr_decl(p) {
         items.push(attr_decl(inout p, pf)?)
     } else {
@@ -1508,6 +1514,7 @@ fn impl_decl(inout p: P) -> Result[u32, diag.Diag] {
     expect(inout p, lex.LBrace)?
     let mut methods: List[u32] = List.new()
     let mut assocs: List[u32] = List.new()
+    let mut consts: List[u32] = List.new()
     while true {
         skip_seps(inout p)
         if eat(inout p, lex.RBrace) { break }
@@ -1523,8 +1530,25 @@ fn impl_decl(inout p: P) -> Result[u32, diag.Diag] {
             assocs.push(add(inout p, a))
             continue
         }
+        let start = p.ast.nodes.len() as u32
         let mats = attributes(inout p)?
         skip_nl(inout p)
+        if at_const(p) {
+            // a constant of the type: `pub const ZERO: T = ...` ("C8.127")
+            let at = cur(p)
+            let cid = type_const(inout p, n.b, start)?
+            attach(inout p, cid, mats)
+            if n.a > 0 {
+                note(inout p, err_at(at.line, at.col, sys.lit("a trait impl can't have constants; put the `const` in an `impl` of the type itself")))
+            } else if p.ast.nodes[n.b as usize].kind == ast.TAssoc {
+                note(inout p, err_at(at.line, at.col, sys.lit("the constant's type is not known: import its module before the `impl`")))
+            } else if gs.len() > 0 || p.ast.nodes[n.b as usize].kind != ast.TName {
+                note(inout p, err_at(at.line, at.col, sys.lit("only a named type without type parameters can have constants; use a module `const`")))
+            } else {
+                consts.push(cid)
+            }
+            continue
+        }
         let mid = fn_decl(inout p, false, 0)?
         attach(inout p, mid, mats)
         methods.push(mid)
@@ -1535,7 +1559,60 @@ fn impl_decl(inout p: P) -> Result[u32, diag.Diag] {
     n.f = methods.len() as u32
     n.g = list(inout p, assocs)
     n.h = assocs.len() as u32
-    Ok(add(inout p, n))
+    n.i = list(inout p, consts)
+    n.j = consts.len() as u32
+    let id = add(inout p, n)
+    for cid in consts {
+        let mut cn = p.ast.nodes[cid as usize].copy()
+        cn.h = id + 1
+        p.ast.nodes[cid as usize] = cn
+    }
+    Ok(id)
+}
+
+/// Whether the tokens start a constant in an impl: `const`, `pub const` or `pub(pkg) const`.
+fn at_const(p: P) -> bool {
+    if is_kw(p, intern.K_CONST) { return true }
+    if !is_kw(p, intern.K_PUB) { return false }
+    kw_at(p, p.i + 1, intern.K_CONST) || (kind_at(p, p.i + 1) == lex.LParen && kind_at(p, p.i + 3) == lex.RParen && kw_at(p, p.i + 4, intern.K_CONST))
+}
+
+/// A constant of the type `target` (a type node), whose nodes start at `start` ("C8.127"). `Self` in it is
+/// that type: the constant is checked and evaluated as an item of the module, where `Self` means nothing.
+fn type_const(inout p: P, target: u32, start: u32) -> Result[u32, diag.Diag] {
+    let public = visibility(inout p)?
+    let id = const_decl(inout p, public)?
+    let t = p.ast.nodes[target as usize].copy()
+    let named = t.kind == ast.TName
+    for i in start..id {
+        let x = p.ast.nodes[i as usize].copy()
+        let mut y = x.copy()
+        if named && (x.kind == ast.TName || x.kind == ast.EIdent) && x.a == intern.S_SELF_TYPE && x.b == 0 {
+            y.a = t.a
+            y.b = t.b
+            p.ast.nodes[i as usize] = y
+        } else if named && x.kind == ast.PName && x.d == intern.S_SELF_TYPE + 1 && x.b == 0 {
+            y.d = t.a + 1
+            y.b = t.b
+            p.ast.nodes[i as usize] = y
+        }
+    }
+    let mut n = p.ast.nodes[id as usize].copy()
+    let mut full: List[u8] = List.new()
+    if named {
+        if t.b > 0 {
+            bytes.append(inout full, intern.name(p.names, t.b - 1))
+            full.push(46)
+        }
+        bytes.append(inout full, intern.name(p.names, t.a))
+    }
+    full.push(46)
+    bytes.append(inout full, intern.name(p.names, n.a))
+    n.g = n.a + 1
+    n.a = intern.intern(inout p.names, full, 0, full.len())
+    n.i = start + 1
+    p.ast.nodes[id as usize] = n
+    Ok(id)
 }
 
 fn const_decl(inout p: P, public: u32) -> Result[u32, diag.Diag] {
@@ -2920,7 +2997,12 @@ pub fn pattern(inout p: P) -> Result[u32, diag.Diag] {
         }
         // `Shape.Circle` and `shapes.Shape.Circle`: the variant is the last segment; a module's
         // qualifier stays (the variant is that module's), the enum's own name is not needed
+        // (one segment before the name may be a type whose constant this is, "C8.127")
+        let mut owner: u32 = 0
+        let mut dots: u32 = 0
         while is(p, lex.Dot) {
+            owner = nm.sym + 1
+            dots += 1
             adv(inout p)
             nm = ident(inout p)?
         }
@@ -2937,6 +3019,7 @@ pub fn pattern(inout p: P) -> Result[u32, diag.Diag] {
         let mut n = mk(ast.PName, nm.line, nm.col)
         n.a = nm.sym
         n.b = qual
+        n.d = if dots == 1 { owner } else { 0 }
         return Ok(add(inout p, n))
     }
     Err(err(p, "expected a pattern"))
