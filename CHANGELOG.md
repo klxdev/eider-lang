@@ -5,7 +5,7 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
-## Unreleased
+## 0.10.7
 
 ### Compiler
 
@@ -14,8 +14,9 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   it. A map with a handful of live entries and ever new keys (requests by id, for example) took more
   memory for as long as the program ran: 148 MB after 16 million keys, of which 16 were live. The table is now
   rebuilt at the same size when the live entries fill at most half of it; the same program stays
-  below 1 MB and takes a quarter of the time. What programs print does not change. Test:
-  `compiler/tests/run/maps_reuse.ei`.
+  below 1 MB and takes a quarter of the time. The order of such a map's keys can differ from
+  0.10.6's, also with `Map.deterministic()`; it is still the same on every run and in comptime
+  evaluation. Tests: `compiler/tests/run/maps_reuse.ei`, `tests/run/comptime_builtins.ei`.
 
 ## 0.10.6
 
