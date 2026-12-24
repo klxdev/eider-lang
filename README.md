@@ -57,3 +57,9 @@ scripts/selfhost.sh                       # seed -> stage1 -> stage2 -> stage3, 
 ## Layout
 
 `compiler/` (docs/compiler.md): `lex.ei` -> `parse.ei` (AST arena, `ast.ei`) -> `resolve.ei` (modules) -> `check.ei` (types, typed IR in `ir.ei`) -> `lower.ei` (C) -> `driver.ei` (cc, cache); `diag.ei` holds codes, fixes, JSON. The expected results of its tests are recorded in `tests/oracle/` (`BLESS=1 sh scripts/test-compiler.sh` updates them).
+
+## Licence
+
+Copyright 2026 klxdev. Licensed under the [Apache License, Version 2.0](LICENSE).
+Material from other projects, such as test data and code generated from their definitions,
+stays under its own licence.
