@@ -4465,6 +4465,16 @@ not depend on the order; a `Map.deterministic()` is hashed with SipHash under th
 too since 0.10.3 (`shash`, `key_hash` in interp.ei), so its order is the built program's. Tests: compiler/tests/run/map_seeded.ei, tests/core's SipHash vectors,
 tests/bench/map.ei (scripts/bench.sh).
 
+**Byte lists** (#290, decision C984). The walk costs two SipHash runs per element, so a `List[u8]` key was
+hashed some 20 times slower than text of the same length, and compared one byte at a time.
+`shash_` of a `List[u8]` is now one call of `ei_sip13_bytes`: the bytes in one go, also for a byte list inside a
+record or another List. Under the fixed key of `Map.deterministic()` it is the old walk
+(in C, but step for step), because that order is promised and `shash` in interp.ei gives the same;
+any other Map's order is unspecified. `hash_` (`x.hash()`) is unchanged. `eq_` of a List of
+integers of any width compares the bytes (`ei_bytes_eq`, a memcmp). In WebAssembly every Map has the fixed key, so
+there only the comparison is faster. Test: compiler/tests/run/map_bytes_keys.ei (its output is the
+earlier compiler's).
+
 ## C8.53: closures capture by reference (#4)
 
 A closure literal that is the argument of a call which runs it before returning captures

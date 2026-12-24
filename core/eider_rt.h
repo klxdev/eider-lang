@@ -364,6 +364,9 @@ uint64_t ei_grow_cap(uint64_t cap, uint64_t len, uint64_t extra, uint64_t min);
 void ei_list_open(void **data, uint64_t *len, uint64_t *cap, uint64_t at, uint64_t n, uint64_t size);
 void ei_list_close(void *data, uint64_t *len, uint64_t at, uint64_t n, uint64_t size);
 
+/* The n bytes at a and at b are the same (`==` of two Lists of integers, after their lengths). */
+bool ei_bytes_eq(const void *a, const void *b, uint64_t n);
+
 /* Map hashing (decision C6; core/RUNTIME.md "Map hashing"): SipHash-1-3 keyed by the 128-bit key
    a Map carries (key[0], key[1]). ei_sip13_w hashes the 8 little-endian bytes of a word,
    ei_sip13_w2 the 16 bytes of two words, ei_sip13_str a C string's bytes up to its NUL, ei_sip13
@@ -372,6 +375,9 @@ uint64_t ei_sip13(uint64_t k0, uint64_t k1, const uint8_t *p, uint64_t n);
 uint64_t ei_sip13_w(const uint64_t *key, uint64_t w);
 uint64_t ei_sip13_w2(const uint64_t *key, uint64_t a, uint64_t b);
 uint64_t ei_sip13_str(const uint64_t *key, const char *t);
+/* The hash of a List[u8] key: the bytes in one go, except under the key of `Map.deterministic()`
+   (below), where it is the walk of any other List, so that map's order stays what it was. */
+uint64_t ei_sip13_bytes(const uint64_t *key, const uint8_t *p, uint64_t n);
 /* Writes a fresh key (two words, key[0] nonzero) for a Map's first insertion: from a per-thread
    SipHash-keyed counter whose key is 128 bits of OS randomness (read once per thread). */
 void ei_map_seed(uint64_t *key);

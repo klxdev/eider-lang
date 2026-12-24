@@ -29,6 +29,12 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   below 1 MB and takes a quarter of the time. The order of such a map's keys can differ from
   0.10.6's, also with `Map.deterministic()`; it is still the same on every run and in comptime
   evaluation. Tests: `compiler/tests/run/maps_reuse.ei`, `tests/run/comptime_builtins.ei`.
+- **`Map` lookups with a `List[u8]` key are as fast as with text (#290; decision C984).** A byte list was
+  hashed and compared one byte at a time; it is now hashed in one go, as a `String` is, and `==` of
+  any two Lists of integers compares their memory. With 5,000 keys a `get` went from 212 to 293 ns to
+  34 to 41 ns for keys of 7 or 8 bytes, and from 1,265 to 1,490 ns to 42 to 47 ns for paths of some 40 bytes. The
+  order of a `Map.deterministic()` and the value of `x.hash()` are unchanged, so lookups in a deterministic
+  Map hash as before. Test: `compiler/tests/run/map_bytes_keys.ei`.
 
 ## 0.10.6
 

@@ -323,6 +323,9 @@ uint64_t ei_grow_cap(uint64_t cap, uint64_t len, uint64_t extra, uint64_t min) {
 }
 
 
+/* (an empty List's pointer may be NULL, which memcmp may not take) */
+bool ei_bytes_eq(const void *a, const void *b, uint64_t n) { return n == 0 || memcmp(a, b, (size_t)n) == 0; }
+
 #include "eider_sip.inc"
 
 /* OS randomness from the core (core/eider_core.c); weak so the runtime also links without it

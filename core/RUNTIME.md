@@ -184,6 +184,7 @@ under `(key0, key1)`:
 |---|---|
 | `uint64_t ei_sip13_w(const uint64_t *key, uint64_t w)`, `ei_sip13_w2(key, a, b)` | SipHash-1-3 of the 8 little-endian bytes of `w`, or of the 16 bytes of `a`, `b` (integers, bool and `()` widen to a word; a record, tuple, enum, array or List folds its parts: `h = ei_sip13_w2(key, h, part)` from a fixed start, each part hashed the same way) |
 | `uint64_t ei_sip13_str(const uint64_t *key, const char *t)` | SipHash-1-3 of the bytes of text up to its NUL |
+| `uint64_t ei_sip13_bytes(const uint64_t *key, const uint8_t *p, uint64_t n)` | a `List[u8]` key: SipHash-1-3 of its bytes in one go; under the key of `Map.deterministic()` the List walk above (one step per byte), so the order of such a Map stays what it was |
 | `uint64_t ei_sip13(k0, k1, p, n)` | any bytes under an explicit key (tests/core/rt_test.c checks it against the reference vectors) |
 | `void ei_map_seed(uint64_t *key)` | the key of a Map at its first insert: two words from a per-thread SipHash-1-3 counter whose own key is 128 bits of OS randomness (`ec_random_fill` in eider_core.c, read once per thread; the runtime linked without the core uses the fixed key), `key[0]` never 0 |
 | `EI_MAP_DET_K0`, `EI_MAP_DET_K1` | the key of `Map.deterministic()` |

@@ -5758,7 +5758,12 @@ fn g_eq(inout e: E, p: lower.P, ty: u32) {
             da = load_ptr_field(inout e, p, ty, a, 0)
             db = load_ptr_field(inout e, p, ty, b, 0)
         }
-        if k == types.T_LIST || t.b > 0 {
+        if k == types.T_LIST && kind(p, t.a) == types.T_INT {
+            // integers are equal when their bytes are
+            let nb = mul_const(inout e, n, size(inout e, p, t.a))
+            let same = rt_call(inout e, p, "ei_bytes_eq", tys3(types.STR, types.STR, types.U64), args3(da, db, nb), types.BOOL)
+            ret_false_unless(inout e, p, same)
+        } else if k == types.T_LIST || t.b > 0 {
             let lp = loop_n(inout e, p, n)
             let mut xa: List[u8] = List.new()
             let mut xb: List[u8] = List.new()
@@ -5962,6 +5967,15 @@ fn g_hash(inout e: E, p: lower.P, ty: u32, seeded: bool) {
     }
     let t = types.get(p.t, ty)
     let k = t.kind
+    if seeded && k == types.T_LIST && t.a == types.U8 {
+        // a byte list: in one go, as text is (the fixed key of Map.deterministic() keeps the walk below)
+        let n = load_i64_field(inout e, p, ty, x, 1)
+        let d = load_ptr_field(inout e, p, ty, x, 0)
+        let r = rt_call(inout e, p, "ei_sip13_bytes", tys3(types.STR, types.STR, types.U64), args3(seed, d, n), types.U64)
+        gret_v(inout e, p, r)
+        gfn_end(inout e, p, gf)
+        return
+    }
     let ha = temp(inout e, p, types.U64)
     // 0x9e3779b97f4a7c15
     store_i64(inout e, lit("-7046029254386353131"), ha)
