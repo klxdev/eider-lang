@@ -1,4 +1,4 @@
-(IImport 2:1 path="m.ei")
+(IImport 2:1 path="x/m" dotted)
 (IImpl 3:1
   target (TName 3:6 name=Span)
   method (IFn 5:8 name=f end=5:23
