@@ -1,0 +1,73 @@
+// a line that starts with a binary operator that can't begin an expression continues the line above
+// (docs/compiler.md, "C8.130")
+const LIMIT: i32 = 10
+    + 5
+
+fn check(a: i32, b: i32) -> bool {
+    a > 0
+        && b > 0
+        // a comment and a blank line between
+
+        && a
+            + b
+            <= LIMIT
+}
+
+fn classify(n: i32) -> str {
+    match n % 4 {
+        0 => "zero"
+        k if k
+            == 1 => "one"
+        _ => "more"
+    }
+}
+
+fn main() uses io {
+    let sum = 1
+        + 2 * 3
+        + 4
+    print(sum)
+    let q = 100
+        / 5
+        % 7
+    print(q)
+    print("{check(3, 4)} {check(3, 40)}")
+    let ne = sum
+        != 11
+    let ge = sum
+        >= 11
+    print("{ne} {ge}")
+    let bits: u32 = 6
+        ^ 3
+    let sh: u32 = 1
+        << 5
+        >> 2
+    print("{bits} {sh}")
+    let m: u32 = 4294967295
+    let w = m
+        +% 2
+    let v = m
+        -% 1
+    let u = m
+        *% 3
+    print("{w} {v} {u}")
+    if sum == 11
+        && q == 6 {
+        print("both")
+    }
+    // precedence is that of one line
+    let p = 2
+        + 3 * 4
+        == 14
+        && true
+    print("{p}")
+    // after a chain
+    let s = String.from("eider")
+        .len()
+        + 1
+    print(s)
+    print("{classify(1)} {classify(4)} {classify(7)}")
+    let f = |x: i32| x
+        + LIMIT
+    print(f(1))
+}

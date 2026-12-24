@@ -1,0 +1,47 @@
+(IConst 1:7 name=K
+  type (TName 1:10 name=i32)
+  value (EBinary 2:5 op=`+`
+    lhs (EInt 1:16 value=1)
+    rhs (EInt 2:7 value=2)))
+(IFn 4:4 name=main end=4:10
+  body (Block 4:11 end=26:1
+    stmt (SLet 5:5 name=x
+      init (EBinary 6:9 op=`&&`
+        lhs (EIdent 5:13 name=a)
+        rhs (EBinary 9:9 op=`==`
+          lhs (EIdent 6:12 name=b)
+          rhs (EBinary 10:9 op=`+`
+            lhs (EIdent 9:12 name=c)
+            rhs (EBinary 11:9 op=`/`
+              lhs (EIdent 10:11 name=d)
+              rhs (EIdent 11:11 name=e))))))
+    stmt (SExpr 12:5
+      expr (EBinary 13:9 op=`>=`
+        lhs (EIdent 12:5 name=x)
+        rhs (EIdent 13:12 name=y)))
+    stmt (SLet 14:5 name=z
+      init (EBinary 15:9 op=`^`
+        lhs (EIdent 14:13 name=m)
+        rhs (EIdent 15:11 name=n)))
+    stmt (SLet 16:5 name=w
+      init (EBinary 18:9 op=`>>`
+        lhs (EBinary 17:9 op=`<<`
+          lhs (EIdent 16:13 name=m)
+          rhs (EInt 17:12 value=1))
+        rhs (EInt 18:12 value=2)))
+    stmt (SLet 19:5 name=v
+      init (EBinary 21:9 op=`-%`
+        lhs (EBinary 20:9 op=`+%`
+          lhs (EIdent 19:13 name=m)
+          rhs (EInt 20:12 value=2))
+        rhs (EBinary 23:9 op=`%`
+          lhs (EBinary 22:9 op=`*%`
+            lhs (EInt 21:12 value=1)
+            rhs (EInt 22:12 value=3))
+          rhs (EInt 23:11 value=4))))
+    stmt (SExpr 24:5
+      expr (EUnary 24:5 op=`-`
+        operand (EIdent 24:6 name=x)))
+    stmt (SExpr 25:5
+      expr (ELambda 25:5
+        body (EIdent 25:8 name=x)))))

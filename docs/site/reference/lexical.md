@@ -22,28 +22,36 @@ newline. The parser skips newlines where a statement can't end:
   type arguments and the elements of a type;
 - before `{` of a function body, before `else`, and around match arms;
 - before a line that starts with `.`, which continues the expression of the line before it
-  (a method chain; comment-only and blank lines may come between).
+  (a method chain; comment-only and blank lines may come between);
+- before a line that starts with one of the binary operators `&&`, `==`, `!=`, `<=`, `>=`, `+`,
+  `/`, `%`, `^`, `<<`, `>>`, `+%`, `-%` and `*%`: no expression can begin with one, so the line
+  continues the expression above it.
 
-A line that starts with any other operator starts a new statement: `+ 2` on its own line is
-E0001, and `-x` on its own line is a statement of its own. Put the operator at the end of
-the line instead.
+A line that starts with any other operator doesn't continue the line above. `-x` on its own line is a
+statement of its own, and `|| b` is a closure without parameters: as a statement it is E0124, whose
+help says to put the `||` at the end of the line above. `*`, `<`, `>`, `&` and `|` at the start of a line
+are errors with the same help. These operators go at the end of the line.
 
 ```eider
 fn main() uses io {
     let total = 1 +
         2 +
         3
+    let small = total < 10
+        && total != 5
     let text = String.from("eider")
         .slice(0, 3)
         // a comment between the lines of a chain
         .len()
     print(total)
+    print("{small}")
     print(text)
 }
 ```
 
 ```output
 6
+true
 3
 ```
 

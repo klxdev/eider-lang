@@ -14,7 +14,8 @@ repeat: after a binary operator, after `=` in `let`, assignments and `type` (not
 and in record bodies, before the closing bracket of such a list, before `->` and `uses` in a
 function signature, before the `{` of a function, `impl` or `trait` body, before `else`,
 between match arms, after `|...|` of a closure and after `unsafe`, and before a line that
-starts with `.` in a postfix chain. The `{` of `if`, `while`, `for` and `match` must be on
+starts with `.` in a postfix chain or with one of `&& == != <= >= + / % ^ << >> +% -% *%` after an
+operand. The `{` of `if`, `while`, `for` and `match` must be on
 the line of the condition or scrutinee.
 
 ```text

@@ -1,0 +1,9 @@
+// expect: E0401 6:13
+fn main() uses io {
+    let x: bool = {
+        let a = false
+        a || a
+            || true
+    }
+    print("{x}")
+}

@@ -18,6 +18,22 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   0.10.6's, also with `Map.deterministic()`; it is still the same on every run and in comptime
   evaluation. Tests: `compiler/tests/run/maps_reuse.ei`, `tests/run/comptime_builtins.ei`.
 
+- **An expression goes on in a line that starts with a binary operator, and a closure that is dropped is
+  an error (#297; decision C985).** A line starting with `&&`, `==`, `!=`, `<=`, `>=`, `+`, `/`, `%`, `^`, `<<`,
+  `>>`, `+%`, `-%` or `*%` continues the expression above it; it was always E0001 before.
+  `||` can't be one of them, because `|| b` is a closure: `let x = a` followed by `|| b` compiled and lost
+  `b`, with a wrong result, or with a right one and a copy of everything the closure captured.
+
+  - **Newly rejected (E0124).** A closure literal whose value nothing takes: a statement, or the last
+    line of a loop body, a function without a result, or a block, branch or arm whose value is
+    dropped. It did nothing. To rewrite: put the `||` at the end of the line above; `let _ = || b`
+    keeps a closure that is really meant to be dropped.
+
+  A closure that is a block's used value is accepted as before. If the value should have another type,
+  the type error now has the same help, as do `*`, `<`, `>`, `&` and `|` at the start of a line. `eiderc fmt`
+  indents the new layout. Tests: `compiler/tests/run/line_operators.ei`,
+  `compiler/tests/check/fail/e0124_*.ei`.
+
 ## 0.10.6
 
 ### Soundness

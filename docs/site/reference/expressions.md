@@ -363,6 +363,9 @@ A closure is an anonymous function value. `|x| x + 1`, `|a: i32, b: i32| -> i32 
 - **Body.** One expression; use a block for statements. `return` in the body returns from
   the closure. `?` works in a block body with a known result type; `?` in a body that isn't
   a block is not supported yet (an `unsupported` error).
+- **Use.** A closure is a value: bind it, pass it or return it. One whose value is dropped is
+  [E0124](errors.md#e0124); most often it is a line starting with `||` that was meant to continue
+  the line above.
 - **Captures.** A closure can read every variable in scope where it is written. It
   captures a snapshot: the values are copied (copy-on-write, so cheaply) when the closure is
   created, so later changes to the variables are not seen, and the closure can't assign to

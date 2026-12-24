@@ -1,0 +1,10 @@
+// expect: E0124 7:13
+fn main() uses io {
+    let n = 2
+    {
+        print(n)
+        {
+            || n
+        }
+    }
+}

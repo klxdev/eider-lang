@@ -1,0 +1,7 @@
+// expect: E0124 4:9
+fn log(a: bool, b: bool) uses io {
+    print("{a}")
+        || b
+}
+
+fn main() uses io { log(true, false) }

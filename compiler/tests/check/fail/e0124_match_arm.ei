@@ -1,0 +1,8 @@
+// expect: E0124 5:14
+fn main() uses io {
+    let n = 2
+    match n {
+        1 => || n
+        _ => { print(n) }
+    }
+}

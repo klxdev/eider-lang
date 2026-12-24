@@ -3194,9 +3194,8 @@ let op = openapi.op("GET", "/users/:id")
 index, a field or a method call), when the next token is a newline and the first token
 after the run of newlines is `.`, the newlines are skipped and the chain goes on with that
 `.`. Nothing else changes: a line ending with `.` is still an error (the field name must
-follow on the same line), operators at the start of a line still start a new statement (a
-line starting with `-` or `+` is a statement of its own today, so continuing there would
-change programs), and `..` (a range) is another token. **No valid program changes
+follow on the same line), operators at the start of a line still start a new statement (since 0.10.7 some continue it:
+"C8.130"), and `..` (a range) is another token. **No valid program changes
 meaning**: no statement or expression can start with `.`, so before this a line starting
 with `.` was always E0001 "expected an expression" (the seed reports exactly that for
 compiler/tests/run/chains.ei).
@@ -6733,3 +6732,47 @@ used only when it says exactly what `eider.toml` grants and no check fails (`set
 otherwise, and always for `add`, the compiler is asked. So a forged one can't widen, narrow or
 print a grant. It can hide that a package uses more than it is granted, at fetch only: the
 build computes the uses from the sources and refuses the import (E0204).
+
+## C8.130: expressions continued by an operator at the start of a line (#297)
+
+Decision C985. Code: lex.ei (`continues`, `line_help`), parse.ei (`op_kind`), check.ei (`dropped_closure`).
+
+```eider
+let ok = n > 0
+    && n != 7
+    && a + b <= limit
+```
+
+**The rule.** Where a binary operator may follow an operand and the next token is a newline, the
+first token after the newlines (and comments) decides: one of `&&` `==` `!=` `<=` `>=` `+` `/` `%` `^`
+`<<` `>>` `+%` `-%` `*%` continues the expression, anything else ends it. Precedence and the tree
+are those of the same tokens on one line.
+
+**No valid program changes meaning.** The parser asks only at the end of an operand, where the
+newline used to end the expression; what follows is then a statement, an arm, an item, an
+attribute, a field or a closing bracket. None can begin with one of these: the prefix operators
+are `-`, `!` and `~`; a pattern begins with a name, a literal, `-` or `(`; `//` and `/*` are comments
+before they are operators; type arguments close with `]`, so `>>` is only the shift. So such a
+line was always E0001. Compound assignments (`+=`) are other tokens and stay errors there.
+
+**What is left out.** `-` is a prefix, `|` and `||` open a closure: their lines are valid today. `*`,
+`&`, `<` and `>` can't begin an expression now, but are the usual spellings of prefixes and
+brackets a later version might add; as errors they keep that open. Each of them (not `-`) gets
+the help "to continue the line above, put `||` at its end", when the line above ends like an operand.
+
+**E0124.** `let x = a` followed by `|| b` lost `b` without a message. `|| k` as a block's value must stay a
+closure (a function may return it), so the line can't continue; instead a closure whose value is
+dropped is an error. Every place that drops a value compiles it with the destination `D_DISCARD`
+(`compile_value`), and that is where the closure is refused, so the rule needs no list of forms:
+statements, bodies of loops, tests, generators and unit functions and closures, deferred code,
+arms and branches, and the last line of nested blocks when the outermost value is dropped. Where
+the block's value is used and has another type, the type error (E0401) has the same help.
+
+**The formatter** indents by the same function, so a continuing line is one step in. It moves only
+white space, so it never joins or splits lines.
+
+**Syntax changes** (for the tree-sitter grammar): the external scanner's newline is no terminator
+before these operators.
+
+Tests: compiler/tests/run/line_operators.ei, parse_ok/line_operators.ei, parse/line_op_*.ei,
+check/fail/e0124_*.ei, e0401_line_or_*.ei, check/pass/closure_values_used.ei.

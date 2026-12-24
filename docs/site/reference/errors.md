@@ -697,6 +697,39 @@ fn main() uses io {
 2
 ```
 
+## E0124
+
+A **closure whose value is dropped**: it is never called, so the line does nothing (and still copies
+what the closure captures). This is most often a condition continued on a line that starts with
+`||`, which is read as a closure without parameters. It is reported wherever the value goes
+nowhere: a statement, and the last line of a loop body, of a function without a result, or of a
+block, branch or arm whose own value is dropped. A closure that is a block's used value is fine.
+
+```eider,compile_fail=E0124
+fn either(a: bool, b: bool) -> bool {
+    let x = a
+        || b
+    x
+}
+fn main() uses io { print("{either(false, true)}") }
+```
+
+Fix: put `||` at the end of the line above. For a closure that is meant, bind it with `let`, pass
+it or return it.
+
+```eider
+fn either(a: bool, b: bool) -> bool {
+    let x = a ||
+        b
+    x
+}
+fn main() uses io { print("{either(false, true)}") }
+```
+
+```output
+true
+```
+
 ## E0201
 
 A **missing capability**. A call to a function that `uses` a capability (`print` needs

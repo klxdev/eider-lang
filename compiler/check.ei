@@ -7294,8 +7294,18 @@ fn compile_value(inout c: C, e: u32, dest: Dest, exp: u32) -> Result[u32, diag.D
         c.unsafe_depth -= 1
         return r
     }
+    if n.kind == ast.ELambda && dest.kind == D_DISCARD { return Err(dropped_closure(c, n)) }
     let v = expr(inout c, e, exp)?
     if v.ty == types.NEVER { return Ok(types.NEVER) }
+    if n.kind == ast.ELambda && exp != NONE && types.kind(c.t, exp) != types.T_FN && !same(c, v.ty, exp) {
+        // `|| b` as the last line of a block whose value is no closure: meant to go on from the line above
+        let h = closure_line_help(c, n)
+        if h.len() > 0 {
+            let mut d = mismatch(c, n.line, n.col, exp, v.ty)
+            d.help = h
+            return Err(d)
+        }
+    }
     if dest.kind == D_RETURN {
         if !same(c, v.ty, c.ret) { return Err(mismatch(c, n.line, n.col, c.ret, v.ty)) }
         let o = take(inout c, v, n.line)
@@ -7316,6 +7326,23 @@ fn compile_value(inout c: C, e: u32, dest: Dest, exp: u32) -> Result[u32, diag.D
         lint_hit(inout c, "unused_result", n.line, n.col, msg, "handle it (`match`, `?`), or write `let _ = ...` to drop it on purpose")
     }
     Ok(types.UNIT)
+}
+
+/// The help for closure n when it starts a line that may be meant to continue the one above.
+fn closure_line_help(c: C, n: ast.Node) -> List[u8] {
+    let toks = c.p.mods[c.am as usize].toks
+    lex.line_help(toks, lex.tok_at(toks, n.line, n.col))
+}
+
+/// E0124: the closure n is made and dropped (docs/compiler.md, "C8.130"): nothing can call it. Every
+/// place that drops a value compiles it with D_DISCARD, so this covers statements, bodies of loops
+/// and of functions without a result, and the last line of any block, branch or arm whose value
+/// nobody takes.
+fn dropped_closure(c: C, n: ast.Node) -> diag.Diag {
+    let mut d = errh("E0124", n.line, n.col, s("this closure is never called: its value is dropped"), "bind it with `let`, pass it to a function or return it")
+    let h = closure_line_help(c, n)
+    if h.len() > 0 { d.help = h }
+    d
 }
 
 fn is_result_ty(c: C, ty: u32) -> bool {

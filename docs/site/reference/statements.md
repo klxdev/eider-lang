@@ -14,8 +14,8 @@ it doesn't turn an expression into a statement, so `{ 5; }` has the value 5 just
 
 A statement may continue on the next line when the line ends with a binary operator, an
 `=`, a `,` inside brackets, or an opening bracket, and when the next line starts with `.`
-(see [Lexical structure](lexical.md#newlines)). A line starting with an operator such as `+`
-starts a new statement.
+or with a binary operator that can't begin an expression, such as `&&`, `==` or `+` (see
+[Lexical structure](lexical.md#newlines) for the list). `||` is not one of them: `|| b` is a closure.
 
 ```eider
 fn add(a: i32, b: i32) -> i32 { a + b }
@@ -40,6 +40,9 @@ the right side of a `let`, a branch of an `if` used as a value) must end with an
 of the right type, or with something that doesn't return normally (`return`, `break`,
 `continue`, `panic(...)`). A function whose body can end without a value is E0401 "must
 return i32, but its body ends without producing one".
+
+A closure whose value nothing takes is E0124: a statement of its own, or the last line of a loop
+body, of a function without a result, or of a branch or arm whose value is dropped.
 
 ```eider
 fn sign(n: i32) -> i32 {
