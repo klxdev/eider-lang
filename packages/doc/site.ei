@@ -750,7 +750,9 @@ fn item_html(inout cx: Cx, inout o: List[u8], page: List[u8], md: model.Module, 
         if im.trait_name.len() > 0 { continue }
         html.put(inout o, "<h4 id=\"")
         html.text(inout o, im.anchor)
-        html.put(inout o, "\">Methods <code>")
+        html.put(inout o, "\">")
+        html.put(inout o, impl_label(cx, im.members))
+        html.put(inout o, " <code>")
         bytes.append(inout o, sig_html(cx, page.copy(), im.sig.copy(), im.links.copy()))
         html.put(inout o, "</code></h4>\n")
         let idoc = doc_html(inout cx, im.doc.copy(), page.copy(), file.copy(), doc_start(im.doc, im.line))
@@ -772,6 +774,16 @@ fn item_html(inout cx: Cx, inout o: List[u8], page: List[u8], md: model.Module, 
         impl_html(inout cx, inout o, page.copy(), md.copy(), k, file.copy())
     }
     html.put(inout o, "</section>\n")
+}
+
+/// The heading of an impl's members: `Methods`, or with constants of the type `Constants and methods`.
+fn impl_label(cx: Cx, members: List[u32]) -> str {
+    let mut consts: usize = 0
+    for mi in members {
+        if bytes.eq(cx.api.items[mi as usize].kind, "const".bytes()) { consts += 1 }
+    }
+    if consts == 0 { return "Methods" }
+    if consts == members.len() { "Constants" } else { "Constants and methods" }
 }
 
 fn impl_html(inout cx: Cx, inout o: List[u8], page: List[u8], md: model.Module, k: u32, file: List[u8]) uses fs {
