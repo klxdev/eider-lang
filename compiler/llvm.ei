@@ -6603,7 +6603,18 @@ fn g_map(inout e: E, p: lower.P, kd: u32, ty: u32) {
     let c3 = val(inout e, catb(lit("mul i64 "), cat(cap, ", 3")))
     let _h175 = val(inout e, catb(lit("icmp ugt i64 "), catb(u4, catb(lit(", "), c3))))
     let jg = if_then(inout e, _h175)
-    let nc = rt_call(inout e, p, "ei_grow_cap", tys4(types.U64, types.U64, types.U64, types.U64), args4(cap, cap, lit("1"), lit("8")), types.U64)
+    // With at most half of the slots live, removed ones are what fills it: the same size will do.
+    // At least a quarter of the slots is free after either.
+    let nca = temp(inout e, p, types.U64)
+    store_i64(inout e, cap, nca)
+    let live = load_i64_field(inout e, p, ty, m, 3)
+    let live2 = val(inout e, catb(lit("mul i64 "), cat(live, ", 2")))
+    let _h281 = val(inout e, catb(lit("icmp uge i64 "), catb(live2, catb(lit(", "), cap))))
+    let jd = if_then(inout e, _h281)
+    let _h282 = rt_call(inout e, p, "ei_grow_cap", tys4(types.U64, types.U64, types.U64, types.U64), args4(cap, cap, lit("1"), lit("8")), types.U64)
+    store_i64(inout e, _h282, nca)
+    if_end(inout e, jd)
+    let nc = load_i64(inout e, nca)
     if e.prof > 0 {
         let w0 = size(inout e, p, kt) + size(inout e, p, vt) + 1
         let rb = mul_const(inout e, nc, w0)

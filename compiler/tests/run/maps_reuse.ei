@@ -1,0 +1,37 @@
+// A Map whose keys come and go stays small: removed slots are used again, not kept (#298).
+// The entries that stay are still found after each clean-up.
+fn main() uses io {
+    let mut m: Map[i64, i64] = Map.new()
+    m.insert(-1, 11)
+    let mut i: i64 = 0
+    let mut wrong = 0
+    while i < 200000 {
+        i += 1
+        m.insert(i, i * 2)
+        if i > 16 {
+            if !m.remove(i - 16) { wrong += 1 }
+            if m.get(i - 15).unwrap_or(0) != (i - 15) * 2 { wrong += 1 }
+            if m.contains(i - 16) { wrong += 1 }
+        }
+        if m.get(-1).unwrap_or(0) != 11 { wrong += 1 }
+    }
+    print("{m.len()} held, {wrong} wrong")
+    // owned keys and values, and a copy that does not see the later changes
+    let mut names: Map[String, List[i32]] = Map.new()
+    for k in 0..5000 {
+        names.insert("key {k}", List[k, k + 1])
+        if k >= 5 { names.remove("key {k - 5}") }
+    }
+    let copy = names.copy()
+    for k in 5000..9000 {
+        names.insert("key {k}", List[k])
+        names.remove("key {k - 5}")
+    }
+    let last = "key {4999}"
+    let newest = "key {8999}"
+    let none: List[i32] = List.new()
+    let old = copy.get(last).unwrap_or(none)
+    let new = names.get(newest).unwrap_or(none)
+    let gone = names.contains(last)
+    print("{names.len()} {copy.len()} {old.len()} {new.len()} {gone}")
+}
