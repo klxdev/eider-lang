@@ -47,10 +47,18 @@ build() { # sanitizer program: the hooks and the program, with the sanitizer
   $CC -c -O1 -fPIC -fsanitize=$1 -o "$T/hooks_$1.o" $D/hooks.c && rm -f "$T/libsanhooks.a" && ar rcs "$T/libsanhooks.a" "$T/hooks_$1.o" || return 1
   EIDER_CFLAGS="-fsanitize=$1 -g -L$T" $E build $D/$2.ei -l sanhooks -o "$T/$2" > "$T/build.log" 2>&1
 }
+# ThreadSanitizer keeps only the last few accesses of each word, so a single run of a racy program can end without a report
+# (race.ei: about 6 runs of 100): such a program is run again, up to 6 times, until a run fails. A run that did
+# report is the one that is checked, and no report in any run is a failure
 reports() { # sanitizer program text... : the program, built with the sanitizer, prints each text and not "not reached"
   s=$1; p=$2; shift 2
   if ! build $s $p; then echo "FAIL safety san: $p does not build with -fsanitize=$s"; head -5 "$T/build.log"; fail=1; return; fi
-  got=$(ASAN_OPTIONS="detect_leaks=0" TSAN_OPTIONS="halt_on_error=1 exitcode=66" "$T/$p" 2>&1); rc=$?
+  tries=1; [ $s = thread ] && tries=6
+  while :; do
+    got=$(ASAN_OPTIONS="detect_leaks=0" TSAN_OPTIONS="halt_on_error=1 exitcode=66" "$T/$p" 2>&1); rc=$?
+    tries=$((tries - 1))
+    if [ $rc != 0 ] || [ $tries = 0 ]; then break; fi
+  done
   ok=1
   for text in "$@"; do printf '%s\n' "$got" | grep -q -- "$text" || { ok=0; echo "FAIL safety san: $p under -fsanitize=$s: no \"$text\" in"; }; done
   if printf '%s\n' "$got" | grep -q "not reached" || [ $rc = 0 ]; then ok=0; echo "FAIL safety san: $p under -fsanitize=$s went on (exit $rc):"; fi
