@@ -159,6 +159,7 @@ fn holder_of(p: resolve.Program, m: u32, item: u32) -> u32 {
         let n = a.nodes[id as usize]
         if n.kind == ast.IImpl {
             for j in 0..n.f { if ast.at(a, n.e, j) == item { return id } }
+            for j in 0..n.j { if ast.at(a, n.i, j) == item { return id } }
         } else if n.kind == ast.ITrait {
             for j in 0..n.d { if ast.at(a, n.c, j) == item { return id } }
         }

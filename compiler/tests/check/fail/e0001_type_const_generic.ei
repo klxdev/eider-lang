@@ -1,0 +1,7 @@
+// expect: E0001 4:5
+type P[T] = { x: T }
+impl[T] P[T] {
+    pub const N: i32 = 1
+    fn f(self) -> i32 { 1 }
+}
+fn main() {}

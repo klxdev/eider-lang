@@ -302,8 +302,9 @@ Methods on `f64` and `f32` over libm (core/libm.ei; no capability): `sqrt`, `cbr
 `floor`, `ceil`, `trunc`, `round`, `round_even`, `fract`, `abs`, `signum`, `copysign`, `min`/`max`
 (a NaN operand is ignored), `clamp`, `mul_add`, `rem_euclid`, `is_nan`/`is_finite`/`is_infinite`,
 `to_bits`/`from_bits`, `total_cmp` (the IEEE total order; floats have no `Ord`), and `to_i32`...`to_usize`
-(`None` where `as` would trap); constants `math.PI`, `E`, `TAU`, `EPSILON`, `MAX`, ... and `nan()`,
-`infinity()`. See docs/site/guide/numbers.md.
+(`None` where `as` would trap); constants `math.PI`, `E`, `TAU`, ... and `nan()`,
+`infinity()`. The limits are the types' own (`f64.MAX`, `f32.EPSILON`); `math.MAX`, `MAX_F32` and the like
+are the same values. See docs/site/guide/numbers.md.
 
 ## Lazy sequences (`std/iter`)
 

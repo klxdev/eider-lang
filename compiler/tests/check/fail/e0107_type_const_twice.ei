@@ -1,0 +1,9 @@
+// expect: E0107 7:11
+type P = { x: i32 }
+impl P {
+    const N: i32 = 1
+}
+impl P {
+    const N: i32 = 1
+}
+fn main() {}

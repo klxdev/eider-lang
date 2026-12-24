@@ -1,0 +1,8 @@
+// expect: E0110 4:11
+fn f[T: Eq](x: i32) -> i32 {
+    match x {
+        T.MAX => 1
+        _ => 0
+    }
+}
+fn main() uses io { print(f[i32](1)) }

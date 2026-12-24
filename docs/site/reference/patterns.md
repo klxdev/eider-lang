@@ -22,7 +22,7 @@ arm     = pattern {"|" pattern} "=>" (expr | return_stmt | break_stmt | continue
 | `mut x` | anything | `x`, mutable |
 | `3`, `-1`, `0xff` | that integer (of the scrutinee's type) | nothing |
 | `0..=9`, `-5..=-1` | an integer in that range, both ends included | nothing |
-| `MAX` | a value equal to that constant | nothing |
+| `MAX`, `u32.MAX` | a value equal to that constant | nothing |
 | `"text"` | a `str` or `String` equal to it | nothing |
 | `true`, `false` | that `bool` | nothing |
 | `()` | the unit value | nothing |
@@ -38,7 +38,10 @@ binding that matches anything.
 
 **Constants.** `match x { MAX => ... }` compares `x` with the constant `MAX` (of the same
 type, E0401 otherwise), and it counts like the literal it holds for exhaustiveness and
-reachability. (Constants are integers, `bool` and `str`.)
+reachability. (Constants are integers, `bool` and `str`.) A constant of a type is written with
+the type's name: `u32.MAX`, `Span.ZERO`, `time.Span.ZERO`. After `u32.MAX`, an arm with
+`4294967295` is unreachable (E0102). A name the type does not have is E0110, for the numeric
+types and any type that has constants. The bounds of a range are literals, not constants.
 
 **Literals.** An integer literal takes the scrutinee's type and must fit in it (E0501:
 `-1` against a `u8`). A string literal pattern matches a `str` or a `String` with that text.

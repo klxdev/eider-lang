@@ -1866,10 +1866,24 @@ fn holders(p: Program, m: u32) -> List[Holder] {
     for k in 0..a.items_len {
         let id = ast.at(a, a.items_start, k)
         let n = a.nodes[id as usize]
+        if n.kind == ast.IConst && n.g > 0 { continue }
         if n.kind == ast.IImpl {
             let t = a.nodes[n.b as usize]
             let owner = if t.kind == ast.TName || t.kind == ast.TGeneric { t.a } else { NOSYM }
-            for j in 0..n.f { out.push(Holder(ast.at(a, n.e, j), owner)) }
+            // the methods and the constants, in node order
+            let mut j: u32 = 0
+            for q in 0..n.j {
+                let cid = ast.at(a, n.i, q)
+                while j < n.f && ast.at(a, n.e, j) < cid {
+                    out.push(Holder(ast.at(a, n.e, j), owner))
+                    j += 1
+                }
+                out.push(Holder(cid, NOSYM))
+            }
+            while j < n.f {
+                out.push(Holder(ast.at(a, n.e, j), owner))
+                j += 1
+            }
         } else if n.kind == ast.ITrait {
             for j in 0..n.d { out.push(Holder(ast.at(a, n.c, j), n.a)) }
         }

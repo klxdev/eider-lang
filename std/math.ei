@@ -32,6 +32,7 @@ pub const LN_2: f64 = 0.6931471805599453
 pub const LN_10: f64 = 2.302585092994046
 pub const FRAC_PI_2: f64 = 1.5707963267948966
 pub const FRAC_PI_4: f64 = 0.7853981633974483
+// The limits are also constants of the types (`f64.EPSILON`, `f32.MAX`); these are the same values.
 /// The difference between 1.0 and the next f64.
 pub const EPSILON: f64 = 2.220446049250313e-16
 /// The largest finite f64.

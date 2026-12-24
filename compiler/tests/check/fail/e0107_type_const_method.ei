@@ -1,0 +1,9 @@
+// expect: E0107 7:15
+type D = distinct i64
+impl D {
+    fn ZERO(self) -> bool { true }
+}
+impl D {
+    pub const ZERO: D = 0
+}
+fn main() {}

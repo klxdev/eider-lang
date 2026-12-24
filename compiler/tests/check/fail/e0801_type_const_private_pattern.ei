@@ -1,0 +1,9 @@
+// expect: E0801 5:18
+import eiderc.tests.run.lib.type_consts_lib as lib
+fn f(s: lib.Span) -> bool {
+    match s {
+        lib.Span.HIDDEN => true
+        _ => false
+    }
+}
+fn main() uses io { print(f(lib.Span.ZERO)) }

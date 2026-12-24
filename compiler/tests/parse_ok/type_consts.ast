@@ -1,0 +1,51 @@
+(IImport 2:1 path="m.ei")
+(IImpl 3:1
+  target (TName 3:6 name=Span)
+  method (IFn 5:8 name=f end=5:23
+    param (Param 5:10 name=self
+      type (TName 5:10 name=Self))
+    ret (TName 5:19 name=bool)
+    body (Block 5:24 end=5:44
+      stmt (SExpr 5:26
+        expr (EBinary 5:31 op=`==`
+          lhs (EIdent 5:26 name=self)
+          rhs (EField 5:39 name=ZERO
+            recv (EIdent 5:34 name=Self))))))
+  method (IFn 9:8 name=g end=9:11
+    body (Block 9:12 end=9:13))
+  const (IConst 4:15 name=ZERO pub
+    type (TName 4:21 name=Span)
+    value (EInt 4:28 value=0))
+  const (IConst 7:11 name=A comptime
+    type (TName 7:14 name=Span)
+    value (EField 7:35 name=ZERO
+      recv (EIdent 7:30 name=Span))
+    attribute (Attr 6:7 name=allow
+      arg (AttrArg 6:13 key=all)))
+  const (IConst 8:20 name=B comptime
+    type (TGeneric 8:23 name=List
+      arg (TName 8:28 name=Span))
+    value (EArray 8:45 list
+      elem (EField 8:55 name=ZERO
+        recv (EIdent 8:50 name=Span))
+      elem (EField 8:69 name=C
+        recv (EIdent 8:61 name=Other qual=m)))))
+(IImpl 11:1
+  target (TName 11:6 name=Span qual=m)
+  const (IConst 11:21 name=D
+    type (TName 11:24 name=Span qual=m)
+    value (EInt 11:33 value=1)))
+(IFn 12:4 name=main end=12:10
+  body (Block 12:11 end=18:1
+    stmt (SExpr 13:5
+      expr (EMatch 13:5 end=17:5
+        scrutinee (EIdent 13:11 name=x)
+        arm (Arm 14:9
+          pat (PName 14:14 name=ZERO)
+          body (EInt 14:22 value=1))
+        arm (Arm 15:9
+          pat (PName 15:16 name=D qual=m)
+          body (EInt 15:21 value=2))
+        arm (Arm 16:9
+          pat (PWild 16:9)
+          body (EInt 16:14 value=3))))))

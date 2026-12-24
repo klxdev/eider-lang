@@ -1,0 +1,100 @@
+files
+  compiler/tests/ide/type_consts.ei
+  compiler/tests/ide/../run/lib/type_consts_lib.ei
+  <prelude>
+diags
+symbols
+  0 module type_consts compiler/tests/ide/type_consts.ei:1:1-1:1 full 1:1-30:1 :: compiler/tests/ide/type_consts.ei
+  1 type Size compiler/tests/ide/type_consts.ei:4:6-4:10 full 4:1-4:31 :: type Size
+  2 field w compiler/tests/ide/type_consts.ei:4:15-4:16 full 4:15-4:21 in 1 :: w: u32
+  3 field h compiler/tests/ide/type_consts.ei:4:23-4:24 full 4:23-4:29 in 1 :: h: u32
+  4 const TWICE compiler/tests/ide/type_consts.ei:15:7-15:12 full 15:1-15:34 :: const TWICE: u32 = Size.LIMIT * 2
+  5 fn name compiler/tests/ide/type_consts.ei:17:4-17:8 full 17:1-27:2 :: fn name(s: lib.Span, n: u32) -> str
+  6 param s compiler/tests/ide/type_consts.ei:17:9-17:10 full 17:9-17:20 in 5 :: s: lib.Span
+  7 param n compiler/tests/ide/type_consts.ei:17:22-17:23 full 17:22-17:28 in 5 :: n: u32
+  8 local other compiler/tests/ide/type_consts.ei:25:9-25:14 full 25:9-25:14 in 5 :: u32
+  9 fn main compiler/tests/ide/type_consts.ei:29:4-29:8 full 29:1-29:72 :: fn main() uses io
+  10 method wide compiler/tests/ide/type_consts.ei:8:8-8:12 full 8:5-8:50 in 1 :: fn wide(self) -> bool
+  11 param self compiler/tests/ide/type_consts.ei:8:13-8:17 full 8:13-8:17 in 10 :: self
+  12 const LIMIT compiler/tests/ide/type_consts.ei:10:11-10:16 full 10:5-10:35 in 1 :: const LIMIT: u32 = u32.MAX / 2
+  13 const UNIT compiler/tests/ide/type_consts.ei:11:15-11:19 full 11:5-11:47 in 1 :: pub const UNIT: Size = comptime Size(1, 1)
+  14 method unit compiler/tests/ide/type_consts.ei:12:8-12:12 full 12:5-12:36 in 1 :: fn unit() -> Size
+  15 module type_consts_lib compiler/tests/ide/../run/lib/type_consts_lib.ei:1:1-1:1 full 1:1-35:1 :: compiler/tests/ide/../run/lib/type_consts_lib.ei
+  16 type Span compiler/tests/ide/../run/lib/type_consts_lib.ei:3:10-3:14 full 3:1-3:29 :: pub type Span
+  17 const ZERO compiler/tests/ide/../run/lib/type_consts_lib.ei:6:11-6:15 full 6:1-6:25 :: pub const ZERO: i64 = -1
+  18 const BASE compiler/tests/ide/../run/lib/type_consts_lib.ei:8:7-8:11 full 8:1-8:22 :: const BASE: i64 = 500
+  19 type Limits compiler/tests/ide/../run/lib/type_consts_lib.ei:27:10-27:16 full 27:1-27:44 :: pub type Limits
+  20 field depth compiler/tests/ide/../run/lib/type_consts_lib.ei:27:21-27:26 full 27:21-27:31 in 19 :: depth: u32
+  21 field name compiler/tests/ide/../run/lib/type_consts_lib.ei:27:33-27:37 full 27:33-27:42 in 19 :: name: str
+  22 fn widen compiler/tests/ide/../run/lib/type_consts_lib.ei:34:4-34:9 full 34:1-34:35 :: fn widen(n: u32) -> u32
+  23 param n compiler/tests/ide/../run/lib/type_consts_lib.ei:34:10-34:11 full 34:10-34:16 in 22 :: n: u32
+  24 const ZERO compiler/tests/ide/../run/lib/type_consts_lib.ei:11:15-11:19 full 11:5-11:29 in 16 :: pub const ZERO: Span = 0
+  25 const TICK compiler/tests/ide/../run/lib/type_consts_lib.ei:12:15-12:19 full 12:5-12:29 in 16 :: pub const TICK: Self = 1
+  26 const SECOND compiler/tests/ide/../run/lib/type_consts_lib.ei:13:15-13:21 full 13:5-13:46 in 16 :: pub const SECOND: Span = BASE as Span * 2
+  27 const HIDDEN compiler/tests/ide/../run/lib/type_consts_lib.ei:14:11-14:17 full 14:5-14:28 in 16 :: const HIDDEN: Span = 77
+  28 method hidden compiler/tests/ide/../run/lib/type_consts_lib.ei:16:8-16:14 full 16:5-16:40 in 16 :: fn hidden() -> Span
+  29 method is_zero compiler/tests/ide/../run/lib/type_consts_lib.ei:18:8-18:15 full 18:5-24:6 in 16 :: fn is_zero(self) -> bool
+  30 param self compiler/tests/ide/../run/lib/type_consts_lib.ei:18:16-18:20 full 18:16-18:20 in 29 :: self
+  31 const DEFAULT compiler/tests/ide/../run/lib/type_consts_lib.ei:30:15-30:22 full 30:5-30:69 in 19 :: pub const DEFAULT: Limits = comptime Limits(widen(4), "default")
+  32 const DEPTHS compiler/tests/ide/../run/lib/type_consts_lib.ei:31:15-31:21 full 31:5-31:79 in 19 :: pub const DEPTHS: List[u32] = comptime List[Limits.DEFAULT.depth, u32.MAX]
+  (105 symbols in <prelude>)
+refs
+  compiler/tests/ide/type_consts.ei:2:29-2:44 -> 15 module type_consts_lib
+  compiler/tests/ide/type_consts.ei:2:48-2:51 -> 15 module type_consts_lib
+  compiler/tests/ide/type_consts.ei:7:6-7:10 -> 1 type Size
+  compiler/tests/ide/type_consts.ei:8:29-8:33 -> 11 param self
+  compiler/tests/ide/type_consts.ei:8:34-8:35 -> 2 field w
+  compiler/tests/ide/type_consts.ei:8:38-8:42 -> 1 type Size
+  compiler/tests/ide/type_consts.ei:8:43-8:48 -> 12 const LIMIT
+  compiler/tests/ide/type_consts.ei:11:21-11:25 -> 1 type Size
+  compiler/tests/ide/type_consts.ei:12:18-12:22 -> 1 type Size
+  compiler/tests/ide/type_consts.ei:12:25-12:29 -> 1 type Size
+  compiler/tests/ide/type_consts.ei:12:30-12:34 -> 13 const UNIT
+  compiler/tests/ide/type_consts.ei:15:20-15:24 -> 1 type Size
+  compiler/tests/ide/type_consts.ei:15:25-15:30 -> 12 const LIMIT
+  compiler/tests/ide/type_consts.ei:17:12-17:15 -> 15 module type_consts_lib
+  compiler/tests/ide/type_consts.ei:18:11-18:12 -> 6 param s
+  compiler/tests/ide/type_consts.ei:19:9-19:12 -> 15 module type_consts_lib
+  compiler/tests/ide/type_consts.ei:19:18-19:22 -> 24 const ZERO
+  compiler/tests/ide/type_consts.ei:22:11-22:12 -> 7 param n
+  compiler/tests/ide/type_consts.ei:23:14-23:19 -> 12 const LIMIT
+  compiler/tests/ide/type_consts.ei:29:27-29:31 -> 5 fn name
+  compiler/tests/ide/type_consts.ei:29:32-29:35 -> 15 module type_consts_lib
+  compiler/tests/ide/type_consts.ei:29:41-29:47 -> 26 const SECOND
+  compiler/tests/ide/type_consts.ei:29:49-29:53 -> 1 type Size
+  compiler/tests/ide/type_consts.ei:29:54-29:58 -> 13 const UNIT
+  compiler/tests/ide/type_consts.ei:29:59-29:60 -> 3 field h
+  compiler/tests/ide/type_consts.ei:29:63-29:68 -> 4 const TWICE
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:13:30-13:34 -> 18 const BASE
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:16:32-16:38 -> 27 const HIDDEN
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:19:15-19:19 -> 30 param self
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:20:18-20:22 -> 24 const ZERO
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:21:18-21:24 -> 26 const SECOND
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:29:6-29:12 -> 19 type Limits
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:30:24-30:30 -> 19 type Limits
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:34:27-34:28 -> 23 param n
+types
+  compiler/tests/ide/type_consts.ei:8:13-8:17 : Size
+  compiler/tests/ide/type_consts.ei:8:29-8:33 : Size
+  compiler/tests/ide/type_consts.ei:8:34-8:35 : u32
+  compiler/tests/ide/type_consts.ei:8:43-8:48 : u32
+  compiler/tests/ide/type_consts.ei:10:28-10:31 : u32
+  compiler/tests/ide/type_consts.ei:12:30-12:34 : Size
+  compiler/tests/ide/type_consts.ei:15:25-15:30 : u32
+  compiler/tests/ide/type_consts.ei:17:9-17:10 : type_consts_lib.Span
+  compiler/tests/ide/type_consts.ei:17:22-17:23 : u32
+  compiler/tests/ide/type_consts.ei:18:11-18:12 : type_consts_lib.Span
+  compiler/tests/ide/type_consts.ei:22:11-22:12 : u32
+  compiler/tests/ide/type_consts.ei:25:9-25:14 : u32
+  compiler/tests/ide/type_consts.ei:29:21-29:26 : ()
+  compiler/tests/ide/type_consts.ei:29:27-29:31 : str
+  compiler/tests/ide/type_consts.ei:29:41-29:47 : type_consts_lib.Span
+  compiler/tests/ide/type_consts.ei:29:54-29:58 : Size
+  compiler/tests/ide/type_consts.ei:29:59-29:60 : u32
+  compiler/tests/ide/type_consts.ei:29:63-29:68 : u32
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:13:30-13:34 : i64
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:16:32-16:38 : type_consts_lib.Span
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:18:16-18:20 : type_consts_lib.Span
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:19:15-19:19 : type_consts_lib.Span
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:34:10-34:11 : u32
+  compiler/tests/ide/../run/lib/type_consts_lib.ei:34:27-34:28 : u32

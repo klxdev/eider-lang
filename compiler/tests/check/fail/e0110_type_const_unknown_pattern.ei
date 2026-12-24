@@ -1,0 +1,9 @@
+// expect: E0110 6:11
+type D = { x: i64 }
+impl D { const N: i32 = 1 }
+fn main() uses io {
+    match 1 {
+        D.M => print(1)
+        _ => print(2)
+    }
+}

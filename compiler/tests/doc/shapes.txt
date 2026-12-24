@@ -54,6 +54,11 @@ pub type Vec
     dy: i64
 pub fn len(v: Vec) -> i64
     The taxicab length of `v`.
+impl Vec
+    pub const ZERO: Vec = comptime Vec(0, 0)
+        The vector of length 0.
+    fn back(self) -> Vec
+        The same vector the other way.
 
 module shapes/util/ns (util/ns.ei)
     Dotted imports in a documented module (docs/compiler.md, "C8.26: dotted imports"): a type named through the std namespace links to std's module, one through the package's own name to the module of this package.

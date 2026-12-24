@@ -1,0 +1,9 @@
+// expect: E0102 6:9
+fn main() uses io {
+    let x: i64 = 1
+    match x {
+        i64.MAX => print("m")
+        9223372036854775807 => print("literal")
+        _ => print("o")
+    }
+}

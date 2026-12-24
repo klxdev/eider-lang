@@ -1,0 +1,5 @@
+// expect: E0303 4:15
+fn inc(inout n: u32) { n += 1 }
+fn main() {
+    inc(inout u32.MIN)
+}

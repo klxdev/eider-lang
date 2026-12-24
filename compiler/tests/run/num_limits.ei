@@ -1,0 +1,98 @@
+// The limits of the numeric types ("C8.126", #292): `u32.MAX` and the others, in constants, at comptime, as
+// patterns and in expressions; std/math's names have the same values.
+import std.math
+
+const NO_LIMIT: u32 = u32.MAX
+const NEVER: i64 = i64.MAX
+const FIRST: i64 = i64.MIN
+const HALF: u8 = u8.MAX / 2
+const TOP: u64 = comptime top()
+const INF: f64 = f64.INFINITY
+
+fn top() -> u64 { u64.MAX - (u64.MAX >> (u64.BITS - 1)) }
+
+fn limit(n: u32) -> str {
+    match n {
+        0 => "none"
+        u32.MAX => "no limit"
+        _ => "some"
+    }
+}
+
+fn deadline(t: i64) -> str {
+    match t {
+        i64.MIN => "always"
+        -1 | 0 => "now"
+        i64.MAX => "never"
+        _ => "later"
+    }
+}
+
+/// every value is covered: by a limit and a range
+fn whole(b: u8) -> i32 {
+    match b {
+        u8.MIN => 0
+        1..=254 => 1
+        u8.MAX => 2
+    }
+}
+
+fn nested(x: Option[(u16, i32)]) -> i32 {
+    match x {
+        Some((u16.MAX, i32.MIN)) => 1
+        Some((_, i32.MAX)) | Some((_, 7)) => 2
+        Some(_) => 3
+        None => 4
+    }
+}
+
+type Row = { n: u32 }
+
+fn row(r: Row) -> bool {
+    match r {
+        Row { n: u32.MAX } => true
+        _ => false
+    }
+}
+
+fn largest[T: Show](x: T) -> String { "{x} {i16.MAX}" }
+
+fn main() uses io {
+    print("{i16.MIN} {i16.MAX} {i16.BITS}")
+    print("{i32.MIN} {i32.MAX} {i32.BITS}")
+    print("{i64.MIN} {i64.MAX} {i64.BITS}")
+    print("{u8.MIN} {u8.MAX} {u8.BITS}")
+    print("{u16.MIN} {u16.MAX} {u16.BITS}")
+    print("{u32.MIN} {u32.MAX} {u32.BITS}")
+    print("{u64.MIN} {u64.MAX} {u64.BITS}")
+    print("{usize.MIN} {usize.MAX} {usize.BITS}")
+    print("{f32.MIN} {f32.MAX} {f32.MIN_POSITIVE} {f32.EPSILON}")
+    print("{f64.MIN} {f64.MAX} {f64.MIN_POSITIVE} {f64.EPSILON}")
+    print("{f32.INFINITY} {f32.NEG_INFINITY} {f64.INFINITY} {f64.NEG_INFINITY} {INF}")
+    print("{f32.NAN == f32.NAN} {f64.NAN == f64.NAN} {f64.NAN != f64.NAN}")
+    print("{f32.NAN.to_bits()} {f64.NAN.to_bits()} {f32.EPSILON.to_bits()} {f64.EPSILON.to_bits()}")
+    // each is the last of its kind
+    let one: f64 = 1.0
+    let one32: f32 = 1.0
+    print("{one + f64.EPSILON > one} {one + f64.EPSILON / 2.0 == one} {one32 + f32.EPSILON > one32} {one32 + f32.EPSILON / 2.0 == one32}")
+    print("{f64.MAX * 2.0 == f64.INFINITY} {f64.MIN * 2.0 == f64.NEG_INFINITY} {f32.MAX * 2.0 == f32.INFINITY}")
+    print("{f64.MIN_POSITIVE.to_bits()} {f32.MIN_POSITIVE.to_bits()} {f64.MIN == -f64.MAX} {f32.MIN == -f32.MAX}")
+    print("{math.MAX == f64.MAX} {math.EPSILON == f64.EPSILON} {math.MIN_POSITIVE == f64.MIN_POSITIVE}")
+    print("{math.MAX_F32 == f32.MAX} {math.EPSILON_F32 == f32.EPSILON} {math.MIN_POSITIVE_F32 == f32.MIN_POSITIVE}")
+    print("{NO_LIMIT} {NEVER} {FIRST} {HALF} {TOP}")
+    print("{limit(0)}, {limit(4294967295)}, {limit(NO_LIMIT)}, {limit(4294967294)}")
+    print("{deadline(NEVER)}, {deadline(FIRST)}, {deadline(-1)}, {deadline(9223372036854775806)}")
+    print(whole(0) * 100 + whole(9) * 10 + whole(255))
+    print("{nested(Some((65535, i32.MIN)))} {nested(Some((1, 7)))} {nested(Some((1, 2147483647)))} {nested(Some((65535, 1)))} {nested(None)}")
+    print("{row(Row(u32.MAX))} {row(Row(1))}")
+    print(largest(u8.MAX))
+    let x: u32 = 5
+    print(x << (u32.BITS - 8))
+    let mut least = usize.MAX
+    let ns: List[usize] = List[7, 3, 5]
+    for n in ns { if n < least { least = n } }
+    print(least)
+    print(u32.MAX as u64 + 1)
+    comptime if u64.BITS == 64 { print("64") } else { print("not 64") }
+    comptime if f64.MAX > 1.0e300 { print("large") } else { print("small") }
+}

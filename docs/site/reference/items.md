@@ -390,7 +390,7 @@ A trait declares method signatures that types implement. See
 ## Impls
 
 ```text
-impl_item = "impl" [generics] type "{" {fn_item} "}"
+impl_item = "impl" [generics] type "{" {fn_item | ["pub"] const_item} "}"
           | "impl" [generics] trait_name ["[" type "]"] "for" type "{" {fn_item} "}"
 ```
 
@@ -528,6 +528,71 @@ fn main() {}
 
 `const X: T = comptime expr` evaluates any expression of an integer or `bool` type by
 running it at compile time. See [Compile-time evaluation](comptime.md).
+
+### Constants of a type
+
+A `const` in an `impl` block belongs to the type and is read through the type's name, also from
+another module (`time.Span.ZERO`). Inside the impl `Self` names the type here too.
+
+```eider
+type Span = distinct i64
+
+impl Span {
+    pub const ZERO: Span = 0
+    pub const SECOND: Self = 1000
+
+    fn describe(self) -> str {
+        match self {
+            Self.ZERO => "none"
+            Span.SECOND => "a second"
+            _ => "some time"
+        }
+    }
+}
+
+type Size = { w: u32, h: u32 }
+
+impl Size {
+    pub const DEFAULT: Size = comptime Size(80, 25)
+}
+
+const WIDTH: u32 = comptime Size.DEFAULT.w
+
+fn main() uses io {
+    print(Span.SECOND.describe())
+    print(Size.DEFAULT.h)
+    print(WIDTH)
+}
+```
+
+```output
+a second
+25
+80
+```
+
+- It is a constant of the module in every other respect: the same types and initializers, evaluated
+  at the same time, and usable where a module's constant is, in other constants, in `comptime`
+  and as a [pattern](patterns.md). An initializer reads only constants declared above it.
+- It is private to the module of the impl unless it is marked `pub` or `pub(pkg)` (E0801). (A method
+  has its type's visibility and takes no `pub`.)
+- Its name must be free in the type: a variant, a method or function, or another constant of that
+  name is E0107. A field may have the name: `size.w` is read from a value, `Size.w` from the type.
+- Only a type without type parameters has constants. A `const` in `impl[T] Stack[T]`, in
+  `impl Stack[i32]` or in a trait impl is E0001.
+- A variable, parameter, constant or import with the type's name hides the type there, as it does
+  for functions: after `let Size = other`, `Size.w` is a field.
+- The numeric types have [constants of their own](types.md#limits-of-the-numeric-types): `u32.MAX`.
+
+```eider,compile_fail=E0107
+type Level = | Low | High
+
+impl Level {
+    const Low: i32 = 0
+}
+
+fn main() {}
+```
 
 ## Visibility: `pub`
 

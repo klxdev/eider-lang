@@ -1,0 +1,11 @@
+// expect: E0102 8:11
+type D = distinct i64
+impl D { const N: D = 7 }
+fn main() uses io {
+    let x: D = 1
+    match x {
+        7 => print("a")
+        D.N => print("b")
+        _ => print("o")
+    }
+}

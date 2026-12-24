@@ -7,6 +7,32 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 ## 0.10.7
 
+### Language
+
+- **Constants on types (#295; decision C987).** A `const` in an `impl` block belongs to the type and is read through
+  its name, also from other modules, in other constants, in `comptime` and as a pattern:
+
+  ```
+  type Span = distinct i64
+  impl Span {
+      pub const ZERO: Span = 0
+      pub const SECOND: Self = 1000
+  }
+  match span { Span.ZERO => "none"  _ => "some" }
+  ```
+
+  It is private to its module without `pub`. A name the type already has (a variant, a method, a
+  constant) is E0107. Not yet in generic impls and trait impls (E0001).
+- **The limits of the numeric types have names (#292; decision C988).** `MIN`, `MAX` and `BITS` on every
+  integer type, and `MIN`, `MAX`, `MIN_POSITIVE`, `EPSILON`, `INFINITY`, `NEG_INFINITY` and `NAN` on `f32` and
+  `f64`: `const NO_LIMIT: u32 = u32.MAX`. The integers' limits work as patterns and count as the literal
+  they are; `BITS` has the type itself, as a shift count does. `std/math`'s names stay. A variable,
+  constant or import named `u32` keeps its meaning.
+
+  One reading changes. In a pattern the compiler ignored what stood before the last dot, so `u32.MAX` was
+  the module's own constant `MAX`, or without one a new variable that matched everything. It is now the limit, and
+  another name after a numeric type (`u32.max`) is E0110.
+
 ### Compiler
 
 - **A `Map` whose keys come and go no longer grows without end (#298).** Removing an entry leaves a

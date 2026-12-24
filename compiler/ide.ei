@@ -640,6 +640,11 @@ fn module_symbols(inout b: B, m: u32) {
         // an implied import (a namespace use, after the items but at the use) ends nothing
         if it.kind == ast.IImport && it.c == parse.IMPORT_IMPLIED {
             starts.push(n)
+        } else if it.kind == ast.IConst && it.h > 0 {
+            // a type's constant is in its impl, the next item that has a text of its own
+            let im = a.nodes[(it.h - 1) as usize]
+            let it2 = tok_at(b, m, im.line, im.col)
+            if it2 == NONE { starts.push(0) } else { starts.push(line_start(b, m, it2)) }
         } else if ti == NONE { starts.push(0) } else { starts.push(line_start(b, m, ti)) }
     }
     let mut tys: Map[u32, u32] = Map.new()
@@ -650,6 +655,7 @@ fn module_symbols(inout b: B, m: u32) {
             let is_impl = it.kind == ast.IImpl
             if (pass == 0) == is_impl { continue }
             if it.kind == ast.IImport && it.c == parse.IMPORT_IMPLIED { continue }
+            if it.kind == ast.IConst && it.h > 0 { continue }
             let first = starts[k as usize]
             // from the next item's first token (or the end of the file) back to the last
             // token that isn't a separator
@@ -742,13 +748,35 @@ fn item_symbols(inout b: B, m: u32, id: u32, first: u32, last: u32, inout tys: M
                     None => {}
                 }
             }
+            // methods and constants in source order
+            let mut q: u32 = 0
             for i in 0..n.f {
                 let child = at(b, m, n.e, i)
+                while q < n.j && at(b, m, n.i, q) < child {
+                    const_symbol(inout b, m, at(b, m, n.i, q), container)
+                    q += 1
+                }
                 method_symbols(inout b, m, child, container)
+            }
+            while q < n.j {
+                const_symbol(inout b, m, at(b, m, n.i, q), container)
+                q += 1
             }
         }
         _ => {}
     }
+}
+
+/// A constant of a type: from its first token to the end of its value.
+fn const_symbol(inout b: B, m: u32, id: u32, container: u32) {
+    let n = node(b, m, id)
+    let ti = tok_at(b, m, n.line, n.col)
+    if ti == NONE { return }
+    let first = line_start(b, m, ti)
+    let last = scan_end(b, m, ti, false)
+    let name = nm(b, n.g - 1)
+    let detail = text(b, m, first, last)
+    sym_at(inout b, m, ti, name, SK_CONST, first, last, container, detail, n)
 }
 
 /// A method of an impl or trait: from its first token to the end of its body (or signature).
@@ -1008,6 +1036,8 @@ fn locals_pat(inout b: B, m: u32, pat: u32, container: u32) {
             let k = akey(m, n.line, n.col)
             let mut binds = n.b == 0 && !b.variants.contains(n.a)
             if b.used.contains(k) { binds = false }
+            // `Owner.NAME` names something ("C8.126"), also where the checker did not get to it
+            if n.d > 0 { binds = false }
             if b.bound.contains(k) { binds = true }
             if binds {
                 let pt = tok_at(b, m, n.line, n.col)
@@ -1101,8 +1131,12 @@ fn module_refs(inout b: B, m: u32, inout refs: Refs) {
         if !qk || n.b == 0 { continue }
         let mi = alias_module(b, m, n.b - 1, n.line, n.col)
         if mi == NONE { continue }
-        let ti = tok_at(b, m, n.line, n.col)
+        let mut ti = tok_at(b, m, n.line, n.col)
         if ti == NONE { continue }
+        // a pattern `alias.Type.Name` is positioned at its last segment
+        if n.kind == ast.PName || n.kind == ast.PVariant {
+            while ti >= 2 && tkind(b, m, ti - 1) == lex.Dot && tkind(b, m, ti - 2) == lex.Ident { ti -= 2 }
+        }
         // through a namespace, the module's segment: `bytes` of `std.bytes.eq`
         if ns_at(b, m, ti) {
             add_ref(b, m, ti + 2, b.modsym[mi as usize], inout refs)

@@ -1,0 +1,4 @@
+// Imported as `u32` by num_limits_names.ei.
+pub const MAX: str = "a module's MAX"
+pub const NAME: str = "lib"
+pub fn BITS() -> i32 { 3 }

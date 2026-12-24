@@ -405,9 +405,10 @@ pub fn node(inout out: List[u8], p: parse.P, id: u32, depth: u32) {
             child(inout out, p, "target", n.b, d)
             kids(inout out, p, "method", n.e, n.f, d)
             kids(inout out, p, "assoc", n.g, n.h, d)
+            kids(inout out, p, "const", n.i, n.j, d)
         }
         ast.IConst => {
-            sym(inout out, p, "name", n.a)
+            sym(inout out, p, "name", if n.g > 0 { n.g - 1 } else { n.a })
             flag(inout out, "pub", n.b == 1)
             flag(inout out, "comptime", n.e == 1)
             child(inout out, p, "type", n.c, d)
@@ -490,9 +491,13 @@ pub fn program(p: parse.P) -> List[u8] {
     let mut out: List[u8] = List.new()
     let mut i: u32 = 0
     while i < p.ast.items_len {
-        node(inout out, p, ast.at(p.ast, p.ast.items_start, i), 0)
-        out.push(10)
+        let id = ast.at(p.ast, p.ast.items_start, i)
         i += 1
+        // (a type's constant is printed in its impl)
+        let n = p.ast.nodes[id as usize]
+        if n.kind == ast.IConst && n.g > 0 { continue }
+        node(inout out, p, id, 0)
+        out.push(10)
     }
     out
 }

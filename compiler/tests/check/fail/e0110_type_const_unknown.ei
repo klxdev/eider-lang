@@ -1,0 +1,6 @@
+// expect: E0110 5:13
+type D = { x: i64 }
+impl D { const N: i32 = 1 }
+fn main() uses io {
+    print(D.M)
+}

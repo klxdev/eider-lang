@@ -5,3 +5,13 @@ pub type Vec = { dx: i64, dy: i64 }
 
 /// The taxicab length of `v`.
 pub fn len(v: Vec) -> i64 { v.dx + v.dy }
+
+impl Vec {
+    /// The vector of length 0.
+    pub const ZERO: Vec = comptime Vec(0, 0)
+    /// Not for others.
+    const LIMIT: i64 = 1 << 20
+
+    /// The same vector the other way.
+    fn back(self) -> Vec { Vec(0 - self.dx, 0 - self.dy) }
+}

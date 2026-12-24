@@ -1,0 +1,8 @@
+// expect: E0110 5:13
+fn main() uses io {
+    let x: u32 = 1
+    match x {
+        u32.MAXX => print("m")
+        _ => print("o")
+    }
+}
