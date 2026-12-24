@@ -1,5 +1,5 @@
 // A program's own `u32`, `f64`, `MAX`: a variable, a parameter, a field, a constant, an import alias, a
-// variant or a method keeps its meaning beside the built-in constants ("C8.126", #292).
+// variant or a method keeps its meaning beside the built-in constants ("C8.127", #292).
 import eiderc.tests.run.lib.num_limits_lib as u32
 
 type Range = { MIN: i32, MAX: i32 }

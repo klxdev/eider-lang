@@ -1,4 +1,4 @@
-// The limits of the numeric types ("C8.126", #292): `u32.MAX` and the others, in constants, at comptime, as
+// The limits of the numeric types ("C8.127", #292): `u32.MAX` and the others, in constants, at comptime, as
 // patterns and in expressions; std/math's names have the same values.
 import std.math
 

@@ -1036,7 +1036,7 @@ fn locals_pat(inout b: B, m: u32, pat: u32, container: u32) {
             let k = akey(m, n.line, n.col)
             let mut binds = n.b == 0 && !b.variants.contains(n.a)
             if b.used.contains(k) { binds = false }
-            // `Owner.NAME` names something ("C8.126"), also where the checker did not get to it
+            // `Owner.NAME` names something ("C8.127"), also where the checker did not get to it
             if n.d > 0 { binds = false }
             if b.bound.contains(k) { binds = true }
             if binds {

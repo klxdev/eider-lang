@@ -6734,7 +6734,7 @@ otherwise, and always for `add`, the compiler is asked. So a forged one can't wi
 print a grant. It can hide that a package uses more than it is granted, at fetch only: the
 build computes the uses from the sources and refuses the import (E0204).
 
-## C8.126: constants on types (#295, #292)
+## C8.127: constants on types (#295, #292)
 
 Decisions C987 and C988. `impl Span { pub const ZERO: Span = 0 }` declares a constant of the type,
 read as `Span.ZERO`.

@@ -1,4 +1,4 @@
-// Constants on types ("C8.126"): symbols in their type, refs from expressions, constants and patterns.
+// Constants on types ("C8.127"): symbols in their type, refs from expressions, constants and patterns.
 import eiderc.tests.run.lib.type_consts_lib as lib
 
 type Size = { w: u32, h: u32 }

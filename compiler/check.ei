@@ -5093,7 +5093,7 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
     Ok(true)
 }
 
-// ---- Constants of types (docs/compiler.md, "C8.126")
+// ---- Constants of types (docs/compiler.md, "C8.127")
 //
 // `impl T { pub const N: ... }` is a constant of the module whose name is `T.N` (parse.ei), so it is
 // evaluated, checked and seen by other modules as a module constant is; `tconsts` finds it by the type.
@@ -14196,7 +14196,7 @@ fn ct_eval(inout c: C, e: u32) -> Result[CV, diag.Diag] {
             }
             match type_head(c, nd(c, n.a)) {
                 Some(head) => {
-                    // a constant of a type ("C8.126")
+                    // a constant of a type ("C8.127")
                     let ci = tconst_of(c, head, n.b)
                     if ci != NONE { return const_cv(inout c, n, ci) }
                     let nb = num_bits(c, head, n.b)

@@ -847,7 +847,7 @@ fn item_body(inout p: P, inout items: List[u32]) -> Result[bool, diag.Diag] {
     } else if is_kw(p, intern.K_IMPL) {
         if public { return Err(err(p, "`pub` doesn't apply to `impl`; methods follow the visibility of their type")) }
         let id = impl_decl(inout p)?
-        // the type's constants are items as the module's own are ("C8.126")
+        // the type's constants are items as the module's own are ("C8.127")
         let im = p.ast.nodes[id as usize].copy()
         for k in 0..im.j { items.push(ast.at(p.ast, im.i, k)) }
         items.push(id)
@@ -1529,7 +1529,7 @@ fn impl_decl(inout p: P) -> Result[u32, diag.Diag] {
         let mats = attributes(inout p)?
         skip_nl(inout p)
         if at_const(p) {
-            // a constant of the type: `pub const ZERO: T = ...` ("C8.126")
+            // a constant of the type: `pub const ZERO: T = ...` ("C8.127")
             let at = cur(p)
             let cid = type_const(inout p, n.b, start)?
             attach(inout p, cid, mats)
@@ -1572,7 +1572,7 @@ fn at_const(p: P) -> bool {
     kw_at(p, p.i + 1, intern.K_CONST) || (kind_at(p, p.i + 1) == lex.LParen && kind_at(p, p.i + 3) == lex.RParen && kw_at(p, p.i + 4, intern.K_CONST))
 }
 
-/// A constant of the type `target` (a type node), whose nodes start at `start` ("C8.126"). `Self` in it is
+/// A constant of the type `target` (a type node), whose nodes start at `start` ("C8.127"). `Self` in it is
 /// that type: the constant is checked and evaluated as an item of the module, where `Self` means nothing.
 fn type_const(inout p: P, target: u32, start: u32) -> Result[u32, diag.Diag] {
     let public = visibility(inout p)?
@@ -2972,7 +2972,7 @@ pub fn pattern(inout p: P) -> Result[u32, diag.Diag] {
         }
         // `Shape.Circle` and `shapes.Shape.Circle`: the variant is the last segment; a module's
         // qualifier stays (the variant is that module's), the enum's own name is not needed
-        // (one segment before the name may be a type whose constant this is, "C8.126")
+        // (one segment before the name may be a type whose constant this is, "C8.127")
         let mut owner: u32 = 0
         let mut dots: u32 = 0
         while is(p, lex.Dot) {

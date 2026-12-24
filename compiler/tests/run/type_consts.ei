@@ -1,4 +1,4 @@
-// Constants on types ("C8.126", #295): declared in an impl, read as `Type.NAME`, also from another
+// Constants on types ("C8.127", #295): declared in an impl, read as `Type.NAME`, also from another
 // module, in other constants, at comptime and in patterns.
 import eiderc.tests.run.lib.type_consts_lib as lib
 

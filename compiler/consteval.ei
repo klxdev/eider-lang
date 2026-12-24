@@ -682,7 +682,7 @@ fn eval_one(inout p: resolve.Program, ment: Ment, m: u32, id: u32, drop: Map[u64
 type Ment = { used: List[List[List[u64]]], defs: List[List[List[u64]]] }
 
 const M_TAG: u64 = 9223372036854775808
-/// A constant of a type ("C8.126"), by its name alone: this + its symbol. `X.NAME` uses it, whatever X is.
+/// A constant of a type ("C8.127"), by its name alone: this + its symbol. `X.NAME` uses it, whatever X is.
 const C_TAG: u64 = 13835058055282163712
 
 /// Leave pending constant x out: its key, and what `Type.NAME` names it by.
