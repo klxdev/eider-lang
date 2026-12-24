@@ -1,0 +1,8 @@
+// expect: E0123 3:6
+// found while a branch is tried for the type of the other: the error is not lost with the attempt
+type P[T] = { v: T, next: Option[Box[P[List[T]]]] }
+
+fn main() uses io {
+    let r = if 1 == 2 { None } else { Some(P(1, None)) }
+    print(r.is_some())
+}

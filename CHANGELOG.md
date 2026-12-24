@@ -34,6 +34,12 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   indents the new layout. Tests: `compiler/tests/run/line_operators.ei`,
   `compiler/tests/check/fail/e0124_*.ei`.
 
+- **A generic type or function that needs ever larger instances of itself is E0123 (#294; decision C986).**
+  `type P[T] = { v: T, next: Box[P[List[T]]] }` ended the compiler with "stack overflow", and a function
+  calling itself with `List[T]` made it run until memory was full. The error names the
+  declaration and its first two instances. Tests: `compiler/tests/check/fail/e0123_*.ei`,
+  `compiler/tests/check/pass/generic_nesting_finite.ei`.
+
 ## 0.10.6
 
 ### Soundness

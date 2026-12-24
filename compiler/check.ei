@@ -342,6 +342,8 @@ pub type C = {
     /// the snapshots the expressions being checked took of their own operands (`snap_operand`), each dropped
     /// when its expression ends (`expr`, "C8.116")
     snaps: List[Owned],
+    /// instantiation that never ends ("Endless instantiation" below)
+    en: Endless,
 }
 
 /// A generator's `next` whose body was checked: IR function f, the generator's type, what `next` returns
@@ -2802,6 +2804,173 @@ fn eq_without_hash(c: C, ty: u32, inout seen: Map[u32, bool]) -> u32 {
     NONE
 }
 
+// ---- Endless instantiation (docs/compiler.md, "C8.131")
+//
+// `type P[T] = { v: T, next: Box[P[List[T]]] }` asks for P[i32], P[List[i32]], ... without end, and
+// so does a generic function that calls itself with a larger type. There are finitely many
+// templates and functions, so in an endless run one of them comes back again and again inside
+// itself with ever larger arguments; both are measured, and E0123 is reported at a limit no
+// written program comes near. From then on no further instance of it is made inside itself,
+// or several growing arguments would still give exponentially many.
+
+/// How often one template may be nested in instances of itself. For a generic function only the
+/// instances with larger type arguments than all before them count: a long chain of calls
+/// through many types (a serializer in a large schema) ends by itself.
+const NEST_MAX: u32 = 64
+/// The size (`ty_size`) above which the second instance inside itself is already too many: `(T, T)` doubles
+/// each time, and names and walks of a type are as long as the type.
+const SIZE_MAX: u32 = 50000
+
+/// `active`: the instances whose fields are being resolved, as (template, instance);
+/// `types` and `fns`: the templates and functions (`fdefs` index) reported; `errs`: the errors about
+/// types; `sizes`: `ty_size` by type.
+type Endless = { active: List[(u32, u32)], types: Map[u32, bool], fns: Map[u32, bool], errs: List[diag.Diag], sizes: Map[u32, u32] }
+
+fn no_endless() -> Endless { Endless(List.new(), Map.new(), Map.new(), List.new(), Map.new()) }
+
+/// `: `a` needs `b`, and so on`, unless the names are too long to help.
+fn needs_text(a: List[u8], b: List[u8]) -> List[u8] {
+    if a.len() + b.len() > 160 { return List.new() }
+    q2(": `", a, "` needs `", b, "`, and so on")
+}
+
+/// Record the errors about endless types that were dropped with an attempt they were found in
+/// (`take_diags`): the type stays made, so nothing would report them again.
+fn endless_errs(inout c: C) {
+    let errs = c.en.errs.copy()
+    for e in errs {
+        let mut there = false
+        for d in c.diags {
+            if is_code(d, "E0123") && bytes.eq(d.msg, e.msg) { there = true }
+        }
+        if !there { c.diags.push(e) }
+    }
+}
+
+/// The number of type constructors and names in type `ty` as it is written, at most 2^30.
+fn ty_size(inout c: C, ty: u32) -> u32 {
+    if ty == NONE { return 0 }
+    let known = mget32(c.en.sizes, ty)
+    if known != NONE { return known }
+    let t = types.get(c.t, ty)
+    let k = t.kind
+    let mut parts: List[u32] = List.new()
+    if k == types.T_TUPLE || k == types.T_FN {
+        parts = types.elems(c.t, ty)
+        if k == types.T_FN { parts.push(t.b) }
+    } else if k == types.T_ENUM || k == types.T_RECORD {
+        let d = c.t.defs[t.a as usize]
+        if d.args != types.NOTY { parts = types.list_items(c.t, d.args) }
+    } else if k == types.T_MAP {
+        parts.push(t.a)
+        parts.push(t.b)
+    } else if k == types.T_ARRAY || k == types.T_LIST || k == types.T_BOX || k == types.T_REF || k == types.T_INOUT || types.is_handle(k) {
+        parts.push(t.a)
+    }
+    let mut n: u32 = 1
+    for x in parts {
+        n += ty_size(inout c, x)
+        if n > 1073741824 { n = 1073741824 }
+    }
+    c.en.sizes.insert(ty, n)
+    n
+}
+
+fn mget32(m: Map[u32, u32], k: u32) -> u32 {
+    match m.get(k) {
+        Some(v) => v
+        None => NONE
+    }
+}
+
+/// The largest size in `args`.
+fn args_size(inout c: C, args: List[u32]) -> u32 {
+    let mut size: u32 = 0
+    for a in args {
+        let n = ty_size(inout c, a)
+        if n > size { size = n }
+    }
+    size
+}
+
+/// Whether the fields of an instance of template di are being resolved.
+fn type_active(c: C, di: u32) -> bool {
+    for a in c.en.active {
+        if a.0 == di { return true }
+    }
+    false
+}
+
+/// Whether an instance of template di with `args` is one too many, inside others of it: E0123 the
+/// first time, recorded at once (a caller may drop what it is told) at the type's declaration.
+fn endless_type(inout c: C, di: u32, args: List[u32]) -> bool {
+    let mut inside: List[u32] = List.new()
+    for a in c.en.active {
+        if a.0 == di { inside.push(a.1) }
+    }
+    if inside.len() == 0 { return false }
+    if c.en.types.contains(di) { return true }
+    let size = args_size(inout c, args)
+    if (inside.len() as u32) < NEST_MAX && size <= SIZE_MAX { return false }
+    c.en.types.insert(di, true)
+    let d = c.t.defs[di as usize].copy()
+    let n = ndm(c, d.md, d.node)
+    let first = c.t.defs[inside[0] as usize].ty
+    let mut m = q("type `", kt(c, d.key), "` contains itself with ever larger type arguments, so it never ends")
+    if inside.len() > 1 {
+        let second = c.t.defs[inside[1] as usize].ty
+        bytes.append(inout m, needs_text(ts(c, first), ts(c, second)))
+    }
+    let e = in_file(c, errh("E0123", n.line, n.col, m, "a type may contain itself (through Box, List or Map) only with the type arguments it was given"), d.md)
+    c.en.errs.push(e.copy())
+    c.diags.push(e)
+    true
+}
+
+/// The same for an instance of the generic function fi with type arguments `args`, asked for by
+/// the instance being checked (c.rx.cur) and, through `rq`, by the ones before it.
+fn endless_fn(inout c: C, fi: u32, args: List[u32]) -> Result[bool, diag.Diag] {
+    let size = args_size(inout c, args)
+    let marked = c.en.fns.contains(fi)
+    // (sizes that grew NEST_MAX times are at least NEST_MAX)
+    if size < NEST_MAX && !marked { return Ok(true) }
+    let mut inside: List[u32] = List.new()
+    let mut cur = c.rx.cur.copy()
+    while cur != NONE {
+        if c.insts[cur as usize].fd == fi { inside.push(cur) }
+        cur = c.insts[cur as usize].rq.copy()
+    }
+    if inside.len() == 0 { return Ok(true) }
+    if marked { return Err(quiet()) }
+    // from the first instance to the last: how often the size grew
+    let mut grew: u32 = 0
+    let mut largest: u32 = 0
+    let mut i = inside.len()
+    while i > 0 {
+        i -= 1
+        let inst = c.insts[inside[i] as usize].copy()
+        let mut its: List[u32] = List.new()
+        for j in 0..inst.slen { its.push(c.sub_t[(inst.sstart + j) as usize]) }
+        let n = args_size(inout c, its)
+        if n > largest {
+            largest = n
+            grew += 1
+        }
+    }
+    if size <= largest || (grew < NEST_MAX && size <= SIZE_MAX) { return Ok(true) }
+    let f = c.fdefs[fi as usize].copy()
+    let mut m = q("function `", kt(c, f.key), "` calls itself with ever larger types, so its instances never end")
+    if inside.len() > 1 {
+        let a = c.ir.fns[c.insts[inside[inside.len() - 1] as usize].ir as usize].name.copy()
+        let b = c.ir.fns[c.insts[inside[inside.len() - 2] as usize].ir as usize].name.copy()
+        bytes.append(inout m, needs_text(a, b))
+    }
+    let n = ndm(c, f.md, f.node)
+    // (while muted, by a pass whose errors are thrown away, it is found again later)
+    if !c.mute { c.en.fns.insert(fi, true) }
+    Err(in_file(c, errh("E0123", n.line, n.col, m, "each type a generic function is called with is compiled as a function of its own; call it with the types it was given, or keep the growing part in a List or a recursive type"), f.md))
+}
+
 /// The type of template di applied to `args`, resolving its fields the first time
 /// (memoized per instance).
 fn inst_type(inout c: C, di: u32, args: List[u32], line: u32, col: u32) -> Result[u32, diag.Diag] {
@@ -2819,6 +2988,7 @@ fn inst_type(inout c: C, di: u32, args: List[u32], line: u32, col: u32) -> Resul
         let lid = types.list(inout c.t, args)
         let found = types.find_inst(c.t, di, lid)
         if found != types.NOTY { return Ok(c.t.defs[found as usize].ty) }
+        if endless_type(inout c, di, args) { return Ok(poison(inout c)) }
         let tn = ndm(c, d.md, d.node)
         let gs = gparams(c, d.md, tn.c, tn.d)
         for i in 0..gs.len() { subst_set(inout sb, gs[i], args[i]) }
@@ -2843,7 +3013,9 @@ fn inst_type(inout c: C, di: u32, args: List[u32], line: u32, col: u32) -> Resul
     c.cur_all = false
     c.cur_mod = d.md
     c.tsubst = sb
+    if d.generic > 0 { c.en.active.push((di, inst)) }
     let r = fill_type(inout c, inst)
+    if d.generic > 0 { c.en.active.pop() }
     c.cur_all = saved_all
     c.cur_mod = saved_mod
     c.tsubst = saved_sub
@@ -2851,6 +3023,8 @@ fn inst_type(inout c: C, di: u32, args: List[u32], line: u32, col: u32) -> Resul
         Ok(_) => {}
         Err(e) => { return Err(in_file(c, e, d.md)) }
     }
+    // the instances of an endless type inside the first one are left out of it
+    if d.generic > 0 && c.en.types.contains(di) && type_active(c, di) { return Ok(poison(inout c)) }
     // by-value recursion would have infinite size
     let d3 = c.t.defs[inst as usize].copy()
     let mut seen: Map[u32, bool] = Map.new()
@@ -4656,7 +4830,7 @@ fn new_checker(p: resolve.Program, lib: bool) -> C {
         no_subst(), List.new(), List.new(), List.new(), List.new(), List.new(), Map.new(), List.new(),
         0, Map.new(), true, resolve.NOMOD, resolve.NOMOD, types.UNIT, List.new(), 0, 0, 0, 0, no_hint(), 0, false, lib, 0, false, Rec(false, List.new(), List.new(), List.new()),
         List.new(), List.new(), false, Map.new(), false, false, Map.new(), List.new(), lt, no_refs(),
-        Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0, 0, no_gen(), List.new())
+        Aliases(Map.new(), List.new(), List.new()), List.new(), List.new(), no_reflect(), List.new(), List.new(), 0, lint.new_collected(), NONE, 0, 0, Map.new(), Map.new(), 0, 0, 0, no_gen(), List.new(), no_endless())
 }
 
 /// Every item of the program in load order (resolve.ei), as (module, node) pairs.
@@ -5062,6 +5236,7 @@ fn run(inout c: C) -> Result[bool, diag.Diag] {
     gen_finish(inout c)
     // generic bodies against their bounds (E0605)
     abstract_bodies(inout c)
+    endless_errs(inout c)
     c.err_mod = resolve.NOMOD
     c.seen = List.new()
     c.body_err = false
@@ -5934,6 +6109,7 @@ fn instantiate(inout c: C, fi: u32, sb: Subst) -> Result[u32, diag.Diag] {
     let ik = (fi as u64) * 4294967296 + lid as u64
     let found = mget(c.inst_ix, ik)
     if found != NONE { return Ok(found) }
+    if keyl.len() > 1 || keyl[0] != NONE { endless_fn(inout c, fi, keyl)? }
     let saved_all = c.cur_all.copy()
     let saved_mod = c.cur_mod.copy()
     let saved_sub = c.tsubst.copy()

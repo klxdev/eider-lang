@@ -6776,3 +6776,31 @@ before these operators.
 
 Tests: compiler/tests/run/line_operators.ei, parse_ok/line_operators.ei, parse/line_op_*.ei,
 check/fail/e0124_*.ei, e0401_line_or_*.ei, check/pass/closure_values_used.ei.
+
+## C8.131: endless instantiation (#294)
+
+Decision C986. Code: check.ei ("Endless instantiation").
+
+`type P[T] = { v: T, next: Box[P[List[T]]] }` is no E0108: every instance has a finite size, but each asks
+for another, and resolving them recursed until the compiler's stack ended. A generic function
+that calls itself with a larger type did the same on the heap, without end. Both are E0123 now,
+at the declaration, naming the first two instances.
+
+- **Types.** `inst_type` keeps the instances whose fields it is resolving. The 64th of one template
+  inside itself is refused. Type arguments are resolved before the template that takes them, so
+  a type written out hundreds deep, or a long chain of records, nests no template in itself.
+- **Functions.** Bodies are checked from a list, not recursively; the instance that asked for each is
+  known (`Inst.rq`). Going up from a new instance, those of the same function are counted when their
+  type arguments are larger than in all before (`ty_size`: names and constructors as written). A
+  serializer that walks a schema of a thousand types passes through `List[T].write` a thousand times,
+  but not with sizes that grow 64 times.
+- **Doubling.** `P[(T, T)]` reaches 2^64 names long before 64 levels, so a second instance inside itself
+  is refused as soon as its arguments are larger than 50,000.
+- **After the error** no further instance of that template or function is made inside itself, and the
+  inner instances of a type are replaced by the error type. Otherwise two growing fields would
+  still give 2^64 instances.
+
+This finds every endless instantiation: there are finitely many declarations, so one of them must
+come back without end, and with finitely many types of each size its arguments must grow.
+
+Tests: compiler/tests/check/fail/e0123_*.ei, check/pass/generic_nesting_finite.ei.

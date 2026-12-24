@@ -697,6 +697,36 @@ fn main() uses io {
 2
 ```
 
+## E0123
+
+A **generic type or function that needs ever larger instances of itself**. Each set of type
+arguments makes a type or function of its own, so `P[i32]` needing `P[List[i32]]`, which needs
+`P[List[List[i32]]]`, never ends. Recursion with the same type arguments is fine. The compiler
+reports it when 64 instances with ever larger arguments are nested in each other (or when the
+arguments become enormous), far beyond what a program that ends needs.
+
+```eider,compile_fail=E0123
+type Nest[T] = { value: T, next: Option[Box[Nest[List[T]]]] }
+fn main() uses io {
+    let n = Nest(1, None)
+    print(n.value)
+}
+```
+
+Fix: recurse with the type arguments the type was given; keep what grows in a value.
+
+```eider
+type Nest[T] = { value: List[T], next: Option[Box[Nest[T]]] }
+fn main() uses io {
+    let n = Nest(List[1], None)
+    print(n.value.len())
+}
+```
+
+```output
+1
+```
+
 ## E0124
 
 A **closure whose value is dropped**: it is never called, so the line does nothing (and still copies
