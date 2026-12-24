@@ -1662,7 +1662,8 @@ already decided every clone, move and drop (ir.ei, "Ownership"); only what they 
   `Mutex.get` hands out (cloned and owned under the lock). `Task.join` may run on several
   threads at once, so a Task whose result owns heap data has a lock of its own (`mu`) and
   each join clones and owns its copy under it. The old value a Mutex replaces then shares
-  nothing with the new one, and is dropped after the unlock, as before.
+  nothing with the new one, and is dropped after the unlock, as before. (A record with its own
+  Drop gets a buffer of its own too, but stays one value: "C8.126".)
 
   Why not atomic counts: they need nothing at the crossings, but every clone and drop pays an
   atomic read-modify-write, while crossings are rare and already copied (deeply) before C8.1.
@@ -1891,10 +1892,9 @@ two `()`s directly stays E0401 ("cannot compare values of type ()").
   creation, as before). A write to a shared value first makes a copy of its own, through the
   type's own Copy if it has one (a resource type can make a new resource there), else field by
   field as any copy makes them; from then on there are two values, each dropped once. Across
-  threads, every buffer a value reaches is made unique when it crosses (C8.1), so a value
-  captured by a spawned closure, sent while still held, or handed out by `Mutex.get` crosses
-  as a value of its own; a value created on a thread, sent without being kept, or kept in a
-  Mutex is one value, dropped once. Drop is for records only, for all of their instances
+  threads, every buffer a value reaches is made unique when it crosses (C8.1), but a value
+  captured by a spawned closure, sent while still held, or handed out by `Mutex.get` is still one
+  value, dropped once, since 0.10.7 ("C8.126"; before, it crossed as a value of its own). Drop is for records only, for all of their instances
   (`impl[T] Drop for R[T]`, no bounds), and `drop` can't declare capabilities, because it
   runs wherever the last holder goes (a closure's environment, another thread, a container's
   glue), where no `uses` could be checked (E0606); calling `.drop()` is E0115; such records
@@ -1945,9 +1945,7 @@ list_copies 3 ms / 3 ms, state 4 ms / 4 ms, str_append 4 ms / 4 ms, eiderc `emit
 compiler/main.ei` (19,456 lines) 179 ms / 179 ms. The bounds pass costs nothing there (eiderc
 has no generic instances); in a program with them it rechecks each used generic body once.
 
-**Known limits.** A program that shadows a language trait can't implement that trait. Drop
-and threads: a shared value that crosses to another thread becomes a copy (above), so a
-resource meant to be shared across threads belongs in a Mutex. The order of a Map's printed
+**Known limits.** A program that shadows a language trait can't implement that trait. The order of a Map's printed
 entries follows its slots (fixed for a given insertion history, not sorted). `main`'s `Err` is still printed only for the types C8.2 lists.
 
 **Oracle changes** (`BLESS=1`, reviewed): only messages, positions unchanged. Tests whose
@@ -4467,6 +4465,16 @@ not depend on the order; a `Map.deterministic()` is hashed with SipHash under th
 too since 0.10.3 (`shash`, `key_hash` in interp.ei), so its order is the built program's. Tests: compiler/tests/run/map_seeded.ei, tests/core's SipHash vectors,
 tests/bench/map.ei (scripts/bench.sh).
 
+**Byte lists** (#290, decision C984). The walk costs two SipHash runs per element, so a `List[u8]` key was
+hashed some 20 times slower than text of the same length, and compared one byte at a time.
+`shash_` of a `List[u8]` is now one call of `ei_sip13_bytes`: the bytes in one go, also for a byte list inside a
+record or another List. Under the fixed key of `Map.deterministic()` it is the old walk
+(in C, but step for step), because that order is promised and `shash` in interp.ei gives the same;
+any other Map's order is unspecified. `hash_` (`x.hash()`) is unchanged. `eq_` of a List of
+integers of any width compares the bytes (`ei_bytes_eq`, a memcmp). In WebAssembly every Map has the fixed key, so
+there only the comparison is faster. Test: compiler/tests/run/map_bytes_keys.ei (its output is the
+earlier compiler's).
+
 ## C8.53: closures capture by reference (#4)
 
 A closure literal that is the argument of a call which runs it before returning captures
@@ -6733,3 +6741,40 @@ used only when it says exactly what `eider.toml` grants and no check fails (`set
 otherwise, and always for `add`, the compiler is asked. So a forged one can't widen, narrow or
 print a grant. It can hide that a package uses more than it is granted, at fetch only: the
 build computes the uses from the sources and refuses the import (E0204).
+
+## C8.126: one owner on several threads (#296)
+
+Decision C983. A record with its own Drop is a counted buffer ("C8.4", Drop). The count is not
+atomic, so `own_` gave the value a buffer of its own where it crosses to another thread
+("C8.1"), and it did that with `uniq_`: what a write does, which makes a *second value*. Both
+buffers then ran `drop`: a `std.fd.Owned` sent through a channel, or put in a `sync.Lock` (a
+channel), was closed when the sender's variable went, under the receiver. A type with its own
+Copy even ran it at each crossing.
+
+- **The rule.** Crossing is an implicit copy like binding or passing: the holders on both sides
+  hold one value, and `drop` runs when the last of them goes. Two values come only from `.copy()`
+  and from a write to a value that has another holder, as on one thread.
+- **How.** The buffers stay per thread, with their non-atomic counts, so nothing else in a
+  program pays for this. The copies of one value share an atomic count of themselves, a small
+  allocation made at the first crossing that needs one; the second word of the buffer's header
+  (`ei_buf_hdr.owners`, 0 before) points to it. core/RUNTIME.md "One owner on several threads".
+- **`own_`** of such a record with more than one holder makes a buffer with a copy of the fields
+  (`rec_dup`; the type's own Copy doesn't run), links the two (`ei_owner_share`), and goes on into the
+  fields, which get buffers of their own. With one holder there is nothing to copy, as before.
+- **`drop_`**, at a buffer's last holder, first leaves the other copies (`ei_owner_leave`). When it
+  was the last one it runs `drop`; otherwise only the fields and the buffer are freed. If
+  `drop` itself sends the value away, the copy that `drop` ran on leaves again before it is freed.
+- **`uniq_`**, before a write, also treats a buffer with copies elsewhere as shared. Without an own
+  Copy it leaves them (the buffer is already this thread's alone), so of N holders that
+  all write at once, N - 1 make a value of their own and the last writes in place. With an own
+  Copy the new value is made from the old one before that is let go, so the resource is still
+  there to be copied. The test for a header without a count is inline.
+- **What crosses.** All crossings go through `own_at` (`tests/safety/crossing.sh`): spawn's captures,
+  `Chan.send` (so `sync.Lock`, std/chan and std/task), Mutex `new`/`set`/`get`/`update`/`modify`,
+  `Task.join`; and `own_` reaches a value inside records, enums, Lists, Maps, Boxes, tuples,
+  arrays, closures' environments and `dyn` values.
+- **Tests.** tests/safety/run/s11_a_value_with_drop_has_one_owner.ei: each of those, how often
+  `drop` ran while a holder was left and at the end, writes on both sides, 5 threads
+  that share, write and let go at once; also under ASan, TSan and the allocation counter.
+  compiler/tests/run/traits_drop.ei: a value captured by four closures is dropped once (its recorded
+  output had five drops, one per thread).

@@ -3,7 +3,7 @@
 
    A Map carries a 128-bit key, two words `key[0]`, `key[1]` in the map itself. `ei_sip13_w` is
    SipHash-1-3 of the 8 little-endian bytes of a word, `ei_sip13_w2` of the 16 bytes of two words,
-   `ei_sip13_str` of the bytes of a C string up to its NUL, and `ei_sip13` of any bytes under an
+   `ei_sip13_str` of the bytes of a C string up to its NUL, `ei_sip13_bytes` of a List[u8], and `ei_sip13` of any bytes under an
    explicit key (tests/core checks it against reference vectors). Integer arithmetic only. */
 
 static uint64_t ei_sip_rotl(uint64_t x, int b) { return (x << b) | (x >> (64 - b)); }
@@ -74,6 +74,16 @@ uint64_t ei_sip13_w2(const uint64_t *key, uint64_t a, uint64_t b) {
   ei_sip_word(&s, a);
   ei_sip_word(&s, b);
   return ei_sip_final(&s, UINT64_C(16) << 56);
+}
+
+/* A List[u8] key. The bytes in one go, as text is hashed; under the fixed key of a
+   `Map.deterministic()`, whose order is a promise (and the comptime interpreter's), the walk every
+   other List takes, one word per byte: h = w2(h, len), then h = w2(h, w(byte)). */
+uint64_t ei_sip13_bytes(const uint64_t *key, const uint8_t *p, uint64_t n) {
+  if (key[0] != EI_MAP_DET_K0 || key[1] != EI_MAP_DET_K1) return ei_sip13(key[0], key[1], p, n);
+  uint64_t h = ei_sip13_w2(key, UINT64_C(0x9e3779b97f4a7c15), n);
+  for (uint64_t i = 0; i < n; i++) h = ei_sip13_w2(key, h, ei_sip13_w(key, p[i]));
+  return h;
 }
 
 uint64_t ei_sip13_str(const uint64_t *key, const char *t) {

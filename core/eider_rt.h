@@ -324,8 +324,9 @@ void ei_check_leaks(void);
 // ever reachable from one thread at a time (values are made unique, by generated glue,
 // before they cross to another thread; core/RUNTIME.md, "Shared buffers").
 
-/* 16 bytes, so the data keeps malloc's alignment. */
-typedef struct { uint64_t n; uint64_t unused; } ei_buf_hdr;
+/* 16 bytes, so the data keeps malloc's alignment. `owners` is only used by the buffer of a record
+   with its own Drop (ei_owner_* below), and 0 in every other one. */
+typedef struct { uint64_t n; uint64_t owners; } ei_buf_hdr;
 /* A buffer of n * size bytes with count 1 (traps "out of memory" on overflow). */
 void *ei_buf_alloc(uint64_t n, uint64_t size);
 /* Resizes buffer d (unique, or NULL for a new one) to n * size bytes, keeping its contents
@@ -342,6 +343,18 @@ void ei_ffi_guard_begin(ei_ByteList *l);
 void ei_ffi_guard_end(const ei_ByteList *l, const char *fn, uint32_t line);
 /* Frees buffer d (NULL is a no-op), whatever its count: callers free at count zero. */
 void ei_buf_free(void *d);
+/* One value with a Drop, held on several threads (#296; core/RUNTIME.md "One owner on several
+   threads"). A record with its own Drop that crosses to another thread while it is still held gets
+   a buffer of its own there, as every value does, but it stays the same value: the copies share an
+   atomic count of themselves (`owners` in their headers, NULL while there is one copy), and only the
+   last copy to go runs the type's `drop`.
+   share: `to`, a new copy of buffer `from`, belongs to the same value.
+   leave: d's copy goes, or becomes a value of its own; true when no other copy is left (or there
+   never was one), so the caller runs `drop` if d is going.
+   alone: d is the only copy of its value. */
+void ei_owner_share(void *from, void *to);
+bool ei_owner_leave(void *d);
+bool ei_owner_alone(void *d);
 /* The amortised capacity for len + extra elements: at least min, doubling cap; traps
    "out of memory" when len + extra overflows. */
 uint64_t ei_grow_cap(uint64_t cap, uint64_t len, uint64_t extra, uint64_t min);
@@ -351,6 +364,9 @@ uint64_t ei_grow_cap(uint64_t cap, uint64_t len, uint64_t extra, uint64_t min);
 void ei_list_open(void **data, uint64_t *len, uint64_t *cap, uint64_t at, uint64_t n, uint64_t size);
 void ei_list_close(void *data, uint64_t *len, uint64_t at, uint64_t n, uint64_t size);
 
+/* The n bytes at a and at b are the same (`==` of two Lists of integers, after their lengths). */
+bool ei_bytes_eq(const void *a, const void *b, uint64_t n);
+
 /* Map hashing (decision C6; core/RUNTIME.md "Map hashing"): SipHash-1-3 keyed by the 128-bit key
    a Map carries (key[0], key[1]). ei_sip13_w hashes the 8 little-endian bytes of a word,
    ei_sip13_w2 the 16 bytes of two words, ei_sip13_str a C string's bytes up to its NUL, ei_sip13
@@ -359,6 +375,9 @@ uint64_t ei_sip13(uint64_t k0, uint64_t k1, const uint8_t *p, uint64_t n);
 uint64_t ei_sip13_w(const uint64_t *key, uint64_t w);
 uint64_t ei_sip13_w2(const uint64_t *key, uint64_t a, uint64_t b);
 uint64_t ei_sip13_str(const uint64_t *key, const char *t);
+/* The hash of a List[u8] key: the bytes in one go, except under the key of `Map.deterministic()`
+   (below), where it is the walk of any other List, so that map's order stays what it was. */
+uint64_t ei_sip13_bytes(const uint64_t *key, const uint8_t *p, uint64_t n);
 /* Writes a fresh key (two words, key[0] nonzero) for a Map's first insertion: from a per-thread
    SipHash-keyed counter whose key is 128 bits of OS randomness (read once per thread). */
 void ei_map_seed(uint64_t *key);

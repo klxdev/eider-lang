@@ -184,6 +184,7 @@ under `(key0, key1)`:
 |---|---|
 | `uint64_t ei_sip13_w(const uint64_t *key, uint64_t w)`, `ei_sip13_w2(key, a, b)` | SipHash-1-3 of the 8 little-endian bytes of `w`, or of the 16 bytes of `a`, `b` (integers, bool and `()` widen to a word; a record, tuple, enum, array or List folds its parts: `h = ei_sip13_w2(key, h, part)` from a fixed start, each part hashed the same way) |
 | `uint64_t ei_sip13_str(const uint64_t *key, const char *t)` | SipHash-1-3 of the bytes of text up to its NUL |
+| `uint64_t ei_sip13_bytes(const uint64_t *key, const uint8_t *p, uint64_t n)` | a `List[u8]` key: SipHash-1-3 of its bytes in one go; under the key of `Map.deterministic()` the List walk above (one step per byte), so the order of such a Map stays what it was |
 | `uint64_t ei_sip13(k0, k1, p, n)` | any bytes under an explicit key (tests/core/rt_test.c checks it against the reference vectors) |
 | `void ei_map_seed(uint64_t *key)` | the key of a Map at its first insert: two words from a per-thread SipHash-1-3 counter whose own key is 128 bits of OS randomness (`ec_random_fill` in eider_core.c, read once per thread; the runtime linked without the core uses the fixed key), `key[0]` never 0 |
 | `EI_MAP_DET_K0`, `EI_MAP_DET_K1` | the key of `Map.deterministic()` |
@@ -257,8 +258,8 @@ numbers, checked bytes and ASCII `push_byte`), so `print`, `==` and `<` (`strcmp
 ## Shared buffers (copy-on-write)
 
 `String`, `List[T]`, `Map[K, V]` and `Box[T]` share their heap buffer between copies. A
-buffer is an allocation with a 16-byte header `ei_buf_hdr { uint64_t n; uint64_t unused; }`
-(the count of holders; 16 bytes keep malloc's alignment for the data) followed by the data;
+buffer is an allocation with a 16-byte header `ei_buf_hdr { uint64_t n; uint64_t owners; }`
+(the count of holders, and a word that only a record with its own Drop uses, below; 16 bytes keep malloc's alignment for the data) followed by the data;
 values point at the data, so a NULL pointer is an empty buffer with no holders. A copy is
 `ei_buf_inc`; a value whose buffer is shared (`ei_buf_shared`) copies it before any change
 (per-type `uniq_` glue, `ei_str_unique`, inside `ei_str_cat`); a drop is `ei_buf_dec`, and the
@@ -289,6 +290,18 @@ reaches its own (`own_` glue: `uniq` at every level). That happens to `spawn`'s 
 lock), and to the copies `Mutex.get` and `Task.join` hand out (made and owned under the
 Mutex's lock, or the Task's own lock, since joins may run on several threads at once). The
 shared handles themselves (`ei_rc`) stay atomic.
+
+**One owner on several threads** (docs/compiler.md "C8.126"). A record with its own Drop is a
+shared buffer too, and gets one of its own at a crossing, but the copies are one value whose
+`drop` must run once. They share an atomic count of themselves, which `owners` in each header
+points to (0: there is one copy). A header belongs to its buffer's thread; only the count is
+touched by several.
+
+| Function | Contract |
+|---|---|
+| `void ei_owner_share(void *from, void *to)` | `to`, a new copy of buffer `from`, belongs to the same value (makes the count when `from` has none) |
+| `bool ei_owner_leave(void *d)` | `d`'s copy goes, or becomes a value of its own: takes it out of the count (acquire-release), frees the count with the last one; `true` when no other copy is left, or there never was one. `drop_` glue runs the type's `drop` only then |
+| `bool ei_owner_alone(void *d)` | no other copy of `d`'s value is left (acquire), so a write may change it in place |
 
 ### Ref
 

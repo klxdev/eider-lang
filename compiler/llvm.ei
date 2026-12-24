@@ -4611,6 +4611,24 @@ fn buf_dec(inout e: E, p: lower.P, d: List[u8], st: bool) -> List[u8] {
     load(inout e, p, types.BOOL, r)
 }
 
+/// ei_owner_leave(d) or ei_owner_alone(d) of the buffer d (not null) of a record with its own Drop: an i1.
+fn owner_ask(inout e: E, p: lower.P, name: str, d: List[u8]) -> List[u8] {
+    rt_call(inout e, p, name, tys1(types.STR), args1(d), types.BOOL)
+}
+
+type Ends = { a: u32, b: u32 }
+
+/// The branch taken when buffer d of a record with its own Drop has a count of copies (a header
+/// with `owners`: "C8.126"), without a call for the many that have none; false for null.
+fn if_owners(inout e: E, d: List[u8]) -> Ends {
+    let some = not_null(inout e, d)
+    let a = if_then(inout e, some)
+    let at = val(inout e, catb(lit("getelementptr inbounds i8, ptr "), cat(d, ", i64 -8")))
+    let c = load_i64(inout e, at)
+    let any = val(inout e, catb(lit("icmp ne i64 "), cat(c, ", 0")))
+    Ends(a, if_then(inout e, any))
+}
+
 /// ei_buf_shared(d): more than one holder (false for null).
 fn buf_shared(inout e: E, p: lower.P, d: List[u8]) -> List[u8] {
     let r = temp(inout e, p, types.BOOL)
@@ -5037,21 +5055,27 @@ fn g_drop(inout e: E, p: lower.P, ty: u32) {
     let t = types.get(p.t, ty)
     let k = t.kind
     if k == types.T_RECORD && lower.shared_rec(p, ty) {
-        // its own drop runs once, when the last holder goes, before the fields are dropped
+        // its own drop runs once, when the last holder goes, before the fields are dropped; a copy
+        // of the value that another thread still has holds it too ("C8.126")
         let d = types.def_of(p.t, ty)
         let q = load_ptr_field(inout e, p, ty, x, 0)
         let _h7 = not_null(inout e, q)
         let j0 = if_then(inout e, _h7)
         let _h8 = buf_single(inout e, q)
         let j1 = if_then(inout e, _h8)
+        let _h291 = owner_ask(inout e, p, "ei_owner_leave", q)
+        let j3 = if_then(inout e, _h291)
         let none: List[u8] = List.new()
         let ds0 = rec_dsize(inout e, p, ty)
         prof_ev(inout e, p, PEV_DROP, bytes.from_u64(ds0))
         call_user(inout e, p, lower.custom_fn(p, lower.TR_DROP, ty), args1(x), none)
+        if_end(inout e, j3)
         if_end(inout e, j1)
         let q2 = load_ptr_field(inout e, p, ty, x, 0)
         let _h9 = buf_dec(inout e, p, q2, false)
         let j2 = if_then(inout e, _h9)
+        // `drop` may have sent the value to another thread
+        owner_ask(inout e, p, "ei_owner_leave", q2)
         for i in 0..d.len {
             let ft = types.field(p.t, d.start, i).ty
             if !owns(inout e, p, ft) {
@@ -5412,8 +5436,39 @@ fn g_copy(inout e: E, p: lower.P, ty: u32) {
     gfn_end(inout e, p, gf)
 }
 
+/// A new buffer with a copy of the fields in buffer b of a record with its own Drop.
+fn rec_dup(inout e: E, p: lower.P, ty: u32, b: List[u8]) -> List[u8] {
+    let d = types.def_of(p.t, ty)
+    let dt = cat(num("%t", ty as u64), ".d")
+    let ds = rec_dsize(inout e, p, ty)
+    let q = buf_alloc(inout e, p, lit("1"), ds)
+    dyn_memcpy(inout e, q, b, bytes.from_u64(ds))
+    for i in 0..d.len {
+        let ft = types.field(p.t, d.start, i).ty
+        if owns(inout e, p, ft) {
+            let _h61 = gep(inout e, p, dt, b, i)
+            let _h253 = gep(inout e, p, dt, q, i)
+            clone_to(inout e, p, ft, _h61, _h253)
+        }
+    }
+    q
+}
+
+/// The record with its own Drop at x becomes what its type's own Copy makes of it, and the old
+/// value has one holder fewer: its last one, when the other threads' copies went meanwhile.
+fn own_copy(inout e: E, p: lower.P, ty: u32, x: List[u8]) {
+    let n = temp(inout e, p, ty)
+    let _h60 = args1(argof(inout e, p, ty, x))
+    call_user(inout e, p, lower.custom_fn(p, lower.TR_COPY, ty), _h60, n)
+    drop_at(inout e, p, ty, x)
+    memcpy(inout e, p, ty, x, n)
+}
+
 /// `uniq_T(T *x)` for a List, Map, Box or shared record: when x's buffer is shared, x gets a
 /// copy (each element a copy, sharing its own buffers in turn) and lets go of the shared one.
+/// A record with its own Drop is also shared when another thread has a copy of the value
+/// ("C8.126"): x becomes a value of its own, through the type's own Copy if it has one, else by
+/// leaving the others (the buffer is already x's alone).
 fn g_uniq(inout e: E, p: lower.P, ty: u32) {
     let _h58 = gname(e, "uniq_", ty)
     let gf = gfn_begin(inout e, p, _h58, tys1(PTR + ty), types.UNIT)
@@ -5425,6 +5480,20 @@ fn g_uniq(inout e: E, p: lower.P, ty: u32) {
     let sh = buf_shared(inout e, p, b0)
     let _h59 = val(inout e, catb(lit("xor i1 "), cat(sh, ", true")))
     let j = if_then(inout e, _h59)
+    if k == types.T_RECORD {
+        let j0 = if_owners(inout e, b0)
+        if lower.custom_fn(p, lower.TR_COPY, ty) == NONE {
+            owner_ask(inout e, p, "ei_owner_leave", b0)
+        } else {
+            let al = owner_ask(inout e, p, "ei_owner_alone", b0)
+            let _h293 = val(inout e, catb(lit("xor i1 "), cat(al, ", true")))
+            let j1 = if_then(inout e, _h293)
+            own_copy(inout e, p, ty, x)
+            if_end(inout e, j1)
+        }
+        if_end(inout e, j0.b)
+        if_end(inout e, j0.a)
+    }
     gret_void(inout e)
     if_end(inout e, j)
     if e.prof > 0 {
@@ -5446,30 +5515,14 @@ fn g_uniq(inout e: E, p: lower.P, ty: u32) {
         prof_ev(inout e, p, PEV_COW, cb)
     }
     if k == types.T_RECORD {
-        let n = temp(inout e, p, ty)
-        let f = lower.custom_fn(p, lower.TR_COPY, ty)
-        if f != NONE {
-            let _h60 = args1(argof(inout e, p, ty, x))
-            call_user(inout e, p, f, _h60, n)
+        if lower.custom_fn(p, lower.TR_COPY, ty) != NONE {
+            own_copy(inout e, p, ty, x)
         } else {
-            let d = types.def_of(p.t, ty)
-            let dt = cat(num("%t", ty as u64), ".d")
-            let ds = rec_dsize(inout e, p, ty)
-            let q = buf_alloc(inout e, p, lit("1"), ds)
-            dyn_memcpy(inout e, q, b0, bytes.from_u64(ds))
-            store_field_ptr(inout e, p, ty, n, 0, q)
-            for i in 0..d.len {
-                let ft = types.field(p.t, d.start, i).ty
-                if owns(inout e, p, ft) {
-                    let _h61 = gep(inout e, p, dt, b0, i)
-                    let _h253 = gep(inout e, p, dt, q, i)
-                    clone_to(inout e, p, ft, _h61, _h253)
-                }
-            }
+            let q = rec_dup(inout e, p, ty, b0)
+            // one holder fewer of the shared buffer (never the last)
+            buf_dec(inout e, p, b0, false)
+            store_field_ptr(inout e, p, ty, x, 0, q)
         }
-        // one holder fewer of the shared buffer (never the last)
-        buf_dec(inout e, p, b0, false)
-        memcpy(inout e, p, ty, x, n)
         gfn_end(inout e, p, gf)
         return
     }
@@ -5541,13 +5594,30 @@ fn g_own(inout e: E, p: lower.P, ty: u32) {
     let t = types.get(p.t, ty)
     let k = t.kind
     if k == types.T_RECORD && lower.shared_rec(p, ty) {
-        uniq_call(inout e, p, ty, x)
+        // a buffer of its own, as for a List, but not a value of its own: whoever holds the other
+        // buffer holds the same value, and `drop` runs when the last of them goes ("C8.126")
         let d = types.def_of(p.t, ty)
+        let b = load_ptr_field(inout e, p, ty, x, 0)
+        let _h294 = not_null(inout e, b)
+        let j0 = if_then(inout e, _h294)
+        let sh = buf_shared(inout e, p, b)
+        let j = if_then(inout e, sh)
+        if e.prof > 0 {
+            let _h295 = bytes.from_u64(rec_dsize(inout e, p, ty))
+            prof_ev(inout e, p, PEV_COW, _h295)
+        }
+        let nq = rec_dup(inout e, p, ty, b)
+        let none: List[u8] = List.new()
+        call(inout e, p, lit("ei_owner_share"), tys2(types.STR, types.STR), args2(b, nq), types.UNIT, none)
+        buf_dec(inout e, p, b, false)
+        store_field_ptr(inout e, p, ty, x, 0, nq)
+        if_end(inout e, j)
         let q = load_ptr_field(inout e, p, ty, x, 0)
         for i in 0..d.len {
             let _h75 = gep(inout e, p, cat(num("%t", ty as u64), ".d"), q, i)
             own_at(inout e, p, types.field(p.t, d.start, i).ty, _h75)
         }
+        if_end(inout e, j0)
     } else if k == types.T_RECORD || k == types.T_TUPLE {
         let ms = abi.parts(p, ty, NONE)
         for i in 0..ms.len() {
@@ -5688,7 +5758,12 @@ fn g_eq(inout e: E, p: lower.P, ty: u32) {
             da = load_ptr_field(inout e, p, ty, a, 0)
             db = load_ptr_field(inout e, p, ty, b, 0)
         }
-        if k == types.T_LIST || t.b > 0 {
+        if k == types.T_LIST && kind(p, t.a) == types.T_INT {
+            // integers are equal when their bytes are
+            let nb = mul_const(inout e, n, size(inout e, p, t.a))
+            let same = rt_call(inout e, p, "ei_bytes_eq", tys3(types.STR, types.STR, types.U64), args3(da, db, nb), types.BOOL)
+            ret_false_unless(inout e, p, same)
+        } else if k == types.T_LIST || t.b > 0 {
             let lp = loop_n(inout e, p, n)
             let mut xa: List[u8] = List.new()
             let mut xb: List[u8] = List.new()
@@ -5892,6 +5967,15 @@ fn g_hash(inout e: E, p: lower.P, ty: u32, seeded: bool) {
     }
     let t = types.get(p.t, ty)
     let k = t.kind
+    if seeded && k == types.T_LIST && t.a == types.U8 {
+        // a byte list: in one go, as text is (the fixed key of Map.deterministic() keeps the walk below)
+        let n = load_i64_field(inout e, p, ty, x, 1)
+        let d = load_ptr_field(inout e, p, ty, x, 0)
+        let r = rt_call(inout e, p, "ei_sip13_bytes", tys3(types.STR, types.STR, types.U64), args3(seed, d, n), types.U64)
+        gret_v(inout e, p, r)
+        gfn_end(inout e, p, gf)
+        return
+    }
     let ha = temp(inout e, p, types.U64)
     // 0x9e3779b97f4a7c15
     store_i64(inout e, lit("-7046029254386353131"), ha)

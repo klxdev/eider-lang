@@ -1287,14 +1287,17 @@ instances; `drop` takes `inout self` and declares no capability except `ffi`
 ([E0606](errors.md#e0606)). `drop` cannot be called (E0115): it runs by D1.
 
 A record with its own `Drop` is **one value while it is only copied implicitly**: binding,
-storing, passing, returning and capturing it share it, and `drop` runs once, when the last of
-those holders goes, before the fields are dropped. It becomes **two values**, each dropped
+storing, passing, returning and capturing it share it, and so does sending it to another thread
+(T2); `drop` runs once, when the last of those holders goes, on whichever thread that is,
+before the fields are dropped. It becomes **two values**, each dropped
 once, when:
 
 - it is copied with `.copy()`; or
 - one of the holders is written (the writer gets a copy of its own first, through the type's
-  own `Copy` if it has one); or
-- it crosses to another thread while another holder keeps it (T2).
+  own `Copy` if it has one).
+
+(To 0.10.6 it also became two values when it crossed to another thread while another holder kept
+it, so a descriptor sent through a channel was closed under its receiver: #296.)
 
 What `drop` may do: read and write `self`, call any function that needs no capability, use
 handles the value holds. It may hand `self` to another holder (store it through a `Ref`);
@@ -1437,8 +1440,9 @@ holder shares it), so no reference count other than a handle's is ever reachable
 threads. The std layer (`std/task`, `std/sync`, pools, `spawn_thread`) is built from these
 points and adds none **(not re-checked: its code was not read for this page)**.
 
-A consequence for D6: a record with its own `Drop` that crosses while another holder keeps it
-becomes a second value, dropped once on each side.
+A record with its own `Drop` that crosses while another holder keeps it gets buffers of its own
+like any other value, but stays the same value (D6): the two sides share an atomic count of
+their copies, and the last one to go runs `drop`.
 
 ```eider
 fn main() uses io, threads {

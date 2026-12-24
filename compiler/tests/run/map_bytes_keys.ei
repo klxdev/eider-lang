@@ -1,0 +1,54 @@
+// Map keys that are byte lists (#290) are hashed and compared in one go, as text is, but not where it would show: a
+// `Map.deterministic()` keeps the order it had (this output is the earlier compiler's), at compile time too, and `x.hash()` its value.
+// Bytes are not text: a NUL inside a key counts.
+type Path = { root: bool, name: List[u8], parts: List[List[u8]] }
+
+fn keys() -> List[List[u8]] {
+    let mut out = List[b"", b"a", b"b", b"ab", b"a\0", b"a\0b", b"seven b", b"eight by", b"nine byte", b"content-type"]
+    for i in 0..12 { out.push(String.from_int((i * 7919) as i64).bytes()) }
+    out
+}
+
+fn order() -> List[u32] {
+    let mut m: Map[List[u8], u32] = Map.deterministic()
+    let ks = keys()
+    for i in 0..ks.len() { m.insert(ks[i], i as u32) }
+    m.values()
+}
+
+const ORDER: List[u32] = comptime order()
+
+fn main() uses io {
+    print(order())
+    print(order() == ORDER)
+    let mut nested: Map[Path, i32] = Map.deterministic()
+    for i in 0..9 { nested.insert(Path(i % 2 == 0, String.from_int(i as i64).bytes(), List[b"x", String.from_int(i as i64).bytes()]), i) }
+    print(nested.values())
+    print(b"content-type".hash())
+    print(b"".hash())
+
+    let ks = keys()
+    let mut m: Map[List[u8], usize] = Map.new()
+    for i in 0..ks.len() { m.insert(ks[i], i) }
+    let mut right = 0
+    for i in 0..ks.len() {
+        if m.get(ks[i].copy()) == Some(i) { right += 1 }
+    }
+    print("{m.len()} keys, {right} found")
+    print(m.contains(b"a\0c"))
+    print(m.contains(b"content-typ"))
+    m.remove(b"a\0")
+    print(m.contains(b"a\0"))
+    print(m.contains(b"a"))
+
+    // `==` of Lists of integers
+    let none: List[i32] = List.new()
+    print(none == List.new())
+    print(List[1, -2, 3] == List[1, -2, 3])
+    print(List[1, -2, 3] == List[1, -2, 4])
+    print(List[1, 2] == List[1, 2, 3])
+    let a: List[i64] = List[1, 1 << 40]
+    let b: List[i64] = List[1, 1 << 41]
+    print(a == b)
+    print(List[a, b] == List[a, b])
+}

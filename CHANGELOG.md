@@ -7,6 +7,18 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 
 ## 0.10.7
 
+### Soundness
+
+- **A value with a `Drop` that is sent to another thread is dropped once (#296; decision C983).** A record
+  with its own `Drop` that was still held where it crossed (`Chan.send`, `sync.lock`, a capture of
+  `spawn`, a closure that was itself sent, `Mutex.new`/`set`/`get`, `Task.join`; also inside other values)
+  got a second owner, and `drop` ran for both. A `std.fd.Owned` put in a `sync.Lock` was closed as soon
+  as the variable it came from went out of scope, and its number could by then be another file or
+  socket. The holders on all threads now hold one value, and `drop` runs when the last of them goes.
+  A crossing also no longer calls the type's own `Copy`. No source changes are needed; a
+  program that counted on one `drop` per thread sees fewer. Test:
+  `tests/safety/run/s11_a_value_with_drop_has_one_owner.ei`.
+
 ### Compiler
 
 - **A `Map` whose keys come and go no longer grows without end (#298).** Removing an entry leaves a
@@ -17,6 +29,12 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   below 1 MB and takes a quarter of the time. The order of such a map's keys can differ from
   0.10.6's, also with `Map.deterministic()`; it is still the same on every run and in comptime
   evaluation. Tests: `compiler/tests/run/maps_reuse.ei`, `tests/run/comptime_builtins.ei`.
+- **`Map` lookups with a `List[u8]` key are as fast as with text (#290; decision C984).** A byte list was
+  hashed and compared one byte at a time; it is now hashed in one go, as a `String` is, and `==` of
+  any two Lists of integers compares their memory. With 5,000 keys a `get` went from 212 to 293 ns to
+  34 to 41 ns for keys of 7 or 8 bytes, and from 1,265 to 1,490 ns to 42 to 47 ns for paths of some 40 bytes. The
+  order of a `Map.deterministic()` and the value of `x.hash()` are unchanged, so lookups in a deterministic
+  Map hash as before. Test: `compiler/tests/run/map_bytes_keys.ei`.
 
 ## 0.10.6
 
