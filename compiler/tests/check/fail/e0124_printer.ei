@@ -1,0 +1,26 @@
+// expect: E0124 14:17
+// a printer whose dropped `|| ...` line was a closure that captured (copied) the whole output list on
+// every call: a correct result, about 60 times slower, and no message
+type Out = { parts: List[String], width: i32 }
+
+fn needs_space(o: Out, word: str) -> bool { o.parts.len() > 0 && word != "," }
+
+fn put(inout o: Out, words: List[str]) {
+    for w in words {
+        if w != "" {
+            let mut space = needs_space(o, w)
+            if o.width > 0 {
+                space = space
+                || o.parts.contains(String.from("("))
+            }
+            if space { o.parts.push(String.from(" ")) }
+            o.parts.push(String.from(w))
+        }
+    }
+}
+
+fn main() uses io {
+    let mut o = Out(List.new(), 80)
+    put(inout o, List["a", ",", "b"])
+    print(o.parts.len())
+}

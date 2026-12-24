@@ -35,6 +35,39 @@ pub type Lexed = { toks: List[Tok], strs: List[List[u8]], src: List[u8] }
 
 pub type LexError = { line: u32, col: u32, msg: str }
 
+/// Whether an operator of kind `k` that starts a line continues the expression of the line
+/// above (docs/compiler.md, "C8.130"): the binary operators that begin no expression, pattern
+/// or item. `-` is also a prefix, `|` and `||` open a closure, and `*`, `&`, `<` and `>` are left out
+/// so that a later prefix or bracket use stays possible.
+pub fn continues(k: Kind) -> bool {
+    k == AndAnd || k == EqEq || k == NotEq || k == LtEq || k == GtEq || k == Plus || k == Slash ||
+        k == Percent || k == Caret || k == Shl || k == Shr || k == WAdd || k == WSub || k == WMul
+}
+
+/// The help for the binary operator at token `j` when it starts a line, doesn't continue the
+/// line above by itself (`continues`) and that line ends like an operand; else empty.
+pub fn line_help(toks: List[Tok], j: usize) -> List[u8] {
+    if j < 2 || j >= toks.len() || toks[j - 1].kind != Newline { return List.new() }
+    let k = toks[j].kind
+    if !(k == OrOr || k == Pipe || k == Star || k == Amp || k == Lt || k == Gt) { return List.new() }
+    let b = toks[j - 2]
+    let word = b.kind == Ident && (b.val > intern.LAST_KEYWORD as u64 || b.val == intern.K_TRUE as u64 || b.val == intern.K_FALSE as u64)
+    let operand = word || b.kind == Int || b.kind == Float || b.kind == Str || b.kind == BStr || b.kind == FEnd ||
+        b.kind == RParen || b.kind == RBracket || b.kind == RBrace || b.kind == Question
+    if !operand { return List.new() }
+    let mut h = sys.lit("to continue the line above, put `")
+    bytes.append(inout h, sys.lit(kind_text(k)))
+    bytes.append(inout h, sys.lit("` at its end"))
+    h
+}
+
+/// The index of the token at line:col, or the number of tokens.
+pub fn tok_at(toks: List[Tok], line: u32, col: u32) -> usize {
+    let mut j: usize = 0
+    while j < toks.len() && !(toks[j].line == line && toks[j].col == col) { j += 1 }
+    j
+}
+
 type L = { i: usize, line: u32, col: u32 }
 
 fn at(src: List[u8], i: usize) -> u8 {

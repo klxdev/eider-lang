@@ -1,0 +1,9 @@
+// expect: E0124 5:9
+fn main() uses io {
+    let mut n = 0
+    while n < 3 {
+        |x: i32| x + n
+        n += 1
+    }
+    print(n)
+}

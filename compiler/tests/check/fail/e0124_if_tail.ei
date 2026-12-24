@@ -1,0 +1,11 @@
+// expect: E0124 5:13
+fn show(a: bool, b: bool) uses io {
+    if a {
+        let _ = a
+            || b
+    } else {
+        print("no")
+    }
+}
+
+fn main() uses io { show(true, false) }

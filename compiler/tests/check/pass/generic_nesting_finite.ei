@@ -1,0 +1,22 @@
+// recursion through generic types and functions that ends: the same arguments, or a deep type written out
+type Tree[T] = { v: T, kids: List[Tree[T]], up: Option[Box[Tree[T]]] }
+type Pair[A, B] = { a: A, b: B, flip: Option[Box[Pair[B, A]]] }
+type W[T] = { v: T }
+
+fn depth[T](t: Tree[T]) -> i32 {
+    let mut d = 0
+    for k in t.kids {
+        let n = depth(k)
+        if n > d { d = n }
+    }
+    d + 1
+}
+
+fn wrap[T](x: T) -> W[W[W[W[T]]]] { W(W(W(W(x)))) }
+
+fn main() uses io {
+    let t = Tree(1, List[Tree(2, List.new(), None)], None)
+    let p = Pair(1, "a", None)
+    let w = wrap(wrap(wrap(wrap(wrap(7)))))
+    print(depth(t) + p.a + w.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v)
+}

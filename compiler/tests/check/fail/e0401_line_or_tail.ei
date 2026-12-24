@@ -1,0 +1,9 @@
+// expect: E0401 4:9
+fn f(a: bool, b: bool) -> bool {
+    a
+        || b
+}
+
+fn main() uses io {
+    print("{f(false, true)}")
+}

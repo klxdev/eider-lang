@@ -119,7 +119,10 @@ fn err_at(line: u32, col: u32, m: List[u8]) -> diag.Diag { diag.new("E0001", lin
 
 fn err(p: P, m: str) -> diag.Diag {
     let t = cur(p)
-    err_at(t.line, t.col, sys.lit(m))
+    let mut d = err_at(t.line, t.col, sys.lit(m))
+    // (a `|` that is reached here belongs to a pattern or a type: closures take theirs)
+    if t.kind != lex.Pipe { d.help = lex.line_help(p.toks, p.i) }
+    d
 }
 
 fn quoted(pre: str, mid: List[u8], post: str) -> List[u8] {
@@ -132,7 +135,9 @@ fn quoted(pre: str, mid: List[u8], post: str) -> List[u8] {
 fn expect(inout p: P, k: lex.Kind) -> Result[Name, diag.Diag] {
     let t = cur(p)
     if eat(inout p, k) { return Ok(Name(0, t.line, t.col)) }
-    Err(err_at(t.line, t.col, quoted("expected `", sys.lit(lex.kind_text(k)), "`")))
+    let mut d = err_at(t.line, t.col, quoted("expected `", sys.lit(lex.kind_text(k)), "`"))
+    if t.kind != lex.Pipe { d.help = lex.line_help(p.toks, p.i) }
+    Err(d)
 }
 
 fn expect_kw(inout p: P, kw: u32) -> Result[Name, diag.Diag] {
@@ -1892,6 +1897,16 @@ fn stmt(inout p: P) -> Result[u32, diag.Diag] {
 
 pub fn expr(inout p: P) -> Result[u32, diag.Diag] { or_expr(inout p) }
 
+/// The kind of the current token, or at the end of a line that of the operator starting the next
+/// one, when that continues the expression (`lex.continues`; docs/compiler.md, "C8.130"). No
+/// statement, arm or item could start with one, so this changes no valid program.
+fn op_kind(p: P) -> lex.Kind {
+    let k = kind(p)
+    if k != lex.Newline { return k }
+    let n = peek_nonnl(p).kind
+    if lex.continues(n) { n } else { k }
+}
+
 fn bin(inout p: P, op: u32, l: u32, r: u32, line: u32, col: u32) -> u32 {
     let mut n = mk(ast.EBinary, line, col)
     n.a = op
@@ -1914,7 +1929,8 @@ fn or_expr(inout p: P) -> Result[u32, diag.Diag] {
 
 fn and_expr(inout p: P) -> Result[u32, diag.Diag] {
     let mut l = cmp_expr(inout p)?
-    while is(p, lex.AndAnd) {
+    while op_kind(p) == lex.AndAnd {
+        skip_nl(inout p)
         let t = cur(p)
         adv(inout p)
         skip_nl(inout p)
@@ -2000,7 +2016,8 @@ fn cmp_expr(inout p: P) -> Result[u32, diag.Diag] {
     let first = bit_expr(inout p, CL_OR)?
     let mut l = first.node.copy()
     let mut n: u32 = 0
-    while cmp_op(kind(p)) > 0 {
+    while cmp_op(op_kind(p)) > 0 {
+        skip_nl(inout p)
         let t = cur(p)
         let op = cmp_op(t.kind) - 1
         if n == 0 && first.cls >= CL_AND { mixed(inout p, t, first) }
@@ -2033,7 +2050,8 @@ fn bit_expr(inout p: P, cls: u32) -> Result[Term, diag.Diag] {
     let t0 = p.i.copy()
     let mut l = if cls == CL_SHIFT { add_expr(inout p)? } else { bit_expr(inout p, cls - 1)? }
     let mut n: u32 = 0
-    while bit_op(cls, kind(p)) > 0 {
+    while bit_op(cls, op_kind(p)) > 0 {
+        skip_nl(inout p)
         let t = cur(p)
         let op = bit_op(cls, t.kind) - 1
         if n == 0 && !fits_group(cls, l) { mixed(inout p, t, l) }
@@ -2051,7 +2069,8 @@ fn bit_expr(inout p: P, cls: u32) -> Result[Term, diag.Diag] {
 fn add_expr(inout p: P) -> Result[Term, diag.Diag] {
     let t0 = p.i.copy()
     let mut l = mul_expr(inout p)?
-    while add_op(kind(p)) > 0 {
+    while add_op(op_kind(p)) > 0 {
+        skip_nl(inout p)
         let t = cur(p)
         let op = add_op(t.kind) - 1
         adv(inout p)
@@ -2067,7 +2086,8 @@ fn mul_expr(inout p: P) -> Result[Term, diag.Diag] {
     let t0 = p.i.copy()
     let first = cast_expr(inout p)?
     let mut l = term(p, first, CL_NONE, t0)
-    while mul_op(kind(p)) > 0 {
+    while mul_op(op_kind(p)) > 0 {
+        skip_nl(inout p)
         let t = cur(p)
         let op = mul_op(t.kind) - 1
         adv(inout p)
@@ -2379,6 +2399,7 @@ fn primary(inout p: P) -> Result[u32, diag.Diag] {
     }
     if t.kind == lex.Pipe || t.kind == lex.OrOr {
         let mut params: List[u32] = List.new()
+        let open = p.i.copy()
         adv(inout p)
         if t.kind == lex.Pipe {
             while true {
@@ -2391,7 +2412,11 @@ fn primary(inout p: P) -> Result[u32, diag.Diag] {
                 if io { lp.c = 1 }
                 if eat(inout p, lex.Colon) { lp.b = ty(inout p)? + 1 }
                 params.push(add(inout p, lp))
-                if !eat(inout p, lex.Comma) && !is(p, lex.Pipe) { return Err(err(p, "expected `,` or `|` in closure parameters")) }
+                if !eat(inout p, lex.Comma) && !is(p, lex.Pipe) {
+                    let mut d = err(p, "expected `,` or `|` in closure parameters")
+                    d.help = lex.line_help(p.toks, open)
+                    return Err(d)
+                }
             }
         }
         let mut n = mk(ast.ELambda, t.line, t.col)

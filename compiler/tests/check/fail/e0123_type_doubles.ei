@@ -1,0 +1,7 @@
+// expect: E0123 2:6
+type P[T] = { v: T, l: Option[Box[P[(T, T)]]], r: List[P[(T, T, T)]] }
+
+fn main() uses io {
+    let p = P(1, None, List.new())
+    print(p.v)
+}

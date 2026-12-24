@@ -32,9 +32,30 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
 - **`Map` lookups with a `List[u8]` key are as fast as with text (#290; decision C984).** A byte list was
   hashed and compared one byte at a time; it is now hashed in one go, as a `String` is, and `==` of
   any two Lists of integers compares their memory. With 5,000 keys a `get` went from 212 to 293 ns to
-  34 to 41 ns for keys of 7 or 8 bytes, and from 1,265 to 1,490 ns to 42 to 47 ns for paths of some 40 bytes. The
+  34 to 41 ns for keys of 4 to 7 bytes, and from 1,265 to 1,490 ns to 42 to 47 ns for paths of some 40 bytes. The
   order of a `Map.deterministic()` and the value of `x.hash()` are unchanged, so lookups in a deterministic
   Map hash as before. Test: `compiler/tests/run/map_bytes_keys.ei`.
+- **An expression goes on in a line that starts with a binary operator, and a closure that is dropped is
+  an error (#297; decision C985).** A line starting with `&&`, `==`, `!=`, `<=`, `>=`, `+`, `/`, `%`, `^`, `<<`,
+  `>>`, `+%`, `-%` or `*%` continues the expression above it; it was always E0001 before.
+  `||` can't be one of them, because `|| b` is a closure: `let x = a` followed by `|| b` compiled and lost
+  `b`, with a wrong result, or with a right one and a copy of everything the closure captured.
+
+  - **Newly rejected (E0124).** A closure literal whose value nothing takes: a statement, or the last
+    line of a loop body, a function without a result, or a block, branch or arm whose value is
+    dropped. It did nothing. To rewrite: put the `||` at the end of the line above; `let _ = || b`
+    keeps a closure that is really meant to be dropped.
+
+  A closure that is a block's used value is accepted as before. If the value should have another type,
+  the type error now has the same help, as do `*`, `<`, `>`, `&` and `|` at the start of a line. `eiderc fmt`
+  indents the new layout. Tests: `compiler/tests/run/line_operators.ei`,
+  `compiler/tests/check/fail/e0124_*.ei`.
+
+- **A generic type or function that needs ever larger instances of itself is E0123 (#294; decision C986).**
+  `type P[T] = { v: T, next: Box[P[List[T]]] }` ended the compiler with "stack overflow", and a function
+  calling itself with `List[T]` made it run until memory was full. The error names the
+  declaration and its first two instances. Tests: `compiler/tests/check/fail/e0123_*.ei`,
+  `compiler/tests/check/pass/generic_nesting_finite.ei`.
 
 ## 0.10.6
 

@@ -1,0 +1,11 @@
+// expect: E0123 2:6
+type A[T] = | End | More(v: T, next: Box[B[T]])
+type B[T] = { a: A[Option[T]], b: List[A[List[T]]] }
+
+fn main() uses io {
+    let a: A[i32] = End
+    match a {
+        End => print("end")
+        More(v, _) => print(v)
+    }
+}

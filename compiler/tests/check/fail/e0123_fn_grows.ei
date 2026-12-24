@@ -1,0 +1,7 @@
+// expect: E0123 2:4
+fn f[T](x: T, n: i32) -> i32 {
+    if n == 0 { return 0 }
+    f(List[x], n - 1) + 1
+}
+
+fn main() uses io { print(f(1, 3)) }

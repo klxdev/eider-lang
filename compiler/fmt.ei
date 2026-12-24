@@ -47,12 +47,12 @@ fn ends_open(k: lex.Kind) -> bool {
         k == lex.CaretEq || k == lex.ShlEq || k == lex.ShrEq
 }
 
-/// A token that can only continue an expression when it starts a line (`-`, `*`, `&`, `<` and
-/// `>` can be unary or brackets, so they don't count).
+/// A token that can only continue what is above when it starts a line: `lex.continues`, and the
+/// ones of chains, types and arms (`-`, `*`, `&`, `<` and `>` can be unary or brackets, so they
+/// don't count).
 fn starts_cont(k: lex.Kind) -> bool {
-    k == lex.Dot || k == lex.Question || k == lex.AndAnd || k == lex.OrOr || k == lex.Plus ||
-        k == lex.Slash || k == lex.Percent || k == lex.EqEq || k == lex.NotEq || k == lex.LtEq ||
-        k == lex.GtEq || k == lex.Arrow || k == lex.Pipe || k == lex.FatArrow
+    lex.continues(k) || k == lex.Dot || k == lex.Question || k == lex.OrOr || k == lex.Arrow ||
+        k == lex.Pipe || k == lex.FatArrow
 }
 
 fn spaces(inout out: List[u8], n: i64) {
@@ -107,7 +107,7 @@ fn pass(src: List[u8]) -> Fmt {
                 let mut d = depth.copy()
                 if is_close(t.kind) && d > 0 { d -= 1 }
                 let mut ind = d * 4
-                if have_prev && (ends_open(prev) || starts_cont(t.kind)) { ind += 4 }
+                if lex.continues(t.kind) || (have_prev && (ends_open(prev) || starts_cont(t.kind))) { ind += 4 }
                 spaces(inout out, ind)
             } else if space {
                 out.push(32)

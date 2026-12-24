@@ -1,0 +1,9 @@
+// expect: E0124 6:13
+fn main() uses io {
+    let mut seen = false
+    for i in 0..3 {
+        seen = i == 1
+            || seen
+    }
+    print("{seen}")
+}

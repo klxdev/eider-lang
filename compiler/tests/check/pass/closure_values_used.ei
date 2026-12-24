@@ -1,0 +1,35 @@
+// a closure that is a block's used value is no dropped closure (E0124), also when it starts a line
+fn later(k: i32) -> fn() -> i32 {
+    let n = k + 1
+    || n
+}
+
+fn pick(up: bool) -> fn(i32) -> i32 {
+    if up {
+        |x| x + 1
+    } else {
+        |x| x - 1
+    }
+}
+
+fn make(k: i32) -> fn() -> i32 {
+    match k {
+        0 => || 0
+        _ => {
+            let d = k * 2
+            || d
+        }
+    }
+}
+
+fn main() uses io {
+    let add = {
+        let by = 10
+        |x: i32| x + by
+    }
+    let _ = || 1
+    let f = later(1)
+    let g = pick(true)
+    let h = make(4)
+    print(f() + g(2) + h() + add(1))
+}
