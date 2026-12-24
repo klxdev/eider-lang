@@ -1,0 +1,6 @@
+// expect: E0123 2:6
+type P[T] = { v: T, next: Box[P[List[T]]] }
+
+fn show(p: P[i32]) uses io { print(p.v) }
+
+fn main() uses io { print(1) }
