@@ -1,0 +1,28 @@
+Chan: 0 while held, 1 at the end
+Lock: 0 while held, 1 at the end
+spawn: 0 while held, 1 at the end
+a closure that is sent: 0 while held, 1 at the end
+Mutex: 0 while held, 1 at the end
+join: 0 while held, 1 at the end
+in a record: 0 while held, 1 at the end
+in an enum: 0 while held, 1 at the end
+in another variant: 0 while held, 1 at the end
+in a List, three times: 0 while held, 1 at the end
+in a Map: 0 while held, 1 at the end
+in a Box: 0 while held, 1 at the end
+in an Option: 0 while held, 1 at the end
+in a tuple: 0 while held, 1 at the end
+in a dyn: 0 while held, 1 at the end
+in another value with a Drop (100 + 1): 0 while held, 101 at the end
+own Copy: 1, 0 copies
+own Copy, written: 7 and 1, 1 copies
+own Copy, written: two values: 0 while held, 2 at the end
+written: res!!!! and res
+written: two values: 0 while held, 2 at the end
+written by its only holder: RES
+written by its only holder: one value: 0 while held, 1 at the end
+50 values on 5 threads: 2000 while held, 50 at the end
+250 values, written on 5 threads: 250 drops
+the same with its own Copy: 50 values besides the copies
+sent by its drop: x, 1 drops
+fd.Owned: read 4 bytes

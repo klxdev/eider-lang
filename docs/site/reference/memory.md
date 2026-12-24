@@ -509,7 +509,9 @@ their heap buffer between copies. A copy increments a count; the first write to 
 whose count is above one copies it first. This is invisible: values behave exactly as if
 every copy were deep. It makes passing, returning, storing and capturing large values cost
 O(1). The counts are not atomic; a value is made unique (every buffer it reaches its own)
-before it crosses to another thread ([concurrency](concurrency.md#sendability)).
+before it crosses to another thread ([concurrency](concurrency.md#sendability)). (A record with
+its own `Drop` also has an atomic count of the copies on other threads, so that its `drop` runs
+once: [Drop](traits.md#drop).)
 
 ```eider
 fn main() uses io {

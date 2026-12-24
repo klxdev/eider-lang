@@ -365,6 +365,20 @@ static void test_buf(void) {
   EQU(ei_buf_count(d), 1);
   CHECK(ei_buf_dec(d));
   ei_buf_free(d);
+  /* the copies of one value with a Drop: the last one to leave says so, whatever the order */
+  uint64_t *a = ei_buf_alloc(1, 8), *b = ei_buf_alloc(1, 8), *c = ei_buf_alloc(1, 8);
+  CHECK(ei_owner_alone(a) && ei_owner_leave(a));
+  ei_owner_share(a, b);
+  ei_owner_share(b, c);
+  CHECK(!ei_owner_alone(a) && !ei_owner_alone(b) && !ei_owner_alone(c));
+  CHECK(!ei_owner_leave(a));
+  CHECK(ei_owner_alone(a) && ei_owner_leave(a));
+  CHECK(!ei_owner_leave(c));
+  CHECK(ei_owner_alone(b));
+  CHECK(ei_owner_leave(b));
+  ei_buf_free(a);
+  ei_buf_free(b);
+  ei_buf_free(c);
   void *z = ei_buf_alloc(0, 8);
   CHECK(z != NULL);
   ei_buf_free(z);

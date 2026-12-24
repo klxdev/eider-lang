@@ -257,8 +257,8 @@ numbers, checked bytes and ASCII `push_byte`), so `print`, `==` and `<` (`strcmp
 ## Shared buffers (copy-on-write)
 
 `String`, `List[T]`, `Map[K, V]` and `Box[T]` share their heap buffer between copies. A
-buffer is an allocation with a 16-byte header `ei_buf_hdr { uint64_t n; uint64_t unused; }`
-(the count of holders; 16 bytes keep malloc's alignment for the data) followed by the data;
+buffer is an allocation with a 16-byte header `ei_buf_hdr { uint64_t n; uint64_t owners; }`
+(the count of holders, and a word that only a record with its own Drop uses, below; 16 bytes keep malloc's alignment for the data) followed by the data;
 values point at the data, so a NULL pointer is an empty buffer with no holders. A copy is
 `ei_buf_inc`; a value whose buffer is shared (`ei_buf_shared`) copies it before any change
 (per-type `uniq_` glue, `ei_str_unique`, inside `ei_str_cat`); a drop is `ei_buf_dec`, and the
@@ -289,6 +289,18 @@ reaches its own (`own_` glue: `uniq` at every level). That happens to `spawn`'s 
 lock), and to the copies `Mutex.get` and `Task.join` hand out (made and owned under the
 Mutex's lock, or the Task's own lock, since joins may run on several threads at once). The
 shared handles themselves (`ei_rc`) stay atomic.
+
+**One owner on several threads** (docs/compiler.md "C8.126"). A record with its own Drop is a
+shared buffer too, and gets one of its own at a crossing, but the copies are one value whose
+`drop` must run once. They share an atomic count of themselves, which `owners` in each header
+points to (0: there is one copy). A header belongs to its buffer's thread; only the count is
+touched by several.
+
+| Function | Contract |
+|---|---|
+| `void ei_owner_share(void *from, void *to)` | `to`, a new copy of buffer `from`, belongs to the same value (makes the count when `from` has none) |
+| `bool ei_owner_leave(void *d)` | `d`'s copy goes, or becomes a value of its own: takes it out of the count (acquire-release), frees the count with the last one; `true` when no other copy is left, or there never was one. `drop_` glue runs the type's `drop` only then |
+| `bool ei_owner_alone(void *d)` | no other copy of `d`'s value is left (acquire), so a write may change it in place |
 
 ### Ref
 

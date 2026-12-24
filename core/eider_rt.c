@@ -231,7 +231,7 @@ void *ei_buf_alloc(uint64_t n, uint64_t size) {
   if (size != 0 && n > (UINT64_MAX - sizeof(ei_buf_hdr)) / size) ei_trap("out of memory", 0);
   ei_buf_hdr *h = ei_alloc(sizeof *h + n * size);
   h->n = 1;
-  h->unused = 0;
+  h->owners = 0;
   return h + 1;
 }
 
@@ -254,6 +254,36 @@ void *ei_buf_grow(void *d, uint64_t n, uint64_t size) {
 void ei_buf_free(void *d) {
   /* (a static buffer is never freed: ei_buf_dec is never true for one, and this is the second lock) */
   if (d && ei_buf_h(d)->n != EI_BUF_STATIC) ei_free(ei_buf_h(d));
+}
+
+/* The count of the copies of one value with a Drop (eider_rt.h). A header is only touched by the
+   thread its buffer belongs to; the count itself by every thread that has a copy. */
+static ei_atomic_i64 *owners_of(void *d) { return (ei_atomic_i64 *)(uintptr_t)ei_buf_h(d)->owners; }
+
+void ei_owner_share(void *from, void *to) {
+  ei_atomic_i64 *c = owners_of(from);
+  if (!c) {
+    c = ei_alloc(sizeof *c);
+    ei_atomic_init(c, 1);
+    ei_buf_h(from)->owners = (uint64_t)(uintptr_t)c;
+  }
+  ei_atomic_add(c, 1, 0);
+  ei_buf_h(to)->owners = (uint64_t)(uintptr_t)c;
+}
+
+bool ei_owner_leave(void *d) {
+  ei_atomic_i64 *c = owners_of(d);
+  if (!c) return true;
+  ei_buf_h(d)->owners = 0;
+  /* release: what this copy's thread did comes before the last one's `drop`; acquire: that sees it */
+  if (ei_atomic_add(c, -1, 3) != 1) return false;
+  ei_free(c);
+  return true;
+}
+
+bool ei_owner_alone(void *d) {
+  ei_atomic_i64 *c = owners_of(d);
+  return !c || ei_atomic_load(c, 1) == 1;
 }
 
 static uint8_t ffi_canary(uint64_t i) { return (uint8_t)(0xA5u ^ (i * 29u)); }

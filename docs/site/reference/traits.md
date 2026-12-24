@@ -890,7 +890,7 @@ fn main() uses io {
 ### Drop
 
 A record's own `drop` runs exactly once per value, when its last holder goes (copies made
-by binding and passing share one value). Then its fields are dropped in declaration order.
+by binding, passing, capturing and sending to another thread share one value). Then its fields are dropped in declaration order.
 Values of one scope are dropped in reverse order of creation. Rules (E0606 otherwise):
 
 - `Drop` is for records only, and for all instances of a generic record: `impl[T] Drop for

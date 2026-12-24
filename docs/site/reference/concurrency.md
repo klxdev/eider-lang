@@ -298,8 +298,8 @@ A value crosses to another thread in exactly these ways:
 Heap buffers are shared copy-on-write with non-atomic counts, so every buffer such a value
 reaches is made the value's own (copied if shared) as it crosses. A value captured by a
 spawned closure, sent while still held, or handed out by `get` therefore crosses as an
-independent value. A record with its own `Drop` that crosses while shared becomes a copy, so
-a resource meant to be shared between threads belongs in a Mutex.
+independent value. A record with its own `Drop` stays one value with several holders, on
+whatever threads they are: its `drop` runs once, when the last of them goes ([Drop](traits.md#drop)).
 
 `Ref[T]` is the one type that can't cross ([memory model](memory.md#reft)): it is counted
 without atomics and accessed without a lock. A `Task[T]`, `Mutex[T]` or `Chan[T]` whose `T`

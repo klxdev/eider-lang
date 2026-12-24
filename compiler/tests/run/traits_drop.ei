@@ -146,9 +146,9 @@ fn main() uses io, threads {
     // threads: a value made on a thread is dropped there, once (60..63); one sent through a
     // channel by its receiver, once (70, 71); the values in a Mutex that threads share, once
     // each, when `set` replaces them or the last handle goes (80, 90..93). A spawned
-    // closure's captures cross to the new thread as values of their own (every buffer a
-    // value reaches is made unique when it crosses), and so does each copy `Mutex.get`
-    // hands out: `copied`, captured by four closures, is five values, each dropped once (50).
+    // closure's captures, and each copy `Mutex.get` hands out, get buffers of their own when
+    // they cross to another thread, but are still the same value (#296): `copied`, captured by
+    // four closures, is one value with five holders, dropped once (50).
     {
         let copied = g(50, log)
         let one: Mutex[Guard] = Mutex.new(g(80, log))

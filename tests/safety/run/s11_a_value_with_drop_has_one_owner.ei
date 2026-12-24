@@ -1,0 +1,308 @@
+// S11, D6 (#296): a value with its own `Drop` that crosses to another thread while it is still held here is one value with
+// several holders, as it is on one thread: `drop` runs once, when the last of them goes. (To 0.10.6 the crossing made a
+// second owner, and `drop` ran once on each side.) Each case crosses in one way and prints how often `drop` had run while a
+// holder was left, and at the end. The value owns text and a List, which the two sides must not share (their counts
+// are not atomic): under ThreadSanitizer a shared one is a race, under AddressSanitizer a wrong count a use after free.
+import std.fd
+import std.sync
+
+type Res = { name: String, tags: List[String], drops: Mutex[i32] }
+
+impl Drop for Res {
+    fn drop(inout self) {
+        // reads what it owns: freed memory shows here
+        let n = self.name.len() + self.tags[0].len()
+        self.drops.update(|d| if n == 7 { d + 1 } else { d + 1000 })
+    }
+}
+
+fn res(drops: Mutex[i32]) -> Res { Res(String.from("res"), List[String.from("tag!")], drops) }
+
+fn use_it(r: Res) -> usize {
+    let mut mine = r.tags.copy()
+    mine.push(r.name.copy())
+    let name = r.name
+    mine.len() + name.len()
+}
+
+type Rec = { r: Res, n: i32 }
+
+type Shape = | Nothing | Held(Res) | Two(Res, i32)
+
+type Outer = { inner: Res, drops: Mutex[i32] }
+
+impl Drop for Outer {
+    fn drop(inout self) { self.drops.update(|d| d + 100) }
+}
+
+// its own Copy makes a new resource; crossing is not a copy
+type Dup = { id: i32, drops: Mutex[i32], copies: Mutex[i32] }
+
+impl Drop for Dup {
+    fn drop(inout self) { self.drops.update(|d| d + 1) }
+}
+
+impl Copy for Dup {
+    fn copy(self) -> Dup {
+        self.copies.update(|c| c + 1)
+        Dup(self.id + 100, self.drops, self.copies)
+    }
+}
+
+type Phoenix = { drops: Mutex[i32], home: Chan[Phoenix], name: String }
+
+impl Drop for Phoenix {
+    fn drop(inout self) {
+        self.drops.update(|d| d + 1)
+        if self.drops.get() == 1 { self.home.send(self) }
+    }
+}
+
+trait Named { fn size(self) -> usize }
+impl Named for Res { fn size(self) -> usize { self.name.len() } }
+
+fn show(what: str, held: i32, drops: Mutex[i32]) uses io { print("{what}: {held} while held, {drops.get()} at the end") }
+
+// a T that holds the value crosses twice while its maker keeps it
+fn nested[T](what: str, make: fn(Mutex[i32]) -> T) uses io {
+    let drops = Mutex.new(0)
+    let mut held = 0
+    {
+        let c: Chan[T] = Chan.new()
+        let v = make(drops)
+        c.send(v)
+        c.send(v)
+        let a = c.recv()
+        held = drops.get()
+    }
+    show(what, held, drops)
+}
+
+fn sent(drops: Mutex[i32]) -> Chan[Res] {
+    let r = res(drops)
+    let c: Chan[Res] = Chan.new()
+    c.send(r)
+    c
+}
+
+fn locked(drops: Mutex[i32]) -> sync.Lock[Res] {
+    let r = res(drops)
+    sync.lock(r)
+}
+
+fn closure(drops: Mutex[i32]) -> Chan[fn() -> usize] {
+    let r = res(drops)
+    let f = || -> usize { use_it(r) }
+    let c: Chan[fn() -> usize] = Chan.new()
+    c.send(f)
+    c.send(f)
+    c
+}
+
+fn in_a_mutex(drops: Mutex[i32]) -> Mutex[Res] {
+    let r = res(drops)
+    let m = Mutex.new(r)
+    let mut got = List[m.get(), m.get()]
+    m.set(r)
+    m.update(|x| x)
+    got.push(m.get())
+    let kept: Res = m.modify(|inout x: Res| -> Res { x })
+    got.push(kept)
+    m
+}
+
+fn joined(drops: Mutex[i32]) -> Task[Res] uses threads {
+    let r = res(drops)
+    let t = spawn(|| -> Res { r })
+    let a = t.join()
+    let b = t.join()
+    use_it(a)
+    use_it(b)
+    t
+}
+
+fn owned() -> sync.Lock[fd.Owned] uses fs {
+    let f = fd.open_owned(b"/dev/zero", fd.READ, 0).unwrap()
+    sync.lock(f)
+}
+
+fn main() uses io, fs, threads {
+    let d1 = Mutex.new(0)
+    let mut held = 0
+    {
+        let c = sent(d1)
+        let r = c.recv().unwrap()
+        use_it(r)
+        held = d1.get()
+    }
+    show("Chan", held, d1)
+
+    let d2 = Mutex.new(0)
+    {
+        let l = locked(d2)
+        l.modify(|inout r: Res| -> usize { use_it(r) })
+        l.with(|r| (r, 0))
+        held = d2.get()
+    }
+    show("Lock", held, d2)
+
+    let d3 = Mutex.new(0)
+    {
+        let r = res(d3)
+        let t = spawn(|| -> usize { use_it(r) })
+        t.join()
+        use_it(r)
+        held = d3.get()
+    }
+    show("spawn", held, d3)
+
+    let d4 = Mutex.new(0)
+    {
+        let c = closure(d4)
+        let f = c.recv().unwrap()
+        f()
+        held = d4.get()
+    }
+    show("a closure that is sent", held, d4)
+
+    let d5 = Mutex.new(0)
+    {
+        let m = in_a_mutex(d5)
+        use_it(m.get())
+        held = d5.get()
+    }
+    show("Mutex", held, d5)
+
+    let d6 = Mutex.new(0)
+    {
+        let t = joined(d6)
+        use_it(t.join())
+        held = d6.get()
+    }
+    show("join", held, d6)
+
+    nested("in a record", |d| Rec(res(d), 1))
+    nested("in an enum", |d| Held(res(d)))
+    nested("in another variant", |d| Two(res(d), 1))
+    nested("in a List, three times", |d| -> List[Res] {
+        let r = res(d)
+        List[r, r, r]
+    })
+    nested("in a Map", |d| -> Map[String, Res] {
+        let mut m: Map[String, Res] = Map.new()
+        m.insert(String.from("k"), res(d))
+        m
+    })
+    nested("in a Box", |d| Box.new(res(d)))
+    nested("in an Option", |d| Some(res(d)))
+    nested("in a tuple", |d| (res(d), 1))
+    nested("in a dyn", |d| -> dyn Named { res(d) })
+    nested("in another value with a Drop (100 + 1)", |d| Outer(res(d), d))
+
+    // a type's own Copy is for copies that are asked for: a crossing makes none
+    let d7 = Mutex.new(0)
+    let copies = Mutex.new(0)
+    {
+        let r = Dup(1, d7, copies)
+        let c: Chan[Dup] = Chan.new()
+        c.send(r)
+        let mut got = c.recv().unwrap()
+        print("own Copy: {got.id}, {copies.get()} copies")
+        // a write to a value that the other side still holds makes a value of its own, as on one thread
+        got.id = 7
+        print("own Copy, written: {got.id} and {r.id}, {copies.get()} copies")
+        held = d7.get()
+    }
+    show("own Copy, written: two values", held, d7)
+
+    let d8 = Mutex.new(0)
+    {
+        let r = res(d8)
+        let c: Chan[Res] = Chan.new()
+        c.send(r)
+        let mut got = c.recv().unwrap()
+        got.name.push_str("!!!!")
+        got.tags = List[String.from("")]
+        print("written: {got.name} and {r.name}")
+        held = d8.get()
+    }
+    show("written: two values", held, d8)
+
+    let d9 = Mutex.new(0)
+    {
+        let l = locked(d9)
+        l.modify(|inout r: Res| -> () { r.name = String.from("RES") })
+        let name = l.modify(|inout r: Res| -> String { r.name })
+        print("written by its only holder: {name}")
+        held = d9.get()
+    }
+    show("written by its only holder: one value", held, d9)
+
+    // many threads hold the value, share it on and let go at the same time
+    let d10 = Mutex.new(0)
+    let mut total: usize = 0
+    for round in 0..50 {
+        let r = res(d10)
+        let c: Chan[Res] = Chan.new()
+        let mut ts: List[Task[usize]] = List.new()
+        for k in 0..4 {
+            c.send(r)
+            ts.push(spawn(|| -> usize {
+                let mine = c.recv().unwrap()
+                let again = mine
+                c.send(again)
+                use_it(mine) + use_it(r)
+            }))
+        }
+        use_it(r)
+        for t in ts { total += t.join() }
+    }
+    show("50 values on 5 threads", total as i32, d10)
+
+    // and all of them write to it at the same time: each makes its own value (the one that finds itself the last holder
+    // writes in place), so there are as many drops as values
+    let d11 = Mutex.new(0)
+    let d12 = Mutex.new(0)
+    let made = Mutex.new(0)
+    for round in 0..50 {
+        let mut r = res(d11)
+        let mut u = Dup(1, d12, made)
+        let mut ts: List[Task[usize]] = List.new()
+        for k in 0..4 {
+            let lr = sync.lock(r)
+            let lu = sync.lock(u)
+            ts.push(spawn(|| -> usize {
+                lu.modify(|inout x: Dup| -> () { x.id = 5 })
+                lr.modify(|inout x: Res| -> usize {
+                    x.tags.push(String.from("mine"))
+                    x.tags.len()
+                })
+            }))
+        }
+        r.tags.push(String.from("r"))
+        u.id = 6
+        for t in ts { t.join() }
+    }
+    print("250 values, written on 5 threads: {d11.get()} drops")
+    print("the same with its own Copy: {d12.get() - made.get()} values besides the copies")
+
+    // `drop` hands the value to a channel: it lives on there, and goes with the channel
+    let d13 = Mutex.new(0)
+    {
+        let c: Chan[Phoenix] = Chan.new()
+        {
+            let x = Phoenix(d13, c, String.from("x"))
+            c.send(x)
+            c.recv()
+        }
+        let back = c.recv().unwrap()
+        print("sent by its drop: {back.name}, {d13.get()} drops")
+    }
+
+    // std's typed descriptor, through a Lock: still open
+    let f = owned()
+    match fd.read(f.modify(|inout x: fd.Owned| -> i32 { x.raw() }), 4) {
+        Ok(b) => print("fd.Owned: read {b.len()} bytes")
+        Err(e) => print("fd.Owned: {e}")
+    }
+}
