@@ -1,0 +1,1 @@
+{"error":"E0123","span":{"file":"compiler/tests/check/fail/e0123_type_doubles.ei","line":2,"col":6},"message":"type `P` contains itself with ever larger type arguments, so it never ends: `P[(i32, i32)]` needs `P[((i32, i32), (i32, i32))]`, and so on","help":"a type may contain itself (through Box, List or Map) only with the type arguments it was given"}

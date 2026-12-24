@@ -1,0 +1,1 @@
+{"error":"E0110","span":{"file":"compiler/tests/check/fail/e0110_num_limit_unknown.ei","line":3,"col":15},"message":"unknown constant `u32.max`","help":"`u32` has `MIN`, `MAX` and `BITS`"}

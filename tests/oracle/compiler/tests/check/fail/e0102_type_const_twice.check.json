@@ -1,0 +1,1 @@
+{"error":"E0102","span":{"file":"compiler/tests/check/fail/e0102_type_const_twice.ei","line":8,"col":11},"message":"unreachable arm: everything it matches is already handled above"}

@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/check/fail/e0001_type_const_generic.ei","line":4,"col":5},"message":"only a named type without type parameters can have constants; use a module `const`"}

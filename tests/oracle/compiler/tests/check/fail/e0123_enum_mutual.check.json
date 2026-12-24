@@ -1,0 +1,1 @@
+{"error":"E0123","span":{"file":"compiler/tests/check/fail/e0123_enum_mutual.ei","line":2,"col":6},"message":"type `A` contains itself with ever larger type arguments, so it never ends: `A[i32]` needs `A[Option[i32]]`, and so on","help":"a type may contain itself (through Box, List or Map) only with the type arguments it was given"}

@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/parse/line_op_pipe.ei","line":3,"col":12},"message":"expected `,` or `|` in closure parameters","help":"to continue the line above, put `|` at its end"}

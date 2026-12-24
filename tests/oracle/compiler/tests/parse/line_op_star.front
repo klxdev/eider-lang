@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/parse/line_op_star.ei","line":3,"col":9},"message":"expected an expression","help":"to continue the line above, put `*` at its end"}

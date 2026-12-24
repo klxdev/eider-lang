@@ -1,0 +1,1 @@
+{"error":"E0501","span":{"file":"compiler/tests/check/fail/e0501_num_limit_overflow.ei","line":2,"col":24},"message":"4294967295 + 1 = 4294967296 doesn't fit in u32","help":"use the wrapping operator `+%` if overflow is intended"}

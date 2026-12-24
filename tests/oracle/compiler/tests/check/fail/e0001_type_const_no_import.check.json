@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"compiler/tests/check/fail/e0001_type_const_no_import.ei","line":2,"col":19},"message":"the constant's type is not known: import its module before the `impl`"}

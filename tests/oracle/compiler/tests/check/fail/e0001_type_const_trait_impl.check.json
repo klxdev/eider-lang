@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"compiler/tests/check/fail/e0001_type_const_trait_impl.ei","line":4,"col":5},"message":"a trait impl can't have constants; put the `const` in an `impl` of the type itself"}

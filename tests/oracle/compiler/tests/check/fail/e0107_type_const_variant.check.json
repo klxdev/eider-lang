@@ -1,0 +1,1 @@
+{"error":"E0107","span":{"file":"compiler/tests/check/fail/e0107_type_const_variant.ei","line":4,"col":11},"message":"`S.A` is already defined","help":"the enum has a variant of this name"}

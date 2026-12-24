@@ -1,0 +1,1 @@
+{"error":"E0107","span":{"file":"compiler/tests/check/fail/e0107_type_const_twice.ei","line":7,"col":11},"message":"`P.N` is already defined","help":"the type has a constant of this name"}

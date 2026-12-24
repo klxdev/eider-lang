@@ -1,0 +1,1 @@
+{"error":"E0107","span":{"file":"compiler/tests/check/fail/e0107_type_const_method.ei","line":7,"col":15},"message":"`D.ZERO` is already defined","help":"the type has a method or function of this name"}

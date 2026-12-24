@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/parse/line_op_or_paren.ei","line":3,"col":9},"message":"expected `)`","help":"to continue the line above, put `||` at its end"}

@@ -9,6 +9,10 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0001_precision_digits.ei    E0001 at 4:18
   ok   e0001_precision_max.ei       E0001 at 4:20
   ok   e0001_range_not_distinct.ei  E0001 at 2:14
+  ok   e0001_type_const_generic.ei  E0001 at 4:5
+  ok   e0001_type_const_instance.ei E0001 at 3:15
+  ok   e0001_type_const_no_import.ei E0001 at 2:19
+  ok   e0001_type_const_trait_impl.ei E0001 at 4:5
   ok   e0001_var_removed.ei         E0001 at 3:5
   ok   e0001_var_removed_pattern.ei E0001 at 3:5
   ok   e0001_yield_outside.ei       E0001 at 3:5
@@ -29,6 +33,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0101_nested_pat.ei          E0101 at 5:5
   ok   e0101_nested_payload.ei      E0101 at 4:5
   ok   e0101_no_arms.ei             E0101 at 3:5
+  ok   e0101_num_limit_not_exhaustive.ei E0101 at 4:5
   ok   e0101_or_pattern_missing.ei  E0101 at 4:5
   ok   e0101_pat_none_missing.ei    E0101 at 3:5
   ok   e0101_range_gap.ei           E0101 at 3:5
@@ -41,10 +46,14 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0102_after_constant.ei      E0102 at 6:9
   ok   e0102_after_wildcard.ei      E0102 at 5:9
   ok   e0102_bool_after_both.ei     E0102 at 6:9
+  ok   e0102_num_limit_covered.ei   E0102 at 6:12
+  ok   e0102_num_limit_literal_after.ei E0102 at 6:9
+  ok   e0102_num_limit_twice.ei     E0102 at 6:13
   ok   e0102_or_pattern_all_covered.ei E0102 at 7:9
   ok   e0102_pat_unreachable.ei     E0102 at 5:9
   ok   e0102_payload_covered.ei     E0102 at 7:9
   ok   e0102_range_covered.ei       E0102 at 5:9
+  ok   e0102_type_const_twice.ei    E0102 at 8:11
   ok   e0103_block_in_binary.ei     E0103 at 3:17
   ok   e0107_alias_duplicate.ei     E0107 at 4:6
   ok   e0107_assoc_twice_in_impl.ei E0107 at 9:10
@@ -75,6 +84,10 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0107_trait_dup_name.ei      E0107 at 2:7
   ok   e0107_trait_dup_name2.ei     E0107 at 3:7
   ok   e0107_trait_twice_in_impl.ei E0107 at 4:8
+  ok   e0107_type_const_builtin.ei  E0107 at 3:15
+  ok   e0107_type_const_method.ei   E0107 at 7:15
+  ok   e0107_type_const_twice.ei    E0107 at 7:11
+  ok   e0107_type_const_variant.ei  E0107 at 4:11
   ok   e0107_variant_in_two_enums.ei E0107 at 3:12
   ok   e0107_variant_twice.ei       E0107 at 2:20
   ok   e0108_array_recursion.ei     E0108 at 2:6
@@ -98,8 +111,15 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0110_fnval_noexp.ei         E0110 at 3:21
   ok   e0110_mod_test_local_named_like_fn.ei E0110 at 8:12
   ok   e0110_mod_unqualified.ei     E0110 at 4:13
+  ok   e0110_num_limit_pattern_unknown.ei E0110 at 5:13
+  ok   e0110_num_limit_unknown.ei   E0110 at 3:15
   ok   e0110_order_last_body_first.ei E0110 at 3:17
   ok   e0110_out_of_scope.ei        E0110 at 6:11
+  ok   e0110_type_const_before_definition.ei E0110 at 3:16
+  ok   e0110_type_const_cycle.ei    E0110 at 4:31
+  ok   e0110_type_const_type_parameter.ei E0110 at 4:11
+  ok   e0110_type_const_unknown.ei  E0110 at 5:13
+  ok   e0110_type_const_unknown_pattern.ei E0110 at 6:11
   ok   e0110_type_name_as_value.ei  E0110 at 4:13
   ok   e0110_unicode_column.ei      E0110 at 3:28
   ok   e0110_unknown_assign_target.ei E0110 at 3:5
@@ -139,6 +159,8 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0111_thr_chan_unit.ei       E0111 at 2:9
   ok   e0111_thr_mutex_two_args.ei  E0111 at 2:9
   ok   e0111_thr_task_bare.ei       E0111 at 2:9
+  ok   e0111_type_const_alias.ei    E0111 at 4:6
+  ok   e0111_type_const_unknown_type.ei E0111 at 2:6
   ok   e0111_unit_param.ei          E0111 at 2:6
   ok   e0111_unknown_cast_target.ei E0111 at 3:18
   ok   e0111_unknown_field_type.ei  E0111 at 2:15
@@ -203,6 +225,21 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0119_ambiguous_method.ei    E0119 at 9:13
   ok   e0119_ambiguous_static.ei    E0119 at 8:15
   ok   e0119_assoc_ambiguous.ei     E0119 at 15:17
+  ok   e0123_enum_mutual.ei         E0123 at 2:6
+  ok   e0123_fn_doubles.ei          E0123 at 2:4
+  ok   e0123_fn_grows.ei            E0123 at 2:4
+  ok   e0123_in_branch.ei           E0123 at 3:6
+  ok   e0123_type_doubles.ei        E0123 at 2:6
+  ok   e0123_type_grows.ei          E0123 at 2:6
+  ok   e0124_closure_body.ei        E0124 at 5:9
+  ok   e0124_if_tail.ei             E0124 at 5:13
+  ok   e0124_line_or.ei             E0124 at 4:9
+  ok   e0124_loop_body.ei           E0124 at 5:9
+  ok   e0124_loop_tail.ei           E0124 at 6:13
+  ok   e0124_match_arm.ei           E0124 at 5:14
+  ok   e0124_nested_block.ei        E0124 at 7:13
+  ok   e0124_printer.ei             E0124 at 14:17
+  ok   e0124_unit_fn.ei             E0124 at 4:9
   ok   e0201_comptime_builtin.ei    E0201 at 2:25
   ok   e0201_comptime_clock.ei      E0201 at 3:25
   ok   e0201_comptime_ffi.ei        E0201 at 3:34
@@ -266,9 +303,11 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0303_inout_self_immutable.ei E0303 at 5:5 (fix compiles)
   ok   e0303_let_fix_mut.ei         E0303 at 5:5 (fix compiles)
   ok   e0303_mod_inout_constant.ei  E0303 at 4:23
+  ok   e0303_num_limit_inout.ei     E0303 at 4:15
   ok   e0303_push_byte_let.ei       E0303 at 4:5 (fix compiles)
   ok   e0303_replace_read_only.ei   E0303 at 5:13 (fix compiles)
   ok   e0303_take_fresh.ei          E0303 at 5:21
+  ok   e0303_type_const_assign.ei   E0303 at 5:5
   ok   e0304_clo_call_inout.ei      E0304 at 4:21
   ok   e0304_closure_arg_needs_inout.ei E0304 at 5:7 (fix compiles)
   ok   e0304_closure_param_inout.ei E0304 at 4:15 (fix resolves it; next: E0401)
@@ -420,6 +459,8 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0401_int_pattern_on_bool.ei E0401 at 4:9
   ok   e0401_interp_no_show.ei      E0401 at 4:13
   ok   e0401_len_of_int.ei          E0401 at 3:17
+  ok   e0401_line_or_let.ei         E0401 at 6:13
+  ok   e0401_line_or_tail.ei        E0401 at 4:9
   ok   e0401_local_shadows_variant.ei E0401 at 5:16
   ok   e0401_map_closure_wrong.ei   E0401 at 3:20
   ok   e0401_map_non_closure.ei     E0401 at 3:19
@@ -439,6 +480,10 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0401_negate_unsigned_literal.ei E0401 at 3:18
   ok   e0401_negate_unsigned_value.ei E0401 at 2:21
   ok   e0401_not_int.ei             E0401 at 3:14
+  ok   e0401_num_limit_float_pattern.ei E0401 at 4:13
+  ok   e0401_num_limit_nan_pattern.ei E0401 at 4:13
+  ok   e0401_num_limit_pattern_type.ei E0401 at 5:13
+  ok   e0401_num_limit_type.ei      E0401 at 2:20
   ok   e0401_opt_print.ei           E0401 at 2:27
   ok   e0401_order_test_before_bodies.ei E0401 at 6:17
   ok   e0401_ordering_bools.ei      E0401 at 4:15
@@ -581,6 +626,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0501_negative_literal.ei    E0501 at 3:18
   ok   e0501_negative_pattern_unsigned.ei E0501 at 4:9
   ok   e0501_nested_negation.ei     E0501 at 3:22
+  ok   e0501_num_limit_overflow.ei  E0501 at 2:24
   ok   e0501_order_const_before_signatures.ei E0501 at 3:15
   ok   e0501_order_generic_vs_concrete.ei E0501 at 2:34
   ok   e0501_order_methods.ei       E0501 at 4:31
@@ -610,6 +656,7 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0504_heap_owned_const.ei    E0504 at 2:26
   ok   e0504_heap_owned_const_list.ei E0504 at 2:22
   ok   e0504_record_const.ei        E0504 at 3:14
+  ok   e0504_type_const_record.ei   E0504 at 3:23
   ok   e0505_shift_assign.ei        E0505 at 4:11
   ok   e0505_shift_const.ei         E0505 at 2:23
   ok   e0505_shift_negative.ei      E0505 at 3:10
@@ -688,6 +735,8 @@ compile-fail tests (compiler/tests/check/fail)
   ok   e0801_mod_private_type_annotation.ei E0801 at 4:12
   ok   e0801_mod_private_type_in_public_field.ei E0801 at 3:27
   ok   e0801_std_private_fn.ei      E0801 at 3:21
+  ok   e0801_type_const_private.ei  E0801 at 4:20
+  ok   e0801_type_const_private_pattern.ei E0801 at 5:18
   ok   e0802_ffi_in_if_cond.ei      E0802 at 4:8
   ok   e0802_ffi_in_test_block.ei   E0802 at 5:13
   ok   e0802_ffi_mod_wrapper.ei     E0802 at 6:11
@@ -776,6 +825,7 @@ compile-pass tests (compiler/tests/check/pass)
   ok   c87_scalar_copy_ok.ei
   ok   c8_bitwise_ok.ei
   ok   c8_gaps_ok.ei
+  ok   closure_values_used.ei
   ok   comptime_chain.ei
   ok   comptime_edges.ei
   ok   comptime_forward.ei
@@ -796,6 +846,7 @@ compile-pass tests (compiler/tests/check/pass)
   ok   ffi_mod.ei
   ok   ffi_types.ei
   ok   ffi_unsafe_as_argument.ei
+  ok   generic_nesting_finite.ei
   ok   if_as_argument.ei
   ok   recursive_box_constructed.ei
   ok   s1_gen_option_ok.ei
@@ -850,6 +901,6 @@ compile-pass tests (compiler/tests/check/pass)
   ok   v0_modules.ei
   ok   var_is_a_name.ei
 
-848 passed, 0 failed; error-code coverage 64/78
+899 passed, 0 failed; error-code coverage 66/80
 codes without a compile-fail test: E0118 E0120 E0121 E0122 E0302 E0310 E0402 E0607 E0608 E0806 E0808 E0812 E0813 E0814
 --- exit 0

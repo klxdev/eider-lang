@@ -1,0 +1,1 @@
+{"error":"E0124","span":{"file":"compiler/tests/check/fail/e0124_line_or.ei","line":4,"col":9},"message":"this closure is never called: its value is dropped","help":"to continue the line above, put `||` at its end"}

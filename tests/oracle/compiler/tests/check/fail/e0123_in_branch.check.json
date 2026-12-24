@@ -1,0 +1,1 @@
+{"error":"E0123","span":{"file":"compiler/tests/check/fail/e0123_in_branch.ei","line":3,"col":6},"message":"type `P` contains itself with ever larger type arguments, so it never ends: `P[List[i32]]` needs `P[List[List[i32]]]`, and so on","help":"a type may contain itself (through Box, List or Map) only with the type arguments it was given"}

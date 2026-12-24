@@ -1,0 +1,1 @@
+{"error":"E0001","span":{"file":"./compiler/tests/parse/line_op_block_start.ei","line":2,"col":5},"message":"expected an expression"}

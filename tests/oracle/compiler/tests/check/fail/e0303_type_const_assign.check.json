@@ -1,0 +1,1 @@
+{"error":"E0303","span":{"file":"compiler/tests/check/fail/e0303_type_const_assign.ei","line":5,"col":5},"message":"cannot assign to constant `P.U`"}

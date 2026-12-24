@@ -1,0 +1,1 @@
+{"error":"E0303","span":{"file":"compiler/tests/check/fail/e0303_num_limit_inout.ei","line":4,"col":15},"message":"cannot borrow as inout constant `u32.MIN`"}

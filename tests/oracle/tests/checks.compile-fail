@@ -38,6 +38,8 @@ compile-fail tests (tests/checks/fail)
   ok   e0122_default_inout.ei       E0122 at 2:21
   ok   e0122_default_not_constant.ei E0122 at 3:23
   ok   e0122_default_trait_method.ei E0122 at 3:26
+  ok   e0123_endless_type.ei        E0123 at 2:6
+  ok   e0124_dropped_closure.ei     E0124 at 4:9
   ok   e0201_cap_param_call.ei      E0201 at 4:5 (fix compiles)
   ok   e0201_comptime_io.ei         E0201 at 4:25
   ok   e0201_dyn_call_capability.ei E0201 at 4:25 (fix compiles)
@@ -291,5 +293,5 @@ compile-pass tests (tests/checks/pass)
   ok   pass_value_forms.ei
   ok   pass_wrapping_and_cast.ei
 
-289 passed, 0 failed; error-code coverage 78/78
+291 passed, 0 failed; error-code coverage 80/80
 --- exit 0

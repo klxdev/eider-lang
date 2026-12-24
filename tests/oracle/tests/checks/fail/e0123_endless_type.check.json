@@ -1,0 +1,1 @@
+{"error":"E0123","span":{"file":"tests/checks/fail/e0123_endless_type.ei","line":2,"col":6},"message":"type `P` contains itself with ever larger type arguments, so it never ends: `P[i32]` needs `P[List[i32]]`, and so on","help":"a type may contain itself (through Box, List or Map) only with the type arguments it was given"}

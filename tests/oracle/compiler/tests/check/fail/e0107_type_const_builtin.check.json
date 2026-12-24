@@ -1,0 +1,1 @@
+{"error":"E0107","span":{"file":"compiler/tests/check/fail/e0107_type_const_builtin.ei","line":3,"col":15},"message":"`u32.MAX` is already defined","help":"every u32 has a built-in constant of this name"}

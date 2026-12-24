@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"compiler/tests/check/fail/e0401_line_or_let.ei","line":6,"col":13},"message":"expected bool, found fn() -> bool","help":"to continue the line above, put `||` at its end"}

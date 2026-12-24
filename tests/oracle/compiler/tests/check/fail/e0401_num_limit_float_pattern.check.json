@@ -1,0 +1,1 @@
+{"error":"E0401","span":{"file":"compiler/tests/check/fail/e0401_num_limit_float_pattern.ei","line":4,"col":13},"message":"the constant `f64.MAX` is a float, which can't be a pattern","help":"floats compare with IEEE `==` (NaN != NaN), so a match on one would be unsound; test it with `==` or a range check in an `if`"}

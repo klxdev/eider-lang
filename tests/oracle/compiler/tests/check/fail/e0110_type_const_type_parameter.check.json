@@ -1,0 +1,1 @@
+{"error":"E0110","span":{"file":"compiler/tests/check/fail/e0110_type_const_type_parameter.ei","line":4,"col":11},"message":"unknown constant `T.MAX`","help":"a constant can't be read through a type parameter; name the type itself"}
