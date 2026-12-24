@@ -1963,9 +1963,13 @@ fn map_insert(p: lower.P, inout st: St, mt: u32, inout m: Val, key: Val, v: Val)
     let used = m.xs[2].n
     let cap = m.b.len() as u64
     if (used + 1) * 4 > cap * 3 {
-        let mut nc = cap * 2
-        if nc < cap + 1 { nc = cap + 1 }
-        if nc < 8 { nc = 8 }
+        // as llvm.ei's ins_: the same size when at most half of the slots are live (#298)
+        let mut nc = cap
+        if m.n * 2 >= cap {
+            nc = cap * 2
+            if nc < cap + 1 { nc = cap + 1 }
+            if nc < 8 { nc = 8 }
+        }
         let mut ks: List[Val] = List.new()
         let mut vs: List[Val] = List.new()
         let mut ns: List[u8] = List.new()

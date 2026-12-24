@@ -201,6 +201,24 @@ fn map_ints(seed: u64, rounds: usize) -> u64 {
     fold_ints(h, c.keys())
 }
 
+/// A Map.deterministic() whose keys come and go: a few live ones, so a full table is rebuilt at the
+/// same size (#298). Now and then it grows, by keeping its keys for a while.
+fn map_passing(seed: u64, rounds: usize) -> u64 {
+    let mut r = seed
+    let mut m: Map[i64, u32] = Map.deterministic()
+    let mut held: List[i64] = List.new()
+    let mut h: u64 = 14695981039346656037
+    for step in 0..rounds {
+        let k = next(inout r) as i64
+        m.insert(k, step as u32)
+        held.push(k)
+        let most: usize = if step % 128 < 100 { 5 } else { 20 }
+        while held.len() > most { m.remove(held.remove(0)) }
+        h = fold_ints(h, m.keys())
+    }
+    h
+}
+
 fn map_texts(seed: u64, rounds: usize) -> u64 {
     let mut r = seed
     let mut m: Map[String, i32] = Map.deterministic()
@@ -305,7 +323,8 @@ fn all(which: u8) -> u64 {
             3 => map_ints(s, 400)
             4 => map_texts(s, 200)
             5 => map_shapes(s, 60)
-            _ => buffers(s, 20)
+            6 => buffers(s, 20)
+            _ => map_passing(s, 300)
         }
         h = fold(h, x)
     }
@@ -343,6 +362,7 @@ const MAP_INTS: u64 = comptime all(3)
 const MAP_TEXTS: u64 = comptime all(4)
 const MAP_SHAPES: u64 = comptime all(5)
 const BUFFERS: u64 = comptime all(6)
+const MAP_PASSING: u64 = comptime all(7)
 const EDGES: str = comptime edges()
 const TABLE: List[i32] = comptime List.filled(-3, 4).slice(1, 4)
 
@@ -359,6 +379,7 @@ fn main() uses io {
     same("map of text", MAP_TEXTS, 4)
     same("map of shapes", MAP_SHAPES, 5)
     same("buffers", BUFFERS, 6)
+    same("map of passing keys", MAP_PASSING, 7)
     print(edges() == String.from(EDGES))
     print(EDGES)
     print(TABLE)

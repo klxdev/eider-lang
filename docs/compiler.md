@@ -3784,7 +3784,8 @@ program's:
   derived per type exactly as `g_eq`, `g_cmp`, `g_hash` (FNV-1a and `ei_hash_u64` for text,
   the same mixing per part), `g_show` (quoting), `g_copy` and `default_to` do, calling a
   type's own impl (Ir.impls) where the glue would;
-- a Map keeps the runtime's table: slots by hash and linear probing, growth at 3/4 full to
+- a Map keeps the runtime's table: slots by hash and linear probing, at 3/4 full a new
+  table, of the same size when at most half of the slots are live (#298), else of
   `ei_grow_cap`'s capacity, removed slots, an existing key keeping its slot; so `for (k, v)
   in m`, `keys()`, Show and `==` see the slot order the built program sees;
 - Ref accesses keep the run-time state (reads nest, an update excludes) with the runtime's
