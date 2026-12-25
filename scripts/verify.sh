@@ -43,6 +43,9 @@ export EIDER_SANITIZERS
 # ---- one leg: prints its `ok`/`FAIL`/`skip` lines. Legs never touch each other's files.
 if [ "$1" = "--leg" ]; then
   leg=$2
+  # the legs that build many small programs share an object cache made for this run (the C core once per set
+  # of flags, not once per program); the others, seed and the package tools among them, build without one
+  case $leg in gcc|clang|asan|tsan|std|safety|sanfuzz|tools) [ -n "$VERIFY_CACHE" ] && EIDER_CACHE=$VERIFY_CACHE ;; esac
   EIDER=$(pwd)/target/eiderc; export EIDER
   S=$(mktemp -d)
   trap 'rm -rf "$S"' EXIT
@@ -324,6 +327,7 @@ echo $? > "$r/$l.rc"
 b=$(date +%s)
 echo $((b - a)) > "$r/$l.secs"
 EOF
+VERIFY_CACHE=$R/cache; export VERIFY_CACHE
 xargs -P "$JOBS" -I{} sh $R/one $R {} < $R/queue
 [ -f $R/prefix ] && cat $R/prefix
 times=

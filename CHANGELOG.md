@@ -5,6 +5,15 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## Unreleased
+
+### Tests
+
+- **A test run repeats only what a change can affect, and runs in parallel (decision C992).** `scripts/verify.sh`,
+  `qualify.sh`, `clang-matrix.sh`, `check-tools.sh` and `selfhost.sh` in a release reuse what passed on the same inputs
+  (`scripts/green.sh`; `VERIFY_ALL=1` runs everything), and `test-compiler.sh`, `check-tools.sh` and `tests/run.sh`
+  run their parts side by side. See docs/site/tooling/releases.md, "What a test run repeats".
+
 ## 0.10.8
 
 ### Soundness

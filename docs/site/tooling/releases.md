@@ -234,6 +234,45 @@ When a record is not reused the scripts say why in one line (`sh scripts/verify-
 it skipped and the reason.
 The release's own build is always from scratch.
 
+### What a test run repeats
+
+Only what a change can affect. `scripts/green.sh` keeps a record for each unit that passed: a leg of
+`verify.sh`, a library of `check-tools.sh`, a version of `clang-matrix.sh`, `selfhost.sh`, and the compiler's
+own tests for a given compiler binary. The record's key is a hash of the unit's inputs:
+
+- every file of the checkout, committed or not, except those the unit is known not to read (the list is
+  `ignored` in `scripts/green.sh`; a file nobody listed counts as an input of every unit);
+- the versions of the compilers, linkers, node, zig, Lean, CBMC and the C library, and the settings that change what is tested;
+- for a library: its own checkout and those of the libraries it builds on.
+
+A unit with a record for the same key is not run: its `ok` lines are printed again with a line
+`reused <unit>: ...` that names the commit and time of the run, and `QUALIFICATION.txt` has those lines too.
+So:
+
+| Changed | What runs |
+|---|---|
+| prose (`docs/`, `CHANGELOG.md`) | the legs `docs` and `misc` |
+| one library | that library, the libraries that build on it, and `misc` when `vendor.lock` changes |
+| a test of std | the legs `std`, `compiler`, `driver`, `safety`, `sanfuzz` and `misc` (they read every `.ei` file), seed and selfhost, the full clang matrix |
+| the compiler, core or std | nearly everything |
+
+Nothing is recorded for a unit that failed, skipped something, or whose files changed while it ran. What a run with
+sanitizers passed also counts for a run without them, so the release tests don't repeat the
+qualification's.
+
+```sh
+sh scripts/verify.sh                 # what the changes since the last green runs can affect
+VERIFY_ALL=1 sh scripts/verify.sh    # everything, whatever is recorded
+sh scripts/green.sh why std          # which inputs of a unit changed since it last passed
+sh scripts/test-compiler.sh --only "run cache" --times     # some parts of the compiler's tests
+```
+
+The records are files in `target/green` (`$EIDER_GREEN_DIR` names another directory): copy it to a new
+machine to keep them.
+
+What does run, runs in parallel: the legs (`$VERIFY_JOBS`), and inside them the parts of `test-compiler.sh`
+(`$TEST_JOBS`), the libraries of `check-tools.sh` (`$TOOLS_JOBS`) and the run tests (`$RUN_JOBS`).
+
 ### Signing in GitHub
 
 The release key is not on the machines that build releases (they are short-lived containers).

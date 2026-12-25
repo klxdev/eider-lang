@@ -158,7 +158,7 @@ for n in $versions; do
     echo "FAIL clang $n ($v): compile-fail suite (eiderc test --compile-fail tests/checks)"; tail -5 "$d/cf.log"; fail=1; continue
   fi
   # 3. the run tests
-  EIDER="$d/eiderc" bash tests/run.sh > "$d/run.log" 2>&1
+  EIDER_CACHE="$d/cache" EIDER="$d/eiderc" bash tests/run.sh > "$d/run.log" 2>&1
   nrun=$(grep -c "^ok" "$d/run.log"); nbad=$(grep -vc "^ok" "$d/run.log")
   if [ "$nbad" != 0 ]; then
     echo "FAIL clang $n ($v): run tests ($nbad of $((nrun + nbad)) failed)"; grep -v "^ok" "$d/run.log" | head -8; fail=1; continue
