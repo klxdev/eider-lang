@@ -31,7 +31,8 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   time used one staging directory and emptied it under each other ("cannot read ...", "has no tag ..."). Each run
   now has its own, finished packages are renamed into place, and one run at a time updates a mirror. A clone
   that was interrupted no longer leaves a broken mirror behind, and what killed runs leave in `$EIDER_HOME/tmp` is removed
-  after a day.
+  after a day. This needs 0.10.8 or later in every run: an older `eider-pkg` that uses the same store at the
+  same time can still disturb the others.
 
 ## 0.10.7
 
