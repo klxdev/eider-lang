@@ -1,7 +1,7 @@
 // expect: E0124 5:9
 // the line is (-b) * 2 + 1: its leftmost operand is the negation
 fn f(a: i32, b: i32) -> i32 {
-    let x = a.abs()
+    let x = (a + 1)
         - b * 2 + 1
     x
 }

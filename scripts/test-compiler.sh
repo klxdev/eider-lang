@@ -714,7 +714,11 @@ for d in compiler/tests/check compiler/tests/suite; do
   gcode=$?
   { norm <$tmp/cf_o; echo "--- exit $gcode"; } >$tmp/cf_got
   [ -n "$BLESS" ] && cp $tmp/cf_got $O/$d.compile-fail
-  if cmp -s $O/$d.compile-fail $tmp/cf_got; then
+  if [ $d = compiler/tests/check ] && [ $gcode != 0 ]; then
+    # its own cases must all pass, whatever is recorded: BLESS=1 would record a failing one as expected
+    echo "FAIL compile-fail: test --compile-fail $d has failing cases (exit $gcode)"
+    grep '^  FAIL' $tmp/cf_got | head -10
+  elif cmp -s $O/$d.compile-fail $tmp/cf_got; then
     echo "ok   compile-fail: test --compile-fail $d equals the oracle ($(grep 'error-code coverage' $tmp/cf_got))"
   else
     echo "FAIL compile-fail: test --compile-fail $d (exit $gcode)"
