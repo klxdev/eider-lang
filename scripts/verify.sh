@@ -194,6 +194,8 @@ if [ "$1" = "--leg" ]; then
     sh scripts/version.sh check > $S/version 2>&1 && cat $S/version || { echo "FAIL version: sh scripts/version.sh check"; sed 's/^/  /' $S/version; }
     # version bump (#205), against a copy of this checkout and fake siblings
     sh tests/version/run.sh > $S/versionbump 2>&1 && cat $S/versionbump || { echo "FAIL version bump: sh tests/version/run.sh"; head -20 $S/versionbump; }
+    # what a run repeats and what it reuses (scripts/green.sh), in a repository of its own
+    sh tests/green/run.sh > $S/green 2>&1 && cat $S/green || { echo "FAIL green: sh tests/green/run.sh"; head -20 $S/green; }
     # the gdb and lldb printers (debug/), against fake values
     sh tests/debug/run.sh target/eiderc-next > $S/debug 2>&1 && cat $S/debug || { echo "FAIL debug printers: sh tests/debug/run.sh"; cat $S/debug; } ;;
   docs)

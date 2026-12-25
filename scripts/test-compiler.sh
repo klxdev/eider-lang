@@ -1336,7 +1336,7 @@ trap 'rm -rf "$R" target/runtest/cache' EXIT
 rm -rf target/runtest
 mkdir -p target/runtest
 # the parts with the most work first, so the short ones fill in behind them
-for p in run migration usage cache wasm check meaning determinism profile-off $PARTS; do
+for p in migration manifest sandbox run usage cache profile export wasm check meaning determinism profile-off $PARTS; do
   case " $want " in *" $p "*) ;; *) continue ;; esac
   case " $queued " in *" $p "*) continue ;; esac
   queued="$queued $p"
