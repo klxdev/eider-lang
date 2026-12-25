@@ -1334,7 +1334,7 @@ if [ -z "$BLESS$only" ]; then
   if sh scripts/green.sh show "$green"; then exit 0; fi
 fi
 R=$(mktemp -d)
-trap 'rm -rf "$R" target/runtest/cache' EXIT
+trap 'rm -rf "$R" target/runtest/.objects' EXIT
 rm -rf target/runtest
 mkdir -p target/runtest
 # the parts with the most work first, so the short ones fill in behind them
@@ -1358,7 +1358,7 @@ export TC_NEW="$new" TC_NOVENDOR="$novendor"
 # an object cache of this run's own, empty at the start: the C core is compiled once per set of flags
 # (each sanitizer, -O level, ...), not once per program, which was most of the time. The parts that test the
 # cache, or need it off, set EIDER_CACHE themselves
-EIDER_CACHE=$(pwd)/target/runtest/cache; export EIDER_CACHE
+EIDER_CACHE=$(pwd)/target/runtest/.objects; export EIDER_CACHE
 xargs -P "$J" -L1 sh $R/one $R <$R/queue
 fail=0
 for p in $PARTS; do
