@@ -7785,7 +7785,7 @@ fn dropped_closure(c: C, n: ast.Node) -> diag.Diag {
 /// operand (docs/compiler.md, "C8.132"): `let x = a` followed by `- b`. The `-` is the leftmost
 /// operand's: `- b * 2` is `(-b) * 2`.
 fn dropped_minus(c: C, n: ast.Node) -> Result[bool, diag.Diag] {
-    let mut l = n
+    let mut l = n.copy()
     while l.kind == ast.EBinary { l = nd(c, l.b) }
     if l.kind != ast.EUnary || l.a != 0 { return Ok(false) }
     let toks = c.p.mods[c.am as usize].toks

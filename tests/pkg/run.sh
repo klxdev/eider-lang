@@ -1099,7 +1099,7 @@ together() {
   rm -rf "$T/many/home"; mkdir -p "$T/many/home"
   for i in 1 2 3 4 5 6 7 8; do rm -rf "$T/many/p$i"; cp -r "$T/bigapp" "$T/many/p$i"; rm -rf "$T/many/p$i/target"; done
   for i in 1 2 3 4 5 6 7 8; do
-    (EIDER_HOME="$T/many/home" EIDER_PKG_OVERRIDE="$1" target/eider-pkg -C "$T/many/p$i" fetch > "$T/many/o$i" 2>&1; echo "exit $?" >> "$T/many/o$i") &
+    (EIDER_HOME="$T/many/home" EIDER_PKG_OVERRIDE="$1" scripts/eider-pkg -C "$T/many/p$i" fetch > "$T/many/o$i" 2>&1; echo "exit $?" >> "$T/many/o$i") &
   done
   wait
   cat "$T"/many/o[1-8] | sort | uniq -c | sed 's/^ *//'

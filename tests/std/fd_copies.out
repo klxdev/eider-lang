@@ -12,3 +12,4 @@ thread: same true
 thread: open at the end false
 lock: free after the copies went false
 lock: free at the end true
+exit 0
