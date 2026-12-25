@@ -336,18 +336,33 @@ static void *cap_reader(void *arg) {
   return NULL;
 }
 
+static void *cap_hold(void *arg) { /* lives until the other end of the pipe is closed */
+  char c;
+  while (read(*(int *)arg, &c, 1) > 0) {}
+  return NULL;
+}
+
 static void child_cap(void) {
   enum { N = 8 };
   setenv("EIDER_WORKERS", "2", 1);
   setenv("EIDER_WORKERS_MAX", "3", 1);
   ei_set_file("task_test");
-  struct timespec ts = {0, 300 * 1000 * 1000};
+  /* the threads at the limit: those there before the scheduler starts, three workers, the monitor. Not one more than
+     after the first task: on a starved machine the guard may have added the third by then. ThreadSanitizer starts a
+     thread of its own with the first pthread_create, so count while a thread of ours lives, and leave that one out */
+  int hold[2];
+  pthread_t held;
+  if (pipe(hold) != 0 || pthread_create(&held, NULL, cap_hold, &hold[0]) != 0) _exit(2);
+  int full = count_dir("/proc/self/task") - 1 + 4;
+  close(hold[1]);
+  pthread_join(held, NULL);
+  close(hold[0]);
+  struct timespec ts = {0, 300 * 1000 * 1000}, tick = {0, 10 * 1000 * 1000};
   ei_thread first;
   pthread_t id;
   ei_thread_start(&first, self_id, &id);
   ei_thread_join(&first);
   ei_thread_destroy(&first);
-  int before = count_dir("/proc/self/task"); /* this thread, 2 workers, the monitor */
   int fds[2];
   if (pipe(fds) != 0) _exit(2);
   static pipe_ctx ps[N];
@@ -356,9 +371,10 @@ static void child_cap(void) {
     ps[i] = (pipe_ctx){fds[0], fds[1], -1, 0};
     ei_thread_start(&th[i], cap_reader, &ps[i]);
   }
+  for (int i = 0; i < 1000 && (count_dir("/proc/self/task") < full || atomic_load(&cap_started) < 3); i++) nanosleep(&tick, NULL); /* up to 10 s */
   nanosleep(&ts, NULL); /* 30 ticks of the guard: it would have added every worker it may */
   int bad = 0;
-  if (count_dir("/proc/self/task") != before + 1) bad |= 1; /* one worker more, the third */
+  if (count_dir("/proc/self/task") != full) bad |= 1; /* the third worker, and no fourth */
   if (atomic_load(&cap_started) != 3) bad |= 2;              /* three tasks run (and block); five wait */
   if (write(fds[1], "xxxxxxxx", N) != N) bad |= 4;
   int64_t sum = 0;
@@ -368,7 +384,7 @@ static void child_cap(void) {
     ei_thread_destroy(&th[i]);
   }
   if (sum != N) bad |= 8;
-  if (count_dir("/proc/self/task") != before + 1) bad |= 16;
+  if (count_dir("/proc/self/task") != full) bad |= 16;
   _exit(bad);
 }
 
