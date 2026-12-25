@@ -17,6 +17,7 @@
 #      counter, and so on, all with that clang. --quick leaves this step out.
 # --except-default leaves out the version of the clang on PATH ($EIDER_LLVM_CC), which every
 # other leg of scripts/verify.sh already builds and runs programs with (the llvms leg).
+# A version that passed with the same inputs before is not run again (scripts/green.sh; VERIFY_ALL=1 runs it).
 # A summary line per version, `ok   clang N (X.Y.Z): ...`, goes to stdout; a failure is
 # `FAIL clang N ...` with the first lines of the failing step, and the exit status is 1.
 #
@@ -144,6 +145,9 @@ for n in $versions; do
   v=$(full_of "$c"); d=$W/$n; mkdir -p "$d"
   t0=$(date +%s)
   export EIDER_LLVM_CC=$c EIDER_CACHE=off
+  unit=clang-$n; [ $quick = 0 ] || unit=$unit-quick
+  key=$(sh scripts/green.sh key $unit "$c")
+  if sh scripts/green.sh show "$key"; then ran=$((ran + 1)); continue; fi
   # 1. the compiler, built by this clang
   if ! $BUILDER build compiler/main.ei -o "$d/eiderc" > "$d/build.log" 2>&1; then
     echo "FAIL clang $n ($v): building compiler/ with $c"; grep -v "libtinfo" "$d/build.log" | head -12; fail=1; continue
@@ -168,7 +172,8 @@ for n in $versions; do
     fi
     steps="$steps, oracle ($(grep -c '^ok' "$d/oracle.log") groups ok)"
   fi
-  echo "ok   clang $n ($v): $steps; $(( $(date +%s) - t0 ))s"
+  echo "ok   clang $n ($v): $steps; $(( $(date +%s) - t0 ))s" | tee "$d/ok"
+  sh scripts/green.sh write "$key" $unit "$c" < "$d/ok"
   ran=$((ran + 1))
 done
 [ $fail = 0 ] || exit 1

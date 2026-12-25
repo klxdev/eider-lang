@@ -110,8 +110,32 @@
 #             `eiderc <VERSION>`; `run <file> [--] args...` passes the arguments to the program
 #             (compiler/tests/driver/args.ei); an eiderc at <root>/bin/x/eiderc finds its
 #             toolchain (toolchain.ei).
+#
+# The parts run at the same time (docs/site/tooling/releases.md, "What a test run repeats"): each is a
+# process of its own with its own scratch directory, target/runtest/<part>, and the parts that are one
+# long loop over files (front, recover, check, run, determinism, meaning, profile-off) are split into
+# shards whose counts are added up for the summary line. The output is in the order below, whatever
+# finished first. A part never writes another part's files.
+#   TEST_JOBS=N               at most N at once (default: the CPUs); TEST_JOBS=1 is the serial run
+#   --only "run cache"        only these parts (a part's name is the one in PARTS below)
+#   --times                   each part's wall time, on stderr
+# Tests that already passed on this same compiler, with the same inputs, are not repeated
+# (scripts/green.sh); VERIFY_ALL=1 repeats them. BLESS=1 and --only always run.
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p target
+PARTS="front dumps recover ir check lowers multi run determinism names export wasm sandbox unit ide packages coverage testopts migration meaning migrate compile-fail compile-fail-checks profile-off profile frontend cache manifest doc usage"
+SHARDED=" front recover check run determinism meaning profile-off "
+part= shard=1 shards=1 only= times=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --part) part=$2; shard=$3; shards=$4; shift 4 ;;   # the driver's own: one part, shard I of N
+    --only) only=$2; shift 2 ;;
+    --times) times=1; shift ;;
+    *) echo "usage: sh scripts/test-compiler.sh [--only \"PART ...\"] [--times]" >&2; exit 2 ;;
+  esac
+done
+for p in $only; do case " $PARTS " in *" $p "*) ;; *) echo "test-compiler.sh: no part \`$p\` ($PARTS)" >&2; exit 2 ;; esac; done
+if [ -z "$part" ]; then
 # EIDERC=<binary> tests that compiler instead of target/eiderc-next, compiler/ as built by
 # scripts/ei; scripts/selfhost.sh uses it for its stage 2.
 if [ -n "$EIDERC" ]; then
@@ -130,6 +154,8 @@ case $? in
   3) novendor="needs .vendor/, and the pinned libraries can't be fetched (no checkout, mirror or tarball of $(grep 'cannot fetch' target/vendor-fetch.log | sed 's/^vendor.sh: cannot fetch //; s/ (.*//' | paste -sd, - | sed 's/,/, /g'), and no network; sh scripts/vendor.sh fetch)" ;;
   *) cat target/vendor-fetch.log; echo "FAIL vendor: sh scripts/vendor.sh fetch"; exit 1 ;;
 esac
+fi
+[ -n "$part" ] && { new=$TC_NEW; novendor=$TC_NOVENDOR; }
 # needs_vendor <dir>: the package at <dir> depends on a pinned library and .vendor/ is missing
 needs_vendor() { [ -n "$novendor" ] && grep -q '^path = "\.\./\.\./\.vendor/' "$1/eider.toml" 2>/dev/null; }
 # the oracle (see the top): `oracle <source> <kind>` is the expected file of that (input,
@@ -148,7 +174,64 @@ bless() {
   mkdir -p "$(dirname "$p")"
   cp "$3" "$p"
 }
-mkdir -p target/runtest
+tmp=target/runtest/${part:-driver}
+[ $shards = 1 ] || tmp=$tmp.$shard
+[ -z "$part" ] || { rm -rf "$tmp"; mkdir -p "$tmp"; }
+# usage: outcome <command...>: writes stdout, stderr and the exit code of the command to $tmp/out
+outcome() {
+  "$@" >$tmp/o 2>$tmp/e
+  code=$?
+  { cat $tmp/o; echo "--- stderr"; cat $tmp/e; echo "--- exit $code"; } | norm >$tmp/out
+}
+has_tests() { grep -q '^test ' "$1"; }
+# the compiler by absolute path, so it runs from the test directories
+case "$new" in /*) anew=$new ;; *) anew=$(pwd)/$new ;; esac
+# part <name>: is this process the one that runs it?
+part() { [ "$part" = "$1" ]; }
+# sharded: of the lines on stdin (a loop's files), those of this shard
+sharded() { awk -v i="$shard" -v n="$shards" 'NR % n == i % n'; }
+# tally VAR...: this shard's counts (or names), for the part's summary line (sum, all)
+tally() { for v in "$@"; do eval "echo \"$v=\$$v\""; done >>$tmp/tally; }
+sum() { cat target/runtest/$1.*/tally target/runtest/$1/tally 2>/dev/null | awk -F= -v v="$2" '$1 == v { t += $2 } END { print t + 0 }'; }
+all() { cat target/runtest/$1.*/tally target/runtest/$1/tally 2>/dev/null | sed -n "s/^$2=//p" | tr -s ' ' '\n' | grep . | sort -u | sed 's/^/ /' | tr -d '\n'; }
+same() { if [ "$1" = "$2" ]; then echo "ok  "; else echo "FAIL"; fi; }
+# runs_here <file>: a run test eiderc supports (it does not answer `unsupported`)
+runs_here() { case "$($new check --json "$1" 2>&1)" in *'"error":"unsupported"'*) return 1 ;; esac; }
+# summary <part>: the summary lines of a sharded part, from its shards' tallies
+summary() {
+  case $1 in
+    front) [ "$(sum front fbad)" = 0 ] && echo "ok   front end (lex+parse): $(sum front n) files agree with the oracle" ;;
+    recover)
+      rbad=$(all recover rbad)
+      if [ -z "$rbad" ]; then echo "ok   recover: $(sum recover rn) files: the first of all the front-end errors is eiderc's, and without one the dump is eiderc's"
+      else echo "FAIL recover: first error or dump differs from eiderc parse:$rbad"; fi ;;
+    check)
+      for x in checks runs own; do
+        total=$(sum check ${x}_total); inscope=$(sum check ${x}_inscope); agree=$(sum check ${x}_agree)
+        case $x in
+          checks) echo "$(same "$agree" "$inscope") check: $agree/$inscope check tests in scope agree ($total tests, $((total - inscope)) out of scope)"
+                  echo "     out of scope:$(all check checks_outside)" ;;
+          runs) echo "$(same "$agree" "$inscope") check: $agree/$inscope run tests in scope agree ($total tests)" ;;
+          own) echo "$(same "$agree" "$total") check: $agree/$inscope eiderc check cases agree (compiler/tests/check)" ;;
+        esac
+      done ;;
+    run)
+      for v in rtotal rscope ragree rexpected rsan rsan_ok rleak rleak_ok; do eval "$v=$(sum run $v)"; done
+      sans=$(all run sans)
+      echo "$(same "$ragree" "$rscope") run: $ragree/$rscope run tests in scope agree ($rtotal tests; $rexpected compared with hand-written expected output)"
+      echo "     out of scope:$(all run routside)"
+      [ -n "$sans" ] && echo "$(same "$rsan_ok" "$rsan") sanitize: $rsan_ok/$rsan runs at -O2 under -fsanitize={${sans# }} match"
+      [ -n "$sans" ] && echo "$(same "$rleak_ok" "$rleak") leaks: $rleak_ok/$rleak runs end with no outstanding allocation (-DEI_RT_COUNT_ALLOCS)" ;;
+    determinism) echo "$(same "$(sum determinism dok)" "$(sum determinism dtotal)") determinism: $(sum determinism dok)/$(sum determinism dtotal) programs give byte-identical LLVM IR twice and from a copy at another path" ;;
+    meaning)
+      m_ok=$(sum meaning m_ok); m_n=$(sum meaning m_n); m_skip=$(all meaning m_skip)
+      [ "$m_ok" = "$m_n" ] && echo "ok   meaning: $m_ok/$m_n std, package and example tests give their .out with references by default"
+      [ -n "$m_skip" ] && echo "skip meaning: $(printf '%s\n' $m_skip | paste -sd, - | sed 's/,/, /g') (they load a pinned library): $novendor"
+      ;;
+    profile-off) echo "$(same "$(sum profile-off pook)" "$(sum profile-off pototal)") profile-off: $(sum profile-off pook)/$(sum profile-off pototal) emit-llvm outputs without --profile have no profiler in them" ;;
+  esac
+}
+fail=0
 # the front end's diagnostics: E0001, E0002 (bitwise operators mixed without parentheses), plus the parser's E0302 for `inout` in a type and E0402
 # for `null`, in the entry file
 frontmsg='"error":"(E0001|E0002|E0402)"|"error":"E0302".*"message":"`inout` is only valid on function parameters'
@@ -156,9 +239,10 @@ front() {
   case "$1" in *"\"file\":\"$2\""*) ;; *) return ;; esac
   echo "$1" | grep -E "$frontmsg"
 }
-fail=0
+if part front; then
 n=0
-for f in $(find . -name '*.ei' -not -path './target/*' -not -path './.claude/*' -not -path '*/deps/*' | sort); do
+fbad=0
+for f in $(find . -name '*.ei' -not -path './target/*' -not -path './.claude/*' -not -path '*/deps/*' | sort | sharded); do
   n=$((n + 1))
   # no .front file: no lex or parse error expected
   p=$(oracle "${f#./}" front)
@@ -174,9 +258,12 @@ for f in $(find . -name '*.ei' -not -path './target/*' -not -path './.claude/*' 
     echo "  oracle: $want"
     echo "  eiderc: $got"
     fail=1
+    fbad=1
   fi
 done
-[ $fail = 0 ] && echo "ok   front end (lex+parse): $n files agree with the oracle"
+tally n fbad
+fi
+if part dumps; then
 for f in compiler/tests/lex_ok/*.ei; do
   g="${f%.ei}.tokens"
   if [ -n "$BLESS" ]; then $new lex "$f" > "$g"; fi
@@ -190,50 +277,54 @@ done
 # recover: every syntax error at once (see the top)
 for f in compiler/tests/recover/*.src; do
   g="${f%.src}.recover"
-  $new parse --all-errors "$f" >target/runtest/recover 2>&1
-  if [ -n "$BLESS" ]; then cp target/runtest/recover "$g"; fi
-  if cmp -s target/runtest/recover "$g"; then echo "ok   recover $f"; else echo "FAIL recover $f"; diff "$g" target/runtest/recover | head -10; fail=1; fi
+  $new parse --all-errors "$f" >$tmp/recover 2>&1
+  if [ -n "$BLESS" ]; then cp $tmp/recover "$g"; fi
+  if cmp -s $tmp/recover "$g"; then echo "ok   recover $f"; else echo "FAIL recover $f"; diff "$g" $tmp/recover | head -10; fail=1; fi
 done
+fi
+if part recover; then
 rn=0
 rbad=""
-for f in $(find . -name '*.ei' -not -path './target/*' -not -path './.claude/*' -not -path '*/deps/*' | sort); do
+for f in $(find . -name '*.ei' -not -path './target/*' -not -path './.claude/*' -not -path '*/deps/*' | sort | sharded); do
   rn=$((rn + 1))
-  $new parse --json "$f" >target/runtest/rp 2>/dev/null
-  $new parse --all-errors "$f" >target/runtest/ra 2>&1
-  if head -1 target/runtest/rp | grep -q '^{"error"'; then
-    [ "$(head -1 target/runtest/rp)" = "$(head -1 target/runtest/ra)" ] || rbad="$rbad $f"
+  $new parse --json "$f" >$tmp/rp 2>/dev/null
+  $new parse --all-errors "$f" >$tmp/ra 2>&1
+  if head -1 $tmp/rp | grep -q '^{"error"'; then
+    [ "$(head -1 $tmp/rp)" = "$(head -1 $tmp/ra)" ] || rbad="$rbad $f"
   else
-    cmp -s target/runtest/rp target/runtest/ra || rbad="$rbad $f"
+    cmp -s $tmp/rp $tmp/ra || rbad="$rbad $f"
   fi
 done
-if [ -z "$rbad" ]; then
-  echo "ok   recover: $rn files: the first of all the front-end errors is eiderc's, and without one the dump is eiderc's"
-else
-  echo "FAIL recover: first error or dump differs from eiderc parse:$rbad"
-  fail=1
+tally rn rbad
+[ -z "$rbad" ] || fail=1
 fi
+if part ir; then
 for f in compiler/tests/ir/*.ei; do
   g="${f%.ei}.ir"
   if [ -n "$BLESS" ]; then $new ir "$f" > "$g"; fi
   if $new ir "$f" | cmp -s - "$g"; then echo "ok   ir $f"; else echo "FAIL ir $f"; $new ir "$f" | diff "$g" - | head -10; fail=1; fi
 done
 
+fi
+
 # check: `check --json` against the oracle
-# usage: check_set <must-be-in-scope: 0|1> files...; sets total, inscope, agree, outside
+if part check; then
+# usage: check_set <must-be-in-scope: 0|1> <name> files...; tallies <name>_total, _inscope, _agree, _outside
 check_set() {
   strict=$1
-  shift
+  set=$2
+  shift 2
   total=0
   inscope=0
   agree=0
   outside=""
-  for f in "$@"; do
+  for f in $(printf '%s\n' "$@" | sharded); do
     total=$((total + 1))
     # `// mode: wasm` (as the compile-fail runner reads it): check as a WebAssembly module
     wf=""
     if grep -q '// mode: wasm' "$f"; then wf=--wasm; fi
-    $new check --json $wf "$f" 2>&1 | norm >target/runtest/check
-    got=$(cat target/runtest/check)
+    $new check --json $wf "$f" 2>&1 | norm >$tmp/check
+    got=$(cat $tmp/check)
     case "$got" in
       *'"error":"unsupported"'*)
         outside="$outside $(basename "$f")"
@@ -242,7 +333,7 @@ check_set() {
         ;;
     esac
     inscope=$((inscope + 1))
-    bless "$f" check.json target/runtest/check
+    bless "$f" check.json $tmp/check
     want=$(want_of "$f" check.json)
     if [ "$want" = "$got" ]; then
       agree=$((agree + 1))
@@ -253,47 +344,48 @@ check_set() {
       fail=1
     fi
   done
+  for v in total inscope agree outside; do eval "${set}_$v=\$$v"; tally ${set}_$v; done
 }
-verdict() { if [ "$agree" = "$inscope" ] && [ "$1" = "$inscope" ]; then echo "ok  "; else echo "FAIL"; fi; }
-check_set 0 tests/checks/fail/*.ei tests/checks/pass/*.ei
-echo "$(verdict $inscope) check: $agree/$inscope check tests in scope agree ($total tests, $((total - inscope)) out of scope)"
-echo "     out of scope:$outside"
-check_set 0 tests/run/*.ei
-echo "$(verdict $inscope) check: $agree/$inscope run tests in scope agree ($total tests)"
-check_set 1 compiler/tests/check/fail/*.ei compiler/tests/check/pass/*.ei
-echo "$(verdict $total) check: $agree/$inscope eiderc check cases agree (compiler/tests/check)"
+check_set 0 checks tests/checks/fail/*.ei tests/checks/pass/*.ei
+check_set 0 runs tests/run/*.ei
+check_set 1 own compiler/tests/check/fail/*.ei compiler/tests/check/pass/*.ei
+fi
 
 # lowers: what `check` accepts, the backend lowers: `emit-llvm` of every check/pass file with a `main`
 # (a check-only file does not show that its program can be built, #283)
+if part lowers; then
 ltotal=0
 lok=0
 for f in compiler/tests/check/pass/*.ei; do
   grep -q '^fn main' "$f" && ! grep -q '// mode: wasm' "$f" || continue
   ltotal=$((ltotal + 1))
-  if $new emit-llvm "$f" >/dev/null 2>target/runtest/lowers; then lok=$((lok + 1)); else echo "FAIL lowers: emit-llvm $f"; head -3 target/runtest/lowers; fail=1; fi
+  if $new emit-llvm "$f" >/dev/null 2>$tmp/lowers; then lok=$((lok + 1)); else echo "FAIL lowers: emit-llvm $f"; head -3 $tmp/lowers; fail=1; fi
 done
 if [ "$lok" = "$ltotal" ]; then v="ok  "; else v="FAIL"; fi
 echo "$v lowers: $lok/$ltotal accepted programs of compiler/tests/check/pass give LLVM IR"
+
+fi
 
 # multi: programs with several independent errors (compiler/tests/check/multi): everything
 # `check --json` and `check` print, against the oracle (X.check.json, X.check.err: every
 # diagnostic in order, the summary, the --max-errors note); a first line `// args: <options>`
 # adds options
+if part multi; then
 mtotal=0
 magree=0
 for f in compiler/tests/check/multi/*.ei; do
   mtotal=$((mtotal + 1))
   args=$(sed -n '1s|^// args: ||p' "$f")
-  $new check --json $args "$f" 2>&1 | norm >target/runtest/m_json
-  $new check $args "$f" 2>&1 | norm >target/runtest/m_err
-  bless "$f" check.json target/runtest/m_json
-  bless "$f" check.err target/runtest/m_err
+  $new check --json $args "$f" 2>&1 | norm >$tmp/m_json
+  $new check $args "$f" 2>&1 | norm >$tmp/m_err
+  bless "$f" check.json $tmp/m_json
+  bless "$f" check.err $tmp/m_err
   ok=1
   for k in check.json check.err; do
     p=$(oracle "$f" $k)
-    if [ ! -f "$p" ] || ! cmp -s "$p" "target/runtest/m_${k#check.}"; then
+    if [ ! -f "$p" ] || ! cmp -s "$p" "$tmp/m_${k#check.}"; then
       echo "FAIL multi $f ($k)"
-      if [ -f "$p" ]; then diff "$p" "target/runtest/m_${k#check.}" | head -10; else echo "  (no oracle file $p)"; fi
+      if [ -f "$p" ]; then diff "$p" "$tmp/m_${k#check.}" | head -10; else echo "  (no oracle file $p)"; fi
       ok=0
       fail=1
     fi
@@ -302,16 +394,10 @@ for f in compiler/tests/check/multi/*.ei; do
 done
 if [ "$magree" = "$mtotal" ]; then echo "ok   multi: $magree/$mtotal programs with several errors report them all (compiler/tests/check/multi)"; else echo "FAIL multi: $magree/$mtotal programs with several errors agree"; fi
 
+fi
+
 # run: `run` / `test` (stdout, stderr, exit code) against the oracle
-tmp=target/runtest
-mkdir -p $tmp
-# usage: outcome <command...>: writes stdout, stderr and the exit code of the command to $tmp/out
-outcome() {
-  "$@" >$tmp/o 2>$tmp/e
-  code=$?
-  { cat $tmp/o; echo "--- stderr"; cat $tmp/e; echo "--- exit $code"; } | norm >$tmp/out
-}
-has_tests() { grep -q '^test ' "$1"; }
+if part run; then
 # ASan/TSan need runtime libraries that may not be installed; UBSan in trap mode needs none
 # The probe uses setjmp/longjmp, which traps and the test driver rely on: a sanitizer that cannot follow them (TSan
 # on glibc 2.4x here: "can't find longjmp buf") would fail every trapping program, so it is skipped with the others.
@@ -324,7 +410,7 @@ for s in $sanprobe; do
   if ${CC:-cc} -fsanitize=$s -o $tmp/probe $tmp/probe.c 2>/dev/null && $tmp/probe >/dev/null 2>&1; then
     sans="$sans $s"
   else
-    echo "     skip $s sanitizer: its runtime library is not installed, or it cannot run a program that uses longjmp"
+    [ $shard = 1 ] && echo "     skip $s sanitizer: its runtime library is not installed, or it cannot run a program that uses longjmp"
   fi
 done
 rtotal=0
@@ -336,7 +422,7 @@ rsan_ok=0
 rleak=0
 rleak_ok=0
 routside=""
-for f in tests/run/*.ei compiler/tests/run/*.ei; do
+for f in $(ls tests/run/*.ei compiler/tests/run/*.ei | sharded); do
   rtotal=$((rtotal + 1))
   case "$($new check --json "$f" 2>&1)" in
     *'"error":"unsupported"'*)
@@ -405,16 +491,12 @@ for f in tests/run/*.ei compiler/tests/run/*.ei; do
     case "$f" in compiler/tests/run/*) [ -f "${f%.ei}.out" ] && rexpected=$((rexpected + 1)) ;; esac
   fi
 done
-if [ "$ragree" = "$rscope" ]; then v="ok  "; else v="FAIL"; fi
-echo "$v run: $ragree/$rscope run tests in scope agree ($rtotal tests; $rexpected compared with hand-written expected output)"
-echo "     out of scope:$routside"
-if [ "$rsan_ok" = "$rsan" ]; then v="ok  "; else v="FAIL"; fi
-[ -n "$sans" ] && echo "$v sanitize: $rsan_ok/$rsan runs at -O2 under -fsanitize={$sans} match"
-if [ "$rleak_ok" = "$rleak" ]; then v="ok  "; else v="FAIL"; fi
-[ -n "$sans" ] && echo "$v leaks: $rleak_ok/$rleak runs end with no outstanding allocation (-DEI_RT_COUNT_ALLOCS)"
+tally rtotal rscope ragree rexpected rsan rsan_ok rleak rleak_ok routside sans
+fi
 
 # determinism: the same input gives byte-identical LLVM IR, also from another directory
-det=target/determinism
+if part determinism; then
+det=$(pwd)/target/determinism.$shard
 rm -rf $det
 mkdir -p $det/a $det/b/tests
 cp -R tests/run $det/a/run
@@ -423,10 +505,8 @@ cp compiler/eider.toml $det/b/eider.toml
 cp -R compiler/tests/run $det/b/tests/run
 dtotal=0
 dok=0
-# the compiler by absolute path, so it runs from the test directories
-case "$new" in /*) anew=$new ;; *) anew=$(pwd)/$new ;; esac
-for f in tests/run/*.ei compiler/tests/run/*.ei; do
-  case " $routside " in *" $(basename "$f") "*) continue ;; esac
+for f in $(ls tests/run/*.ei compiler/tests/run/*.ei | sharded); do
+  runs_here "$f" || continue
   dtotal=$((dtotal + 1))
   case "$f" in tests/*) dir=tests ;; *) dir=compiler/tests ;; esac
   case "$f" in tests/*) copy=$det/a ;; *) copy=$det/b/tests ;; esac
@@ -442,8 +522,10 @@ for f in tests/run/*.ei compiler/tests/run/*.ei; do
     fail=1
   fi
 done
-if [ "$dok" = "$dtotal" ]; then v="ok  "; else v="FAIL"; fi
-echo "$v determinism: $dok/$dtotal programs give byte-identical LLVM IR twice and from a copy at another path"
+tally dtotal dok
+rm -rf $det
+fi
+if part names; then
 # the C name clash check stops lowering loudly (exit 3 and both names)
 $new emit-llvm compiler/tests/lower/clash.ei >$tmp/o 2>$tmp/e
 code=$?
@@ -454,6 +536,8 @@ else
   fail=1
 fi
 
+fi
+if part export; then
 # export: `eiderc build --lib`, its header, and checking as a library
 if out=$(EIDER=$new sh tests/export/run.sh 2>&1); then echo "$out (eiderc)"; else echo "FAIL tests/export with eiderc: $out"; fail=1; fi
 if out=$(sh compiler/tests/export/run.sh $new 2>&1); then echo "$out"; else echo "$out"; fail=1; fi
@@ -488,6 +572,8 @@ done
 if [ "$lagree" = "$ltotal" ]; then v="ok  "; else v="FAIL"; fi
 echo "$v export: $lagree/$ltotal files agree on check --lib and emit-header"
 
+fi
+if part wasm; then
 # wasm: `check --wasm` and `emit-header --wasm` (the .d.ts and the loader) equal the
 # oracle; core/wasm and the emitted C compile as strict freestanding C; and, when clang
 # has the wasm32 target and wasm-ld and node are installed, `build --wasm` modules behave
@@ -512,8 +598,12 @@ done
 if [ "$wagree" = "$wtotal" ]; then v="ok  "; else v="FAIL"; fi
 echo "$v wasm: $wagree/$wtotal files agree on check --wasm and emit-header --wasm"
 if out=$(sh compiler/tests/wasm/run.sh $new 2>&1); then echo "$out"; else echo "$out"; fail=1; fi
+fi
+if part sandbox; then
 # the runtime capability sandbox (tests/sandbox/run.sh; it skips with the reason where the kernel refuses a filter)
 if out=$(EIDERC=$new sh tests/sandbox/run.sh 2>&1); then echo "$out"; else echo "$out"; fail=1; fi
+fi
+if part unit; then
 # unit: compiler modules driven by a program in compiler/tests/unit, compared with the .out
 # (hand-checked: sha256.out against FIPS 180-4 and sha256sum)
 for f in compiler/tests/unit/*.ei; do
@@ -522,6 +612,8 @@ for f in compiler/tests/unit/*.ei; do
   if cmp -s $tmp/want $tmp/out; then echo "ok   unit $f"; else echo "FAIL unit $f"; diff $tmp/want $tmp/out | head -10; fail=1; fi
 done
 
+fi
+if part ide; then
 # ide: the IDE analysis against its goldens
 for f in compiler/tests/ide/*.ei; do
   g="${f%.ei}.ide"
@@ -532,6 +624,8 @@ for f in compiler/tests/ide/*.ei; do
   if cmp -s $tmp/ide "$g"; then echo "ok   ide $f"; else echo "FAIL ide $f"; diff "$g" $tmp/ide | head -10; fail=1; fi
 done
 
+fi
+if part packages; then
 # packages: package-qualified modules and bare imports in the multi-package layout of
 # compiler/tests/pkgs (docs/compiler.md, "C8.3: packages and modules"). Each file starting
 # `// pkgtest: <run|check|ide>` gives X.out (stdout, stderr, exit; `ide`: its dump), with
@@ -568,6 +662,8 @@ if cmp -s $tmp/c1 $tmp/c2 && grep -q 'f_util__0geo__name' $tmp/c1; then pk_ok=$(
 pk_total=$((pk_total + 1))
 if [ "$pk_ok" = "$pk_total" ]; then v="ok  "; else v="FAIL"; fi
 echo "$v packages: $pk_ok/$pk_total multi-package cases (compiler/tests/pkgs) give their .out, and the same LLVM IR from a copy"
+fi
+if part coverage; then
 # coverage: `test --coverage --lcov` (cover.ei, docs/compiler.md "C8.77") gives the recorded report and
 # tracefile for a file whose tests run threads (the shared counters) and for a package (one merged report over
 # the files' runs); `.out` is the report, then the lcov file
@@ -610,6 +706,8 @@ $new build compiler/tests/cover/fns.ei --coverage-functions >/dev/null 2>&1
 [ $? = 2 ] || { echo "FAIL coverage: build --coverage-functions is not a usage error"; cv_ok=0; fail=1; }
 if [ $cv_ok = 1 ]; then v="ok  "; else v="FAIL"; fi
 echo "$v coverage: test --coverage and --lcov (a file with threads, a package) give the recorded report and tracefile; --coverage-functions and --coverage-min theirs"
+fi
+if part testopts; then
 # test options (#30; docs/compiler.md "C8.58"): `--filter NAME` runs the tests whose name has NAME and counts
 # the others, `--bench` makes `testing.bench` run as often as it says (the time is written N), `--fuzz N`
 # sets the generated inputs of `testing.fuzz`, whose failure names the input; compiler/tests/driver/testopts.out
@@ -624,6 +722,8 @@ if [ -n "$BLESS" ]; then cp $tmp/topts compiler/tests/driver/testopts.out; fi
 cmp -s $tmp/topts compiler/tests/driver/testopts.out || { echo "FAIL test options"; diff compiler/tests/driver/testopts.out $tmp/topts | head -10; to_ok=0; fail=1; }
 if [ $to_ok = 1 ]; then v="ok  "; else v="FAIL"; fi
 echo "$v test options: test --filter, --bench and --fuzz N give the recorded runs (compiler/tests/driver/testopts.ei)"
+fi
+if part migration; then
 # migration: the staged rewrites to package imports (scripts/migrate-imports.sh) and away
 # from `uses ffi` outside core (scripts/migrate-caps.sh), on a copy of core, std, packages
 # and compiler, give a toolchain this compiler checks, whose package tests pass (what the
@@ -664,12 +764,13 @@ for f in packages/*/tests/*.ei; do
 done
 if [ $mig_ok = 1 ]; then echo "ok   migration: $(wc -l <$tmp/mig) files rewritten to package imports, $(grep -c '^migrated' $tmp/migd) to dotted imports (the compiler's IR unchanged), $(wc -l <$tmp/migc) without \`uses ffi\`; they check and pass their package tests; the migrated compiler emits the same IR"; else fail=1; fi
 fi
+fi
+if part meaning; then
 # meaning: std's, the packages' and the examples' tests (run by verify.sh with the seed, where
 # `let` copies) give their .out with this compiler too, where `let` of a place is a reference
 # (docs/compiler.md, "C8.6"); a difference is code that relied on the copy
 m_ok=0; m_n=0; m_skip=
-for f in tests/std/*.ei packages/*/tests/*.ei examples/*/tests/*.ei; do
-  [ -f "${f%.ei}.out" ] || continue
+for f in $(for f in tests/std/*.ei packages/*/tests/*.ei examples/*/tests/*.ei; do [ -f "${f%.ei}.out" ] && echo "$f"; done | sharded); do
   m_n=$((m_n + 1))
   in="${f%.ei}.in"; [ -f "$in" ] || in=/dev/null
   case $f in
@@ -684,8 +785,9 @@ for f in tests/std/*.ei packages/*/tests/*.ei examples/*/tests/*.ei; do
   elif [ -n "$novendor" ] && printf '%s\n' "$got" | grep -q 'E0810.*/\.vendor/'; then m_n=$((m_n - 1)); m_skip="$m_skip $f"
   else echo "FAIL meaning: $f"; echo "$got" | diff "$want" - | head -10; fail=1; fi
 done
-[ "$m_ok" = "$m_n" ] && echo "ok   meaning: $m_ok/$m_n std, package and example tests give their .out with references by default"
-[ -n "$m_skip" ] && echo "skip meaning: $(printf '%s\n' $m_skip | paste -sd, - | sed 's/,/, /g') (they load a pinned library): $novendor"
+tally m_ok m_n m_skip
+fi
+if part migrate; then
 # migrate-strings: `eiderc migrate-strings` of compiler/tests/migrate_strings/*.src gives the
 # hand-checked .out (and the result checks), --portable the .portable, --json the .json
 for f in compiler/tests/migrate_strings/*.src; do
@@ -707,6 +809,8 @@ for f in compiler/tests/migrate_attrs/*.src; do
   cp $tmp/ma $tmp/migrated.ei
   if cmp -s $tmp/ma "$g.out" && cmp -s $tmp/maj "$g.json" && $new check $tmp/migrated.ei >/dev/null 2>&1; then echo "ok   migrate-attrs $f"; else echo "FAIL migrate-attrs $f"; diff "$g.out" $tmp/ma | head -10; fail=1; fi
 done
+fi
+if part compile-fail; then
 # compile-fail: `eiderc test --compile-fail` against the recorded runner output (the oracle's
 # <dir>.compile-fail: the output, then `--- exit <code>`)
 for d in compiler/tests/check compiler/tests/suite; do
@@ -727,6 +831,8 @@ for d in compiler/tests/check compiler/tests/suite; do
     fail=1
   fi
 done
+fi
+if part compile-fail-checks; then
 # tests/checks: files eiderc can't check (`unsupported`) are `skip`; every other line is the
 # oracle's
 $new test --compile-fail tests/checks >$tmp/cf_o 2>&1
@@ -750,13 +856,15 @@ else
   fail=1
 fi
 
+fi
+if part profile-off; then
 # profile-off: without --profile the IR has no trace of the profiler (docs/runtime.md
 # "Profiler": zero cost): `emit-llvm` of every run test (also with --test) and of the compiler
 # itself calls nothing of it and declares none of its globals
 pototal=0
 pook=0
-for f in tests/run/*.ei compiler/tests/run/*.ei compiler/main.ei; do
-  case " $routside " in *" $(basename "$f") "*) continue ;; esac
+for f in $(ls tests/run/*.ei compiler/tests/run/*.ei compiler/main.ei | sharded); do
+  runs_here "$f" || continue
   for mode in "" --test; do
     [ "$f" = compiler/main.ei ] && [ -n "$mode" ] && continue
     pototal=$((pototal + 1))
@@ -771,9 +879,10 @@ for f in tests/run/*.ei compiler/tests/run/*.ei compiler/main.ei; do
     fi
   done
 done
-if [ "$pook" = "$pototal" ]; then v="ok  "; else v="FAIL"; fi
-echo "$v profile-off: $pook/$pototal emit-llvm outputs without --profile have no profiler in them"
+tally pook pototal
 
+fi
+if part profile; then
 # profile: programs built with --profile write the profile they should
 # (compiler/tests/profile/*.ei; docs/runtime.md "Profile format"). `fnid NAME FILE` is the id of
 # function NAME in profile FILE, `at TEXT SRC` the line of TEXT in source SRC; a check is a
@@ -848,6 +957,8 @@ for san in $(echo $profsans); do
 done
 if [ $pfail = 0 ]; then echo "ok   profile: --profile programs record CPU, labels, allocation, copy-on-write, .copy(), growth, Drop, lock, channel, thread and Ref events at their sites (also under the sanitizers)"; else fail=1; fi
 
+fi
+if part frontend; then
 # front-end time (#262): the compiler's own front end and IR, the largest program here. A checker that
 # copies its tables (the cause of #8, which made a large program take minutes) shows as system time
 # far above user time, so that is what is bounded, not the wall clock of a loaded machine.
@@ -871,6 +982,8 @@ else
   echo "FAIL sys.ARCH: EIDER_LLVM_CC=<an aarch64 compiler> or --target aarch64-linux-musl did not decide sys.ARCH (#264)"; cat $tmp/e; fail=1
 fi
 
+fi
+if part cache; then
 # cache: EIDER_CACHE=<dir> (driver.ei "Cache", build.ei; docs/compiler.md "C8.27: incremental
 # builds"): unit objects (obj/), linked programs (bin/), hits and misses, what the keys cover,
 # -j, concurrent builds into one cache, LRU eviction (trim, the automatic trim, clean, size)
@@ -1005,9 +1118,13 @@ EIDER_CACHE=off $new cache size >/dev/null 2>&1 && cfail "cache size with the ca
 rm -rf $cdir $cdir.*
 [ $cache_ok = 1 ] && echo "ok   cache: objects and programs, hits and misses, keys (flags, -O level), -j, 12 concurrent runs, parallel builds into one cache, comptime evaluators, EIDER_CACHE=off, LRU trim, automatic trim, clean, size"
 
+fi
+if part manifest; then
 # manifest: the program manifest (tests/manifest/run.sh; docs/compiler.md "C8.118")
 if out=$(sh tests/manifest/run.sh $new 2>&1); then echo "$out"; else echo "$out"; fail=1; fi
 
+fi
+if part doc; then
 # doc: `eiderc doc` (doc.ei) of the fixture package compiler/tests/doc/shapes as JSON, as text,
 # with --private, and of one file, against the goldens (BLESS=1 rewrites them; review them by
 # hand); core (with the prelude), std and every package under packages/ give JSON with no
@@ -1033,6 +1150,8 @@ $new doc compiler/tests/doc/no-such-dir >/dev/null 2>&1
 [ $? = 2 ] || { echo "FAIL doc: a missing target does not exit 2"; d_ok=0; }
 if [ $d_ok = 1 ]; then echo "ok   doc: eiderc doc of compiler/tests/doc (JSON, text, --private, one file) equals the goldens; core, std and packages/* document without warnings"; else fail=1; fi
 
+fi
+if part usage; then
 # usage: --help lists every command; unknown options and commands are errors
 $new --help >$tmp/o 2>&1
 code=$?
@@ -1201,4 +1320,55 @@ CC=$ob/no-such-cc $newabs build --target aarch64-linux-musl $ob/no-such-file.ei 
 [ $? = 1 ] && grep -q "can't build a program for aarch64-linux-musl" $ob/log && grep -q 'cross.md' $ob/log || { echo "FAIL usage: a cross build without a C compiler for the target should stop first, naming cross.md:"; head -3 $ob/log; uok=0; }
 rm -rf $ob
 if [ $uok = 1 ]; then echo "ok   usage: --help lists every command and equals the oracle; unknown options, commands and stray arguments exit 2; --version is VERSION; run passes program arguments; an eiderc below <root>/bin finds the toolchain; build --object links by hand and cross-compiles; a cross build that can't link stops first"; else fail=1; fi
+fi
+[ -n "$part" ] && exit $fail
+
+# ---- the driver: every part (and shard) a process, at most $TEST_JOBS at once
+want=${only:-$PARTS}
+J=${TEST_JOBS:-$(nproc 2>/dev/null || echo 4)}
+green=
+if [ -z "$BLESS$only" ]; then
+  green=$(sh scripts/green.sh key oracle "$new")
+  if sh scripts/green.sh show "$green"; then exit 0; fi
+fi
+R=$(mktemp -d)
+trap 'rm -rf "$R"' EXIT
+rm -rf target/runtest
+mkdir -p target/runtest
+# the parts with the most work first, so the short ones fill in behind them
+for p in run migration usage cache wasm check meaning determinism profile-off $PARTS; do
+  case " $want " in *" $p "*) ;; *) continue ;; esac
+  case " $queued " in *" $p "*) continue ;; esac
+  queued="$queued $p"
+  k=1
+  # (more shards than jobs, so that one slow file does not hold up the end)
+  case $SHARDED in *" $p "*) [ "$J" -gt 1 ] && k=$J; [ $p = run ] && [ "$J" -gt 1 ] && k=$((J * 3)) ;; esac
+  i=1
+  while [ $i -le $k ]; do echo "$p $i $k"; i=$((i + 1)); done
+done >$R/queue
+cat >$R/one <<'EOF'
+a=$(date +%s)
+sh scripts/test-compiler.sh --part $2 $3 $4 >$1/$2.$3.out 2>&1
+echo $? >$1/$2.$3.rc
+echo "$(($(date +%s) - a))s $2 $3/$4" >>$1/times
+EOF
+export TC_NEW="$new" TC_NOVENDOR="$novendor"
+xargs -P "$J" -L1 sh $R/one $R <$R/queue
+fail=0
+for p in $PARTS; do
+  case " $want " in *" $p "*) ;; *) continue ;; esac
+  { grep "^$p " $R/queue | while read -r p i k; do
+      cat $R/$p.$i.out
+      # a part that stopped without saying why (a shell error, a signal) is a failure too
+      rc=$(cat $R/$p.$i.rc 2>/dev/null || echo "no result")
+      [ "$rc" = 0 ] || grep -q '^FAIL\|^  FAIL' $R/$p.$i.out || echo "FAIL $p (part $i of $k) exited $rc without a FAIL line"
+      [ "$rc" = 0 ] || echo "$p $i" >>$R/failed
+    done
+    summary $p; } >$R/part
+  cat $R/part
+  grep -q '^FAIL' $R/part && fail=1
+done
+[ -f $R/failed ] && fail=1
+[ -n "$times" ] && sort -rn $R/times >&2
+[ $fail = 0 ] && [ -n "$green" ] && { for p in $PARTS; do grep "^$p " $R/queue | while read -r p i k; do cat $R/$p.$i.out; done; summary $p; done; } | sh scripts/green.sh write "$green" oracle "$new"
 exit $fail

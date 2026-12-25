@@ -9,6 +9,12 @@
 #
 #   scripts/check-tools.sh
 #
+# The repositories are checked at the same time, each by a process of its own (`--one <name>`) with its
+# own copy and store, at most $TOOLS_JOBS at once (default: half the CPUs, at least 2); the output is in
+# the order below. One whose checkout, dependencies, compiler and std have not changed since it passed is
+# not run again (scripts/green.sh; VERIFY_ALL=1 runs it). `--needs <library>` prints the libraries in its
+# dependency graph, `--times` each one's wall time on stderr.
+#
 # Where the repositories are: EIDER_<NAME> for each (EIDER_ANALYZER, TREE_SITTER_EIDER,
 # EIDER_TOML, EIDER_JSON, EIDER_MARKDOWN, EIDER_LOGGING, EIDER_COMMAND, EIDER_HTTP, EIDER_RPC, EIDER_OPENAPI, EIDER_COMPRESSION, EIDER_TLS, EIDER_POSTGRES, EIDER_SQL, EIDER_TRACING, EIDER_KV, EIDER_AUTH, EIDER_TEMPLATE, EIDER_TLS), else
 # $EIDER_SIBLINGS/<repository> (EIDER_SIBLINGS: default .., the directory holding this
@@ -51,9 +57,23 @@
 cd "$(dirname "$0")/.." || exit 1
 here=$(pwd -P)
 fail=0
+sib=${EIDER_SIBLINGS:-$here/..}
+LIBS="toml json markdown logging command proto http rpc openapi compression tls postgres sql tracing kv auth template"
+one= times=
+case $1 in
+  --one) one=$2 ;;
+  --times) times=1 ;;
+  --needs)
+    # the library's own list of its git packages, transitive ones included (DEPS in its scripts/env.sh);
+    # without one, every library
+    eval "d=\${EIDER_$(echo "$2" | tr 'a-z' 'A-Z'):-$sib/eider-$2}"
+    grep -q '^DEPS="' "$d/scripts/env.sh" 2>/dev/null && sed -n 's/^DEPS="\(.*\)".*/\1/p' "$d/scripts/env.sh" || echo "$LIBS"
+    exit 0 ;;
+  "") ;;
+  *) echo "usage: sh scripts/check-tools.sh [--times]" >&2; exit 2 ;;
+esac
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-sib=${EIDER_SIBLINGS:-$here/..}
 series=$(sed -n '1s/^\([0-9]*\.[0-9]*\)\..*/\1/p' VERSION)
 EIDER_HOME=$T/home
 export EIDER_HOME
@@ -72,6 +92,7 @@ repo_dir() {
 }
 
 # ---- versions
+if [ -z "$one" ]; then
 sh "$here/scripts/version.sh" check-siblings > "$T/versions" 2>&1
 vrc=$?
 if [ $vrc = 0 ]; then
@@ -83,10 +104,10 @@ else
   grep -v '^ok\|^skip' "$T/versions"
   fail=1
 fi
+fi
 
 # The libraries' checkouts, exported as the EIDER_<NAME> their scripts/env.sh reads (json
 # falls back to .vendor/json, the release this checkout pins).
-LIBS="toml json markdown logging command proto http rpc openapi compression tls postgres sql tracing kv auth template"
 for n in $LIBS; do
   var=EIDER_$(echo "$n" | tr 'a-z' 'A-Z')
   if d=$(repo_dir "eider-$n" "$var"); then eval "$var=\$d"; export "$var"; else unset "$var"; fi
@@ -109,8 +130,36 @@ if [ -z "$EIDER_JSON" ]; then
 fi
 json_from=${json_from:-$EIDER_JSON}
 
+if [ -z "$one" ]; then
+  # what they all start from, built once: the compiler, eider-pkg
+  sh scripts/ei --help >/dev/null 2>&1
+  [ -n "$nopkg" ] || sh scripts/eider-pkg --version >/dev/null 2>&1
+  J=${TOOLS_JOBS:-$(n=$(($(nproc 2>/dev/null || echo 4) / 2)); [ "$n" -lt 2 ] && n=2; echo "$n")}
+  cat > "$T/run-one" <<'EOF'
+# usage: run-one <scratch dir> <name>
+a=$(date +%s)
+k=$(sh scripts/green.sh key tool-$2)
+sh scripts/green.sh show "$k" > "$1/$2.out" 2>/dev/null || {
+  sh scripts/check-tools.sh --one "$2" > "$1/$2.out" 2>&1; echo $? > "$1/$2.rc"
+  [ "$(cat "$1/$2.rc")" = 0 ] && sh scripts/green.sh write "$k" tool-$2 < "$1/$2.out"
+}
+echo "$(($(date +%s) - a))s $2" >> "$1/times"
+EOF
+  # the longest first
+  for n in http kv analyzer postgres rpc auth openapi tracing sql tls $LIBS tree-sitter; do echo "$n"; done | awk '!seen[$0]++' |
+    xargs -P "$J" -I{} sh "$T/run-one" "$T" {}
+  for n in analyzer tree-sitter $LIBS; do
+    cat "$T/$n.out"
+    rc=$(cat "$T/$n.rc" 2>/dev/null || echo 0)
+    [ "$rc" = 0 ] || { fail=1; grep -q '^FAIL' "$T/$n.out" || echo "FAIL $n: its check stopped with exit $rc"; }
+  done
+  [ -n "$times" ] && sort -rn "$T/times" >&2
+  exit $fail
+fi
+
 # ---- eider-analyzer
-if ! an=$(repo_dir eider-analyzer EIDER_ANALYZER) || [ ! -f "$an/scripts/build.sh" ] || [ ! -f "$an/tests/run.sh" ]; then
+if [ "$one" != analyzer ]; then :
+elif ! an=$(repo_dir eider-analyzer EIDER_ANALYZER) || [ ! -f "$an/scripts/build.sh" ] || [ ! -f "$an/tests/run.sh" ]; then
   echo "skip: eider-analyzer: no repository at ${EIDER_ANALYZER:-$sib/eider-analyzer} (set EIDER_ANALYZER or EIDER_SIBLINGS)"
 elif ! command -v "${CC:-cc}" >/dev/null 2>&1; then
   echo "skip: eider-analyzer: no C compiler (${CC:-cc})"
@@ -134,7 +183,8 @@ else
 fi
 
 # ---- tree-sitter-eider
-if ! ts=$(repo_dir tree-sitter-eider TREE_SITTER_EIDER) || [ ! -f "$ts/scripts/check-eider-lang.sh" ]; then
+if [ "$one" != tree-sitter ]; then :
+elif ! ts=$(repo_dir tree-sitter-eider TREE_SITTER_EIDER) || [ ! -f "$ts/scripts/check-eider-lang.sh" ]; then
   echo "skip: tree-sitter-eider: no repository with scripts/check-eider-lang.sh at ${TREE_SITTER_EIDER:-$sib/tree-sitter-eider} (set TREE_SITTER_EIDER or EIDER_SIBLINGS)"
 else
   sh "$ts/scripts/check-eider-lang.sh" "$here" > "$T/ts.log" 2>&1
@@ -155,6 +205,7 @@ fi
 # needs <name>: the git dependencies (other than json) it can't build without
 needs() { case $1 in http) echo "logging" ;; rpc) echo "http logging proto" ;; openapi) echo "http logging" ;; postgres) echo "tls" ;; sql) echo "postgres tls" ;; tracing) echo "http logging rpc proto" ;; auth) echo "http logging" ;; *) echo "" ;; esac; }
 for n in $LIBS; do
+  [ "$n" = "$one" ] || continue
   var=EIDER_$(echo "$n" | tr 'a-z' 'A-Z')
   eval "d=\${$var:-}"
   if [ -z "$d" ] || [ "$d" = "$here/.vendor/$n" ]; then

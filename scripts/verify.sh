@@ -10,12 +10,15 @@
 # directory of its own, and at most $VERIFY_JOBS run at once (default: the CPUs, at most 8;
 # VERIFY_JOBS=1 is the serial run). Their output is printed in the fixed order of $LEGS below, so
 # a parallel run reads like a serial one, and each leg's wall time is in the `legs:` line at the
-# end. Legs that share a fixed directory under target/ (compiler -> llvm -> wasm: eiderc-next;
-# docs -> packages: eider-doc) are one leg each. `VERIFY_ONLY="std core"` runs just those legs.
+# end. Legs that share a fixed directory under target/ (docs -> packages: eider-doc) are one leg each. `VERIFY_ONLY="std core"` runs just those legs.
 # A failing leg keeps its output under target/verify/ (#210): <leg>.out is everything the leg
 # printed, and the legs that print only a summary line for a suite (run tests, core, std, pkg,
 # export) keep the suite's full output in target/verify/<leg>.log, named in the FAIL line, so a
 # failure that does not come back can still be diagnosed. A leg that passes removes its files.
+# A leg that already passed with the same inputs is not run again (scripts/green.sh: the files it
+# reads, the siblings it builds, the tool versions, the settings): its ok lines are printed with a
+# `reused <leg>: ...` line under them. So after a change only the legs it can affect run, and a change to
+# one library runs that library and the ones that build on it. VERIFY_ALL=1 runs everything.
 # VERIFY_SCOPE picks what runs (docs/site/tooling/releases.md, "Release tests and qualification"):
 #   all (default)  everything below
 #   release        unit and functional tests: no sanitizer passes, leak checks, sanitizer fuzzing or proofs
@@ -27,9 +30,9 @@ cd "$(dirname "$0")/.." || exit 1
 EIDER_CACHE=off; export EIDER_CACHE
 SCOPE=${VERIFY_SCOPE:-all}
 case $SCOPE in
-  all) LEGS="compiler llvms seed tools tsan asan gcc clang docs eider crypto pkg std core misc export memsafe" ;;
-  release) LEGS="compiler llvms seed tools gcc clang docs eider crypto pkg std core misc export" ;;
-  qualify) LEGS="compiler seed tsan asan crypto std core memsafe" ;;
+  all) LEGS="compiler driver safety sanfuzz llvms seed tools tsan asan gcc clang docs eider crypto pkg std core misc export memsafe" ;;
+  release) LEGS="compiler driver safety llvms seed tools gcc clang docs eider crypto pkg std core misc export" ;;
+  qualify) LEGS="compiler safety sanfuzz seed tsan asan crypto std core memsafe" ;;
   *) echo "FAIL verify: VERIFY_SCOPE=$SCOPE (all, release or qualify)"; exit 2 ;;
 esac
 export VERIFY_SCOPE=$SCOPE
@@ -77,9 +80,6 @@ if [ "$1" = "--leg" ]; then
   novendor=${VERIFY_NOVENDOR:-}
   case $leg in
   compiler)
-    if [ $SCOPE != qualify ]; then
-    "$EIDER" test --compile-fail tests/checks | tail -1 | grep -q " 0 failed" && echo "ok   compile-fail suite (eiderc)" || echo "FAIL compile-fail"
-    fi
     rm -f target/compiler-green.key
     state=$(sh scripts/verify-stamp.sh key)
     EIDERC=$(pwd)/target/eiderc-next sh scripts/test-compiler.sh > $S/compiler 2>&1; crc=$?
@@ -90,7 +90,10 @@ if [ "$1" = "--leg" ]; then
       # parts were left out for lack of .vendor/
       grep -q '^skip .*\.vendor/' $S/compiler || sh scripts/verify-stamp.sh write-compiler target/eiderc-next "$state"
     fi
-    if [ $SCOPE != qualify ]; then
+    ;;
+  driver)
+    # the compiler driver's own suites: what it does besides the oracle's tests
+    "$EIDER" test --compile-fail tests/checks | tail -1 | grep -q " 0 failed" && echo "ok   compile-fail suite (eiderc)" || echo "FAIL compile-fail"
     # lint: the compiler's own package is held to its [lints] (eiderc lint, compiler/eider.toml:
     # a declared capability the code never needs is denied), by the compiler just built
     if target/eiderc-next lint compiler/main.ei > $S/lint 2>&1; then echo "ok   lint (compiler/: unused_uses denied)"; else echo "FAIL lint: target/eiderc-next lint compiler/main.ei"; grep -B1 -A4 '^error' $S/lint | head -20; fi
@@ -119,27 +122,25 @@ if [ "$1" = "--leg" ]; then
     # leg is skipped, with the reason, without a musl for its target ($EIDER_SYSROOT, $EIDER_SYSROOT_AARCH64)
     sh tests/cross/run.sh target/eiderc-next > $S/cross 2>&1 || grep -q "^FAIL" $S/cross || echo "FAIL cross: sh tests/cross/run.sh"
     cat $S/cross
-    fi
-    # the memory-safety specification's tests (docs/design/memory-safety.md): must-reject and must-accept programs,
-    # run-time behaviour, and every rule having the tests it promises
-    sh tests/safety/run.sh target/eiderc-next > $S/safety 2>&1 || grep -q "^FAIL" $S/safety || echo "FAIL safety: sh tests/safety/run.sh"
-    cat $S/safety
-    # the Lean proofs of the safety model (docs/design/formal-model.md); skipped, with the reason, without Lean
-    # the programs the checker accepts, built and run under ASan+UBSan with the C-core invariant checks (docs/design/memory-safety.md,
-    # "what is checked"): a sanitizer report on an accepted program is a soundness bug. VERIFY_SAN_FUZZ is the number of mutants
-    # (a release runs 1000; SEED is fixed, so the run is reproducible)
-    if [ $SCOPE != release ]; then
-    SAN=1 SEED=${VERIFY_SAN_SEED:-1} sh scripts/fuzz-check.sh ${VERIFY_SAN_FUZZ:-1000} > $S/sanfuzz 2>&1; frc=$?
-    if [ $frc = 0 ] && grep -q "'failed': 0" $S/sanfuzz; then echo "ok   sanitizer fuzzing: $(grep -o "'ran': [0-9]*" $S/sanfuzz | head -1) accepted programs run under ASan+UBSan, no report"; else echo "FAIL sanitizer fuzzing (SAN=1 scripts/fuzz-check.sh; exit $frc)"; tail -8 $S/sanfuzz; fi
-    fi
-    if [ $SCOPE != qualify ]; then
     printf 'int x;\n' > $S/wasm.c
     if "${WASM_CC:-clang}" --target=wasm32 -c -o $S/wasm.o $S/wasm.c 2>/dev/null && command -v wasm-ld >/dev/null && command -v node >/dev/null; then
       sh tests/wasm/run.sh || echo "FAIL tests/wasm"
     else
       skip "wasm: needs clang with the wasm32 target, wasm-ld and node"
-    fi
     fi ;;
+  safety)
+    # the memory-safety specification's tests (docs/design/memory-safety.md): must-reject and must-accept programs,
+    # run-time behaviour, and every rule having the tests it promises
+    sh tests/safety/run.sh target/eiderc-next > $S/safety 2>&1 || grep -q "^FAIL" $S/safety || echo "FAIL safety: sh tests/safety/run.sh"
+    cat $S/safety
+    ;;
+  sanfuzz)
+    # the programs the checker accepts, built and run under ASan+UBSan with the C-core invariant checks (docs/design/memory-safety.md,
+    # "what is checked"): a sanitizer report on an accepted program is a soundness bug. VERIFY_SAN_FUZZ is the number of mutants
+    # (a release runs 1000; SEED is fixed, so the run is reproducible)
+    SAN=1 SEED=${VERIFY_SAN_SEED:-1} sh scripts/fuzz-check.sh ${VERIFY_SAN_FUZZ:-1000} > $S/sanfuzz 2>&1; frc=$?
+    if [ $frc = 0 ] && grep -q "'failed': 0" $S/sanfuzz; then echo "ok   sanitizer fuzzing: $(grep -o "'ran': [0-9]*" $S/sanfuzz | head -1) accepted programs run under ASan+UBSan, no report"; else echo "FAIL sanitizer fuzzing (SAN=1 scripts/fuzz-check.sh; exit $frc)"; tail -8 $S/sanfuzz; fi
+    ;;
   memsafe)
     # the machine-checked parts of the memory-safety claim (docs/design/memory-safety.md): the Lean proofs of the model (no `sorry`)
     # and the bounded model checking of the C core's buffer code. Both skip, with the reason, where the tool is absent, and a
@@ -157,7 +158,7 @@ if [ "$1" = "--leg" ]; then
     # skipped leg with that reason, never a pass; EIDER_CLANG_VERIFY=0 leaves the leg out.
     if [ "${EIDER_CLANG_VERIFY:-1}" = 0 ]; then skip "llvms: EIDER_CLANG_VERIFY=0"; exit 0; fi
     sh scripts/clang-matrix.sh --quick --except-default > $S/llvms 2>&1; mrc=$?
-    while IFS= read -r l; do case $l in "skip "*) skip "llvms: ${l#skip }" ;; "ok "*) echo "$l" ;; esac; done < $S/llvms
+    while IFS= read -r l; do case $l in "skip "*) skip "llvms: ${l#skip }" ;; "ok "*|"reused "*) echo "$l" ;; esac; done < $S/llvms
     if [ $mrc = 1 ] || grep -q "^FAIL" $S/llvms; then echo "FAIL llvms: sh scripts/clang-matrix.sh --quick"; grep -v "^ok\|^skip" $S/llvms | head -20
     elif [ $mrc != 0 ] && [ $mrc != 2 ]; then echo "FAIL llvms: sh scripts/clang-matrix.sh exit $mrc"; tail -5 $S/llvms; fi ;;
   core)
@@ -260,6 +261,7 @@ if [ "$1" = "--leg" ]; then
       built=$(grep "^ok" $S/tools | grep -v "^ok   versions:" | sed -E 's/^ok +([a-z-]+).*/\1/' | paste -sd, - | sed 's/,/, /g')
       [ -n "$built" ] && echo "ok   tools: $built against this checkout"
       grep "^ok   versions:" $S/tools
+      grep "^reused " $S/tools
     fi ;;
   *) echo "FAIL verify: no leg $leg"; exit 2 ;;
   esac
@@ -293,11 +295,14 @@ scripts/eider-pkg --version >/dev/null 2>&1
 # compiler/ built by the seed's compiler, target/eiderc-next: the compiler, llvm and pkg legs
 # use it (test-compiler.sh would otherwise rebuild it under the others)
 case " ${VERIFY_ONLY:-$LEGS} " in
-  *" compiler "*|*" pkg "*)
+  *" compiler "*|*" driver "*|*" safety "*|*" sanfuzz "*|*" misc "*|*" pkg "*)
     scripts/ei build compiler/main.ei -o target/eiderc-next >$R/next.log 2>&1 || { cat $R/next.log; echo "FAIL build target/eiderc-next from compiler/"; exit 3; } ;;
 esac
 JOBS=${VERIFY_JOBS:-$(n=$(nproc 2>/dev/null || echo 4); [ "$n" -gt 8 ] && n=8; echo "$n")}
 RUN=${VERIFY_ONLY:-$LEGS}
+# the legs that run their own parts side by side (compiler, tools, the run tests) share the CPUs with the others
+c=$(nproc 2>/dev/null || echo 4)
+[ "$JOBS" -gt 1 ] && [ "$(echo $RUN | wc -w)" -gt 1 ] && { half=$((c / 2)); [ $half -lt 2 ] && half=2; TEST_JOBS=${TEST_JOBS:-$half}; TOOLS_JOBS=${TOOLS_JOBS:-$half}; RUN_JOBS=${RUN_JOBS:-2}; export TEST_JOBS TOOLS_JOBS RUN_JOBS; }
 # the files a failure of a leg of this run keeps (see the top); the stale ones of a pass go
 mkdir -p target/verify
 for l in $RUN; do rm -f target/verify/$l.out target/verify/$l.log target/verify/$l-*.log; done
@@ -308,9 +313,14 @@ cat > $R/one <<'EOF'
 # usage: one <scratch dir> <leg>: runs the leg, writing <dir>/<leg>.out, .rc and .secs
 r=$1; l=$2
 a=$(date +%s)
+# passed before with the same inputs? (the parts of tools and llvms are looked up one by one, by their scripts)
+case $l in tools|llvms) k= ;; *) k=$(sh scripts/green.sh key "$l") ;; esac
+if [ -n "$k" ] && sh scripts/green.sh show "$k" > "$r/$l.out"; then echo 0 > "$r/$l.rc"; echo $(($(date +%s) - a)) > "$r/$l.secs"; exit 0; fi
+[ -n "$k" ] && [ "${VERIFY_ALL:-0}" != 1 ] && sh scripts/green.sh why "$l" > "$r/$l.why"
 # a session of its own: some tests signal a whole process group, which must be the leg's
 if command -v setsid >/dev/null 2>&1; then setsid sh scripts/verify.sh --leg "$l" > "$r/$l.out" 2>&1; else sh scripts/verify.sh --leg "$l" > "$r/$l.out" 2>&1; fi
 echo $? > "$r/$l.rc"
+[ -n "$k" ] && [ "$(cat "$r/$l.rc")" = 0 ] && sh scripts/green.sh write "$k" "$l" < "$r/$l.out"
 b=$(date +%s)
 echo $((b - a)) > "$r/$l.secs"
 EOF
@@ -327,6 +337,7 @@ for l in $RUN; do
   skipped=$((skipped + $(grep -c "^skip" $R/$l.out)))
 done
 T1=$(date +%s)
+cat $R/*.why 2>/dev/null
 echo "legs:$times; $JOBS at a time, $((T1 - T0))s in all"
 # one summary of what did not run and why (#253): every skip line again, with its reason
 if [ $skipped != 0 ]; then

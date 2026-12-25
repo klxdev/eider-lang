@@ -160,8 +160,12 @@ if [ -z "$skip_verify" ]; then
   else
     echo "release: the earlier selfhost is $(sh scripts/verify-stamp.sh why selfhost)"
     echo "release: sh scripts/selfhost.sh"
-    sh scripts/selfhost.sh > target/release-selfhost.log 2>&1
-    grep -q SELF-HOSTED target/release-selfhost.log || die "selfhost did not print SELF-HOSTED (target/release-selfhost.log)"
+    key=$(sh scripts/green.sh key selfhost)
+    if ! sh scripts/green.sh show "$key" > target/release-selfhost.log; then
+      sh scripts/selfhost.sh > target/release-selfhost.log 2>&1
+      grep -q SELF-HOSTED target/release-selfhost.log || die "selfhost did not print SELF-HOSTED (target/release-selfhost.log)"
+      echo "ok   selfhost (SELF-HOSTED)" | sh scripts/green.sh write "$key" selfhost
+    fi
     sh scripts/verify-stamp.sh write-selfhost
   fi
   verified=true
