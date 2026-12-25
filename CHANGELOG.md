@@ -30,7 +30,7 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
       pub const ZERO: Span = 0
       pub const SECOND: Self = 1000
   }
-  match span { Span.ZERO => "none"  _ => "some" }
+  match span { Span.ZERO => "none", _ => "some" }
   ```
 
   It is private to its module without `pub`. A name the type already has (a variant, a method, a
