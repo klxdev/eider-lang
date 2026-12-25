@@ -307,7 +307,7 @@ JOBS=${VERIFY_JOBS:-$(n=$(nproc 2>/dev/null || echo 4); [ "$n" -gt 8 ] && n=8; e
 RUN=${VERIFY_ONLY:-$LEGS}
 # the legs that run their own parts side by side (compiler, tools, the run tests) share the CPUs with the others
 c=$(nproc 2>/dev/null || echo 4)
-[ "$JOBS" -gt 1 ] && [ "$(echo $RUN | wc -w)" -gt 1 ] && { half=$((c / 2)); [ $half -lt 2 ] && half=2; TEST_JOBS=${TEST_JOBS:-$half}; TOOLS_JOBS=${TOOLS_JOBS:-$half}; CORE_JOBS=${CORE_JOBS:-$half}; CBMC_JOBS=${CBMC_JOBS:-$half}; RUN_JOBS=${RUN_JOBS:-2}; export TEST_JOBS TOOLS_JOBS CORE_JOBS CBMC_JOBS RUN_JOBS; }
+[ "$JOBS" -gt 1 ] && [ "$(echo $RUN | wc -w)" -gt 1 ] && { half=$((c / 2)); [ $half -lt 2 ] && half=2; TEST_JOBS=${TEST_JOBS:-$half}; TOOLS_JOBS=${TOOLS_JOBS:-$half}; CORE_JOBS=${CORE_JOBS:-$half}; RUN_JOBS=${RUN_JOBS:-2}; export TEST_JOBS TOOLS_JOBS CORE_JOBS RUN_JOBS; }
 # the files a failure of a leg of this run keeps (see the top); the stale ones of a pass go
 mkdir -p target/verify
 for l in $RUN; do rm -f target/verify/$l.out target/verify/$l.log target/verify/$l-*.log; done

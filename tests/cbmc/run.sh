@@ -5,9 +5,17 @@
 # Skips, with the reason, where cbmc is absent (the Fedora 44 release image has it, scripts/release-env/).
 cd "$(dirname "$0")/../.." || exit 1
 if ! command -v cbmc >/dev/null 2>&1; then echo "skip cbmc: cbmc is not installed (the release image has it, scripts/release-env/)"; exit 0; fi
-# the checks run side by side, at most $CBMC_JOBS at once (default: half the CPUs, at least 2)
+# the checks run side by side, at most $CBMC_JOBS at once: half the CPUs, and no more than have 6 GB each of the memory
+# that is free now (timer_heap takes 5 GB; one that the kernel kills for want of memory is a failure)
 self=tests/cbmc/run.sh
-jobs=${CBMC_JOBS:-$(n=$(($(nproc 2>/dev/null || echo 4) / 2)); [ "$n" -lt 2 ] && n=2; echo "$n")}
+if [ -z "$CBMC_JOBS" ]; then
+  CBMC_JOBS=$(($(nproc 2>/dev/null || echo 2) / 2))
+  m=$(awk '/^MemAvailable/ { print int($2 / 6000000) }' /proc/meminfo 2>/dev/null)
+  [ -n "$m" ] && [ "$m" -lt "$CBMC_JOBS" ] && CBMC_JOBS=$m
+  [ "$CBMC_JOBS" -lt 1 ] && CBMC_JOBS=1
+  export CBMC_JOBS
+fi
+jobs=$CBMC_JOBS
 . scripts/side-by-side.sh
 fail=0; mut=
 OPTS="-DEI_RT_PORTABLE --object-bits 14 --bounds-check --pointer-check --signed-overflow-check --unsigned-overflow-check --unwind 40 --unwinding-assertions"
