@@ -17,6 +17,10 @@
 cd "$(dirname "$0")/../.." || exit 1
 CC=${CC:-cc}
 STRICT="-std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror"
+# the checks run side by side, at most $CORE_JOBS at once (default: half the CPUs, at least 2)
+self=tests/core/run.sh
+jobs=${CORE_JOBS:-$(n=$(($(nproc 2>/dev/null || echo 4) / 2)); [ "$n" -lt 2 ] && n=2; echo "$n")}
+. scripts/side-by-side.sh
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fail=0
@@ -26,6 +30,7 @@ ASAN_OPTIONS=allocator_may_return_null=1; export ASAN_OPTIONS
 TSAN_OPTIONS="allocator_may_return_null=1 halt_on_error=1 die_after_fork=0"; export TSAN_OPTIONS
 UBSAN_OPTIONS=halt_on_error=1; export UBSAN_OPTIONS
 
+if mine strict; then
 if $CC $STRICT -DEI_RT_COUNT_ALLOCS -c core/eider_rt.c -o "$T/o.o" 2>"$T/log"; then echo "ok   strict core/eider_rt.c (-DEI_RT_COUNT_ALLOCS)"; else echo "FAIL strict core/eider_rt.c (-DEI_RT_COUNT_ALLOCS)"; cat "$T/log"; fail=1; fi
 if $CC $STRICT -DEI_RT_PROFILE -c core/eider_rt.c -o "$T/o.o" 2>"$T/log"; then echo "ok   strict core/eider_rt.c (-DEI_RT_PROFILE)"; else echo "FAIL strict core/eider_rt.c (-DEI_RT_PROFILE)"; cat "$T/log"; fail=1; fi
 # without the flag the profiler is not there at all (docs/runtime.md "Profiler": zero cost)
@@ -33,9 +38,11 @@ if $CC -std=c11 -E -P core/eider_rt.c 2>/dev/null | grep -q 'prof_\|EI_PEV'; the
 for f in core/eider_core.c core/eider_rt.c; do
   if $CC $STRICT -c "$f" -o "$T/o.o" 2>"$T/log"; then echo "ok   strict $f"; else echo "FAIL strict $f"; cat "$T/log"; fail=1; fi
 done
+fi
 
 # run NAME FLAGS...: build rt_test with FLAGS and run it
 run() {
+  mine run "$@" || return
   name=$1; shift
   if ! $CC $STRICT "$@" -o "$T/rt_$name" tests/core/rt_test.c core/eider_rt.c -pthread 2>"$T/log"; then
     echo "FAIL rt ($name): build"; cat "$T/log"; fail=1; return
@@ -50,6 +57,7 @@ run() {
 # core NAME FLAGS...: build core_test and os_test with FLAGS and run them (each re-executes
 # itself as the child)
 core() {
+  mine core "$@" || return
   name=$1; shift
   for t in core os ns; do
     if ! $CC $STRICT "$@" -o "$T/${t}_$name" tests/core/${t}_test.c core/eider_core.c -pthread 2>"$T/log"; then
@@ -65,6 +73,7 @@ core() {
 
 # task NAME FLAGS...: build task_test (the scheduler) with FLAGS against the runtime and the core
 task() {
+  mine task "$@" || return
   name=$1; shift
   if ! $CC $STRICT "$@" -o "$T/task_$name" tests/core/task_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
     echo "FAIL task ($name): build"; cat "$T/log"; fail=1; return
@@ -81,6 +90,7 @@ task() {
 # EIDER_IO_URING=off, under seccomp filters that refuse io_uring_setup (EPERM, ENOSYS) or
 # epoll_pwait2, and on threads. Linux only.
 uring() {
+  mine uring "$@" || return
   name=$1; shift
   [ "$(uname -s)" = Linux ] || return
   if ! $CC $STRICT -DEC_TEST_HOOKS "$@" -o "$T/uring_$name" tests/core/uring_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
@@ -97,6 +107,7 @@ uring() {
 # run it: it re-executes itself for each case, and skips the cases that need a seccomp filter
 # or Landlock where the kernel has none to give (its last line says which). Linux only.
 sandbox() {
+  mine sandbox "$@" || return
   name=$1; shift
   [ "$(uname -s)" = Linux ] || return
   if ! $CC $STRICT "$@" -o "$T/sandbox_$name" tests/core/sandbox_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
@@ -114,6 +125,7 @@ sandbox() {
 # <sys/syscall.h>, where the header has the name; a call the table says the target lacks has no
 # SYS_ name there. Compile-time only.
 sandbox_numbers() {
+  mine sandbox_numbers "$@" || return
   name=$1; shift
   {
     printf '#define _GNU_SOURCE 1\n#include <sys/syscall.h>\n'
@@ -129,6 +141,7 @@ sandbox_numbers() {
 
 # prof NAME FLAGS...: build prof_test with FLAGS against the profiling runtime and run it
 prof() {
+  mine prof "$@" || return
   name=$1; shift
   if ! $CC $STRICT -DEI_RT_PROFILE "$@" -I core -o "$T/prof_$name" tests/core/prof_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
     echo "FAIL prof ($name): build"; cat "$T/log"; fail=1; return
@@ -143,6 +156,7 @@ prof() {
 # proftask NAME FLAGS...: the shadow stack across a task's park (#209): the profiling runtime
 # with its tasks on 4 workers, parking and moving between them
 proftask() {
+  mine proftask "$@" || return
   name=$1; shift
   if ! $CC $STRICT -DEI_RT_PROFILE "$@" -I core -o "$T/proftask_$name" tests/core/prof_task_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
     echo "FAIL proftask ($name): build"; cat "$T/log"; fail=1; return
@@ -170,7 +184,7 @@ sanitizer() {
     # (ASan's and TSan's runtimes make system calls of their own: no sandbox legs there)
     case $name in ubsan-trap) sandbox "$name" -O1 -g "$@" ;; esac
   else
-    echo "skip rt ($name): $CC cannot build or run with $*"
+    note "skip rt ($name): $CC cannot build or run with $*"
   fi
 }
 
@@ -188,14 +202,14 @@ prof O2 -O2
 proftask O2 -O2
 # the ucontext switch is glibc's (musl has no swapcontext): its legs run where the C library has it
 printf '#include <ucontext.h>\nint main(void) { ucontext_t a, b; getcontext(&b); if (0) swapcontext(&a, &b); return 0; }\n' > "$T/uc.c"
-if $CC -o "$T/uc" "$T/uc.c" >/dev/null 2>&1 && "$T/uc" >/dev/null 2>&1; then ucontext=1; else ucontext=0; echo "skip the ucontext legs: the C library has no swapcontext"; fi
+if $CC -o "$T/uc" "$T/uc.c" >/dev/null 2>&1 && "$T/uc" >/dev/null 2>&1; then ucontext=1; else ucontext=0; note "skip the ucontext legs: the C library has no swapcontext"; fi
 [ $ucontext = 1 ] && proftask ucontext -O2 -DEI_TASK_UCONTEXT
 uring O2 -O2
 [ $ucontext = 1 ] && uring ucontext -O2 -DEI_TASK_UCONTEXT
 sandbox O2 -O2
 # the same without the kernel's headers, as in a musl sysroot that has none: the numbers the core writes out itself
 sandbox no-linux-headers -O2 -DEI_NO_LINUX_HEADERS
-if [ "$(uname -s)" = Linux ]; then
+if [ "$(uname -s)" = Linux ] && mine ns no-linux-headers; then
   if $CC $STRICT -O2 -DEI_NO_LINUX_HEADERS -o "$T/ns_nolinux" tests/core/ns_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log" && "$T/ns_nolinux" >"$T/out" 2>&1; then
     echo "ok   ns (no-linux-headers): $(tail -1 "$T/out")"
   else echo "FAIL ns (no-linux-headers)"; cat "$T/log" "$T/out" 2>/dev/null | tail -20; fail=1; fi
@@ -213,6 +227,7 @@ task O2 -O2
 # x86-64 with musl runs here (a static binary); AArch64 (glibc and musl) runs under qemu-aarch64 if that is
 # installed and is only built otherwise. On an AArch64 or musl machine the legs above are the test.
 task_cross() {
+  mine task_cross "$@" || return
   tgt=$1; shift
   if ! "$zig" cc -target "$tgt" $STRICT -O2 -o "$T/task_$tgt" tests/core/task_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
     echo "FAIL task ($tgt): build"; cat "$T/log"; fail=1; return
@@ -239,6 +254,7 @@ fi
 sandbox_cross() {
   tgt=$1; shift
   sandbox_numbers "$tgt" "$zig" cc -target "$tgt"
+  mine sandbox_cross "$tgt" "$@" || return
   if ! "$zig" cc -target "$tgt" $STRICT -O2 -o "$T/sandbox_$tgt" tests/core/sandbox_test.c core/eider_rt.c core/eider_core.c -pthread 2>"$T/log"; then
     echo "FAIL sandbox ($tgt): build"; cat "$T/log"; fail=1; return
   fi
@@ -250,7 +266,7 @@ sandbox_cross() {
   fi
 }
 if [ -z "$zig" ]; then
-  echo "skip task, sandbox (cross: x86_64-linux-musl, aarch64-linux-gnu, aarch64-linux-musl): needs zig (ZIG, PATH, or mise)"
+  note "skip task, sandbox (cross: x86_64-linux-musl, aarch64-linux-gnu, aarch64-linux-musl): needs zig (ZIG, PATH, or mise)"
 else
   [ "$(uname -m)" = x86_64 ] && task_cross x86_64-linux-musl env
   if [ "$(uname -s)" = Linux ]; then
@@ -286,11 +302,11 @@ task_san() {
   if $CC "$@" -o "$T/probe" "$T/probe.c" -pthread >/dev/null 2>&1 && "$T/probe" >/dev/null 2>&1; then
     task "$name" -O1 -g "$@" -DEI_TASK_UCONTEXT -DEI_TEST_SANITIZED
   else
-    echo "skip task ($name): $CC cannot build or run with $*"
+    note "skip task ($name): $CC cannot build or run with $*"
   fi
 }
 task_san tsan,ucontext -fsanitize=thread
 task_san asan+ubsan,ucontext -fsanitize=address,undefined -fno-sanitize-recover=undefined
 # the thread pointer across a park, on the architecture that caches it (#204)
-sh tests/core/tls_park.sh || fail=1
-exit $fail
+if mine tls_park; then sh tests/core/tls_park.sh || fail=1; fi
+side_by_side

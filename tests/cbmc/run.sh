@@ -5,9 +5,14 @@
 # Skips, with the reason, where cbmc is absent (the Fedora 44 release image has it, scripts/release-env/).
 cd "$(dirname "$0")/../.." || exit 1
 if ! command -v cbmc >/dev/null 2>&1; then echo "skip cbmc: cbmc is not installed (the release image has it, scripts/release-env/)"; exit 0; fi
-fail=0
+# the checks run side by side, at most $CBMC_JOBS at once (default: half the CPUs, at least 2)
+self=tests/cbmc/run.sh
+jobs=${CBMC_JOBS:-$(n=$(($(nproc 2>/dev/null || echo 4) / 2)); [ "$n" -lt 2 ] && n=2; echo "$n")}
+. scripts/side-by-side.sh
+fail=0; mut=
 OPTS="-DEI_RT_PORTABLE --object-bits 14 --bounds-check --pointer-check --signed-overflow-check --unsigned-overflow-check --unwind 40 --unwinding-assertions"
 check() { # name file [extra flags]
+  mine check "$@" || return
   name=$1; f=$2; shift 2
   out=$(cbmc core/eider_rt.c "tests/cbmc/$f.c" --function harness $OPTS "$@" 2>&1)
   if echo "$out" | grep -q "^VERIFICATION SUCCESSFUL"; then
@@ -18,6 +23,7 @@ check() { # name file [extra flags]
 }
 # a harness that includes core/eider_rt.c itself (to reach its static functions) is checked alone
 check_alone() { # name file [extra flags]
+  mine check_alone "$@" || return
   name=$1; f=$2; shift 2
   out=$(cbmc "tests/cbmc/$f.c" --function harness ${OPTS%--unwind 40*}"$@" --unwinding-assertions 2>&1)
   if echo "$out" | grep -q "^VERIFICATION SUCCESSFUL"; then
@@ -32,6 +38,7 @@ check_alone timer_heap timer_heap -DN=4 --unwind 5
 COMMON="-DEI_RT_PORTABLE --bounds-check --pointer-check --signed-overflow-check --unwinding-assertions --slice-formula"
 U=--unsigned-overflow-check
 chk() { # name expect(ok|fail) harness extra-flags... : expect fail = a mutant, which must be caught (VERIFICATION FAILED)
+  [ -n "$mut" ] || mine chk "$@" || return
   name=$1; want=$2; f=$3; shift 3
   out=$(timeout 600 cbmc "tests/cbmc/$f.c" -Icore --function harness $COMMON "$@" 2>&1)
   if echo "$out" | grep -q "^VERIFICATION SUCCESSFUL"; then got=ok; elif echo "$out" | grep -q "^VERIFICATION FAILED"; then got=fail; else got=error; fi
@@ -40,13 +47,14 @@ chk() { # name expect(ok|fail) harness extra-flags... : expect fail = a mutant, 
   else echo "FAIL cbmc $name: expected $want, got $got"; echo "$out" | grep -E "FAILURE|failed|ERROR|too many|rror" | head -6; fail=1; fi
 }
 mutant() { # name harness source-file sed-expression extra-flags... : the harness run on a broken copy of the source must fail
+  mine mutant "$@" || return
   name=$1; f=$2; src=$3; ex=$4; shift 4
-  mut=tests/cbmc/mut_tmp.c
+  mut=$(mktemp -d)/mut_tmp.c # (not in the checkout, whose files are the inputs of scripts/green.sh)
   sed "$ex" "$src" > "$mut"
-  if cmp -s "$src" "$mut"; then echo "FAIL cbmc mutant $name: the edit did not change $src"; fail=1; rm -f "$mut"; return; fi
+  if cmp -s "$src" "$mut"; then echo "FAIL cbmc mutant $name: the edit did not change $src"; fail=1; rm -rf "${mut%/*}"; mut=; return; fi
   case $src in *core.c) def='-DCORE_C="mut_tmp.c"' ;; *) def='-DRT_C="mut_tmp.c"' ;; esac
-  chk "mutant $name" fail "$f" "$def" "$@"
-  rm -f "$mut"
+  chk "mutant $name" fail "$f" "$def" "-I${mut%/*}" "$@"
+  rm -rf "${mut%/*}"; mut=
 }
 chk core_arg ok core_proc -DMODE=0 -DL=4 --unwind 8 --object-bits 14 $U
 chk core_out ok core_proc -DMODE=1 --unwind 9 --object-bits 8 $U
@@ -67,4 +75,4 @@ mutant spawn_env_size core_proc core/eider_core.c 's/calloc(base + (size_t)n + 1
 mutant out_u64_loop core_proc core/eider_core.c '/static void out_u64/,/^}/s/i < 8/i < 7/' -DMODE=1 --unwind 9 --object-bits 8 $U
 for h in grow_cap buf_alloc list_open_close str_slice; do check $h $h; done
 for n in 0 1 2; do for k in 0 1 2; do check "str_cat n=$n k=$k" str_cat -DN=$n -DK=$k; done; done
-exit $fail
+side_by_side

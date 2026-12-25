@@ -254,7 +254,8 @@ So:
 | prose (`docs/`, `CHANGELOG.md`) | the legs `docs` and `misc` |
 | one library | that library, the libraries that build on it, and `misc` when `vendor.lock` changes |
 | a test of std | the legs `std`, `compiler`, `driver`, `safety`, `sanfuzz` and `misc` (they read every `.ei` file), seed and selfhost, the full clang matrix |
-| the compiler, core or std | nearly everything |
+| the compiler or std | everything but `memsafe` (proofs, CBMC) |
+| the C core | everything |
 
 Nothing is recorded for a unit that failed, skipped something, or whose files changed while it ran. What a run with
 sanitizers passed also counts for a run without them, so the release tests don't repeat the
@@ -271,7 +272,8 @@ The records are files in `target/green` (`$EIDER_GREEN_DIR` names another direct
 machine to keep them.
 
 What does run, runs in parallel: the legs (`$VERIFY_JOBS`), and inside them the parts of `test-compiler.sh`
-(`$TEST_JOBS`), the libraries of `check-tools.sh` (`$TOOLS_JOBS`) and the run tests (`$RUN_JOBS`).
+(`$TEST_JOBS`), the libraries of `check-tools.sh` (`$TOOLS_JOBS`), the run tests (`$RUN_JOBS`), and the C core's and CBMC's checks
+(`$CORE_JOBS`, `$CBMC_JOBS`).
 
 ### Signing in GitHub
 

@@ -45,8 +45,9 @@ ignored() {
     docs|misc) echo '^$'; return ;;
     # the front-end sweep, fmt and the fuzzer read every .ei file there is
     compiler|driver|safety|sanfuzz|oracle) echo "$prose|^proofs/"; return ;;
-    memsafe) echo "$prose"; return ;;
-    core) own='tests/core/' ;;
+    # the proofs and CBMC read the model and the C core, not the compiler
+    memsafe) echo "$prose|^(compiler|std|packages|examples|debug|seed)/|^(compiler/)?tests/|^install[.]sh\$ own tests/cbmc/"; return ;;
+    core) own='tests/core/' ;; # (tls_park.sh there builds a program with the Eider compiler)
     std) own='tests/std/' ;;
     export) own='tests/export/' ;;
     crypto) own='tests/crypto/' ;;
@@ -101,7 +102,8 @@ inputs() {
   case $1 in tool-*) for c in openssl curl python3 psql nghttp; do echo "$c $(command -v $c >/dev/null && first $c $([ $c = openssl ] && echo version || echo --version))"; done ;; esac
   # the C library the cross builds link
   case $1 in driver) for d in "$EIDER_SYSROOT" "$EIDER_SYSROOT_AARCH64"; do echo "sysroot $(git hash-object "$d/usr/lib/libc.a" 2>/dev/null || echo none)"; done ;; esac
-  case $1 in crypto|tool-*|eider|pkg) (cd target/crypto 2>/dev/null && ls -d */ 2>/dev/null | sed 's/^/crypto-backend /') ;; esac
+  # the backends that are built (not what the tests build there: sanitizer builds, scratch files)
+  case $1 in crypto|tool-*|eider|pkg) (cd target/crypto 2>/dev/null && ls -d */ 2>/dev/null | grep -vE '^(test|fetch)/|-(san|src)/$' | sed 's/^/crypto-backend /') ;; esac
   case $1 in oracle|compiler|selfhost|clang-*) echo "landlock $(grep -c '_sys_landlock_create_ruleset$' /proc/kallsyms 2>/dev/null)" ;; esac
   # clang-<N>: which clang that is (its path is not an input: its version is)
   case $1 in oracle) echo "binary $(git hash-object "$2")" ;; clang-*) echo "clang $(first "$2" --version)" ;; esac

@@ -48,12 +48,13 @@ change() {
 change docs/a.md "docs misc"
 change README.md "docs misc"
 change scripts/ship.sh "docs misc"
-change std/a.ei all
+noncore=$(echo $all | sed "s/ memsafe / /")
+change std/a.ei "$noncore"
 change core/a.c all
-change compiler/main.ei all
+change compiler/main.ei "$noncore"
 change VERSION all
 change scripts/verify.sh all
-readers="compiler driver safety sanfuzz seed docs misc memsafe selfhost"
+readers="compiler driver safety sanfuzz seed docs misc selfhost"
 change tests/std/a.ei "$readers std"
 change tests/core/a.c "$readers core"
 change tests/pkg/a.sh "$readers pkg"
