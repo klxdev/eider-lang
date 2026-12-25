@@ -466,6 +466,8 @@ for f in $(ls tests/run/*.ei compiler/tests/run/*.ei | sharded); do
       else
         echo "FAIL sanitize ($s): eiderc $cmd $f"
         diff $tmp/got $tmp/out | head -10
+        # (what it said, when the program's own missing output fills those lines)
+        sed -n '/^--- stderr/,$p' $tmp/out | head -12 | sed 's/^/    /'
         fail=1
       fi
     done

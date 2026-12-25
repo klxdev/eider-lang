@@ -102,6 +102,7 @@ inputs() {
   # the C library the cross builds link
   case $1 in driver) for d in "$EIDER_SYSROOT" "$EIDER_SYSROOT_AARCH64"; do echo "sysroot $(git hash-object "$d/usr/lib/libc.a" 2>/dev/null || echo none)"; done ;; esac
   case $1 in crypto|tool-*|eider|pkg) (cd target/crypto 2>/dev/null && ls -d */ 2>/dev/null | sed 's/^/crypto-backend /') ;; esac
+  case $1 in oracle|compiler|selfhost|clang-*) echo "landlock $(grep -c '_sys_landlock_create_ruleset$' /proc/kallsyms 2>/dev/null)" ;; esac
   # clang-<N>: which clang that is (its path is not an input: its version is)
   case $1 in oracle) echo "binary $(git hash-object "$2")" ;; clang-*) echo "clang $(first "$2" --version)" ;; esac
   ig=$(ignored "$1"); own=; case $ig in *" own "*) own=${ig##* own }; ig=${ig% own *} ;; esac
@@ -135,7 +136,9 @@ case $1 in
   write)
     k=${2%% *}
     cat >"$T/log"
-    grep -qi '^ *\(FAIL\|skip\)' "$T/log" && exit 0
+    # (without Landlock in the kernel some sandbox rules can't be tested, which the compiler leg accepts: the
+    # kernel's list is in that key)
+    grep -v '^skip sandbox: the kernel has no Landlock' "$T/log" | grep -qi '^ *\(FAIL\|skip\)' && exit 0
     grep -q '^ok' "$T/log" || exit 0
     # the files may have changed while the tests ran: then nobody knows what was tested
     [ "$(key "$3" "$4")" = "$k" ] || exit 0
