@@ -254,6 +254,7 @@ So:
 | prose (`docs/`, `CHANGELOG.md`) | the legs `docs` and `misc` |
 | one library | that library, the libraries that build on it, and `misc` when `vendor.lock` changes |
 | a test of std | the legs `std`, `compiler`, `driver`, `safety`, `sanfuzz` and `misc` (they read every `.ei` file), seed and selfhost, the full clang matrix |
+| a C or shell file of `tests/core` or `tests/cbmc` | the legs `core` or `memsafe`, `docs` and `misc` |
 | the compiler or std | everything but `memsafe` (proofs, CBMC) |
 | the C core | everything |
 

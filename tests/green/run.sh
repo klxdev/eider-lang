@@ -7,9 +7,9 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 for v in $(env | sed -n 's/^\(EIDER_[A-Z0-9_]*\|VERIFY_[A-Z0-9_]*\|SAN\|SEED\|CC\|CXX\|WASM_CC\)=.*/\1/p'); do unset "$v"; done
 r=$T/eider-lang
-mkdir -p "$r/scripts" "$r/std" "$r/core" "$r/compiler" "$r/docs" "$r/tests/std" "$r/tests/core" "$r/tests/run" "$r/tests/pkg" "$T/eider-http/scripts" "$T/eider-logging" "$T/eider-toml"
+mkdir -p "$r/scripts" "$r/std" "$r/core" "$r/compiler" "$r/docs" "$r/tests/std" "$r/tests/core" "$r/tests/cbmc" "$r/tests/run" "$r/tests/pkg" "$T/eider-http/scripts" "$T/eider-logging" "$T/eider-toml"
 cp "$root/scripts/green.sh" "$root/scripts/check-tools.sh" "$r/scripts/"
-for f in VERSION README.md docs/a.md install.sh std/a.ei core/a.c compiler/main.ei tests/std/a.ei tests/core/a.c tests/run/a.ei tests/pkg/a.sh scripts/verify.sh scripts/ship.sh; do echo one >"$r/$f"; done
+for f in VERSION README.md docs/a.md install.sh std/a.ei core/a.c compiler/main.ei tests/std/a.ei tests/core/a.c tests/core/a.ei tests/cbmc/a.c scripts/side-by-side.sh tests/run/a.ei tests/pkg/a.sh scripts/verify.sh scripts/ship.sh; do echo one >"$r/$f"; done
 echo target/ >"$r/.gitignore"
 for d in eider-http eider-logging eider-toml; do echo one >"$T/$d/a.ei"; (cd "$T/$d" && git init -q); done
 mkdir -p "$T/eider-toml/scripts"
@@ -56,7 +56,10 @@ change VERSION all
 change scripts/verify.sh all
 readers="compiler driver safety sanfuzz seed docs misc selfhost"
 change tests/std/a.ei "$readers std"
-change tests/core/a.c "$readers core"
+change tests/core/a.ei "$readers core"
+change tests/core/a.c "core docs misc"
+change tests/cbmc/a.c "memsafe docs misc"
+change scripts/side-by-side.sh "core memsafe docs misc"
 change tests/pkg/a.sh "$readers pkg"
 change tests/run/a.ei "$readers gcc tsan clang-20-quick"
 change install.sh "$readers eider"

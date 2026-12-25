@@ -40,11 +40,13 @@ ignored() {
   prose='^[A-Z]+[.]md$|^LICENSE$|^docs/|^[.]claude/|^[.]github/'
   # these scripts release or measure; no test runs them
   prose="$prose|^scripts/(ship|publish|qualify|release|sign-release|release-key|bench|build-bench|frontend-bench|idle-bench|llvm-bench|task-bench|profile-compiler)[.]sh\$"
+  # the C core's, CBMC's and this script's tests: C and shell files that only the legs core, memsafe and misc read
+  ctests='^tests/(core|cbmc|green)/.*[.](c|sh)$|^scripts/side-by-side[.]sh$'
   # the tests of other legs: `own` is what this one reads of tests/ and compiler/tests/
   case $1 in
     docs|misc) echo '^$'; return ;;
     # the front-end sweep, fmt and the fuzzer read every .ei file there is
-    compiler|driver|safety|sanfuzz|oracle) echo "$prose|^proofs/"; return ;;
+    compiler|driver|safety|sanfuzz|oracle) echo "$prose|$ctests|^proofs/"; return ;;
     # the proofs and CBMC read the model and the C core, not the compiler
     memsafe) echo "$prose|^(compiler|std|packages|examples|debug|seed)/|^(compiler/)?tests/|^install[.]sh\$ own tests/cbmc/"; return ;;
     core) own='tests/core/' ;; # (tls_park.sh there builds a program with the Eider compiler)
@@ -56,8 +58,9 @@ ignored() {
     gcc|clang|asan|tsan) own='tests/run' ;;
     clang-*-quick) own='tests/(run|checks|oracle)' ;;
     tool-*) own='tests/crypto/' ;;
-    *) echo "$prose|^proofs/"; return ;;
+    *) echo "$prose|$ctests|^proofs/"; return ;;
   esac
+  [ "$1" = core ] || prose="$prose|$ctests"
   echo "$prose|^proofs/|^(compiler/)?tests/|^install[.]sh\$ own $own"
 }
 # tree <dir> [regex of ignored paths] [regex of own paths]: a line per file, `<hash> <path>`
