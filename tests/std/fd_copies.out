@@ -1,0 +1,14 @@
+copy: same descriptor true
+copy: open after the copy went true
+copy: open at the end false
+reused number true, open true
+in records true a2
+in records: open after the copies went true
+in records: open at the end false
+written: open true, still the same true
+replaced: open true
+written: open at the end false
+thread: same true
+thread: open at the end false
+lock: free after the copies went false
+lock: free at the end true

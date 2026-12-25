@@ -288,7 +288,12 @@ Git packages live in a shared, immutable store, `$EIDER_HOME` (default `~/.eider
   index/<commit>            the content hash of that commit's export
   caps/<key>                what a package uses, as the compiler said (below)
   tmp/                      staging
+  lock/<url-as-name>        locked while the mirror of that name is cloned or updated
 ```
+
+Several `eider-pkg` runs may use one store at the same time (parallel builds of one user, CI jobs that share a
+home): each works in a staging directory of its own and renames what it finished into place. What a run that was
+killed left in `tmp/` is removed by a later fetch, after a day.
 
 A store directory whose files no longer match their hash is an error, never silently
 used. The compiler finds a git package in `.vendor/<name>` next to the lock when that

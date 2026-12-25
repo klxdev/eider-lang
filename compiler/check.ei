@@ -7730,6 +7730,7 @@ fn compile_value(inout c: C, e: u32, dest: Dest, exp: u32) -> Result[u32, diag.D
         return r
     }
     if n.kind == ast.ELambda && dest.kind == D_DISCARD { return Err(dropped_closure(c, n)) }
+    if dest.kind == D_DISCARD { dropped_minus(c, n)? }
     let v = expr(inout c, e, exp)?
     if v.ty == types.NEVER { return Ok(types.NEVER) }
     if n.kind == ast.ELambda && exp != NONE && types.kind(c.t, exp) != types.T_FN && !same(c, v.ty, exp) {
@@ -7778,6 +7779,21 @@ fn dropped_closure(c: C, n: ast.Node) -> diag.Diag {
     let h = closure_line_help(c, n)
     if h.len() > 0 { d.help = h }
     d
+}
+
+/// E0124 for a dropped value that starts with a `-` at the start of a line, under a line that ends like an
+/// operand (docs/compiler.md, "C8.132"): `let x = a` followed by `- b`. The `-` is the leftmost
+/// operand's: `- b * 2` is `(-b) * 2`.
+fn dropped_minus(c: C, n: ast.Node) -> Result[bool, diag.Diag] {
+    let mut l = n
+    while l.kind == ast.EBinary { l = nd(c, l.b) }
+    if l.kind != ast.EUnary || l.a != 0 { return Ok(false) }
+    let toks = c.p.mods[c.am as usize].toks
+    let h = lex.minus_help(toks, lex.tok_at(toks, l.line, l.col))
+    if h.len() == 0 { return Ok(false) }
+    let mut d = errh("E0124", l.line, l.col, s("this line is a value of its own, which is dropped: it does not continue the line above"), "")
+    d.help = h
+    Err(d)
 }
 
 fn is_result_ty(c: C, ty: u32) -> bool {

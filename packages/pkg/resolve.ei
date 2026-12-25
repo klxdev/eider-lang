@@ -411,7 +411,15 @@ pub type Found = { cs: List[PkgCaps], kept: bool }
 /// root's dependencies (`direct`) get `every` too; `home` is the store, whose tmp/ holds the
 /// probe programs and whose caps/ the answers, read back only when `use_kept`.
 pub fn all_caps(pkgs: List[lockfile.Pkg], direct: List[List[u8]], eiderc: List[u8], home: List[u8], use_kept: bool) -> Result[Found, String] uses io, fs, net {
-    let tmp = fs.join(home, sys.lit("tmp"))
+    let tmp = store.staging(home, sys.lit("caps"))?
+    store.sweep(home, tmp)
+    let r = caps_in(tmp, pkgs, direct, eiderc, home, use_kept)
+    fs.remove_all(tmp)?
+    r
+}
+
+/// `all_caps`, with the probe programs in `tmp`.
+fn caps_in(tmp: List[u8], pkgs: List[lockfile.Pkg], direct: List[List[u8]], eiderc: List[u8], home: List[u8], use_kept: bool) -> Result[Found, String] uses io, fs, net {
     let mut out: List[PkgCaps] = List.new()
     // where each package is: the eider.lock of every probe
     let mut graph: List[caps.Where] = List.new()

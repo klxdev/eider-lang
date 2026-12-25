@@ -6887,3 +6887,19 @@ This finds every endless instantiation: there are finitely many declarations, so
 come back without end, and with finitely many types of each size its arguments must grow.
 
 Tests: compiler/tests/check/fail/e0123_*.ei, check/pass/generic_nesting_finite.ei.
+
+## C8.132: a dropped line that starts with `-` (#299)
+
+Decision C990. Code: check.ei (`dropped_minus`), lex.ei (`minus_help`).
+
+`-` can't continue the line above (C8.130), because a line `-b` is valid: as a block's value, and as the
+pattern of an arm. As a statement it does nothing, and after `let x = a` it is most often a lost operand. So
+where a value is compiled with the destination `D_DISCARD`, as for a dropped closure, its leftmost operand
+is looked at (down the left sides of the binary operators, since `- b * 2` is `(-b) * 2`). When that is a
+negation, its `-` starts a line and the line above ends like an operand (`after_operand`, the test of
+`line_help`), the line is E0124 with the help "to continue the line above, put `-` at its end".
+
+`line_help` itself leaves `-` out: it is also asked for tokens the parser did not expect, where a `-` at the
+start of a line is no hint of anything.
+
+Tests: compiler/tests/check/fail/e0124_line_minus*.ei, compiler/tests/check/pass/line_minus_values.ei.

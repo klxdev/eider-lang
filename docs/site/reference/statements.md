@@ -42,7 +42,8 @@ of the right type, or with something that doesn't return normally (`return`, `br
 return i32, but its body ends without producing one".
 
 A closure whose value nothing takes is E0124: a statement of its own, or the last line of a loop
-body, of a function without a result, or of a branch or arm whose value is dropped.
+body, of a function without a result, or of a branch or arm whose value is dropped. So is a line that starts
+with `-`, after a line that ends like an operand, when nothing takes its value.
 
 ```eider
 fn sign(n: i32) -> i32 {

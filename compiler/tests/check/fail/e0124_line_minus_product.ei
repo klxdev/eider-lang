@@ -1,0 +1,11 @@
+// expect: E0124 5:9
+// the line is (-b) * 2 + 1: its leftmost operand is the negation
+fn f(a: i32, b: i32) -> i32 {
+    let x = a.abs()
+        - b * 2 + 1
+    x
+}
+
+fn main() uses io {
+    print("{f(3, 1)}")
+}

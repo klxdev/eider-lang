@@ -87,21 +87,30 @@ pub fn close(fd: i32) -> Result[bool, String] uses io {
 /// (an unnamed value is dropped at once). Its `Drop` ignores the result of the close; call `sync` first for a file
 /// whose data must be safely on disk. A trap does not run drops (`Task.catch` leaks it); the kernel closes it when the
 /// process ends. Take the raw number with `raw` for the calls above; do not close that number yourself.
-pub type Owned = { fd: i32 }
+pub type Owned = { fd: i32, own: Mutex[Closer] }
 
-impl Drop for Owned {
+/// What the copies of an `Owned` share, so that the descriptor is closed once, when the last of
+/// them goes. Part of `Owned`'s representation, not something to make by hand (`own` makes both).
+pub type Closer = { fd: i32 }
+
+impl Drop for Closer {
     fn drop(inout self) {
         if self.fd >= 0 { os.fd_release(self.fd) }
     }
 }
 
+/// `f.copy()` is the same descriptor, like any other copy of the handle (`fd.dup` makes a second one).
+impl Copy for Owned {
+    fn copy(self) -> Owned { Owned(self.fd, self.own) }
+}
+
 /// Take ownership of descriptor `n` (a number just made by `open`, `pipe`, `dup`, ...): it closes when the `Owned` goes.
-pub fn own(n: i32) -> Owned { Owned(n) }
+pub fn own(n: i32) -> Owned { Owned(n, Mutex.new(Closer(n))) }
 
 /// `open`, as a descriptor that closes itself.
 pub fn open_owned(path: List[u8], flags: i32, mode: i32) -> Result[Owned, String] uses fs {
     let n = open(path, flags, mode)?
-    Ok(Owned(n))
+    Ok(own(n))
 }
 
 impl Owned {

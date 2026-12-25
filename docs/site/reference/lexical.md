@@ -28,8 +28,8 @@ newline. The parser skips newlines where a statement can't end:
   continues the expression above it.
 
 A line that starts with any other operator doesn't continue the line above. `-x` on its own line is a
-statement of its own, and `|| b` is a closure without parameters: as a statement it is E0124, whose
-help says to put the `||` at the end of the line above. `*`, `<`, `>`, `&` and `|` at the start of a line
+negation, and `|| b` is a closure without parameters: where nothing takes its value it is E0124, whose
+help says to put the operator at the end of the line above. `*`, `<`, `>`, `&` and `|` at the start of a line
 are errors with the same help. These operators go at the end of the line.
 
 ```eider

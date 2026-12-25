@@ -174,13 +174,15 @@ pub fn append_mode(path: List[u8], data: List[u8], mode: u32) -> Result[bool, St
 /// Keep it in a variable (`let held = fs.lock(...)?`; an unnamed value is dropped at once). It
 /// does not survive the process: the kernel releases it when the process ends, even by a trap, which
 /// does not run drops. See `lock`.
-pub type Lock = { fd: i32 }
+pub type Lock = { fd: i32, own: fd.Owned }
 
-impl Drop for Lock {
-    fn drop(inout self) {
-        if self.fd >= 0 { os.fd_release(self.fd) }
-    }
+/// `held.copy()` is the same lock, like any other copy of it.
+impl Copy for Lock {
+    fn copy(self) -> Lock { Lock(self.fd, self.own) }
 }
+
+/// The lock held on descriptor `n`, which is closed (and so unlocked) when the last holder goes.
+fn held(n: i32) -> Lock { Lock(n, fd.own(n)) }
 
 fn lock_error(path: List[u8], e: String) -> String {
     let mut m = String.from("cannot lock ")
@@ -213,7 +215,7 @@ fn lock_fd(path: List[u8]) -> Result[i32, String] uses fs {
 pub fn lock(path: List[u8], exclusive: bool) -> Result[Lock, String] uses fs {
     let f = lock_fd(path)?
     match fd.lock(f, exclusive, true) {
-        Ok(_) => Ok(Lock(f))
+        Ok(_) => Ok(held(f))
         Err(e) => {
             os.fd_release(f)
             Err(lock_error(path, e))
@@ -226,7 +228,7 @@ pub fn try_lock(path: List[u8], exclusive: bool) -> Result[Option[Lock], String]
     let f = lock_fd(path)?
     match fd.lock(f, exclusive, false) {
         Ok(got) => {
-            if got { return Ok(Some(Lock(f))) }
+            if got { return Ok(Some(held(f))) }
             os.fd_release(f)
             Ok(None)
         }
@@ -246,7 +248,7 @@ pub fn lock_until(path: List[u8], exclusive: bool, dl: time.Deadline) -> Result[
     while true {
         match fd.lock(f, exclusive, false) {
             Ok(got) => {
-                if got { return Ok(Some(Lock(f))) }
+                if got { return Ok(Some(held(f))) }
             }
             Err(e) => {
                 os.fd_release(f)

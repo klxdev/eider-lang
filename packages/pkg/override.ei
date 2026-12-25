@@ -144,9 +144,7 @@ pub fn copy_in(home: List[u8], name: List[u8], src: List[u8]) -> Result[store.Ex
     }
     let mut leaf = sys.lit("override-")
     bytes.append(inout leaf, name)
-    let tmp = fs.join(fs.join(home, sys.lit("tmp")), leaf)
-    fs.remove_all(tmp)?
-    fs.mkdir_all(tmp)?
+    let tmp = store.staging(home, leaf)?
     for f in files(src)? {
         let to = fs.join(tmp, f)
         fs.mkdir_all(fs.dirname(to))?
@@ -154,12 +152,8 @@ pub fn copy_in(home: List[u8], name: List[u8], src: List[u8]) -> Result[store.Ex
     }
     let h = store.tree_hash(tmp)?
     let dir = store.store_dir(home, name, h)
-    if fs.is_dir(dir) && bytes.eq(store.tree_hash(dir)?, h) {
-        fs.remove_all(tmp)?
-    } else {
-        fs.remove_all(dir)?
-        fs.mkdir_all(fs.dirname(dir))?
-        fs.rename(tmp, dir)?
-    }
+    // a copy that was changed since is replaced
+    if fs.is_dir(dir) && !bytes.eq(store.tree_hash(dir)?, h) { fs.remove_all(dir)? }
+    store.put(tmp, dir, h)?
     Ok(store.Export(dir, h))
 }

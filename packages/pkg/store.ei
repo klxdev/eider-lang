@@ -6,7 +6,11 @@
 //!                              use: a modified copy is an error, never silently reused)
 //!     index/<commit>           the full content hash of that commit's export
 //!     caps/<key>               what a package uses, as the compiler said (caps.ei)
-//!     tmp/                     staging for exports
+//!     tmp/                     staging, one directory for each use (`staging`)
+//!     lock/<url-as-name>       held while the mirror of that name is cloned or updated
+//!
+//! Several eider-pkg may use one store at the same time: what one makes is built in a directory
+//! of its own and renamed into place, and when another was first its result is used.
 //!
 //! The compiler reads this layout too (compiler/lock.ei `store_leaf`): a git package of a
 //! project is .vendor/<name> when that exists, else pkg/<name>-<hash16> here, the hash being
@@ -17,6 +21,7 @@ import std.bytes
 import std.fs
 import std.env
 import std.proc
+import std.random
 import pkg.sha256
 
 pub type Export = { dir: List[u8], hash: List[u8] }
@@ -57,12 +62,72 @@ pub fn tree_hash(dir: List[u8]) -> Result[List[u8], String] uses fs {
     Ok(out)
 }
 
-fn mirror_dir(home: List[u8], url: List[u8]) -> List[u8] {
+/// A new, empty directory in the store's tmp/ that no other run uses: `<leaf>-<random>`. The caller
+/// renames it into place or removes it.
+pub fn staging(home: List[u8], leaf: List[u8]) -> Result[List[u8], String] uses io, fs {
+    let mut name = leaf.copy()
+    name.push(45)
+    bytes.append(inout name, bytes.hex(random.bytes(8)?))
+    let dir = fs.join(fs.join(home, sys.lit("tmp")), name)
+    fs.mkdir_all(dir)?
+    Ok(dir)
+}
+
+/// Remove what runs that were killed left in tmp/: whatever is a day older than `mine`, a directory `staging`
+/// just made. What can't be looked at or removed stays.
+pub fn sweep(home: List[u8], mine: List[u8]) uses fs {
+    let tmp = fs.join(home, sys.lit("tmp"))
+    let now = match fs.stat(mine) {
+        Ok(st) => st.mtime_ns
+        Err(_) => { return }
+    }
+    let names = match fs.list(tmp) {
+        Ok(l) => l
+        Err(_) => { return }
+    }
+    for n in names {
+        let p = fs.join(tmp, n)
+        match fs.lstat(p) {
+            Ok(st) => { if now - st.mtime_ns > 86400000000000 { let _ = fs.remove_all(p) } }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Move the finished directory `tmp`, whose content hash is `h`, to `dir` in the store. When another run
+/// put the same content there first, that one stays and `tmp` is removed.
+pub fn put(tmp: List[u8], dir: List[u8], h: List[u8]) -> Result[bool, String] uses fs {
+    fs.mkdir_all(fs.dirname(dir))?
+    match fs.rename(tmp, dir) {
+        Ok(_) => Ok(true)
+        Err(e) => {
+            let there = fs.is_dir(dir) && bytes.eq(tree_hash(dir)?, h)
+            fs.remove_all(tmp)?
+            if there { return Ok(false) }
+            Err(e)
+        }
+    }
+}
+
+/// Write a file so that a reader sees all of it or none.
+fn write_whole(home: List[u8], path: List[u8], data: List[u8]) -> Result[bool, String] uses io, fs {
+    let tmp = staging(home, sys.lit("file"))?
+    let f = fs.join(tmp, sys.lit("f"))
+    fs.write(f, data)?
+    fs.mkdir_all(fs.dirname(path))?
+    fs.rename(f, path)?
+    fs.remove_all(tmp)
+}
+
+fn mirror_dir(home: List[u8], url: List[u8]) -> List[u8] { fs.join(fs.join(home, sys.lit("git")), url_name(url)) }
+
+/// `url` as a file name.
+fn url_name(url: List[u8]) -> List[u8] {
     let mut name: List[u8] = List.new()
     for c in url {
         if bytes.is_ident(c) || c == 45 || c == 46 { name.push(c) } else { name.push(95) }
     }
-    fs.join(fs.join(home, sys.lit("git")), name)
+    name
 }
 
 fn git(args: List[List[u8]]) -> Result[List[u8], String] uses io, fs, net {
@@ -169,10 +234,17 @@ fn auth_args(url: List[u8]) -> List[List[u8]] uses io, fs, net {
     out
 }
 
-/// Clone the mirror of `url`, or bring an existing one up to date (tags may have moved).
+/// Clone the mirror of `url`, or bring an existing one up to date (tags may have moved). One run at a
+/// time does this for a mirror: two `git fetch` in one repository fail on each other's ref
+/// locks. A clone is made aside and renamed, so a mirror that exists is complete, also after a
+/// run that was killed.
 fn sync_mirror(home: List[u8], url: List[u8]) -> Result[bool, String] uses io, fs, net {
     let m = mirror_dir(home, url)
     let auth = auth_args(url)
+    let locks = fs.join(home, sys.lit("lock"))
+    fs.mkdir_all(locks)?
+    // a file system without locks: go on without (then only the renames protect the store)
+    let held = fs.lock(fs.join(locks, url_name(url)), true)
     if fs.exists(m) {
         let mut args = auth.copy()
         args.push(sys.lit("-C"))
@@ -185,14 +257,30 @@ fn sync_mirror(home: List[u8], url: List[u8]) -> Result[bool, String] uses io, f
         git(args)?
     } else {
         fs.mkdir_all(fs.dirname(m))?
+        let tmp = staging(home, sys.lit("clone"))?
         let mut args = auth.copy()
         args.push(sys.lit("clone"))
         args.push(sys.lit("--mirror"))
         args.push(sys.lit("--quiet"))
         args.push(url)
-        args.push(m)
-        git(args)?
+        args.push(tmp)
+        match git(args) {
+            Ok(_) => {}
+            Err(e) => {
+                fs.remove_all(tmp)?
+                return Err(e)
+            }
+        }
+        match fs.rename(tmp, m) {
+            Ok(_) => {}
+            Err(e) => {
+                // (only without the lock: another run made it meanwhile)
+                fs.remove_all(tmp)?
+                if !fs.exists(m) { return Err(e) }
+            }
+        }
     }
+    let _ = held
     Ok(true)
 }
 
@@ -266,9 +354,7 @@ pub fn checkout(home: List[u8], url: List[u8], commit: List[u8], name: List[u8],
             return Err(e)
         }
     }
-    let tmp = fs.join(fs.join(home, sys.lit("tmp")), commit)
-    fs.remove_all(tmp)?
-    fs.mkdir_all(tmp)?
+    let tmp = staging(home, commit)?
     let mut tar = tmp.copy()
     bytes.append(inout tar, sys.lit(".tar"))
     let mut args = a2(sys.lit("-C"), mirror_dir(home, url))
@@ -288,14 +374,8 @@ pub fn checkout(home: List[u8], url: List[u8], commit: List[u8], name: List[u8],
     fs.remove_all(tar)?
     let h = tree_hash(tmp)?
     let dir = store_dir(home, name, h)
-    if fs.exists(dir) {
-        fs.remove_all(tmp)?
-    } else {
-        fs.mkdir_all(fs.dirname(dir))?
-        fs.rename(tmp, dir)?
-    }
-    fs.mkdir_all(fs.dirname(index))?
-    fs.write(index, h)?
+    put(tmp, dir, h)?
+    write_whole(home, index, h)?
     Ok(Export(dir, h))
 }
 

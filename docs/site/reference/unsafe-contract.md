@@ -98,7 +98,9 @@ A C handle (a file descriptor, a `FILE *`, a library context) that an Eider valu
 once, on every way out of the scope that owns it, and not used afterwards. Eider's `Drop` gives that for a record: a
 record with its own `Drop` runs `drop` once, when its last holder goes (the end of its scope, an early `return`, `?`,
 `break`, an overwrite), and copies made by binding or passing are the same value, not a second one. So a handle type
-is a record with a `Drop`:
+is a record with a `Drop`. (`.copy()` and a write to a shared one do make a second value, which `drop` runs for too:
+[D6](ownership.md#d6-a-types-own-drop). A handle that users copy keeps the record with the `Drop` in a `Mutex` its
+copies share, as `fd.Owned` and `atomic.Atomic` do, with a `Copy` that returns the same handle.)
 
 ```eider
 import std.fd
@@ -116,7 +118,7 @@ fn main() {}
 `std/fd` has this for descriptors: `fd.Owned` (made by `fd.open_owned` or `fd.own(n)`, read with `raw()`) closes the
 descriptor once, when its last holder goes. It cannot be handed to C (a record with a `Drop` is not C-safe, E0803),
 it has no `Default` (a resource is not made from nothing, E0601), it cannot be closed twice (there is no `close` to
-call: `Drop` is the only way) and a copy of it is the same descriptor, not another. What it does not give: use after
+call: `Drop` is the only way) and a copy of it, also one made with `.copy()`, is the same descriptor, not another. What it does not give: use after
 close of the *number* you took with `raw()` (do not keep it past the `Owned`), and release on a trap (no drops run).
 
 A package writes such a type for its own C library the same way (since 0.10.2; decision C949): `drop` may declare

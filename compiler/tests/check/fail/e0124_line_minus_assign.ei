@@ -1,0 +1,11 @@
+// expect: E0124 8:9
+// also after an assignment, with blank and comment lines between, and as the last line of a loop body
+fn main() uses io {
+    let mut x = 10
+    for i in 0..3 {
+        x = (x + i)
+
+        - i // not subtracted
+    }
+    print(x)
+}

@@ -1,0 +1,88 @@
+// std/fd Owned and std/fs Lock: every copy is the same descriptor or lock, however it is made, so it is closed once,
+// when the last one goes (#300). To 0.10.7 `.copy()` and a write to a shared one made a second owner of the same number:
+// the first to go closed it under the other, and the second closed whatever had the number by then.
+
+import core.sys
+import std.fd
+import std.fs
+
+fn is_open(n: i32) -> bool uses fs { fd.stat(n).is_ok() }
+
+type Conn = { f: fd.Owned, name: String }
+
+fn main() uses io, fs, threads {
+    let dir = sys.lit("target/tmp/std_fd_copies")
+    fs.remove_all(dir).unwrap()
+    fs.mkdir_all(dir).unwrap()
+    let path = sys.lit("target/tmp/std_fd_copies/data")
+    fs.write(path, b"x").unwrap()
+
+    // .copy(): open until the last goes, whichever that is
+    let mut n = 0
+    {
+        let f = fd.open_owned(path, fd.READ, 0).unwrap()
+        n = f.raw()
+        {
+            let g = f.copy()
+            print("copy: same descriptor {g.raw() == n}")
+        }
+        print("copy: open after the copy went {is_open(n)}")
+    }
+    print("copy: open at the end {is_open(n)}")
+
+    // the number is reused at once by the next open: a second close would hit that file
+    let other = fd.open_owned(path, fd.READ, 0).unwrap()
+    print("reused number {other.raw() == n}, open {is_open(n)}")
+
+    // inside other values, and through a List's own copy
+    {
+        let a = Conn(fd.open_owned(path, fd.READ, 0).unwrap(), String.from("a"))
+        n = a.f.raw()
+        {
+            let mut b = a.copy()
+            b.name.push_str("2")
+            let xs = List[a, b]
+            let ys = xs.copy()
+            print("in records {ys[1].f.raw() == n} {ys[1].name}")
+        }
+        print("in records: open after the copies went {is_open(n)}")
+    }
+    print("in records: open at the end {is_open(n)}")
+
+    // a write to a shared one: the other holder keeps its descriptor
+    {
+        let a = fd.open_owned(path, fd.READ, 0).unwrap()
+        n = a.raw()
+        {
+            let mut held = List[a]
+            held[0].fd = -1
+        }
+        print("written: open {is_open(n)}, still the same {a.raw() == n}")
+        let mut xs = List[a]
+        xs[0] = fd.open_owned(path, fd.READ, 0).unwrap()
+        print("replaced: open {is_open(n)}")
+    }
+    print("written: open at the end {is_open(n)}")
+
+    // on another thread
+    {
+        let a = fd.open_owned(path, fd.READ, 0).unwrap()
+        n = a.raw()
+        let t = spawn(|| -> i32 { a.copy().raw() })
+        print("thread: same {t.join() == n}")
+    }
+    print("thread: open at the end {is_open(n)}")
+
+    // a lock is held until its last copy goes
+    let file = sys.lit("target/tmp/std_fd_copies/lock")
+    {
+        let a = fs.lock(file, true).unwrap()
+        {
+            let b = a.copy()
+            let c = List[b]
+        }
+        print("lock: free after the copies went {fs.try_lock(file, true).unwrap().is_some()}")
+    }
+    print("lock: free at the end {fs.try_lock(file, true).unwrap().is_some()}")
+    fs.remove_all(dir).unwrap()
+}

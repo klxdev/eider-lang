@@ -737,6 +737,9 @@ what the closure captures). This is most often a condition continued on a line t
 nowhere: a statement, and the last line of a loop body, of a function without a result, or of a
 block, branch or arm whose own value is dropped. A closure that is a block's used value is fine.
 
+Also a **line that starts with `-`** whose value is dropped, when the line above ends like an operand:
+`- b` on a line of its own is a negation, not a subtraction from the line above.
+
 ```eider,compile_fail=E0124
 fn either(a: bool, b: bool) -> bool {
     let x = a
@@ -746,7 +749,16 @@ fn either(a: bool, b: bool) -> bool {
 fn main() uses io { print("{either(false, true)}") }
 ```
 
-Fix: put `||` at the end of the line above. For a closure that is meant, bind it with `let`, pass
+```eider,compile_fail=E0124
+fn less(a: i32, b: i32) -> i32 {
+    let x = a
+        - b
+    x
+}
+fn main() uses io { print("{less(3, 1)}") }
+```
+
+Fix: put `||` or `-` at the end of the line above. For a closure that is meant, bind it with `let`, pass
 it or return it.
 
 ```eider

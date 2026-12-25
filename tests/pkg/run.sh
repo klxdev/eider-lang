@@ -1092,6 +1092,32 @@ rm -rf "$BIGDIR"
 check "and exported again" "locked 1 package(s)
 exit 0" "$(pkg bigapp fetch)"
 
+# ---- several runs at once on one store (#301): each stages its work apart and what is done first stays
+# together <n> <step> <env...>: n fetches of copies of bigapp and an override, on an empty store, all started at once
+rm -rf "$T/many"; mkdir -p "$T/many"
+together() {
+  rm -rf "$T/many/home"; mkdir -p "$T/many/home"
+  for i in 1 2 3 4 5 6 7 8; do rm -rf "$T/many/p$i"; cp -r "$T/bigapp" "$T/many/p$i"; rm -rf "$T/many/p$i/target"; done
+  for i in 1 2 3 4 5 6 7 8; do
+    (EIDER_HOME="$T/many/home" EIDER_PKG_OVERRIDE="$1" target/eider-pkg -C "$T/many/p$i" fetch > "$T/many/o$i" 2>&1; echo "exit $?" >> "$T/many/o$i") &
+  done
+  wait
+  cat "$T"/many/o[1-8] | sort | uniq -c | sed 's/^ *//'
+}
+TOGETHER="8 exit 0
+8 locked 1 package(s)"
+for round in 1 2 3; do
+  check "eight fetches at once on an empty store ($round)" "$TOGETHER" "$(together "")"
+done
+check "they leave one package and no staging" "1 0" "$(ls "$T/many/home/pkg" | wc -l | tr -d ' ') $(ls "$T/many/home/tmp" | wc -l | tr -d ' ')"
+check "and its content is what was locked" "$(sed -n 's/^hash = "\(.*\)"/\1/p' "$T/bigapp/eider.lock")" "$(tree_hash "$T"/many/home/pkg/big-*)"
+check "eight fetches at once with an override" "$TOGETHER" "$(together "big=$T/repos/big")"
+# what a killed run left is removed after a day, not before
+mkdir -p "$EIDER_HOME/tmp/old-1" "$EIDER_HOME/tmp/new-1"; touch -d "2 days ago" "$EIDER_HOME/tmp/old-1"
+pkg bigapp fetch > /dev/null
+check "old staging is swept" "new-1" "$(ls "$EIDER_HOME/tmp" | grep -- '-1$')"
+rm -rf "$EIDER_HOME/tmp/new-1" "$T/many"
+
 # ---- the version (VERSION, docs/site/tooling/releases.md)
 
 check "--version" "eider-pkg $(cat VERSION)

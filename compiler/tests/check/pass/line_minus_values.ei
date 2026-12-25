@@ -1,0 +1,37 @@
+// a line that starts with `-` is a value of its own; where the value is used, or nothing above could go on, it is no
+// dropped line (E0124)
+fn neg(a: i32) -> i32 {
+    let b = a + 1
+    -b
+}
+
+fn pick(up: bool, n: i32) -> i32 {
+    let m = n * 2
+    if up {
+        print_nothing()
+        -m
+    } else {
+        -n + 1
+    }
+}
+
+fn print_nothing() {}
+
+fn sign(n: i32) -> i32 {
+    match n {
+        1 => n
+        -1 => -n
+        _ => 0
+    }
+}
+
+fn main() uses io {
+    let k = {
+        let by = 10
+        -by
+    }
+    let both = 1 -
+        2
+        + 3
+    print(neg(1) + pick(true, 2) + pick(false, 3) + sign(-1) + k + both)
+}

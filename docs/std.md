@@ -381,7 +381,8 @@ the system calls where io_uring is missing or forbidden, or with `EIDER_IO_URING
 tests/std/fs_tasks.ei.
 
 `fd.Owned` is a descriptor that closes itself when its last holder goes (`fd.own(n)` takes one over, `fd.open_owned(path, flags, mode)`
-opens one, `raw()` gives the number for the `fd` functions).
+opens one, `raw()` gives the number for the `fd` functions). Every copy, also a `.copy()`, is the same descriptor
+(`fd.dup` makes a second one); it is closed once, when the last goes. Tests: tests/std/fd_owned.ei, tests/std/fd_copies.ei.
 
 ## Starting programs (`std/child`)
 

@@ -5,6 +5,34 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
+## 0.10.8
+
+### Soundness
+
+- **Every copy of a `std.fd.Owned` is the same descriptor (#300; decision C989).** `.copy()`, or a write to one that
+  something else still held, made a second owner of the same number: the first to go closed the descriptor
+  under the other, and the second closed whatever file or socket had the number by then. The copies now
+  share one owner, as those of an `Atomic` do, and the descriptor is closed when the last goes. The same
+  holds for `fs.Lock`, where a copy that went released the lock. Both records have a new field, so code that builds one
+  itself, not with `fd.own` or `fs.lock`, no longer compiles. Test: `tests/std/fd_copies.ei`.
+
+### Language
+
+- **A line that starts with `-` and is dropped is an error (#299; decision C990).** `let x = a` followed by `- b` lost
+  the `- b`: the line is a negation, a statement of its own. It is now E0124, as a dropped closure is, with the help
+  "to continue the line above, put `-` at its end". This also covers `- b * 2` and longer lines.
+
+  - **Newly rejected.** Only a line that starts with `-`, comes after a line that ends like an operand, and
+    whose value nothing takes. A last line `-b` that is a block's value, and an arm `-1 => ...`, are as before.
+
+### Tools
+
+- **`eider-pkg`: runs that share a store no longer break each other (#301; decision C991).** Two fetches at the same
+  time used one staging directory and emptied it under each other ("cannot read ...", "has no tag ..."). Each run
+  now has its own, finished packages are renamed into place, and one run at a time updates a mirror. A clone
+  that was interrupted no longer leaves a broken mirror behind, and what killed runs leave in `$EIDER_HOME/tmp` is removed
+  after a day.
+
 ## 0.10.7
 
 ### Soundness

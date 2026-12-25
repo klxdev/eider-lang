@@ -50,11 +50,27 @@ pub fn line_help(toks: List[Tok], j: usize) -> List[u8] {
     if j < 2 || j >= toks.len() || toks[j - 1].kind != Newline { return List.new() }
     let k = toks[j].kind
     if !(k == OrOr || k == Pipe || k == Star || k == Amp || k == Lt || k == Gt) { return List.new() }
+    if !after_operand(toks, j) { return List.new() }
+    at_its_end(k)
+}
+
+/// `line_help` for a `-` that starts a line: apart, because such a line is a valid statement, arm or
+/// value, so only a caller that knows the value is dropped may ask (C8.132).
+pub fn minus_help(toks: List[Tok], j: usize) -> List[u8] {
+    if j < 2 || j >= toks.len() || toks[j - 1].kind != Newline || toks[j].kind != Minus { return List.new() }
+    if !after_operand(toks, j) { return List.new() }
+    at_its_end(Minus)
+}
+
+/// Whether the line above the one that token `j` starts ends like an operand.
+fn after_operand(toks: List[Tok], j: usize) -> bool {
     let b = toks[j - 2]
     let word = b.kind == Ident && (b.val > intern.LAST_KEYWORD as u64 || b.val == intern.K_TRUE as u64 || b.val == intern.K_FALSE as u64)
-    let operand = word || b.kind == Int || b.kind == Float || b.kind == Str || b.kind == BStr || b.kind == FEnd ||
+    word || b.kind == Int || b.kind == Float || b.kind == Str || b.kind == BStr || b.kind == FEnd ||
         b.kind == RParen || b.kind == RBracket || b.kind == RBrace || b.kind == Question
-    if !operand { return List.new() }
+}
+
+fn at_its_end(k: Kind) -> List[u8] {
     let mut h = sys.lit("to continue the line above, put `")
     bytes.append(inout h, sys.lit(kind_text(k)))
     bytes.append(inout h, sys.lit("` at its end"))
