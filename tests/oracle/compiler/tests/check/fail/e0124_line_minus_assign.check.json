@@ -1,0 +1,1 @@
+{"error":"E0124","span":{"file":"compiler/tests/check/fail/e0124_line_minus_assign.ei","line":8,"col":9},"message":"this line is a value of its own, which is dropped: it does not continue the line above","help":"to continue the line above, put `-` at its end"}
