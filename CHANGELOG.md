@@ -83,6 +83,11 @@ may break compatibility. The release process: docs/site/tooling/releases.md.
   declaration and its first two instances. Tests: `compiler/tests/check/fail/e0123_*.ei`,
   `compiler/tests/check/pass/generic_nesting_finite.ei`.
 
+### Licence
+
+- Eider is licensed under the Apache License, Version 2.0. `LICENSE` is in the repository, the source bundle and
+  each toolchain archive.
+
 ## 0.10.6
 
 ### Soundness

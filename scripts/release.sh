@@ -34,7 +34,7 @@
 #    packages/crypto (the crypto package, `[deps.crypto] toolchain = true`) and lib/crypto/
 #    awslc-noasm/ (AWS-LC built for the target, `libeider_crypto.a`: what a program that imports
 #    crypto links, compiler/driver.ei shipped_backend; the glue is scripts/crypto-build.sh's),
-#    VERSION, toolchain.toml and README.md; `eider` alone is
+#    VERSION, LICENSE, toolchain.toml and README.md; `eider` alone is
 #    eider-<VERSION>-<target>. Smoke tests: `file` and `readelf` (static, the right machine)
 #    on every binary; on a machine of the target's architecture also each --version, and a
 #    program built and run with the unpacked toolchain, through eiderc and through eider, and a
@@ -328,7 +328,7 @@ if [ -n "$binaries" ]; then
   # C, the prelude, the modules), and compiler/ without its tests (the eiderc package, for
   # tools that import the compiler's modules: eider-analyzer)
   mkdir -p "$out/build/src"
-  git archive --format=tar HEAD -- core std compiler debug packages/crypto VERSION ':(exclude)compiler/tests' | tar -C "$out/build/src" -xf -
+  git archive --format=tar HEAD -- core std compiler debug packages/crypto VERSION LICENSE ':(exclude)compiler/tests' | tar -C "$out/build/src" -xf -
   hello=$out/build/hello
   mkdir -p "$hello"
   printf 'import core.version\n\nfn main() uses io {\n    print("hello from eider")\n    print(version.VERSION)\n}\n' > "$hello/hello.ei"
@@ -371,7 +371,7 @@ if [ -n "$binaries" ]; then
     rm -rf "$T"
     mkdir -p "$T/bin"
     cp "$W/bin/eiderc" "$W/bin/eider-pkg" "$W/bin/eider-doc" "$W/bin/eider" "$T/bin/"
-    cp -R "$out/build/src/core" "$out/build/src/std" "$out/build/src/compiler" "$out/build/src/debug" "$out/build/src/VERSION" "$T/"
+    cp -R "$out/build/src/core" "$out/build/src/std" "$out/build/src/compiler" "$out/build/src/debug" "$out/build/src/VERSION" "$out/build/src/LICENSE" "$T/"
     # crypto: the package (its source) and AWS-LC's portable build for this target, the
     # backend a program that imports it links (compiler/driver.ei shipped_backend;
     # docs/decisions.md C898)

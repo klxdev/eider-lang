@@ -360,7 +360,7 @@ scripts/release.sh [--skip-verify] [--targets "linux-x86_64 linux-aarch64"] [--n
    compiler. `eider-<version>-<target>.tar.gz` holds `eider-<version>-<target>/` with
    `bin/{eiderc,eider-pkg,eider-doc,eider}`, `core/`, `std/`, `compiler/`, `packages/crypto/`
    and `lib/crypto/awslc-noasm/` (AWS-LC built for the target with the same zig, the backend a
-   program that imports crypto links: decision C898), `VERSION`, `toolchain.toml` and a README; `eider-<version>-<target>` is `eider` alone, for `install.sh` and `eider
+   program that imports crypto links: decision C898), `VERSION`, `LICENSE`, `toolchain.toml` and a README; `eider-<version>-<target>` is `eider` alone, for `install.sh` and `eider
    self update`. Smoke tests: `file` and `readelf` check that every binary is a static
    executable for the target's machine, and on a machine of the target's architecture
    each `--version` is run and a program is built and run with the unpacked toolchain,
