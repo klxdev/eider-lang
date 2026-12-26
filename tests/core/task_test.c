@@ -1290,19 +1290,22 @@ static int fds_free(void) {
   return r;
 }
 
+/* `quiet` is a parker nobody unparks: an unpark of `h` may come before the thread first waits, and a timed wait on
+   `h` would take its permit and leave the second wait without one */
 typedef struct {
-  int64_t h, timed, woken;
+  int64_t h, quiet, timed, woken;
 } lowfd_ctx;
 
 static void *lowfd_park(void *arg) {
   lowfd_ctx *c = arg;
-  c->timed = ec_parker_park_ns(c->h, 5 * 1000 * 1000); /* nobody unparks: the time runs out */
-  c->woken = ec_parker_park_ns(c->h, -1);              /* until the unpark */
+  c->timed = ec_parker_park_ns(c->quiet, 5 * 1000 * 1000); /* the time runs out */
+  c->woken = ec_parker_park_ns(c->h, -1);                  /* until the unpark, or at once after it */
   return NULL;
 }
 
 /* `spare`: how many descriptors the program may still open when it first spawns */
 static void child_lowfd(int spare) {
+  alarm(120); /* a wait that never ends is a failure, not a hang */
   ei_set_file("task_test");
   for (int f = 3; f < 256; f++) close(f);
   int top = dup(2);
@@ -1311,7 +1314,7 @@ static void child_lowfd(int spare) {
   struct rlimit rl = {(rlim_t)(top + spare), (rlim_t)(top + spare)};
   if (setrlimit(RLIMIT_NOFILE, &rl) != 0) _exit(3);
   if (fds_free() != spare) _exit(4);
-  lowfd_ctx a = {ec_parker_new(), -99, -99}, b = {ec_parker_new(), -99, -99};
+  lowfd_ctx a = {ec_parker_new(), ec_parker_new(), -99, -99}, b = {ec_parker_new(), ec_parker_new(), -99, -99};
   ei_thread t;
   ei_spawn_dedicated();
   ei_thread_start(&t, lowfd_park, &a);
@@ -1393,8 +1396,8 @@ static void test_few_descriptors(void) {
     }
     int st = 0;
     waitpid(pid, &st, 0);
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) printf("with %d descriptors left:\n", spare);
     CHECK(WIFEXITED(st));
-    if (WEXITSTATUS(st) != 0) printf("with %d descriptors left:\n", spare);
     EQI(WEXITSTATUS(st), 0);
   }
 #endif
