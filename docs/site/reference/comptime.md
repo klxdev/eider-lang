@@ -425,7 +425,7 @@ that overflows while it is folded, is reported before evaluation, as for a plain
 (E0501).
 
 Calls nest at most 1,000 deep during evaluation; deeper recursion is the runtime's stack
-overflow message ("eider: runtime error: stack overflow (program:0)"). An evaluation that
+overflow message ("eider: runtime error: stack overflow (program)"). An evaluation that
 runs more than a billion IR statements stops with E0807 too. A value of a type with its own
 `Drop` can't be made during evaluation (`Drop` doesn't run at compile time), and neither can
 threads.

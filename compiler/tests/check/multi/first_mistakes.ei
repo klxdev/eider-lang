@@ -1,0 +1,33 @@
+import std.fs
+type P = { x: i32, y: i32 }
+fn show(s: String) uses io { print(s) }
+fn lit(s: str) uses io { print(s) }
+fn opt(o: Option[i32]) uses io { print("x") }
+fn num(n: i32) uses io { print("{n}") }
+fn r1() -> Result[i32, String] { 3 }
+fn r2() -> Result[i32, String] { Err("no") }
+fn main() uses io, fs {
+    let a = fs.read_text("/etc/hostname")
+    show("abc")
+    show("abc".bytes())
+    show(5)
+    lit(String.from("x"))
+    opt(3)
+    num(List[1].get(0))
+    num(r1())
+    num("5")
+    let j = "a" + "b"
+    let k = String.from("a") + "b"
+    let l = List[1] + List[2]
+    let mut m: Map[String, i32] = Map.new()
+    m.set(String.from("a"), 1)
+    let xs = List[3, 1, 2]
+    let e = xs.enumerate()
+    let f = xs.sort()
+    let g = xs.lenght()
+    let h = [1, 2, 3].len()
+    let i = "a b".split(" ")
+    let o = P(1, 2).foo()
+    let p = xs.append(3)
+    let q = xs.get(0).len()
+}

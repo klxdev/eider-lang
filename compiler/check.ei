@@ -500,6 +500,9 @@ fn unsup(line: u32, col: u32, what: str) -> diag.Diag {
 
 fn ts(c: C, ty: u32) -> List[u8] { types.show(c.t, c.p.names, ty) }
 
+/// The help for `+` on text.
+const JOIN_TEXT: str = "text is joined by interpolation: `\"{{a}}{{b}}\"`; a String also has `append` and `push_str`"
+
 /// `ts` with the capabilities of fn types (`fn() uses io`): for the messages about them and
 /// the names of instances. Plain `ts` leaves them out, so the text of every existing
 /// message stays what it was.
@@ -519,11 +522,127 @@ fn unknown_ty(c: C, n: ast.Node, k: u64) -> diag.Diag {
     d
 }
 
+fn is_text(c: C, ty: u32) -> bool { ty != NONE && (types.kind(c.t, ty) == types.T_STRING || types.kind(c.t, ty) == types.T_STR) }
+
+fn is_byte_list(c: C, ty: u32) -> bool { types.kind(c.t, ty) == types.T_LIST && types.get(c.t, ty).a == types.U8 }
+
+/// What turns a `found` into an `expected`, for the pairs that are met first by who is new to the
+/// language (#305): text and bytes, String and str, a value and its Option or Result. Empty for any other.
+fn convert_help(c: C, expected: u32, found: u32) -> List[u8] {
+    if expected == NONE || found == NONE || poisoned(c, expected) || poisoned(c, found) { return List.new() }
+    let ek = types.kind(c.t, expected)
+    let fk = types.kind(c.t, found)
+    if ek == types.T_STRING {
+        if fk == types.T_STR { return s(r"a `str` is constant text; make a String of it with `String.from(...)`") }
+        if is_byte_list(c, found) { return s(r"`String.from_bytes(...)` makes text of bytes: a Result, an Err when they are not valid UTF-8") }
+        if fk == types.T_INT || fk == types.T_FLOAT || fk == types.T_BOOL { return s("interpolation makes text of a value: `\"{{value}}\"`") }
+    }
+    if ek == types.T_STR && fk == types.T_STRING { return s(r"a `str` is constant text, known when the program is built; take a `String` for text made while it runs") }
+    if is_text(c, found) && is_byte_list(c, expected) { return s("`.bytes()` gives the bytes of a text: `\"...\".bytes()`") }
+    if is_text(c, found) && (ek == types.T_INT || ek == types.T_FLOAT) { return s(r"std.strings reads numbers from text: `strings.parse_i64(...)`, `strings.parse_f64(...)` and others, each a Result") }
+    if ek == types.T_ENUM && is_option(c, expected) && !is_option(c, found) {
+        if types.list_at(c.t, types.def_of(c.t, expected).args, 0) == found { return s(r"wrap the value: `Some(...)`") }
+    }
+    if ek == types.T_ENUM && is_result_ty(c, expected) && !is_result_ty(c, found) {
+        let args = types.def_of(c.t, expected).args
+        if types.list_at(c.t, args, 0) == found { return s(r"wrap the value: `Ok(...)`") }
+        if types.list_at(c.t, args, 1) == found { return s(r"wrap the error: `Err(...)`") }
+    }
+    if fk == types.T_ENUM && is_option(c, found) && !is_option(c, expected) && types.list_at(c.t, types.def_of(c.t, found).args, 0) == expected {
+        return s(r"the value may be absent: take it out with `match`, `unwrap_or(default)`, or `?` in a function that returns an Option")
+    }
+    if fk == types.T_ENUM && is_result_ty(c, found) && !is_result_ty(c, expected) && types.list_at(c.t, types.def_of(c.t, found).args, 0) == expected {
+        return s(r"the call may have failed: take the value out with `match`, `unwrap_or(default)`, or `?` in a function that returns a Result")
+    }
+    List.new()
+}
+
+/// What an unknown method `name` of a value of type `ty` was meant to be (#305): the name another language gives
+/// it, the function of std that does it, or the closest name of the type's own methods.
+fn method_help(c: C, inout d: diag.Diag, n: ast.Node, ty: u32) {
+    let tk = types.kind(c.t, ty)
+    let w = nm(c, n.b)
+    if is_text(c, ty) {
+        for x in List["find", "contains", "count", "starts_with", "ends_with", "split", "split_once", "lines", "trim", "trim_start", "trim_end", "strip_prefix", "strip_suffix", "replace", "repeat", "to_upper", "to_lower"] {
+            if bytes.eq(w, s(x)) {
+                let rest = if bytes.eq(w, s("lines")) || bytes.starts_with(w, s("trim")) || bytes.starts_with(w, s("to_")) { "(text)" } else { "(text, ...)" }
+                d.help = q3("std.strings does this: `import std.strings`, then `strings.", w, "", s(rest), "`", List.new(), "")
+                return
+            }
+        }
+    }
+    if tk == types.T_LIST {
+        for x in List["sort", "sort_by", "sort_by_key", "sort_desc", "reverse", "dedup", "binary_search", "min", "max"] {
+            if bytes.eq(w, s(x)) {
+                let rest = if bytes.eq(w, s("sort_by")) || bytes.eq(w, s("sort_by_key")) || bytes.eq(w, s("binary_search")) { "(xs, ...)" } else { "(xs)" }
+                d.help = q3("std.sort does this: `import std.sort`, then `sort.", w, "", s(rest), "`", List.new(), "")
+                return
+            }
+        }
+        if bytes.eq(w, s("enumerate")) {
+            d.help = s(r"to have the positions, loop over them: `for i in 0..xs.len() { ... xs[i] ... }`")
+            return
+        }
+        if bytes.eq(w, s("iter")) {
+            d.help = s(r"a List is walked as it is: `for x in xs { ... }`")
+            return
+        }
+    }
+    if tk == types.T_ARRAY {
+        d.help = s(r"an array has a fixed length and no methods of its own; `List[1, 2, 3]` makes a List, which has `len`, `push`, `contains` and others")
+        return
+    }
+    // the name other languages have for it
+    let mut to = ""
+    if tk == types.T_LIST || tk == types.T_MAP || tk == types.T_STRING || tk == types.T_STR {
+        for x in List["length", "size", "count"] {
+            if bytes.eq(w, s(x)) { to = "len" }
+        }
+    }
+    if tk == types.T_LIST {
+        for x in List["append", "add", "push_back"] {
+            if bytes.eq(w, s(x)) { to = "push" }
+        }
+    }
+    if tk == types.T_LIST || tk == types.T_MAP {
+        for x in List["has", "includes", "contains_key", "has_key"] {
+            if bytes.eq(w, s(x)) { to = "contains" }
+        }
+        if bytes.eq(w, s("delete")) || bytes.eq(w, s("erase")) { to = "remove" }
+    }
+    if tk == types.T_MAP {
+        for x in List["set", "put", "add"] {
+            if bytes.eq(w, s(x)) { to = "insert" }
+        }
+        if bytes.eq(w, s("items")) { to = "entries" }
+    }
+    let mut best = s(to)
+    if best.len() == 0 {
+        // the closest of the names it does have
+        let mut names: List[List[u8]] = List.new()
+        for h in c.w.hm {
+            if builtin_method(c, tk, h) { names.push(nm(c, h)) }
+        }
+        let head = head_of(c, ty)
+        for m in c.meths {
+            if m.head == head { names.push(nm(c, m.name)) }
+        }
+        best = closest(w, names)
+        if best.len() == 0 {
+            if is_option(c, ty) || is_result_ty(c, ty) { d.help = s(r"take the value out first: `match`, `unwrap_or(default)` or `?`") }
+            return
+        }
+    }
+    d.help = q("did you mean `", best, "`?")
+    d.fix = Some(diag.Fix(n.line, n.col, w.len() as u64, best))
+}
+
 fn mismatch(c: C, line: u32, col: u32, expected: u32, found: u32) -> diag.Diag {
     let mut d = err("E0401", line, col, q2("expected ", ts(c, expected), ", found ", ts(c, found), ""))
     if expected != NONE && found != NONE && types.fn_caps(c.t, expected) != 0 {
         d = err("E0401", line, col, q2("expected ", tsc(c, expected), ", found ", tsc(c, found), ""))
     }
+    d.help = convert_help(c, expected, found)
     if types.is_int(c.t, expected) && types.is_int(c.t, found) {
         d.help = q("there are no implicit conversions; use an explicit cast: `value as ", ts(c, expected), "`")
     }
@@ -9460,7 +9579,11 @@ fn binary0(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
         vl = V(bt, vl.op, vl.has_k, vl.k)
         vr = V(bt, vr.op, vr.has_k, vr.k)
     }
-    if vl.ty != vr.ty { return Err(mismatch(c, rn.line, rn.col, vl.ty, vr.ty)) }
+    if vl.ty != vr.ty {
+        let mut d = mismatch(c, rn.line, rn.col, vl.ty, vr.ty)
+        if op == ast.OP_ADD && is_text(c, vl.ty) { d.help = s(JOIN_TEXT) }
+        return Err(d)
+    }
     let ty = vl.ty
     if arith && types.is_float(c.t, ty) {
         // IEEE arithmetic: + - * / % never trap (a division by zero is an infinity or NaN);
@@ -9473,7 +9596,10 @@ fn binary0(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     }
     if arith {
         if !types.is_int(c.t, ty) {
-            return Err(err("E0401", n.line, n.col, q2("operator ", s(ast.op_text(op)), " needs integers, found ", ts(c, ty), "")))
+            let mut d = err("E0401", n.line, n.col, q2("operator ", s(ast.op_text(op)), " needs integers, found ", ts(c, ty), ""))
+            if op == ast.OP_ADD && is_text(c, ty) { d.help = s(JOIN_TEXT) }
+            if op == ast.OP_ADD && types.kind(c.t, ty) == types.T_LIST { d.help = s(r"`xs.extend(ys)` adds a List's elements to another") }
+            return Err(d)
         }
         let ik = types.ik(c.t, ty)
         if (op == ast.OP_DIV || op == ast.OP_REM) && vr.has_k && fold.is_zero(vr.k) {
@@ -11374,7 +11500,8 @@ fn method_call_in(inout c: C, n: ast.Node, exp: u32, want: u64) -> Result[V, dia
         let fd = errh("E0115", n.line, n.col, q3("type ", ts(c, pv.ty), " has no method `", nm(c, n.b), "` from trait `", kt(c, want), "`"), "the trait must be implemented for the type of the first argument")
         return fail_call(inout c, fd, n.c, n.d)
     }
-    let fd = err("E0115", n.line, n.col, q2("type ", ts(c, pv.ty), " has no method `", nm(c, n.b), "`"))
+    let mut fd = err("E0115", n.line, n.col, q2("type ", ts(c, pv.ty), " has no method `", nm(c, n.b), "`"))
+    method_help(c, inout fd, n, pv.ty)
     fail_call(inout c, fd, n.c, n.d)
 }
 

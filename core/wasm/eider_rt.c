@@ -32,6 +32,16 @@ void ei_set_files(const char *const *files, int32_t n) {
 }
 void ei_set_trap_jmp(jmp_buf *jb) { trap_jmp = jb; }
 
+/* `:<line>` after the file's name, or nothing for a trap the runtime itself raises (as core/eider_rt.c) */
+typedef struct {
+  char s[16];
+} trap_at;
+static trap_at trap_line(int32_t line) {
+  trap_at a = {""};
+  if (line > 0) snprintf(a.s, sizeof a.s, ":%" PRId32, line);
+  return a;
+}
+
 static _Noreturn void trap_impl(const char *msg, int32_t line, char *owned) {
   const char *file = trap_file ? trap_file : "";
   int32_t f = line > 0 ? line >> 20 : 0;
@@ -40,11 +50,11 @@ static _Noreturn void trap_impl(const char *msg, int32_t line, char *owned) {
     line &= 0xFFFFF;
   }
   if (trap_jmp) {
-    printf("FAILED\n    %s (%s:%" PRId32 ")\n", msg, file, line);
+    printf("FAILED\n    %s (%s%s)\n", msg, file, trap_line(line).s);
     if (owned) ei_buf_free(owned);
     longjmp(*trap_jmp, 1);
   }
-  fprintf(stderr, "eider: runtime error: %s (%s:%" PRId32 ")\n", msg, file, line);
+  fprintf(stderr, "eider: runtime error: %s (%s%s)\n", msg, file, trap_line(line).s);
   ei_host_leave(101);
 }
 

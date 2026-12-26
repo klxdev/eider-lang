@@ -1233,6 +1233,11 @@ argument that doesn't match a generic parameter type, `?` that can't convert an 
 the expected fn type doesn't list (`expected fn() uses fs, found fn() uses io`; add the
 capability to the type's `uses`).
 
+Where the two types are ones that are often mixed up, the error has a `help:` with what to
+write: `"...".bytes()` for bytes, `String.from(...)` for a `String`, `Some(...)` and `Ok(...)`
+around a value, `match`, `?` or `unwrap_or` to get at one, and `"{a}{b}"` or `append` for `+`
+on text.
+
 ```eider,compile_fail=E0401
 fn area(w: u32, h: u64) -> u64 {
     w * h

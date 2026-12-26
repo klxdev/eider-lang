@@ -1,0 +1,47 @@
+// What the helps of compiler/tests/check/multi/first_mistakes.ei and record_literals.ei say to write (#305): it compiles, and does it.
+import std.fs
+import std.sort
+import std.strings
+
+type P = { x: i32, y: i32 }
+
+fn show(s: String) uses io { print(s) }
+fn opt(o: Option[i32]) -> i32 { o.unwrap_or(0) }
+fn named(n: i32) -> i32 { n }
+fn good() -> Result[i32, String] { Ok(3) }
+fn bad() -> Result[i32, String] { Err(String.from("no")) }
+fn both() -> Result[i32, String] { Ok(good()? + 1) }
+
+fn main() uses io, fs {
+    let there = fs.exists("/".bytes())
+    print("{there}")
+    show(String.from("abc"))
+    match String.from_bytes("abc".bytes()) {
+        Ok(t) => show(t)
+        Err(at) => print("not UTF-8 at {at}")
+    }
+    show("{5}")
+    print("{opt(Some(3))} {good().unwrap_or(0)} {bad().unwrap_or(-1)} {both().unwrap_or(0)}")
+    match strings.parse_i64("5") {
+        Ok(n) => print("{n + 1}")
+        Err(e) => print("no number")
+    }
+    let a = "a"
+    let b = String.from("b")
+    let mut c = "{a}{b}"
+    c.append(b)
+    c.push_str("!")
+    print(c)
+    let mut xs = List[3, 1, 2]
+    xs.extend(List[5])
+    xs.push(4)
+    for i in 0..xs.len() { print("{i}: {xs[i]}") }
+    for x in sort.sort(xs) { print("{x}") }
+    let mut m: Map[String, i32] = Map.new()
+    m.insert(String.from("k"), 1)
+    print("{m.len()} {xs.contains(5)}")
+    for w in strings.split("a b", " ") { print(w) }
+    print(strings.trim(" t "))
+    let p = P(1, 2)
+    print("{p.x} {named(n = 4)}")
+}

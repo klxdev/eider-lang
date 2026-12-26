@@ -204,8 +204,10 @@ fn trapb(p: lower.P, fr: Fr, msg: List[u8], line: u32) -> Trap {
     bytes.append(inout m, msg)
     bytes.append(inout m, s(" ("))
     bytes.append(inout m, file_of(p, fr, line))
-    m.push(58)
-    bytes.append(inout m, bytes.from_u64(line as u64))
+    if line > 0 {
+        m.push(58)
+        bytes.append(inout m, bytes.from_u64(line as u64))
+    }
     m.push(41)
     Trap(m)
 }
@@ -414,7 +416,7 @@ fn call(p: lower.P, inout st: St, f: u32, env: List[Val], inout args: List[Val])
     }
     st.depth += 1
     if st.depth > MAX_DEPTH {
-        return Err(Trap(s("eider: runtime error: stack overflow (program:0)")))
+        return Err(Trap(s("eider: runtime error: stack overflow (program)")))
     }
     let fk = runnable(p, inout st, f)
     if fk == FN_POISON { return Err(poisoned()) }

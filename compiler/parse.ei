@@ -249,6 +249,16 @@ fn note_here(inout p: P, m: str) {
     note(inout p, d)
 }
 
+/// How a record is made, for who writes `P { x: 1, y: 2 }` (#305).
+const RECORD_HELP: str = "a record is made by calling its type, with the fields in the order they are declared: `P(1, 2)`"
+
+/// Whether `name:` starts at token `j` (after line breaks): the first field of another language's record literal.
+fn field_colon(p: P, j: usize) -> bool {
+    let mut k = j.copy()
+    while kind_at(p, k) == lex.Newline { k += 1 }
+    kind_at(p, k) == lex.Ident && kind_at(p, k + 1) == lex.Colon
+}
+
 type Mark = { nodes: usize, extra: usize }
 
 fn mark(p: P) -> Mark { Mark(p.ast.nodes.len(), p.ast.extra.len()) }
@@ -1674,7 +1684,9 @@ pub fn block(inout p: P) -> Result[u32, diag.Diag] {
             Ok(st) => {
                 stmts.push(st)
                 if !(is_nl(p) || is(p, lex.Semi) || is(p, lex.RBrace)) {
-                    note_here(inout p, "expected a newline or `;` after statement")
+                    let mut d = err(p, "expected a newline or `;` after statement")
+                    if is(p, lex.LBrace) && field_colon(p, p.i + 1) { d.help = sys.lit(RECORD_HELP) }
+                    note(inout p, d)
                     let s1 = p.i.copy()
                     stop = sync(inout p, s1, false)
                     if p.i > s1 { stmts.push(err_node(inout p, ast.SError, s1)) }
@@ -2232,7 +2244,11 @@ fn args(inout p: P) -> Result[List[u32], diag.Diag] {
         n.b = if io { 1 } else { 0 }
         out.push(add(inout p, n))
         skip_nl(inout p)
-        if !eat(inout p, lex.Comma) && !is(p, lex.RParen) { return Err(err(p, "expected `,` or `)`")) }
+        if !eat(inout p, lex.Comma) && !is(p, lex.RParen) {
+            let mut d = err(p, "expected `,` or `)`")
+            if is(p, lex.Colon) && name == 0 && p.i > 0 && p.toks[p.i - 1].kind == lex.Ident { d.help = sys.lit("a function's named argument is written with `=`: `f(x = 1)`; a record's fields are given in order, without names: `P(1, 2)`") }
+            return Err(d)
+        }
     }
     Ok(out)
 }

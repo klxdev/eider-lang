@@ -139,14 +139,14 @@ Every trap the language raises:
 | `slice not on a character boundary` | `slice` cutting inside a UTF-8 sequence |
 | `push_byte needs an ASCII byte (1 to 127)` | `String.push_byte` |
 | `exit code out of range` | `main` returning an `i32` outside 0..255 |
-| `out of memory` (line 0) | a failed allocation, or a size computation that overflows |
-| `send on a closed channel` (line 0) | `Chan.send` after `close` |
-| `cannot create a thread` (line 0) | `spawn` when the OS refuses |
-| `cannot lock a mutex` (line 0) | a `Mutex.update` closure using the same Mutex |
-| `cannot join a thread` (line 0) | the last handle of a Task dropped on that task's own thread |
-| `stack overflow` (line 0) | unbounded recursion, on any thread (`main`'s too) |
+| `out of memory` (no line) | a failed allocation, or a size computation that overflows |
+| `send on a closed channel` (no line) | `Chan.send` after `close` |
+| `cannot create a thread` (no line) | `spawn` when the OS refuses |
+| `cannot lock a mutex` (no line) | a `Mutex.update` closure using the same Mutex |
+| `cannot join a thread` (no line) | the last handle of a Task dropped on that task's own thread |
+| `stack overflow` (no line) | unbounded recursion, on any thread (`main`'s too) |
 | `Ref read while it is being updated`, `Ref updated while it is being read`, `Ref updated while it is already being updated` | overlapping access to one `Ref` ([memory model](memory.md#access-conflicts)) |
-| `a Ref can't be sent to another thread` (line 0) | a closure capturing a Ref, stored first and then spawned or sent |
+| `a Ref can't be sent to another thread` (no line) | a closure capturing a Ref, stored first and then spawned or sent |
 | `called `unwrap` on a None value`, `called `unwrap` on an Err value` | `Option.unwrap`, `Result.unwrap` (from `core/prelude.ei`) |
 | the given text | `panic(msg)`; `assert cond, "msg"` |
 | `assertion failed` | `assert cond` without a message |

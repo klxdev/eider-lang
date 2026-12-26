@@ -5,7 +5,33 @@ share `VERSION`. eider-analyzer, tree-sitter-eider and eider-profiler have the s
 MAJOR.MINOR and their own PATCH, and are released together with it. Before 1.0 a MINOR
 may break compatibility. The release process: docs/site/tooling/releases.md.
 
-## Unreleased
+## 0.10.9
+
+### Runtime
+
+- **A thread can wait when no file descriptor is left (#302; decision C993).** The first wait of a `task.spawn_thread`
+  thread made an `eventfd`; with none to be had the program ended with "wait on a closed parker". A thread that only
+  waits to be woken (`Parker.park`, and channels, locks and tokens on such a thread) no longer uses a descriptor. A
+  wait for a descriptor and a parker together still does, and is an `Err` with the system's reason. Test:
+  `tests/core/task_test.c` (`test_few_descriptors`, with 0 to 16 descriptors left).
+- **The scheduler gives back what it opened when it can't start (#303; decision C993).** Under a low `ulimit -n` the
+  first `spawn` took every descriptor there was and fell back to threads without closing them, so the program could
+  open nothing from then on. It now runs with fewer reactors when descriptors are short, always leaves at least four
+  free, and closes its own when it falls back.
+- **`signal.watch` works again after descriptors were short for a moment (#303).** The signal pipe's first failure was
+  kept for the rest of the program's life.
+
+### Messages
+
+- **"cannot create a thread" says why (#304; decision C994):** `cannot create a thread: Resource temporarily
+  unavailable (main.ei)`. A trap that the runtime itself raises has no line, and no longer names a line 0:
+  `(main.ei)`, not `(main.ei:0)`. A test that compares such a message in full needs the new text.
+- **A help for the most common first mistakes (#305; decision C995).** Text where bytes or a `String` are wanted and the
+  other way round, `+` on text, a value where an `Option` or a `Result` is wanted and the other way round, methods
+  under the name another language gives them (`map.set`, `list.append`: with a fix) or that are functions of
+  `std.strings` and `std.sort`, a misspelled method, methods of an array, and records written `P { x: 1 }` or
+  `P(x: 1)`. No program is newly accepted or rejected. Tests: `compiler/tests/check/multi/first_mistakes.ei`,
+  `record_literals.ei`, and `tests/run/first_mistakes.ei`, which runs what the helps say to write.
 
 ### Tests
 

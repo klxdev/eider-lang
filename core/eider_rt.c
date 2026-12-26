@@ -28,8 +28,10 @@
 
 #include "eider_rt.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -91,6 +93,17 @@ void ei_set_files(const char *const *files, int32_t n) {
 }
 void ei_set_trap_jmp(jmp_buf *jb) { trap_jmp = jb; }
 
+/* Where a trap is, after the file's name: `:<line>`, or nothing for one the runtime itself raises, which has no
+   line (#304). */
+typedef struct {
+  char s[16];
+} trap_at;
+static trap_at trap_line(int32_t line) {
+  trap_at a = {""};
+  if (line > 0) snprintf(a.s, sizeof a.s, ":%" PRId32, line);
+  return a;
+}
+
 /* `owned`: a String's data pointer the trap now owns (a message the program built just for it): freed once
    the text has been copied or printed, so a contained trap does not leak it. */
 static _Noreturn void trap_impl(const char *msg, int32_t line, void *owned) {
@@ -104,28 +117,36 @@ static _Noreturn void trap_impl(const char *msg, int32_t line, void *owned) {
       line &= 0xFFFFF;
     }
   }
+  trap_at at = trap_line(line);
   fflush(stdout);
   if (try_top) {
     /* contained: the report is kept for ei_try's caller, the thread goes on from there */
-    int n = snprintf(NULL, 0, "%s (%s:%" PRId32 ")", msg, file, line);
+    int n = snprintf(NULL, 0, "%s (%s%s)", msg, file, at.s);
     char *m = n >= 0 ? malloc((size_t)n + 1) : NULL;
-    if (m) snprintf(m, (size_t)n + 1, "%s (%s:%" PRId32 ")", msg, file, line);
+    if (m) snprintf(m, (size_t)n + 1, "%s (%s%s)", msg, file, at.s);
     try_top->msg = m;
     if (owned) ei_buf_free(owned);
     longjmp(try_top->jb, 1);
   }
   if (trap_jmp) {
-    printf("FAILED\n    %s (%s:%" PRId32 ")\n", msg, file, line);
+    printf("FAILED\n    %s (%s%s)\n", msg, file, at.s);
     fflush(stdout);
     if (owned) ei_buf_free(owned);
     longjmp(*trap_jmp, 1);
   }
   pthread_mutex_lock(&dying);
-  fprintf(stderr, "eider: runtime error: %s (%s:%" PRId32 ")\n", msg, file, line);
+  fprintf(stderr, "eider: runtime error: %s (%s%s)\n", msg, file, at.s);
   exit(101);
 }
 
 _Noreturn void ei_trap(const char *msg, int32_t line) { trap_impl(msg, line, NULL); }
+
+/* `what: <the system's message for err>`. (trap_impl copies or prints the text before it leaves this frame.) */
+static _Noreturn void trap_errno(const char *what, int err) {
+  char m[256];
+  snprintf(m, sizeof m, "%s: %s", what, strerror(err ? err : EAGAIN));
+  trap_impl(m, 0, NULL);
+}
 
 /* `@[track_caller]` (docs/compiler.md, "Caller locations"): a call of such a function leaves its line here, and the
    function reads it first, so its `panic` and `assert` report the caller. */
@@ -755,7 +776,7 @@ static void on_fault(int sig, siginfo_t *si, void *ctx) {
     if (ftrylockfile(stdout) == 0) fflush(stdout);
     fault_write("eider: runtime error: stack overflow (");
     fault_write(file ? file : "");
-    fault_write(":0)\n");
+    fault_write(")\n");
     _exit(101);
   }
   struct sigaction *old = sig == SIGBUS ? &old_bus : &old_segv;
@@ -859,7 +880,7 @@ static void *thread_main(void *p) {
 }
 
 /* Starts t on a mapping of its own with a stack of `want` bytes (rounded up to whole pages);
-   false if the system refused (then nothing is left). */
+   false if the system refused (then nothing is left, and errno says why). */
 static bool thread_start_sized(ei_thread *t, size_t want) {
   size_t alt, guard, stack;
   stack_parts(&alt, &guard, &stack);
@@ -868,19 +889,22 @@ static bool thread_start_sized(ei_thread *t, size_t want) {
   unsigned char *m = map_anon(len);
   if (!m) return false;
   pthread_attr_t a;
-  bool ok = map_protect_none(m + alt, guard) && pthread_attr_init(&a) == 0;
-  if (ok) {
+  int err = map_protect_none(m + alt, guard) ? 0 : errno;
+  if (!err) err = pthread_attr_init(&a);
+  if (!err) {
     t->map = m;
     t->map_len = len;
-    ok = pthread_attr_setstack(&a, m + alt + guard, stack) == 0 && pthread_create(&t->th, &a, thread_main, t) == 0;
+    err = pthread_attr_setstack(&a, m + alt + guard, stack);
+    if (!err) err = pthread_create(&t->th, &a, thread_main, t);
     pthread_attr_destroy(&a);
   }
-  if (!ok) {
+  if (err) {
     map_release(m, len);
     t->map = NULL;
     t->map_len = 0;
+    errno = err;
   }
-  return ok;
+  return err == 0;
 }
 
 /* ... with the stack every spawned thread has. */
@@ -908,7 +932,6 @@ static bool thread_start_guarded(ei_thread *t) { return thread_start_sized(t, EI
 #endif
 
 #if defined(EI_TASKS)
-#include <errno.h>
 #include <limits.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
@@ -2066,11 +2089,14 @@ static ei_task *task_create(void *(*run)(void *), void *arg) {
     ei_trap("too many tasks", 0);
   }
   ei_task *t = calloc(1, sizeof *t);
-  if (!t) ei_trap("cannot create a thread", 0);
+  if (!t) {
+    atomic_fetch_sub(&S.live, 1);
+    trap_errno("cannot create a thread", ENOMEM);
+  }
   if (!stack_get(t)) {
     free(t);
     atomic_fetch_sub(&S.live, 1);
-    ei_trap("cannot create a thread", 0); /* out of mappings: vm.max_map_count */
+    trap_errno("cannot create a thread", ENOMEM); /* out of mappings: vm.max_map_count */
   }
   t->run = run;
   t->arg = arg;
@@ -2102,7 +2128,10 @@ static void *dedicated_main(void *p) {
 
 static bool dedicated_start(ei_thread *t, void *(*run)(void *), void *arg) {
   ei_task *k = calloc(1, sizeof *k);
-  if (!k) return false;
+  if (!k) {
+    errno = ENOMEM;
+    return false;
+  }
   k->run = run;
   k->arg = arg;
   k->dedicated = true;
@@ -2112,9 +2141,11 @@ static bool dedicated_start(ei_thread *t, void *(*run)(void *), void *arg) {
   t->arg = k;
   t->task = (struct ei_task *)k;
   if (thread_start_guarded(t)) return true;
+  int err = errno;
   atomic_fetch_sub(&S.live, 1);
   t->task = NULL;
   free(k);
+  errno = err;
   return false;
 }
 
@@ -2933,6 +2964,57 @@ static long affinity_cpus(void) {
   return c;
 }
 
+/* The scheduler does not start: `spawn` makes threads, and what was opened for it is given back (#303). No worker
+   and no monitor runs yet. */
+static void sched_give_up(void) {
+  if (S.mep >= 0) close(S.mep);
+  if (S.evfd >= 0) close(S.evfd);
+  S.mep = S.evfd = -1;
+  for (int k = 0; k < EI_SHARDS; k++) {
+    if (RX[k].ep >= 0) close(RX[k].ep);
+    RX[k].ep = -1;
+  }
+}
+
+/* Reactor k's set, in the poller's: false if there is no descriptor for it (then nothing is left). */
+static bool shard_open(int k) {
+  struct reactor *r = &RX[k];
+  r->ep = epoll_create1(EPOLL_CLOEXEC);
+  if (r->ep < 0) return false;
+  /* the poller waits on the reactors' sets through its own: a set is readable while it has events */
+  struct epoll_event ev;
+  memset(&ev, 0, sizeof ev);
+  ev.events = EPOLLIN;
+  ev.data.u64 = (uint64_t)k;
+  if (epoll_ctl(S.mep, EPOLL_CTL_ADD, r->ep, &ev) == 0) return true;
+  close(r->ep);
+  r->ep = -1;
+  return false;
+}
+
+/* The scheduler's descriptors: the poller's set, its waker, and a set for each shard: as many shards as there are
+   descriptors for, at least one. A few descriptors stay free for the program, or the first spawn would leave it with
+   none under a low limit (#303). */
+enum { EI_FD_SPARE = 4 };
+static bool sched_open(void) {
+  int spare[EI_FD_SPARE], n = 0;
+  while (n < EI_FD_SPARE && (spare[n] = eventfd(0, EFD_CLOEXEC)) >= 0) n++;
+  bool ok = false;
+  if (n == EI_FD_SPARE) {
+    S.mep = epoll_create1(EPOLL_CLOEXEC);
+    S.evfd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.events = EPOLLIN;
+    ev.data.u64 = UINT64_MAX;
+    ok = S.mep >= 0 && S.evfd >= 0 && epoll_ctl(S.mep, EPOLL_CTL_ADD, S.evfd, &ev) == 0 && shard_open(0);
+    for (int k = 1; ok && k < nshards; k++)
+      if (!shard_open(k)) nshards = k;
+  }
+  while (n > 0) close(spare[--n]);
+  return ok;
+}
+
 static void sched_init(void) {
   static bool atfork_set;
   if (!atfork_set) {
@@ -2963,33 +3045,19 @@ static void sched_init(void) {
     r->ep = -1;
     atomic_store(&r->next_dl, INT64_MAX);
   }
-  S.mep = epoll_create1(EPOLL_CLOEXEC);
-  S.evfd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-  if (S.mep < 0 || S.evfd < 0) return;
+  if (!sched_open()) {
+    sched_give_up();
+    return;
+  }
   atomic_store(&S.poll_until, INT64_MAX);
-  {
-    struct epoll_event ev;
-    memset(&ev, 0, sizeof ev);
-    ev.events = EPOLLIN;
-    ev.data.u64 = UINT64_MAX;
-    if (epoll_ctl(S.mep, EPOLL_CTL_ADD, S.evfd, &ev) != 0) return;
-  }
-  for (int k = 0; k < nshards; k++) {
-    struct reactor *r = &RX[k];
-    r->ep = epoll_create1(EPOLL_CLOEXEC);
-    if (r->ep < 0) return;
-    /* the poller waits on the reactors' sets through its own: a set is readable while it has events */
-    struct epoll_event ev;
-    memset(&ev, 0, sizeof ev);
-    ev.events = EPOLLIN;
-    ev.data.u64 = (uint64_t)k;
-    if (epoll_ctl(S.mep, EPOLL_CTL_ADD, r->ep, &ev) != 0) return;
-  }
   pthread_once(&fault_once, fault_handlers_install);
   S.maxw = nw;
   for (int i = 0; i < nw; i++) {
     if (!worker_add()) {
-      if (i == 0) return;
+      if (i == 0) {
+        sched_give_up();
+        return;
+      }
       break;
     }
   }
@@ -3054,18 +3122,21 @@ void ei_thread_start(ei_thread *t, void *(*run)(void *), void *arg) {
       return;
     }
     if (dedicated_start(t, run, arg)) return;
+    int err = errno;
     ei_mutex_destroy(&t->mu);
-    ei_trap("cannot create a thread", 0);
+    trap_errno("cannot create a thread", err);
   }
 #endif
 #if defined(EI_GUARDED_STACKS)
   pthread_once(&fault_once, fault_handlers_install);
   if (thread_start_guarded(t)) return;
+  int err = errno;
 #else
-  if (pthread_create(&t->th, NULL, run, arg) == 0) return;
+  int err = pthread_create(&t->th, NULL, run, arg);
+  if (err == 0) return;
 #endif
   ei_mutex_destroy(&t->mu);
-  ei_trap("cannot create a thread", 0);
+  trap_errno("cannot create a thread", err);
 }
 
 void ei_thread_join(ei_thread *t) {
@@ -3439,7 +3510,7 @@ void ei_test_fail(const char *msg, int32_t line) {
     }
   }
   fflush(stdout);
-  printf("FAILED\n    %s (%s:%" PRId32 ")\n", msg, file, line);
+  printf("FAILED\n    %s (%s%s)\n", msg, file, trap_line(line).s);
   fflush(stdout);
   ei_test_state = 1;
 }

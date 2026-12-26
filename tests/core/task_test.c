@@ -1279,7 +1279,130 @@ static void test_slabs(void) {
 }
 #endif
 
+// ---- few descriptors (#302, #303). In a process of its own: the scheduler starts once, under the limit
+
+/* how many descriptors can still be opened */
+static int fds_free(void) {
+  int f[64], n = 0;
+  while (n < 64 && (f[n] = dup(2)) >= 0) n++;
+  int r = n;
+  while (n > 0) close(f[--n]);
+  return r;
+}
+
+typedef struct {
+  int64_t h, timed, woken;
+} lowfd_ctx;
+
+static void *lowfd_park(void *arg) {
+  lowfd_ctx *c = arg;
+  c->timed = ec_parker_park_ns(c->h, 5 * 1000 * 1000); /* nobody unparks: the time runs out */
+  c->woken = ec_parker_park_ns(c->h, -1);              /* until the unpark */
+  return NULL;
+}
+
+/* `spare`: how many descriptors the program may still open when it first spawns */
+static void child_lowfd(int spare) {
+  ei_set_file("task_test");
+  for (int f = 3; f < 256; f++) close(f);
+  int top = dup(2);
+  if (top < 0) _exit(2);
+  close(top);
+  struct rlimit rl = {(rlim_t)(top + spare), (rlim_t)(top + spare)};
+  if (setrlimit(RLIMIT_NOFILE, &rl) != 0) _exit(3);
+  if (fds_free() != spare) _exit(4);
+  lowfd_ctx a = {ec_parker_new(), -99, -99}, b = {ec_parker_new(), -99, -99};
+  ei_thread t;
+  ei_spawn_dedicated();
+  ei_thread_start(&t, lowfd_park, &a);
+  struct timespec ts = {0, 30 * 1000 * 1000};
+  nanosleep(&ts, NULL);
+  int left = fds_free();
+  ec_parker_unpark(a.h);
+  ei_thread_join(&t);
+  ei_thread_destroy(&t);
+  if (a.timed != 0 || a.woken != 1) _exit(5);
+  if (left < (spare < 4 ? spare : 4)) _exit(6); /* the scheduler took them, or kept them after it gave up */
+  /* a task (or its thread) that waits works too */
+  ei_thread_start(&t, lowfd_park, &b);
+  nanosleep(&ts, NULL);
+  ec_parker_unpark(b.h);
+  ei_thread_join(&t);
+  ei_thread_destroy(&t);
+  _exit(b.timed == 0 && b.woken == 1 ? 0 : 7);
+}
+
+/* a thread the system refuses: the trap says why, and names no line (#304) */
+static void child_noroom(void) {
+  ei_set_file("task_test");
+  pthread_t id;
+  ei_thread t;
+  ei_thread_start(&t, self_id, &id); /* the scheduler is up */
+  ei_thread_join(&t);
+  ei_thread_destroy(&t);
+  struct rlimit rl = {1 << 20, 1 << 20}; /* less than is mapped already: no new stack */
+  if (setrlimit(RLIMIT_AS, &rl) != 0) _exit(3);
+  ei_spawn_dedicated();
+  ei_thread_start(&t, self_id, &id);
+  _exit(4);
+}
+
+static void test_thread_refused(void) {
+#if !defined(EI_TEST_SANITIZED)
+  fflush(stdout);
+  fflush(stderr);
+  int p[2];
+  CHECK(pipe(p) == 0);
+  pid_t pid = fork();
+  if (pid == 0) {
+    dup2(p[1], 2);
+    close(p[0]);
+    close(p[1]);
+    reexec("noroom");
+    _exit(99);
+  }
+  close(p[1]);
+  char buf[256];
+  size_t n = 0;
+  ssize_t r;
+  while (n < sizeof buf - 1 && (r = read(p[0], buf + n, sizeof buf - 1 - n)) > 0) n += (size_t)r;
+  buf[n] = 0;
+  close(p[0]);
+  int st = 0;
+  waitpid(pid, &st, 0);
+  CHECK(WIFEXITED(st));
+  EQI(WEXITSTATUS(st), 101);
+  char want[256];
+  snprintf(want, sizeof want, "eider: runtime error: cannot create a thread: %s (task_test)\n", strerror(ENOMEM));
+  if (strcmp(buf, want) != 0) printf("got: %s", buf);
+  CHECK(strcmp(buf, want) == 0);
+#endif
+}
+
+static void test_few_descriptors(void) {
+#if !defined(EI_TEST_SANITIZED)
+  for (int spare = 0; spare <= 16; spare++) {
+    fflush(stdout);
+    fflush(stderr);
+    pid_t pid = fork();
+    if (pid == 0) {
+      char arg[32];
+      snprintf(arg, sizeof arg, "lowfd%d", spare);
+      reexec(arg);
+      _exit(99);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    CHECK(WIFEXITED(st));
+    if (WEXITSTATUS(st) != 0) printf("with %d descriptors left:\n", spare);
+    EQI(WEXITSTATUS(st), 0);
+  }
+#endif
+}
+
 int main(int argc, char **argv) {
+  if (argc > 1 && strncmp(argv[1], "lowfd", 5) == 0) child_lowfd(atoi(argv[1] + 5));
+  if (argc > 1 && strcmp(argv[1], "noroom") == 0) child_noroom();
   if (argc > 1 && strcmp(argv[1], "overflow") == 0) child_overflow();
   if (argc > 1 && strcmp(argv[1], "cap") == 0) child_cap();
   if (argc > 1 && strcmp(argv[1], "threads") == 0) {
@@ -1306,6 +1429,8 @@ int main(int argc, char **argv) {
   RUN(test_spawn_spread);
   RUN(test_spawn_thread);
   RUN(test_worker_cap);
+  RUN(test_few_descriptors);
+  RUN(test_thread_refused);
   RUN(test_sleep_overlaps);
   RUN(test_fd_wait);
   RUN(test_fd_wait2);

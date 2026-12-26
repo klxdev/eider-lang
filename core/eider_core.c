@@ -249,8 +249,7 @@ static int sig_portable(int n) {
 /* The signal pipe (ec_signal_fd): created once, never closed. The handler writes one byte,
    the signal's Eider number, per delivery. */
 static int sig_pipe[2] = {-1, -1};
-static int sig_pipe_err;
-static pthread_once_t sig_pipe_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t sig_pipe_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void on_signal(int n) {
   int e = errno;
@@ -2306,7 +2305,8 @@ int64_t ec_pk_detach(int64_t h, int consume) {
   return got;
 }
 
-/* A thread's own waker, made when it first parks. */
+/* A thread's own waker, made when it first waits for a descriptor and a parker at once (where
+   PK_COND is not defined: when it first parks). */
 typedef struct {
   int r, w;
 } pk_waker;
@@ -2326,17 +2326,32 @@ static pk_waker *pk_thread_waker(void) {
   pk_waker *k = pthread_getspecific(pk_key);
   if (k) return k;
   k = malloc(sizeof *k);
-  if (!k) return NULL;
+  if (!k) { /* (malloc need not set errno) */
+    errno = ENOMEM;
+    return NULL;
+  }
 #if defined(__linux__)
   k->r = k->w = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   if (k->r < 0) {
+    int e = errno;
     free(k);
+    errno = e;
     return NULL;
   }
 #else
   int p[2];
-  if (cloexec_pipe(p) != 0 || set_cloexec_nonblock(p[0], 1) != 0 || set_cloexec_nonblock(p[1], 1) != 0) {
+  if (cloexec_pipe(p) != 0) {
+    int e = errno;
     free(k);
+    errno = e;
+    return NULL;
+  }
+  if (set_cloexec_nonblock(p[0], 1) != 0 || set_cloexec_nonblock(p[1], 1) != 0) {
+    int e = errno;
+    close(p[0]);
+    close(p[1]);
+    free(k);
+    errno = e;
     return NULL;
   }
   k->r = p[0];
@@ -2349,6 +2364,62 @@ static pk_waker *pk_thread_waker(void) {
 static void pk_wake_fd(void *w) { ec_waker_wake((int32_t)(intptr_t)w); }
 
 static int64_t poll_flags(short revents);
+
+#if !defined(__APPLE__)
+/* A thread that waits for a parker alone waits on a condition variable: it needs no descriptor, so a
+   process that has none left can still wait (#302). The record is on the waiter's stack: the wake
+   runs with the parker's stripe locked, and ec_pk_detach takes that lock, so none is running once
+   detach has returned. (macOS has no condition variable on the monotonic clock: the pipe below.) */
+#define PK_COND 1
+typedef struct {
+  pthread_mutex_t mu;
+  pthread_cond_t cv;
+  int woken;
+} pk_cond;
+
+static void pk_wake_cond(void *w) {
+  pk_cond *k = w;
+  pthread_mutex_lock(&k->mu);
+  k->woken = 1;
+  pthread_cond_signal(&k->cv);
+  pthread_mutex_unlock(&k->mu);
+}
+
+static int64_t pk_wait_cond(int64_t h, int64_t timeout_ns) {
+  pk_cond k;
+  pthread_condattr_t a;
+  int e = pthread_condattr_init(&a);
+  if (e) return -(int64_t)e;
+  e = pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+  if (!e) e = pthread_cond_init(&k.cv, &a);
+  pthread_condattr_destroy(&a);
+  if (e) return -(int64_t)e;
+  e = pthread_mutex_init(&k.mu, NULL);
+  if (e) {
+    pthread_cond_destroy(&k.cv);
+    return -(int64_t)e;
+  }
+  k.woken = 0;
+  int64_t got = ec_pk_attach(h, &k, pk_wake_cond);
+  if (got == 0) {
+    int64_t end = wait_end(timeout_ns);
+    struct timespec ts;
+    ts.tv_sec = (time_t)(end / 1000000000);
+    ts.tv_nsec = (long)(end % 1000000000);
+    pthread_mutex_lock(&k.mu);
+    while (!k.woken) {
+      if (timeout_ns < 0) pthread_cond_wait(&k.cv, &k.mu);
+      else if (pthread_cond_timedwait(&k.cv, &k.mu, &ts) == ETIMEDOUT) break;
+    }
+    pthread_mutex_unlock(&k.mu);
+    got = ec_pk_detach(h, 1);
+  }
+  pthread_mutex_destroy(&k.mu);
+  pthread_cond_destroy(&k.cv);
+  if (got < 0) return got;
+  return got ? PK_FLAG : 0;
+}
+#endif
 
 /* Waits for the parker's permit, and for fd if it is >= 0: the fd's flags, plus PK_FLAG if the
    permit was taken; 0 when timeout_ns ran out; -errno. */
@@ -2368,8 +2439,11 @@ static int64_t pk_wait(int32_t fd, int32_t interest, int64_t h, int64_t timeout_
     if (r != EC_NOT_A_TASK) return r;
   }
   if (timeout_ns == 0 && fd < 0) return 0;
+#if defined(PK_COND)
+  if (fd < 0) return pk_wait_cond(h, timeout_ns);
+#endif
   pk_waker *k = pk_thread_waker();
-  if (!k) return -EMFILE;
+  if (!k) return fail();
   int64_t got = ec_pk_attach(h, (void *)(intptr_t)k->w, pk_wake_fd);
   if (got < 0) return got;
   if (got == 1) return PK_FLAG;
@@ -2899,22 +2973,28 @@ EC_FN(int64_t, ec_sleep_ns, (int64_t ns)) {
 
 // ---- signals (ABI.md "Signals")
 
-static void make_sig_pipe(void) {
+static int64_t make_sig_pipe(void) {
   int p[2];
-  if (cloexec_pipe(p) != 0 || set_cloexec_nonblock(p[0], 1) != 0 || set_cloexec_nonblock(p[1], 1) != 0) {
-    sig_pipe_err = errno ? errno : EIO;
-    return;
+  if (cloexec_pipe(p) != 0) return fail();
+  if (set_cloexec_nonblock(p[0], 1) != 0 || set_cloexec_nonblock(p[1], 1) != 0) {
+    int64_t e = fail();
+    close(p[0]);
+    close(p[1]);
+    return e;
   }
-  sig_pipe[0] = p[0];
   sig_pipe[1] = p[1];
+  sig_pipe[0] = p[0];
+  return p[0];
 }
 
 /* The read end of the process's signal pipe (created on first use; the same descriptor every
    time; never close it). Each delivery of a signal set to 2 by ec_signal_set is one byte,
-   its Eider number. Non-blocking. */
+   its Eider number. Non-blocking. A failure is not kept: the next call tries again. */
 EC_FN(int64_t, ec_signal_fd, (void)) {
-  pthread_once(&sig_pipe_once, make_sig_pipe);
-  return sig_pipe[0] >= 0 ? sig_pipe[0] : -(int64_t)sig_pipe_err;
+  pthread_mutex_lock(&sig_pipe_mu);
+  int64_t r = sig_pipe[0] >= 0 ? sig_pipe[0] : make_sig_pipe();
+  pthread_mutex_unlock(&sig_pipe_mu);
+  return r;
 }
 
 /* how: 0 default action, 1 ignore, 2 deliver to the signal pipe (SA_RESTART). */

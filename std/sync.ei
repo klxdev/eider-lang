@@ -42,6 +42,7 @@
 //! changes go through `modify`.
 
 import core.os
+import core.sys
 import std.atomic
 import std.time
 
@@ -230,6 +231,9 @@ impl[T] Lock[T] {
     }
 }
 
+/// What the core answers for a parker that is closed (-EBADF, the same number on every system).
+const CLOSED: i64 = -9
+
 /// A wake-up handle of a thread or task (a handle to a core Parker). Make one with `parker()`,
 /// close it with `close` once it is in no waiter list (rule 1 above).
 pub type Parker = { h: i64 }
@@ -247,7 +251,8 @@ impl Parker {
         while true {
             let r = os.parker_park_ns(self.h, dl.timeout_ns())
             if r > 0 { return true }
-            if r < 0 { panic("sync.park: wait on a closed parker") }
+            if r == CLOSED { panic("sync.park: wait on a closed parker") }
+            if r < 0 { panic("sync.park: {sys.error_text(r)}") }
             if dl.expired() { return false }
         }
         false

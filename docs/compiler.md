@@ -3796,7 +3796,7 @@ Refused, as E0807 "comptime evaluation of `X` failed: comptime evaluation can't 
 value of a record with its own Drop (C503; the built program would run `drop` when the last
 share goes, which the interpreter doesn't track), threads, the clock, other externs, and
 more than 10^9 IR statements. Calls nest at most 1,000 deep (`MAX_DEPTH`): deeper is the
-runtime's own stack overflow message, `eider: runtime error: stack overflow (program:0)`.
+runtime's own stack overflow message, `eider: runtime error: stack overflow (program)`.
 The bound comes from the interpreter's own stack: each interpreted call costs about 4 KB of
 the compiler's 8 MiB stack (measured with `-fstack-usage`), which is why `stmt` keeps only
 the control flow and the builtins are split into groups (`value_op`, `text_op`, `list_op`,

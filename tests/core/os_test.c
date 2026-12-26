@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -1277,6 +1278,15 @@ static int sig_read(int fd, int64_t p, int want) {
 }
 
 static void test_signals(void) {
+  { /* no descriptor for the pipe now is not for ever (#303) */
+    struct rlimit old, none;
+    EQI(getrlimit(RLIMIT_NOFILE, &old), 0);
+    none = old;
+    none.rlim_cur = 3;
+    EQI(setrlimit(RLIMIT_NOFILE, &none), 0);
+    EQI(ec_signal_fd(), -EMFILE);
+    EQI(setrlimit(RLIMIT_NOFILE, &old), 0);
+  }
   int64_t sfd = ec_signal_fd();
   CHECK(sfd >= 3);
   EQI(ec_signal_fd(), sfd); /* the same pipe every time */

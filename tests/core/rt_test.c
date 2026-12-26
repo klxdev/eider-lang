@@ -65,7 +65,8 @@ static const char *cap_end(void) {
     ei_set_trap_jmp(NULL);                                                                   \
     const char *out_ = cap_end();                                                            \
     char want_[256];                                                                         \
-    snprintf(want_, sizeof want_, "FAILED\n    %s (rt_test:%d)\n", msg, line);               \
+    if (line > 0) snprintf(want_, sizeof want_, "FAILED\n    %s (rt_test:%d)\n", msg, line); \
+    else snprintf(want_, sizeof want_, "FAILED\n    %s (rt_test)\n", msg);                   \
     check(hit_ && strcmp(out_, want_) == 0, #stmt " traps with \"" msg "\"", __LINE__);      \
     if (hit_ && strcmp(out_, want_) != 0) fprintf(stderr, "  got: %s", out_);                \
   } while (0)
@@ -1107,7 +1108,7 @@ static void test_main_entry(void) {
   pthread_sigmask(SIG_SETMASK, &main_mask, NULL);
   char buf[8192];
   EQI(in_child(child_main_overflow, buf, sizeof buf), 101);
-  EQS(buf, "before\neider: runtime error: stack overflow (rt_test:0)\n");
+  EQS(buf, "before\neider: runtime error: stack overflow (rt_test)\n");
 }
 
 static void test_stack_overflow(void) {
@@ -1130,7 +1131,7 @@ static void test_stack_overflow(void) {
      first, so it is the one a foreign fault is passed on to) */
   char buf[8192];
   EQI(in_child(child_stack_overflow, buf, sizeof buf), 101);
-  EQS(buf, "before\neider: runtime error: stack overflow (rt_test:0)\n");
+  EQS(buf, "before\neider: runtime error: stack overflow (rt_test)\n");
   int st = in_child(child_bad_write, buf, sizeof buf);
 #if defined(EI_TEST_SANITIZED)
   CHECK(st != 0 && st != 101 && strstr(buf, "SEGV") != NULL); /* the sanitizer's report */
