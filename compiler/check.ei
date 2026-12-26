@@ -625,7 +625,14 @@ fn method_help(c: C, inout d: diag.Diag, n: ast.Node, ty: u32) {
         }
         let head = head_of(c, ty)
         for m in c.meths {
-            if m.head == head { names.push(nm(c, m.name)) }
+            if m.head == head {
+                if m.name as u64 == n.b as u64 {
+                    // it exists, for other type arguments: `impl W[i32]` and a W[bool]
+                    d.help = q2("`", w, "` is a method of ", m.target, " only")
+                    return
+                }
+                names.push(nm(c, m.name))
+            }
         }
         best = closest(w, names)
         if best.len() == 0 {
@@ -9581,7 +9588,13 @@ fn binary0(inout c: C, n: ast.Node, exp: u32) -> Result[V, diag.Diag] {
     }
     if vl.ty != vr.ty {
         let mut d = mismatch(c, rn.line, rn.col, vl.ty, vr.ty)
-        if op == ast.OP_ADD && is_text(c, vl.ty) { d.help = s(JOIN_TEXT) }
+        if is_text(c, vl.ty) {
+            if op == ast.OP_ADD {
+                d.help = s(JOIN_TEXT)
+            } else if is_text(c, vr.ty) {
+                d.help = s(r"both sides must be Strings: make one of the `str` with `String.from(...)`")
+            }
+        }
         return Err(d)
     }
     let ty = vl.ty
@@ -14043,13 +14056,17 @@ fn ct_items(inout c: C, r: ast.Node) -> Result[CtItems, diag.Diag] {
     Ok(CtItems(false, out))
 }
 
+const ITERATION: str = "in the `comptime for` iteration over "
+
 /// What the diagnostics recorded since `from` were found expanding: the help names the
-/// iteration (when they have none).
+/// iteration, after what it says already (the innermost one only).
 fn note_iteration(inout c: C, from: usize, b: CtBind) {
     let what = bind_what(b)
     for i in from..c.diags.len() {
-        if c.diags[i].help.len() == 0 {
-            let mut h = s("in the `comptime for` iteration over ")
+        if bytes.find(c.diags[i].help, s(ITERATION), 0).is_none() {
+            let mut h = c.diags[i].help.copy()
+            if h.len() > 0 { bytes.append(inout h, s("; ")) }
+            bytes.append(inout h, s(ITERATION))
             bytes.append(inout h, s(what))
             bytes.append(inout h, s(" `"))
             bytes.append(inout h, bind_name(c, b))
